@@ -22,12 +22,14 @@ GameSearchSourceHit pickable(String externalId) => GameSearchSourceHit(
 void main() {
   late ImportPicksCubit picks;
   late int imports;
+  late int cancels;
 
   /// The number in the next game [pick] picks.
   late int next;
 
   setUp(() {
     imports = 0;
+    cancels = 0;
     next = 0;
     final remote = FakeGamesRemote();
     picks = ImportPicksCubit(
@@ -50,7 +52,13 @@ void main() {
         Scaffold(
           body: BlocProvider.value(
             value: picks,
-            child: ImportPicksBar(onImport: () => imports++),
+            child: ImportPicksBar(
+              onImport: () => imports++,
+              onCancel: () {
+                cancels++;
+                picks.stopSelecting();
+              },
+            ),
           ),
         ),
       ),
@@ -100,7 +108,12 @@ void main() {
     );
   });
 
-  testWidgets('Import is inert at 0 picks', (tester) async {
+  // A screen reader's tap on Clear or a row moves no input focus, so the
+  // picks can empty while Import has it. A disabled button would drop it, so
+  // Import is inert instead (STYLE_GUIDE §5, #595).
+  testWidgets('Import is inert at 0 picks, and a pick wakes it', (
+    tester,
+  ) async {
     final handle = tester.ensureSemantics();
     await showBar(tester);
 
@@ -111,23 +124,13 @@ void main() {
     expect(node.flagsCollection.isButton, isTrue);
     expect(node.flagsCollection.isEnabled, Tristate.isFalse);
     expect(node.hasAction(SemanticsAction.tap), isFalse);
-    // Still a focus stop, so the keyboard reaches it and hears why.
     expect(node.hasAction(SemanticsAction.focus), isTrue);
 
     await tester.tap(find.byKey(ImportPicksBar.importKey));
     await tester.pump();
     expect(imports, 0);
 
-    final import = focusOf(tester, ImportPicksBar.importKey)..requestFocus();
-    await tester.pump();
-    expect(import.hasPrimaryFocus, isTrue);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    expect(imports, 0);
-
-    // A pick wakes it, and it keeps the focus it held.
     await pick(tester, 1);
-    expect(import.hasPrimaryFocus, isTrue);
     expect(
       tester
           .getSemantics(find.byKey(ImportPicksBar.importKey))
@@ -136,9 +139,60 @@ void main() {
           .isEnabled,
       Tristate.isTrue,
     );
+    await tester.tap(find.byKey(ImportPicksBar.importKey));
+    await tester.pump();
+    expect(imports, 1);
+    handle.dispose();
+  });
+
+  testWidgets('Import keeps its focus as a screen reader empties the picks, '
+      'and wakes again with it', (tester) async {
+    final handle = tester.ensureSemantics();
+    await showBar(tester);
+    await pick(tester, 2);
+    final import = focusOf(tester, ImportPicksBar.importKey)..requestFocus();
+    await tester.pump();
+    expect(import.hasPrimaryFocus, isTrue);
+
+    // A screen reader's double-tap on Clear: the semantics action, with no
+    // pointer and no focus change.
+    tester.semantics.tap(find.semantics.byLabel('Clear'));
+    await tester.pumpAndSettle();
+    expect(picks.state, const ImportPicksState(selecting: true));
+    expect(import.hasPrimaryFocus, isTrue, reason: 'inert, not disabled');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(imports, 0);
+
+    await pick(tester, 1);
+    expect(import.hasPrimaryFocus, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(imports, 1);
+    handle.dispose();
+  });
+
+  testWidgets('Clear is inert at 0 picks: a stop that does nothing', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await showBar(tester);
+
+    final node = tester
+        .getSemantics(find.byKey(ImportPicksBar.clearKey))
+        .getSemanticsData();
+    expect(node.label, 'Clear');
+    expect(node.flagsCollection.isEnabled, Tristate.isFalse);
+    // Still a focus stop, which its own press, emptying the picks, keeps.
+    expect(node.hasAction(SemanticsAction.focus), isTrue);
+
+    final clear = focusOf(tester, ImportPicksBar.clearKey)..requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(clear.hasPrimaryFocus, isTrue);
+    expect(picks.state, const ImportPicksState(selecting: true));
     handle.dispose();
   });
 
@@ -156,13 +210,14 @@ void main() {
     expect(clear.hasPrimaryFocus, isTrue, reason: 'inert, not disabled');
   });
 
-  testWidgets('Cancel leaves Select mode and drops the picks', (tester) async {
+  testWidgets('Cancel calls onCancel', (tester) async {
     await showBar(tester);
     await pick(tester, 2);
 
     await tester.tap(find.byKey(ImportPicksBar.cancelKey));
     await tester.pump();
 
+    expect(cancels, 1);
     expect(picks.state, const ImportPicksState());
   });
 

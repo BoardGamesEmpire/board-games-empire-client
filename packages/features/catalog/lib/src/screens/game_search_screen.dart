@@ -9,6 +9,7 @@ import 'package:game_catalog/src/bloc/game_search_state.dart';
 import 'package:game_catalog/src/expansions/expansion_checklist_cubit.dart';
 import 'package:game_catalog/src/picks/import_picks_bar.dart';
 import 'package:game_catalog/src/picks/import_picks_cubit.dart';
+import 'package:game_catalog/src/picks/import_picks_popup.dart';
 import 'package:game_catalog/src/picks/import_picks_state.dart';
 import 'package:game_catalog/src/quick_look/game_quick_look.dart';
 import 'package:game_catalog/src/quick_look/game_quick_look_seed.dart';
@@ -116,7 +117,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// DataGateway results into Select mode: a result the server doesn't hold
 /// shows a checkbox, and a tap picks or unpicks it instead of opening its
 /// quick look. A result the server holds opens its quick look as before,
-/// where Re-import stays.
+/// where Re-import stays, unless it was picked before the server came to
+/// hold it: that one shows picked until a tap unpicks it. Where the session
+/// loses the right meanwhile, the next build ends Select mode.
 ///
 /// The picks are the screen's ([ImportPicksCubit]), kept across searches and
 /// filters while it is open: a result a later search finds again shows
@@ -128,8 +131,19 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// count, Import, Clear and Cancel. The footer is always built, so the
 /// results keep their scroll position, and the focus on a row, as the bar
 /// comes and goes. Cancel, or Select pressed again, leaves the mode and
-/// drops the picks, and focus that was in the bar goes to Select. Picking
-/// is no write, so all of it works offline.
+/// drops the picks, and gives focus to Select, wherever it was. Picking is
+/// no write, so all of it works offline.
+///
+/// The bar's Import opens the picks in a pop-up ([showImportPicksPopup]):
+/// every pick, whichever search found it, with its expansions to tick where
+/// the session may ask the DataGateways, read as the pop-up opens, as a
+/// quick look's import reads it. The pop-up imports them all and follows
+/// each import until it is closed. Closed before its Import was pressed, it
+/// changes nothing: the picks, and what was ticked for each, are there when
+/// it opens again. Closed after, the picks are dropped and Select mode
+/// ends, and each game the server holds by then shows as one it holds: its
+/// row opens the game's quick look. A game's Open in the pop-up goes
+/// through [onOpen], as a quick look's does.
 class GameSearchScreen extends StatelessWidget {
   const GameSearchScreen({
     required this.remote,
@@ -402,8 +416,8 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   static const double _besideFieldWidth = 320;
 
   /// What the Select toggle adds to that row where it is offered, scaled the
-  /// same way: its width while on, when it draws its check, and the gap
-  /// before it (#595).
+  /// same way: its width, the same on and off, and the gap before it
+  /// (#595).
   static const double _selectToggleWidth = 112;
 
   /// The refusal note's sliver (#795). Keyed, so the note keeps its node as
@@ -437,33 +451,115 @@ class _GameSearchPageState extends State<_GameSearchPage> {
       widget.access?.current.allows(ResourceType.game, AccessAction.create) ??
       false;
 
+  /// Whether a frame's callback will end Select mode for a right lost:
+  /// see [_endSelectingAfterBuild].
+  bool _endingSelect = false;
+
+  /// Whether the pop-up that imports the picks is open: see
+  /// [_endSelectingAfterBuild].
+  bool _picksPopupOpen = false;
+
   /// Turns Select mode on, or off, which drops the picks (#595).
-  static void _toggleSelecting(ImportPicksCubit picks) =>
-      picks.state.selecting ? picks.stopSelecting() : picks.startSelecting();
+  void _toggleSelecting(ImportPicksCubit picks) =>
+      picks.state.selecting ? _cancelSelecting(picks) : picks.startSelecting();
+
+  /// Leaves Select mode from a press of Cancel, or of Select while it is on,
+  /// with focus parked on Select first, whatever had it (#595). A screen
+  /// reader's tap moves no input focus, so the press can't be told from
+  /// where focus is, and the reader's place would go with the bar.
+  void _cancelSelecting(ImportPicksCubit picks) {
+    _parkFocusOnSelect();
+    picks.stopSelecting();
+  }
+
+  /// Ends Select mode after the frame being built, as Cancel does, where
+  /// the session may no longer import (#595): Select goes as the right
+  /// does, and the rows and the bar would offer what it no longer may. A
+  /// cubit can't emit during a build.
+  ///
+  /// Not under the open pop-up of the picks, whose headings would stop
+  /// folding: the mode ends once the pop-up has gone, and an import the
+  /// server refuses meanwhile says so there.
+  void _endSelectingAfterBuild(ImportPicksCubit picks) {
+    if (_endingSelect || _picksPopupOpen) return;
+    _endingSelect = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _endingSelect = false;
+      if (!mounted || picks.isClosed || !picks.state.selecting) return;
+      if (_mayImport) return;
+      picks.stopSelecting();
+    });
+  }
 
   /// Gives focus held in the picks bar to the Select toggle as Select mode
   /// ends (#595). The bar's controls go with it, and focus would otherwise
   /// fall back to whatever the page focused last. Called as the mode's end
   /// is heard, before the frame that takes the bar down.
-  ///
-  /// With no toggle to take it, as where the session has lost the right to
-  /// import meanwhile, the page's scope keeps it.
   void _parkFocusFromBar() {
     final focused = FocusManager.instance.primaryFocus?.context;
     if (focused == null || !focused.mounted) return;
     if (focused.findAncestorWidgetOfExactType<ImportPicksBar>() == null) {
       return;
     }
-    if (_selectFocus.context != null) {
+    _parkFocusOnSelect();
+  }
+
+  /// Focuses the Select toggle, or, with no toggle to take it, as where the
+  /// session has lost the right to import, the page's scope. A node keeps
+  /// its context once its widget has gone, so whether the toggle is there
+  /// is asked of that context.
+  void _parkFocusOnSelect() {
+    if (_selectFocus.context?.mounted ?? false) {
       _selectFocus.requestFocus();
     } else {
       FocusScope.of(context, createDependency: false).requestScopeFocus();
     }
   }
 
-  /// Imports the picked games (#595). The pop-up that imports them is still
-  /// to come, so for now a press does nothing.
-  void _importPicks() {}
+  /// Opens the pop-up that imports the picked games, each with the
+  /// expansions the user ticks there (#595).
+  ///
+  /// The pop-up is on the root navigator, above the search's providers, so
+  /// the picks and the search's bloc are read here and handed to it. So is
+  /// whether the session may ask the DataGateways, as the pop-up opens: the
+  /// picks' checklists share the search's grant, so a refusal one meets
+  /// leaves the next pop-up to list the games alone (#795).
+  ///
+  /// The pop-up tells the screen once it has gone, if it started the
+  /// imports: the picks are dropped, which ends Select mode, and the games
+  /// the server holds by then show as held. The route gives focus back to
+  /// the bar's Import as it leaves, before this hears of it, so the bar
+  /// going hands that focus to Select, as Cancel does. The screen may have
+  /// gone by then, with its blocs, and a closed one is left alone.
+  void _importPicks() {
+    final picks = context.read<ImportPicksCubit>();
+    final search = context.read<GameSearchBloc>();
+    if (picks.state.picks.isEmpty) return;
+    _picksPopupOpen = true;
+    unawaited(
+      showImportPicksPopup(
+        context,
+        picks: picks,
+        remote: widget.remote,
+        mayChooseExpansions: search.grant.mayAsk,
+        // As known now, not as each pick was found: one found before the
+        // names had been read carries none.
+        sourceNames: search.sourceNames,
+        onOpen: widget.onOpen,
+        onFinished: (imported) {
+          if (!picks.isClosed) picks.importsStarted();
+          if (imported.isNotEmpty && !search.isClosed) {
+            search.add(GameSearchGamesImported(imported));
+          }
+        },
+      ).whenComplete(() {
+        _picksPopupOpen = false;
+        // Where the right to import went under the pop-up, the build this
+        // asks for ends Select mode.
+        if (mounted) setState(() {});
+      }),
+    );
+  }
 
   void _changed(String text) =>
       context.read<GameSearchBloc>().add(GameSearchQueryChanged(text));
@@ -518,6 +614,7 @@ class _GameSearchPageState extends State<_GameSearchPage> {
     final inset = tokens.spaceLg;
     final mayImport = _mayImport;
     final picksCubit = context.read<ImportPicksCubit>();
+    if (picks.selecting && !mayImport) _endSelectingAfterBuild(picksCubit);
 
     return BgePage.slivers(
       title: Text(l10n.catalogSearchTitle),
@@ -537,6 +634,7 @@ class _GameSearchPageState extends State<_GameSearchPage> {
         state: state,
         selecting: picks.selecting,
         onImport: _importPicks,
+        onCancel: () => _cancelSelecting(picksCubit),
       ),
       slivers: [
         SliverToBoxAdapter(
@@ -875,7 +973,10 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   /// picked by its tap, and shows whether it is (#595). At the limit, an
   /// unpicked one keeps its tap, which then does nothing, and its hint says
   /// why: it is never drawn disabled, so it stays a stop the keyboard
-  /// reaches. One the server holds opens its quick look, in Select mode too.
+  /// reaches. One the server holds opens its quick look, in Select mode too,
+  /// unless it was picked before the server came to hold it: that one shows
+  /// picked, and its tap unpicks it, after which it is a held row like any
+  /// other.
   Widget _sourceRow(
     BuildContext context,
     GameSearchSourceHit result,
@@ -886,7 +987,8 @@ class _GameSearchPageState extends State<_GameSearchPage> {
     final hit = result.hit;
     final sourceName = result.source.name;
     final summary = hit.summary == null ? null : summaryPlainText(hit.summary!);
-    final pickable = picks.selecting && !hit.isOnServer;
+    final pickable =
+        picks.selecting && (!hit.isOnServer || picks.isPicked(result));
     final picked = pickable && picks.isPicked(result);
     return CatalogGameRow(
       title: hit.title,
@@ -1114,6 +1216,7 @@ class _SearchFooter extends StatelessWidget {
     required this.state,
     required this.selecting,
     required this.onImport,
+    required this.onCancel,
   });
 
   final GameSearchState state;
@@ -1123,6 +1226,9 @@ class _SearchFooter extends StatelessWidget {
 
   /// The picks bar's Import.
   final VoidCallback onImport;
+
+  /// The picks bar's Cancel.
+  final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -1184,7 +1290,7 @@ class _SearchFooter extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: tokens.spaceSm,
         children: [
-          if (selecting) ImportPicksBar(onImport: onImport),
+          if (selecting) ImportPicksBar(onImport: onImport, onCancel: onCancel),
           ...said,
         ],
       ),

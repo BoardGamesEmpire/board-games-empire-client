@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_catalog/src/bloc/game_search_state.dart';
 import 'package:game_catalog/src/expansions/expansion_checklist_cubit.dart';
+import 'package:game_catalog/src/expansions/expansion_checklist_state.dart';
 import 'package:game_catalog/src/picks/import_picks_cubit.dart';
 import 'package:game_catalog/src/picks/import_picks_state.dart';
+import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
 import '../support/fake_games_remote.dart';
@@ -115,6 +119,24 @@ void main() {
     expect(cubit.state, before);
   });
 
+  // A game picked before the server came to hold it, as an import started
+  // elsewhere does, can still be unpicked: it is never imported again from
+  // here (#595).
+  test('a pick the server has come to hold unpicks, and is never picked '
+      'again', () {
+    cubit
+      ..startSelecting()
+      ..toggle(pickable('a'));
+    expect(cubit.state.isPicked(held('a')), isTrue);
+    cubit.checklistFor(pickable('a'));
+
+    expect(cubit.toggle(held('a')), ImportPickOutcome.unpicked);
+
+    expect(cubit.state, const ImportPicksState(selecting: true));
+    expect(cubit.toggle(held('a')), ImportPickOutcome.notPickable);
+    expect(cubit.state.picks, isEmpty);
+  });
+
   test('the 11th pick is atLimit, and unpicking one makes room', () {
     final games = [for (var i = 0; i < 11; i++) pickable('g$i')];
     cubit.startSelecting();
@@ -223,22 +245,64 @@ void main() {
       expect(made, isEmpty);
     });
 
-    test("unpicking closes that pick's checklist and no other", () {
-      final (a, b) = (pickable('a'), pickable('b'));
+    /// Picks 'a' and 'b', with their checklists read.
+    Future<List<ExpansionChecklistCubit>> twoRead() async {
+      remote.onFetchExpansions = (_) async => GameSearchResults(
+        byDataGateway: {
+          'bgg': [hit('e1')],
+        },
+      );
       cubit
         ..startSelecting()
-        ..toggle(a)
-        ..toggle(b);
-      final forA = cubit.checklistFor(a);
-      final forB = cubit.checklistFor(b);
+        ..toggle(pickable('a'))
+        ..toggle(pickable('b'));
+      final both = [
+        cubit.checklistFor(pickable('a')),
+        cubit.checklistFor(pickable('b')),
+      ];
+      await pumpEventQueue();
+      return both;
+    }
 
-      cubit.toggle(a);
+    // The server allows 20 expansion reads a minute, so a game picked again
+    // isn't read again (#595).
+    final leaving = <String, void Function(ImportPicksCubit)>{
+      'unpicking': (cubit) => cubit.toggle(pickable('a')),
+      'Clear': (cubit) => cubit.clear(),
+      'leaving Select mode': (cubit) => cubit.stopSelecting(),
+    };
+    for (final MapEntry(key: name, value: leave) in leaving.entries) {
+      test('$name keeps what was read, and picking again unticks it', () async {
+        final [forA, _] = await twoRead();
+        forA.toggle('bgg', 'e1');
+        expect(forA.tickedIn('bgg'), ['e1']);
 
-      expect(forA.isClosed, isTrue);
-      expect(forB.isClosed, isFalse);
+        leave(cubit);
+        cubit
+          ..startSelecting()
+          ..toggle(pickable('a'));
+        final again = cubit.checklistFor(pickable('a'));
+        await pumpEventQueue();
+
+        expect(again, same(forA));
+        expect(again.isClosed, isFalse);
+        expect(again.state, isA<ExpansionChecklistReady>());
+        expect(again.tickedIn('bgg'), isEmpty);
+        expect(remote.expansionTargets, hasLength(2));
+      });
+    }
+
+    test('asked for again while it stays picked, a checklist keeps its '
+        'ticks', () async {
+      final [forA, _] = await twoRead();
+      forA.toggle('bgg', 'e1');
+
+      expect(cubit.checklistFor(pickable('a')).tickedIn('bgg'), ['e1']);
     });
 
-    test('picking again after unpicking makes a new checklist', () {
+    test('a read still out as its pick leaves is not sent again', () async {
+      final answer = Completer<GameSearchResults>();
+      remote.onFetchExpansions = (_) => answer.future;
       final a = pickable('a');
       cubit
         ..startSelecting()
@@ -248,63 +312,185 @@ void main() {
         ..toggle(a)
         ..toggle(a);
 
-      final second = cubit.checklistFor(a);
-
-      expect(identical(first, second), isFalse);
-      expect(first.isClosed, isTrue);
-      expect(second.isClosed, isFalse);
+      expect(cubit.checklistFor(a), same(first));
+      answer.complete(const GameSearchResults());
+      await pumpEventQueue();
+      expect(first.state, isA<ExpansionChecklistReady>());
+      expect(remote.expansionTargets, hasLength(1));
     });
 
-    List<ExpansionChecklistCubit> twoOpen() {
-      final (a, b) = (pickable('a'), pickable('b'));
+    test('a read that failed is made afresh when its game is picked '
+        'again', () async {
+      remote.onFetchExpansions = (_) async => throw unreachable();
+      final a = pickable('a');
       cubit
         ..startSelecting()
+        ..toggle(a);
+      final first = cubit.checklistFor(a);
+      await pumpEventQueue();
+      expect(first.state, isA<ExpansionChecklistFailed>());
+      cubit
         ..toggle(a)
-        ..toggle(b);
-      return [cubit.checklistFor(a), cubit.checklistFor(b)];
-    }
+        ..toggle(a);
 
-    test('stopSelecting closes every checklist', () {
-      final open = twoOpen();
-      cubit.stopSelecting();
-      expect(open.map((c) => c.isClosed), [true, true]);
+      final second = cubit.checklistFor(a);
+
+      expect(second, isNot(same(first)));
+      expect(first.isClosed, isTrue);
+      await pumpEventQueue();
+      expect(remote.expansionTargets, hasLength(2));
     });
 
-    test('clear closes every checklist', () {
-      final open = twoOpen();
-      cubit.clear();
-      expect(open.map((c) => c.isClosed), [true, true]);
+    test('a read its DataGateway did not answer is made afresh too', () async {
+      remote.onFetchExpansions = (_) async =>
+          const GameSearchResults(rateLimitedDataGateways: {'bgg'});
+      final a = pickable('a');
+      cubit
+        ..startSelecting()
+        ..toggle(a);
+      final first = cubit.checklistFor(a);
+      await pumpEventQueue();
+      cubit
+        ..toggle(a)
+        ..toggle(a);
+
+      expect(cubit.checklistFor(a), isNot(same(first)));
+      await pumpEventQueue();
+      expect(remote.expansionTargets, hasLength(2));
     });
 
-    test('importsStarted closes every checklist', () {
-      final open = twoOpen();
-      cubit.importsStarted();
-      expect(open.map((c) => c.isClosed), [true, true]);
+    test('a read that fails after its pick left is made afresh too', () async {
+      final answer = Completer<GameSearchResults>();
+      remote.onFetchExpansions = (_) => answer.future;
+      final a = pickable('a');
+      cubit
+        ..startSelecting()
+        ..toggle(a);
+      final first = cubit.checklistFor(a);
+      cubit.toggle(a);
+      answer.completeError(unreachable());
+      await pumpEventQueue();
+      cubit.toggle(a);
+
+      expect(cubit.checklistFor(a), isNot(same(first)));
+      expect(first.isClosed, isTrue);
+      await pumpEventQueue();
+      expect(remote.expansionTargets, hasLength(2));
     });
 
-    test('close closes every checklist, once each', () async {
-      final open = twoOpen();
+    group('reads', () {
+      late List<Completer<GameSearchResults>> answers;
+
+      setUp(() {
+        answers = [];
+        remote.onFetchExpansions = (_) {
+          final answer = Completer<GameSearchResults>();
+          answers.add(answer);
+          return answer.future;
+        };
+        cubit.startSelecting();
+      });
+
+      void tenAsked() {
+        for (var n = 0; n < 10; n++) {
+          cubit
+            ..toggle(pickable('g$n'))
+            ..checklistFor(pickable('g$n'));
+        }
+      }
+
+      test('run ${ImportPicksCubit.maxReads} at a time, in the order asked '
+          'for', () async {
+        tenAsked();
+        await pumpEventQueue();
+        expect(answers, hasLength(ImportPicksCubit.maxReads));
+
+        for (var n = 0; n < 10; n++) {
+          answers[n].complete(const GameSearchResults());
+          await pumpEventQueue();
+        }
+
+        expect(
+          [
+            for (final target in remote.expansionTargets)
+              (target as DataGatewayExpansionsTarget).externalId,
+          ],
+          [for (var n = 0; n < 10; n++) 'g$n'],
+        );
+        expect(
+          made.map((c) => c.state),
+          everyElement(isA<ExpansionChecklistReady>()),
+        );
+      });
+
+      test('a failed read lets the next one go', () async {
+        tenAsked();
+        await pumpEventQueue();
+        answers.first.completeError(unreachable());
+        await pumpEventQueue();
+
+        expect(answers, hasLength(ImportPicksCubit.maxReads + 1));
+      });
+
+      test('a game unpicked before its read was sent is never read', () async {
+        tenAsked();
+        cubit.toggle(pickable('g${ImportPicksCubit.maxReads}'));
+        answers.first.complete(const GameSearchResults());
+        await pumpEventQueue();
+
+        expect(
+          (remote.expansionTargets.last as DataGatewayExpansionsTarget)
+              .externalId,
+          'g${ImportPicksCubit.maxReads + 1}',
+        );
+        expect(made[ImportPicksCubit.maxReads].isClosed, isTrue);
+      });
+
+      test('none is sent once the cubit has closed', () async {
+        tenAsked();
+        await cubit.close();
+        for (final answer in answers.toList()) {
+          answer.complete(const GameSearchResults());
+        }
+        await pumpEventQueue();
+
+        expect(answers, hasLength(ImportPicksCubit.maxReads));
+      });
+    });
+
+    // What the server holds has changed, so what was read of it has too.
+    test('importsStarted closes every checklist, kept ones too', () async {
+      final [forA, forB] = await twoRead();
+      cubit
+        ..toggle(pickable('a'))
+        ..importsStarted();
+
+      expect([forA.isClosed, forB.isClosed], [true, true]);
+      cubit
+        ..startSelecting()
+        ..toggle(pickable('a'));
+      expect(cubit.checklistFor(pickable('a')), isNot(same(forA)));
+    });
+
+    test('close closes every checklist, kept ones too, once each', () async {
+      await twoRead();
+      cubit.toggle(pickable('a'));
       await cubit.close();
-      expect(open.map((c) => c.isClosed), [true, true]);
+      expect(made.map((c) => c.isClosed), [true, true]);
       expect(made.map((c) => c.closeCalls), [1, 1]);
     });
 
-    test(
-      'a checklist closed by its pick leaving is not closed again',
-      () async {
-        final a = pickable('a');
-        cubit
-          ..startSelecting()
-          ..toggle(a)
-          ..checklistFor(a)
-          ..toggle(a)
-          ..clear()
-          ..importsStarted();
-        await cubit.close();
+    test('a checklist closed as the imports started is not closed '
+        'again', () async {
+      await twoRead();
+      cubit
+        ..importsStarted()
+        ..startSelecting()
+        ..clear();
+      await cubit.close();
 
-        expect(made.single.closeCalls, 1);
-      },
-    );
+      expect(made.map((c) => c.closeCalls), [1, 1]);
+    });
   });
 
   test('clear drops the picks and stays selecting', () {

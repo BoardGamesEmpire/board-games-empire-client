@@ -15,7 +15,8 @@ extension ImportPickKeyOf on GameSearchSourceHit {
 }
 
 /// How many games can be picked at once: ten starts, plus retries, stay under
-/// the server's 20 requests a route a minute (#595).
+/// the server's 20 requests a route a minute (#595). So do the ten reads of
+/// their expansions, as no game's are read twice: see `ImportPicksCubit`.
 const int maxImportPicks = 10;
 
 /// The Select mode of the search screen and what it has picked (#595).

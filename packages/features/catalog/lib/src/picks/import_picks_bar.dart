@@ -15,20 +15,27 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// scroll position as the bar comes and goes.
 ///
 /// - **Import** counts the picks, and calls [onImport]. With none picked it
-///   stays where it is and does nothing: inert, not disabled, so it keeps a
-///   focus stop that says why. Opening what imports them is no write, so it
-///   waits for no connection.
+///   stays where it is and does nothing: inert, not disabled. A screen
+///   reader's tap on Clear, or on a row, moves no input focus, so the picks
+///   can empty while Import has it, and a disabled button would drop it
+///   (STYLE_GUIDE §5). Opening what imports them is no write, so it waits
+///   for no connection.
 /// - **Clear** unpicks every game and stays in Select mode. With nothing
-///   picked it is inert too, so a keyboard user who pressed it keeps their
-///   place.
-/// - **Cancel** leaves Select mode, dropping the picks. The screen gives
-///   focus held in the bar to its Select toggle, as the bar goes.
+///   picked it is inert too: its own press empties the picks, so a keyboard
+///   user who pressed it keeps their place.
+/// - **Cancel** calls [onCancel], which leaves Select mode, dropping the
+///   picks. The screen gives focus to its Select toggle first, as the bar
+///   goes.
 /// - **Once the most are picked,** a note says so, as a live region heard
 ///   once as it appears. The rows draw nothing to say it, as each still
 ///   takes its tap and is never drawn disabled; each unpicked one carries
 ///   the same words as its hint.
 class ImportPicksBar extends StatelessWidget {
-  const ImportPicksBar({required this.onImport, super.key});
+  const ImportPicksBar({
+    required this.onImport,
+    required this.onCancel,
+    super.key,
+  });
 
   /// Key on the count of the picks.
   static const Key countKey = Key('import_picks_bar.count');
@@ -47,6 +54,9 @@ class ImportPicksBar extends StatelessWidget {
 
   /// Imports the picks. Called only while there is one.
   final VoidCallback onImport;
+
+  /// Leaves Select mode, dropping the picks.
+  final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -101,7 +111,7 @@ class ImportPicksBar extends StatelessWidget {
             ),
             TextButton(
               key: cancelKey,
-              onPressed: cubit.stopSelecting,
+              onPressed: onCancel,
               child: Text(l10n.catalogPicksCancel),
             ),
           ],
@@ -121,25 +131,27 @@ class ImportPicksBar extends StatelessWidget {
     );
   }
 
-  /// An inert button drawn as Material draws a disabled one: muted, and
-  /// with no answer to a press or a hover. The focus overlay stays, as it is
-  /// how a keyboard user sees where they are; the ring is the theme's.
+  /// Drawn as a disabled button is, and with no answer to a press or a
+  /// hover, as the other inert buttons are. The focus overlay stays, since
+  /// it is how a keyboard user sees where they are.
   static ButtonStyle _inertStyle(
     BuildContext context, {
     required bool filled,
   }) {
-    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final theme = Theme.of(context);
+    final color = theme.disabledColor;
     return ButtonStyle(
+      // A disabled filled button's, as Material has it.
       backgroundColor: filled
-          ? WidgetStatePropertyAll(onSurface.withValues(alpha: 0.12))
+          ? WidgetStatePropertyAll(
+              theme.colorScheme.onSurface.withValues(alpha: 0.12),
+            )
           : null,
-      foregroundColor: WidgetStatePropertyAll(
-        onSurface.withValues(alpha: 0.38),
-      ),
+      foregroundColor: WidgetStatePropertyAll(color),
       overlayColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.focused)
             ? null
-            : onSurface.withValues(alpha: 0),
+            : color.withValues(alpha: 0),
       ),
       mouseCursor: const WidgetStatePropertyAll(SystemMouseCursors.basic),
       splashFactory: NoSplash.splashFactory,

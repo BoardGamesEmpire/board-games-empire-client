@@ -30,6 +30,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// ([announce]), so a change is heard once there rather than once a game
 /// (#595).
 ///
+/// A banner brings itself into view as it arrives, as every outcome's does
+/// (STYLE_GUIDE §4). A host that lists several imports in one scroll view
+/// turns that off too ([reveal]): there each failure would take the view
+/// from the game the user was reading, and the host's summary, always in
+/// view, is what says an import has ended.
+///
 /// It takes focus only when handed it ([autofocus], or a button below going)
 /// and is no Tab stop: Tab goes on from it. While it has focus from a
 /// keyboard, it is ringed.
@@ -64,6 +70,7 @@ class GameImportProgress extends StatefulWidget {
     this.autofocus = false,
     this.announce = true,
     this.openWhenImported = true,
+    this.reveal = true,
     super.key,
   });
 
@@ -74,6 +81,15 @@ class GameImportProgress extends StatefulWidget {
   /// one summary of its own, so a change is heard once, not once a game
   /// (#595). The status is the same node otherwise, with its one focus node.
   final bool announce;
+
+  /// Whether an outcome's banner scrolls itself into view as it arrives, and
+  /// again when its words change (`BgeInlineBanner.reveal`).
+  ///
+  /// False for a host that lists several imports in one scroll view, under a
+  /// summary that stays in view (#595). There each failure would otherwise
+  /// move the list to itself, away from the game the user was reading, and
+  /// ten imports can fail one after another.
+  final bool reveal;
 
   /// Whether a completed import calls [onImported] by itself.
   ///
@@ -377,12 +393,15 @@ class _GameImportProgressState extends State<GameImportProgress> {
   /// The requested game's id where [state] offers Open: the import completed
   /// in part, or ran out of polls with that game on the server, or completed
   /// where nothing opens by itself ([GameImportProgress.openWhenImported]).
-  String? _openable(GameImportState state) => switch (state) {
-    GameImportPartlyCompleted(:final gameId) => gameId,
-    GameImportStillRunning(:final gameId) => gameId,
-    GameImportCompleted(:final gameId) when !widget.openWhenImported => gameId,
-    _ => null,
-  };
+  ///
+  /// Never while the import is under way, though the server may hold the
+  /// game by then ([GameImportState.heldGameId]): a host counting the games
+  /// imported counts none under way either (#595).
+  String? _openable(GameImportState state) {
+    if (_runs(state)) return null;
+    if (state is GameImportCompleted && widget.openWhenImported) return null;
+    return state.heldGameId;
+  }
 
   /// The game Open is drawn for in [state]: the one [state] offers, or,
   /// while a press of Check again polls, the one offered before it.
@@ -445,6 +464,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
       GameImportPartlyCompleted(:final jobs) => BgeInlineBanner(
         tone: BgeBannerTone.warning,
         announce: announce,
+        reveal: widget.reveal,
         message: l10n.catalogImportPartlyCompleted(
           _requestedTitle(jobs),
           jobs
@@ -459,6 +479,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
       GameImportFailed(:final failure) => BgeInlineBanner(
         tone: BgeBannerTone.error,
         announce: announce,
+        reveal: widget.reveal,
         // Some of the messages state only a cause (STYLE_GUIDE §4).
         title: l10n.catalogImportFailedTitle,
         message: _failureCopy(l10n, failure),

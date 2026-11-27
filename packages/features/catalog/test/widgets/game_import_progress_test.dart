@@ -72,12 +72,15 @@ void main() {
   }
 
   /// The progress in a scroll view, after a control of the page's own
-  /// when [lead]: one that focus history can fall back to.
+  /// when [lead]: one that focus history can fall back to. With [above],
+  /// that much of the page comes before it, and as much after.
   Widget host({
     bool autofocus = false,
     bool lead = false,
     bool announce = true,
     bool openWhenImported = true,
+    bool reveal = true,
+    double above = 0,
     Map<String, String> titles = const {},
   }) => BlocProvider<GameImportBloc>.value(
     value: bloc,
@@ -87,14 +90,17 @@ void main() {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (lead) TextButton(onPressed: () {}, child: const Text('Lead')),
+            if (above > 0) SizedBox(height: above),
             GameImportProgress(
               requestedTitle: 'Spirit Island: Jagged Earth',
               titlesByExternalId: titles,
               autofocus: autofocus,
               announce: announce,
               openWhenImported: openWhenImported,
+              reveal: reveal,
               onImported: (_, gameId) => imported.add(gameId),
             ),
+            if (above > 0) SizedBox(height: above),
           ],
         ),
       ),
@@ -108,6 +114,8 @@ void main() {
     bool lead = false,
     bool announce = true,
     bool openWhenImported = true,
+    bool reveal = true,
+    double above = 0,
   }) => catalogApp(
     host(
       titles: titles ?? const {},
@@ -115,6 +123,8 @@ void main() {
       lead: lead,
       announce: announce,
       openWhenImported: openWhenImported,
+      reveal: reveal,
+      above: above,
     ),
     offline: offline,
   );
@@ -173,6 +183,52 @@ void main() {
     expect(tester.getSemantics(status), isSemantics(isLiveRegion: true));
     handle.dispose();
   });
+
+  // An outcome's banner brings itself into view, unless its host holds
+  // several imports in one scroll view and says their outcomes in a summary
+  // that is always in view (#595).
+  for (final reveal in [true, false]) {
+    testWidgets(
+      "an outcome's banner out of view "
+      '${reveal ? 'scrolls itself into view' : 'moves nothing, reveal off'}',
+      (tester) async {
+        startAt(const GameImportInProgress(running: true, jobs: [_requested]));
+        await tester.pumpWidget(app(above: 2000, reveal: reveal));
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        expect(position.pixels, 0);
+
+        for (final outcome in <GameImportState>[
+          const GameImportFailed(
+            failure: GameImportFailure.server,
+            jobs: [_requested],
+          ),
+          GameImportPartlyCompleted(
+            gameId: 'g1',
+            jobs: [
+              _requested.copyWith(
+                status: ImportJobStatus.completed,
+                gameId: 'g1',
+              ),
+              _job('j2', status: ImportJobStatus.failed),
+            ],
+          ),
+        ]) {
+          position.jumpTo(0);
+          await move(tester, outcome);
+          await tester.pumpAndSettle();
+
+          expect(tester.widget<BgeInlineBanner>(banner).reveal, reveal);
+          if (reveal) {
+            expect(position.pixels, greaterThan(1000));
+          } else {
+            expect(position.pixels, 0);
+          }
+        }
+      },
+    );
+  }
 
   // For a host that holds several imports and says how they stand in one
   // summary of its own (#595).
