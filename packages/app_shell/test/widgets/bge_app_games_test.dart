@@ -961,7 +961,7 @@ void main() {
 
       await pressImport(tester);
       // The first poll waits its interval, and finds every job completed.
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
     }
 

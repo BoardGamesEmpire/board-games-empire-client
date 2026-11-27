@@ -2111,7 +2111,7 @@ void main() {
           await tester.tap(importButton);
           await tester.pump();
           // Past the wait before the first poll, which is then held.
-          await tester.pump(const Duration(seconds: 3));
+          await tester.pump(const Duration(seconds: 5));
         },
         arrange: (tester) async {
           expect(find.byType(GameImportProgress), findsOneWidget);

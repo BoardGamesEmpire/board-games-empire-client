@@ -793,7 +793,7 @@ void main() {
       await tester.pump();
       // The first poll waits its interval; the progress's spinner never
       // settles.
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pump();
 
       expect(opened, ['g_seafarers']);
