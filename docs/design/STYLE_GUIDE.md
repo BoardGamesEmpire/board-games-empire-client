@@ -243,7 +243,7 @@ Use these. They exist because the hand-rolled versions drifted.
 | Widget | Replaces | The thing it guarantees |
 | --- | --- | --- |
 | `BgePage` | the hand-rolled Scaffold→SafeArea→Center→Scroll→ConstrainedBox block in all 12 page screens | Always scrollable (content that fits at 1.0 does not at 200% text scale), always width-constrained; `footer:` pins an action below the scroll at the same measure; with a `floatingActionButton`, the content ends with room for it, so the last row scrolls clear of the button (#467); `BgePage.slivers` gives a list surface one real viewport, so it keeps both its collection semantics and its laziness; its `header:` sits above the slivers, scrolls with them and stays in the semantics tree however far the page is scrolled, where a sliver among the content leaves the tree past the cache extent; a banner in the header is heard as it arrives on iOS at any depth, and on Android when the header is on screen or more than a cache extent (250dp, a viewport with a footer) above the view; in between, Android stays silent and the banner's reveal puts it on screen (#516); `BgePage.slivers`'s `onRefresh` wraps its viewport in a pull to refresh that always scrolls, so a short page or a state surface can be pulled, and a page with a footer still pulls; the indicator is kept out of the semantics tree while it is dragged, while it spins and as it snaps back, so the list's banner is the one narrator; the box constructor has none, because a box page is not a list (#314) |
-| `BgePinnedFooter` | nothing: `BgePage` pinned its `footer:` itself, so a pop-up that pinned an action under its own scroll view had nothing to lay it out (#1037) | A scrolling body over a footer pinned under it, one tree whatever the footer draws, so pass a footer on every build. The footer takes at most half the height on offer: pass one that scrolls when it is taller. A footer that gets shorter gives back only what the body has left below its view, so no row drops under a pointer; one that gets taller takes its room from the foot of the view; the body keeps its scroll position either way. For a pop-up, `shrinkWrap` takes only the height the pair needs, `footerPadding` goes with a footer that draws nothing, and `emptiedFooterKeepsRoom: false` gives back at once the room of a footer that has come to draw nothing. `BgePage` builds its `footer:` on it, and so does the catalog's quick look (`QuickLookLayout.footer`); a page passes `BgePage.footer`, not this |
+| `BgePinnedFooter` | nothing: `BgePage` pinned its `footer:` itself, so a pop-up that pinned an action under its own scroll view had nothing to lay it out (#1037) | A scrolling body over a footer pinned under it, one tree whatever the footer draws, so pass a footer on every build. The footer takes at most half the height on offer: pass one that scrolls when it is taller. A footer that gets shorter gives back only what the body has left below its view, so no row drops under a pointer; one that gets taller takes its room from the foot of the view; the body keeps its scroll position either way. For a pop-up, `shrinkWrap` takes only the height the pair needs, `footerPadding` goes with a footer that draws nothing, and `emptiedFooterKeepsRoom: false` gives back at once the room of a footer that has come to draw nothing. `BgePage` builds its `footer:` on it, and so do the catalog's quick look (`QuickLookLayout.footer`) and its picks pop-up; a page passes `BgePage.footer`, not this |
 | `BgeKeyedSliverList` | a `SliverList.builder` whose rows carried their key one level in, or keyed the child with no lookup (#549) | Each row is keyed and the sliver finds it by that key, so a row keeps its state — focus included — when rows above it leave or arrive. A list whose rows go two to a line at `expanded` keeps the same for each row through a sliver that sets them in lines: its key, its index among the rows, and its state as it moves between lines (`EventGamesRowLines`, #949). That sliver is the events feature's own while it has one user: the second list to need it moves it into `packages/ui` beside this one, rather than copying it |
 | `BgeKeyedSliverGrid` (with `bgeGridColumns` and `bgeCoverGridDelegate`) | a `SliverGrid.builder` for a grid whose tiles can leave or move, which would lose a tile's focus with its position | The grid sibling of `BgeKeyedSliverList`: each tile is keyed by its id; the columns come from the window width, not the grid's own, so a cover grid reads the same breakpoints as everything else (#710) |
 | `BgeUnfoldingCoverGrid` | nothing: a strip under a grid row had no slot, as each screen drew its covers as one `SliverGrid` (#711) | A `BgeKeyedSliverGrid` of covers that opens a full-width strip under one item's row, padded `spaceSm` above and below as the rows are spaced; every tile still built keeps its element, its focus and its semantics node as strips open and close (one that an open pushes past the lazy slivers' cache is built again when it returns, as on a scroll): the rows up to the strip stay the first sliver, and a tile that moves between the slivers is carried under a global key of the grid's own, one per item, so two grids over the same items never share one (#820); the covers after the strip count on from the ones before it, and the strip takes no index; another item's strip is a new one. A tile that changes form is built again, so its focus goes through a `BgeFocusHandoff`. `BgeUnfoldingCovers` holds which item is open, for tiles that open their own: one at a time, folded once the item goes or has no strip, and kept by the item's id while its tile changes form. An open, from the badge or the cover's custom action, scrolls the strip into view after its frame: the shortest distance that shows it whole, never past the top of the tapped row, so a tall strip shows from its top; nothing when it is already in view; back to the tapped row's top when the strip's top is above the view, as when the open folded a strip above it; a close, or a strip going with its item or with the covers, scrolls nothing and stops a reveal under way where it is; a jump under reduced motion; focus stays where it was. Worked out from the strip's and the tile's boxes, not `Scrollable.ensureVisible`, whose `keepVisibleAtEnd` would scroll a tall strip's top and the badge's row off screen (#818) |
@@ -409,6 +409,25 @@ collection lists take both (#314, #717). The events and catalog lists show a
 `BgeRefreshBanner` but don't take the seam yet; giving them it needs its own
 issue (#314).
 
+**Picking several rows is a mode the user turns on, never always-on
+checkboxes** (#595). The game search screen offers a Select `FilterChip` beside
+Filters, shown only to a user who may create games; while it is on, a tap on a
+result the server doesn't hold picks it, and one it holds still opens its
+quick look. A picked row is one checked node: the row's own semantics carry
+the checked state and the checkbox is decoration, so a screen reader meets one
+control per row, not two. The cap is said, not enforced by disabling: a live
+note in the bar says the limit is reached, and each unpicked row's hint says
+the cap while the row keeps its tap, so nothing a user is on goes dead and the
+checkbox is never drawn disabled. The bar (the count, Import N, Clear, Cancel)
+is the first child of the page's always-built footer, one tree whether or not
+anything is picked, and neither control is hidden at no picks. There Clear,
+whose own press empties them, goes inert through `BgeInertButton` and keeps the
+focus its press had, and Import goes inert with it: a screen reader's tap on
+Clear or on a row moves no input focus, so the picks can empty while Import has
+it (§5). A pop-up that reviews the picks folds
+each game's expansions under a `CatalogFoldSection` heading, rather than a new
+fold per screen; a game with no checklist to show is a plain title.
+
 ### Tabs
 
 A screen takes tabs when it holds **two or more views of one thing that are
@@ -560,12 +579,15 @@ The pages that pin, and this list is where a new one is added:
 - the Notifications page, whose footer holds the banners that answer Mark
   all read and Load more, actions on a list of any length (#475);
 - a search result's quick look, a pop-up whose Import counts the expansions
-  ticked (#1037).
+  ticked (#1037);
+- the game search screen's picks bar, whose Import N counts the games picked
+  in Select mode, and the picks pop-up it opens, whose pinned Import counts
+  the games and the expansions (#595).
 
 A pop-up has no `BgePage`, so the quick look pins through
 `QuickLookLayout.footer`, not `BgePage.footer`, and keeps its rules, save
 that a footer that empties gives its room back at once: both are laid out by
-`BgePinnedFooter`.
+`BgePinnedFooter`. The picks pop-up builds on `BgePinnedFooter` directly.
 
 The reasoning, and the measurements behind it, are on `BgePage.footer`:
 
@@ -782,7 +804,7 @@ its copy changes, so no call site re-decides it: it leads with **its own top
 edge**, landing one spacing step below the viewport start rather than flush
 against it — `BgePage` keeps its content inset inside the scroll view, so a
 flush reveal scrolls that inset away and the banner ends up against the app
-bar, reading as clipped. Three consequences worth knowing:
+bar, reading as clipped. Four consequences worth knowing:
 
 - **The top edge, not the whole banner.** At 200% text scale a single error
   string can be taller than the viewport — measured, `serverAddErrorClientTooNew`
@@ -798,6 +820,11 @@ bar, reading as clipped. Three consequences worth knowing:
   needs no flag: a row is never treated as an arriving outcome, because a
   forgotten flag there would make the list unusable rather than merely
   unhelpful.
+- **A host that shows several outcomes at once passes `reveal: false` too**
+  (#595). The picks pop-up runs one import per game, and each game's banner
+  scrolling itself into view would fight the others and the user's own scroll.
+  The pinned summary in its footer is the outcome signal, and the only live
+  region there.
 - **It needs a vertical scroll view to work.** Unlike `announce`, which always
   annotates the semantics node, reveal acts on the nearest enclosing vertical
   scroll view and is a silent no-op without one — it does not walk outward
@@ -1082,7 +1109,8 @@ legible body text on every surface role.
       that asks its session's lease
 - [ ] A banner is retired when its failure stops applying (edit, mode switch)
 - [ ] Arriving outcome banners are left to reveal themselves; `reveal: false`
-      only for a persistent one
+      only for a persistent one, or in a host that shows several outcomes at
+      once under a pinned summary (#595)
 - [ ] Status uses `BgeStatusColors` **with its icon**
 - [ ] Rows the sync queue owns show `BgeSyncBadge` from
       `BgeSyncStatusScope.stateOf`
