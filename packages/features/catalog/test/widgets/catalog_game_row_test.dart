@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState, SemanticsAction, Tristate;
+
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -159,6 +161,195 @@ void main() {
       await tester.tap(find.text('Wingspan'));
       await tester.pump();
       expect(tileNode(tester).hasFocus, isFalse, reason: 'a tap');
+    });
+  });
+
+  group('a row that can be picked (#595)', () {
+    Future<void> pumpRow(
+      WidgetTester tester, {
+      bool? picked,
+      String? pickHint,
+      VoidCallback? onTap,
+    }) => tester.pumpWidget(
+      catalogApp(
+        Scaffold(
+          body: CatalogGameRow(
+            title: 'Wingspan',
+            picked: picked,
+            pickHint: pickHint,
+            onTap: onTap ?? () {},
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('picked row is one checked node', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpRow(tester, picked: true);
+
+      final row = tester.getSemantics(find.text('Wingspan'));
+      final node = row.getSemanticsData();
+      expect(node.flagsCollection.isChecked, CheckedState.isTrue);
+      expect(node.label, contains('Wingspan'));
+      // The checkbox is drawn, and adds no node of its own.
+      expect(find.byType(Checkbox), findsOneWidget);
+      expect(
+        tester.getSemantics(find.byType(Checkbox)),
+        same(row),
+        reason: 'the checkbox speaks through the row',
+      );
+      handle.dispose();
+    });
+
+    testWidgets('an unpicked row is unchecked', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpRow(tester, picked: false);
+
+      final node = tester
+          .getSemantics(find.text('Wingspan'))
+          .getSemanticsData();
+      expect(node.flagsCollection.isChecked, CheckedState.isFalse);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+      handle.dispose();
+    });
+
+    testWidgets('a row with no picked state has no checked state', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpRow(tester);
+
+      final node = tester
+          .getSemantics(find.text('Wingspan'))
+          .getSemanticsData();
+      expect(node.flagsCollection.isChecked, CheckedState.none);
+      expect(find.byType(Checkbox), findsNothing);
+      handle.dispose();
+    });
+
+    testWidgets("a pick hint is the row's hint", (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpRow(
+        tester,
+        picked: false,
+        pickHint: 'Up to 10 games can be imported at once',
+      );
+
+      expect(
+        tester.getSemantics(find.text('Wingspan')).getSemanticsData().hint,
+        'Up to 10 games can be imported at once',
+      );
+      handle.dispose();
+    });
+
+    testWidgets("a tap on the checkbox is the row's tap, and takes no focus "
+        'stop of its own', (tester) async {
+      var taps = 0;
+      await pumpRow(tester, picked: false, onTap: () => taps++);
+
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      expect(taps, 1);
+
+      // The checkbox's own focus, the nearest above its painting.
+      final checkbox = Focus.of(
+        tester.element(
+          find
+              .descendant(
+                of: find.byType(Checkbox),
+                matching: find.byType(CustomPaint),
+              )
+              .first,
+        ),
+      );
+      final row = Focus.of(tester.element(find.text('Wingspan')));
+      expect(checkbox, isNot(same(row)));
+      expect(checkbox.canRequestFocus, isFalse);
+
+      // Tab only ever lands on the row.
+      for (var n = 0; n < 3; n++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        expect(checkbox.hasFocus, isFalse, reason: 'Tab $n');
+      }
+    });
+
+    testWidgets('an unpicked row at the limit is one enabled node with its '
+        'hint, a Tab stop, and its checkbox not drawn disabled', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      var taps = 0;
+      await pumpRow(
+        tester,
+        picked: false,
+        pickHint: 'Up to 10 games can be imported at once',
+        onTap: () => taps++,
+      );
+
+      final row = tester.getSemantics(find.text('Wingspan'));
+      final data = row.getSemanticsData();
+      expect(data.hint, 'Up to 10 games can be imported at once');
+      expect(data.flagsCollection.isChecked, CheckedState.isFalse);
+      expect(data.flagsCollection.isEnabled, Tristate.isTrue);
+      // Focusable: a focused state (none would mean no focus at all).
+      expect(data.flagsCollection.isFocused, isNot(Tristate.none));
+      expect(data.hasAction(SemanticsAction.focus), isTrue);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      expect(tester.getSemantics(find.byType(Checkbox)), same(row));
+
+      // Drawn enabled: the checkbox has a handler, though it takes no press.
+      expect(
+        tester.widget<Checkbox>(find.byType(Checkbox)).onChanged,
+        isNotNull,
+      );
+
+      // A Tab stop: the keyboard reaches the row, and so its hint.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        Focus.of(tester.element(find.text('Wingspan'))).hasPrimaryFocus,
+        isTrue,
+      );
+
+      // Its tap is still the caller's toggle.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(taps, 1);
+      handle.dispose();
+    });
+
+    testWidgets('a picked row and its expansions control fit at 320dp and '
+        '2.0 text scale', (tester) async {
+      useViewSize(tester, const Size(320, 640));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(
+        catalogApp(
+          Scaffold(
+            body: CatalogGameRow(
+              title: 'Through the Ages: A New Story of Civilization',
+              picked: true,
+              onTap: () {},
+              expansions: BgeCoverExpansions(
+                count: 2,
+                expanded: false,
+                onToggle: () {},
+                label: 'Through the Ages expansions, 2',
+                showLabel: 'Show expansions',
+                hideLabel: 'Hide expansions',
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      final row = tester.getRect(find.byType(CatalogGameRow));
+      final box = tester.getRect(find.byType(Checkbox));
+      expect(box.right, lessThanOrEqualTo(row.right));
+      expect(box.left, greaterThanOrEqualTo(row.left));
     });
   });
 }

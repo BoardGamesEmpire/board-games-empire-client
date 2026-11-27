@@ -831,6 +831,13 @@
   "@catalogExpansionsSelectAll": {
     "description": "Checkbox that ticks every expansion of a data source that can be ticked, or clears them. Mixed while only some are ticked."
   },
+  "catalogExpansionsSelectAllOf": "Select all expansions of {subject}",
+  "@catalogExpansionsSelectAllOf": {
+    "description": "What a screen reader says for a Select all checkbox (drawn as 'Select all') where several games' expansion checklists share a pop-up, naming the game whose expansions it ticks (#595).",
+    "placeholders": {
+      "subject": {"type": "String", "example": "Catan"}
+    }
+  },
   "catalogExpansionOnServer": "On this server",
   "@catalogExpansionOnServer": {
     "description": "Said on an expansion's row when the server already holds the game. When the game asked for is imported for the first time, such a row can't be ticked; when it is imported again (Re-import), it can be, and importing it again updates it."

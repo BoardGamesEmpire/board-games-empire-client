@@ -22,6 +22,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// [expansions]: the 🧩 control at the row's end, a button and a focus stop
 /// of its own after the row's, and the row's Show/Hide expansions custom
 /// action (#1048).
+///
+/// A row in a list whose games can be picked carries [picked]: a checkbox
+/// drawn at the tile's end, and the row's one node checked or not (#595).
+/// The checkbox is a picture of the row's state, not a control: it takes no
+/// press, no focus and no node of its own, so the row stays one target, and
+/// its [onTap] is the caller's toggle.
 class CatalogGameRow extends StatelessWidget {
   const CatalogGameRow({
     required this.title,
@@ -33,6 +39,8 @@ class CatalogGameRow extends StatelessWidget {
     this.note,
     this.summary,
     this.expansions,
+    this.picked,
+    this.pickHint,
     super.key,
   });
 
@@ -66,6 +74,21 @@ class CatalogGameRow extends StatelessWidget {
   /// none, or a list that doesn't fold them.
   final BgeCoverExpansions? expansions;
 
+  /// Whether the game is picked, in a list whose games can be picked: a
+  /// checkbox at the tile's end, and the row's node checked or unchecked.
+  /// Null for a row that can't be picked, with neither (#595).
+  ///
+  /// The caller keeps [onTap] set on every pickable row, at the pick limit
+  /// too, where its toggle changes nothing: the row is never drawn disabled
+  /// for the limit. The limit is said by [pickHint] and a note beside the
+  /// list, so the row stays a focus stop a keyboard reaches.
+  final bool? picked;
+
+  /// A hint on the row's node, such as why it can't be picked now ("Up to
+  /// 10 games can be imported at once"). Spoken, not drawn: the caller shows
+  /// the reason elsewhere (#595).
+  final String? pickHint;
+
   @override
   Widget build(BuildContext context) {
     // BgeExpansionsRow merges the tile's semantics, rather than a Semantics
@@ -80,38 +103,45 @@ class CatalogGameRow extends StatelessWidget {
     final tile = BgeOutlinedRow(
       child: BgeExpansionsRow(
         expansions: expansions,
-        builder: (context, focusNode) => BgeRowFocusRing(
-          focusNode: focusNode,
-          focusOnTap: true,
-          builder: (context, row) => ListTile(
-            titleAlignment: BgeThumbnail.titleAlignmentOf(context),
-            minTileHeight: BgeThumbnail.minTileHeightOf(context),
-            focusNode: row.focusNode,
-            onFocusChange: row.onFocusChange,
-            focusColor: row.focusColor,
-            onTap: row.onTap(onTap),
-            leading: BgeThumbnail(
-              url: thumbnailUrl,
-              placeholderIcon: Icons.casino_outlined,
-              placeholderKey: thumbnailPlaceholderKey,
+        // The checked state and the hint go on the tile's node, inside the
+        // row's merge, so the row stays one node (#595).
+        builder: (context, focusNode) => Semantics(
+          checked: picked,
+          hint: pickHint,
+          child: BgeRowFocusRing(
+            focusNode: focusNode,
+            focusOnTap: true,
+            builder: (context, row) => ListTile(
+              titleAlignment: BgeThumbnail.titleAlignmentOf(context),
+              minTileHeight: BgeThumbnail.minTileHeightOf(context),
+              focusNode: row.focusNode,
+              onFocusChange: row.onFocusChange,
+              focusColor: row.focusColor,
+              onTap: row.onTap(onTap),
+              leading: BgeThumbnail(
+                url: thumbnailUrl,
+                placeholderIcon: Icons.casino_outlined,
+                placeholderKey: thumbnailPlaceholderKey,
+              ),
+              title: Text(title, semanticsLabel: spokenTitle),
+              subtitle: note == null && facts.isEmpty && summary == null
+                  ? null
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (note != null) Text(note!),
+                        if (facts.isNotEmpty) CatalogFactsText(facts),
+                        if (summary != null)
+                          Text(
+                            summary!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+              trailing: picked == null ? null : _PickedMark(picked: picked!),
             ),
-            title: Text(title, semanticsLabel: spokenTitle),
-            subtitle: note == null && facts.isEmpty && summary == null
-                ? null
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (note != null) Text(note!),
-                      if (facts.isNotEmpty) CatalogFactsText(facts),
-                      if (summary != null)
-                        Text(
-                          summary!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                    ],
-                  ),
           ),
         ),
       ),
@@ -122,4 +152,25 @@ class CatalogGameRow extends StatelessWidget {
       child: tile,
     );
   }
+}
+
+/// The checkbox a pickable row draws at its end (#595): its state, drawn
+/// only. A press on it falls through to the row's tile, it is no focus
+/// stop, and the row's node speaks its state. Always drawn as enabled: the
+/// row is never disabled for the pick limit, so nothing here says it is.
+class _PickedMark extends StatelessWidget {
+  const _PickedMark({required this.picked});
+
+  final bool picked;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: ExcludeFocus(
+      child: IgnorePointer(
+        child: Checkbox(value: picked, onChanged: _ignore),
+      ),
+    ),
+  );
+
+  static void _ignore(bool? _) {}
 }

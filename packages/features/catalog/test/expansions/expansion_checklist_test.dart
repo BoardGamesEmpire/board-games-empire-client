@@ -63,13 +63,19 @@ void main() {
     ExpansionChecklistCubit cubit, {
     Map<String, String> sourceNames = const {},
     ThemeData? theme,
+    bool showHeading = true,
+    String? subject,
   }) => catalogApp(
     theme: theme,
     Scaffold(
       body: SingleChildScrollView(
         child: BlocProvider.value(
           value: cubit,
-          child: ExpansionChecklist(sourceNames: sourceNames),
+          child: ExpansionChecklist(
+            sourceNames: sourceNames,
+            showHeading: showHeading,
+            subject: subject,
+          ),
         ),
       ),
     ),
@@ -306,6 +312,61 @@ void main() {
     expect(find.text('BoardGameGeek'), findsOneWidget);
     expect(find.text('igdb'), findsOneWidget);
     expect(find.text('Select all'), findsNWidgets(2));
+  });
+
+  testWidgets('showHeading false drops the heading (#595)', (tester) async {
+    remote.onFetchExpansions = (_) async => _bgg(2);
+    final cubit = make();
+    addTearDown(cubit.close);
+    await tester.pumpWidget(harness(cubit, showHeading: false));
+    await cubit.load();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CatalogSectionHeading), findsNothing);
+    expect(find.text('Expansions'), findsNothing);
+    expect(find.text('Expansion 0'), findsOneWidget);
+  });
+
+  testWidgets('subject names Select all (#595)', (tester) async {
+    final handle = tester.ensureSemantics();
+    remote.onFetchExpansions = (_) async => _bgg(2);
+    final cubit = make();
+    addTearDown(cubit.close);
+    await tester.pumpWidget(harness(cubit, subject: 'Catan'));
+    await cubit.load();
+    await tester.pumpAndSettle();
+
+    // Drawn as before, spoken with its game.
+    expect(find.text('Select all'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Select all expansions of Catan'),
+      findsOneWidget,
+    );
+    final node = tester.getSemantics(
+      find.byKey(ExpansionChecklist.selectAllKey('bgg')),
+    );
+    expect(node.label, 'Select all expansions of Catan');
+    handle.dispose();
+  });
+
+  testWidgets('without a subject, Select all is spoken as drawn', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    remote.onFetchExpansions = (_) async => _bgg(2);
+    final cubit = make();
+    addTearDown(cubit.close);
+    await tester.pumpWidget(harness(cubit));
+    await cubit.load();
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .getSemantics(find.byKey(ExpansionChecklist.selectAllKey('bgg')))
+          .label,
+      'Select all',
+    );
+    handle.dispose();
   });
 
   group('accessibility audit', () {

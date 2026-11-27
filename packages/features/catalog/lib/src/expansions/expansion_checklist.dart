@@ -17,12 +17,31 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// Not a scrollable: a column of tiles, for the scroll view that hosts it,
 /// which spaces it from what precedes it, as a quick look spaces its
 /// sections. A user the server refuses (403) sees nothing here.
+///
+/// Where several games' checklists share a pop-up, each under a heading of
+/// its own game (#595), the host drops this one's heading ([showHeading])
+/// and names the game ([subject]), so each Select all says whose expansions
+/// it ticks.
 class ExpansionChecklist extends StatelessWidget {
-  const ExpansionChecklist({this.sourceNames = const {}, super.key});
+  const ExpansionChecklist({
+    this.sourceNames = const {},
+    this.showHeading = true,
+    this.subject,
+    super.key,
+  });
 
   /// DataGateway names by id, for a group's heading and a note naming a
   /// source that did not answer. An id with no name is shown as it is.
   final Map<String, String> sourceNames;
+
+  /// Whether the checklist heads itself "Expansions". False where its host
+  /// heads it already, as a section of a pop-up of several games does.
+  final bool showHeading;
+
+  /// The game whose expansions these are, for a screen reader: each Select
+  /// all is spoken "Select all expansions of [subject]", and still drawn
+  /// "Select all". Null where only one game's checklist is on screen.
+  final String? subject;
 
   static Key selectAllKey(String gatewayId) =>
       ValueKey('expansion-select-all-$gatewayId');
@@ -45,10 +64,11 @@ class ExpansionChecklist extends StatelessWidget {
           children: [
             // As the quick look's own sections are headed, with no room
             // above: the host spaces the checklist from what precedes it.
-            CatalogSectionHeading(
-              l10n.catalogExpansionsHeading,
-              spaceAbove: false,
-            ),
+            if (showHeading)
+              CatalogSectionHeading(
+                l10n.catalogExpansionsHeading,
+                spaceAbove: false,
+              ),
             Padding(
               padding: EdgeInsets.only(bottom: space),
               child: switch (state) {
@@ -183,7 +203,12 @@ class ExpansionChecklist extends StatelessWidget {
             onChanged: tickable == 0
                 ? null
                 : (_) => cubit.setAll(id, ticked: !all),
-            title: Text(l10n.catalogExpansionsSelectAll),
+            title: Text(
+              l10n.catalogExpansionsSelectAll,
+              semanticsLabel: subject == null
+                  ? null
+                  : l10n.catalogExpansionsSelectAllOf(subject!),
+            ),
           ),
         ),
         for (final hit in hits)
