@@ -363,6 +363,11 @@ class _GamesRemote implements GamesRemoteDataSource {
       ],
     );
   }
+
+  @override
+  Future<List<ImportBatch>> fetchImports({
+    int limit = GamesRemoteDataSource.importsPageSize,
+  }) => throw UnimplementedError('fetchImports');
 }
 
 /// Seafarers' one expansion at its DataGateway, which the server doesn't

@@ -261,6 +261,42 @@ class GamesRemoteDataSourceImpl implements GamesRemoteDataSource {
     );
   }
 
+  @override
+  Future<List<ImportBatch>> fetchImports({
+    int limit = GamesRemoteDataSource.importsPageSize,
+  }) async {
+    checkPage(
+      page: 1,
+      limit: limit,
+      maxSize: GamesRemoteDataSource.maxPageSize,
+      maxDepth: GamesRemoteDataSource.maxDepth,
+    );
+
+    const action = 'Game imports list';
+    // A list route names no row: a 404 on it means the route is not
+    // deployed, not that an import is gone.
+    const failures = _GamesFailures();
+    return sendForParsed(
+      () => _dio.get<String>(
+        '$_basePath/import',
+        options: _plainBody,
+        queryParameters: {'page': '1', 'limit': '$limit'},
+      ),
+      action: action,
+      family: failures,
+      map: (body) {
+        final rows = body['batches'];
+        if (rows is! List) {
+          throw const FormatException('response is missing a "batches" array');
+        }
+        return [
+          for (final row in rows.cast<Map<String, dynamic>>())
+            _mapImportBatch(row),
+        ];
+      },
+    );
+  }
+
   // ── Games ───────────────────────────────────────────────────────────
 
   /// Maps a game row, a catalog row or the detail's, field by field.

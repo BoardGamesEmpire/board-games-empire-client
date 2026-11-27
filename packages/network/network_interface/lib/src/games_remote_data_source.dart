@@ -45,6 +45,7 @@ typedef GameWithPlatformGames = ({Game game, List<PlatformGame> platformGames});
 /// | [fetchExpansions] | `GET /api/games/search/expansions` | the [search] body, without `correlationId` |
 /// | [startImport] | `POST /api/games/import` | `{ message, batchId, baseJobId, expansionJobIds, correlationId }` |
 /// | [fetchImport] | `GET /api/games/import/:batchId` | `{ batchId, correlationId, status, jobs: [...] }` |
+/// | [fetchImports] | `GET /api/games/import` | `{ batches: [...], pagination }`, each batch as [fetchImport]'s body, newest first |
 ///
 /// The two random reads send each game as the server's game summary: `id`,
 /// `title`, `thumbnail` and `description`, the last two nullable (#615).
@@ -103,10 +104,10 @@ typedef GameWithPlatformGames = ({Game game, List<PlatformGame> platformGames});
 ///   leaves out, and a 2xx whose body cannot be read as the contract above.
 /// - [GamesRemoteTransientException]: no response at all, 401, 407, 408, 429,
 ///   every 5xx, a 403 or 404 without the envelope, a 404 from [fetchPage],
-///   [fetchRandom], [search] or [startImport] even with it (a list or write
-///   route is never absent, so the route is not deployed), a 409 saying
-///   `retryable: true` (a deadlock the server asks the caller to retry), and
-///   a 2xx body this device could not decode at all.
+///   [fetchRandom], [search], [fetchImports] or [startImport] even with it (a
+///   list or write route is never absent, so the route is not deployed), a
+///   409 saying `retryable: true` (a deadlock the server asks the caller to
+///   retry), and a 2xx body this device could not decode at all.
 ///
 /// A call that cannot produce a valid request throws [ArgumentError]
 /// unwrapped: a page, limit or offset out of range, a filter naming an
@@ -141,6 +142,10 @@ abstract class GamesRemoteDataSource {
   /// How many games a random sample asks for by default, and how many the
   /// home page shows in a row (#615). The server's own default.
   static const int defaultSampleSize = 10;
+
+  /// How many batches [fetchImports] asks for by default (#595). Under the
+  /// server's own default of 25 and its ceiling of [maxPageSize].
+  static const int importsPageSize = 20;
 
   /// The most games the server sends in one random sample. A larger `size`
   /// is a 400, not clamped.
@@ -241,6 +246,18 @@ abstract class GamesRemoteDataSource {
   /// needs its own. Throws [GameImportNotFoundException] when there is no
   /// such batch, or none of its jobs the caller may read.
   Future<ImportBatch> fetchImport(String batchId);
+
+  /// The caller's most recently started import batches, newest first, each
+  /// as [fetchImport] reads it: the first page of `GET /api/games/import`,
+  /// at most [limit] of them (#595).
+  ///
+  /// One request answers every batch a caller is following, where
+  /// [fetchImport] would spend one request on each against the server's limit
+  /// of 20 per route per minute. The server lists only the caller's own
+  /// batches, so a batch started by someone else is read with [fetchImport].
+  /// [limit] must be in `1..maxPageSize`. An empty list means there is no
+  /// import batch the caller may read.
+  Future<List<ImportBatch>> fetchImports({int limit = importsPageSize});
 }
 
 /// Base class for every games remote failure.
