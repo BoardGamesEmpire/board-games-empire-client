@@ -361,6 +361,44 @@
   "@catalogSearchPlatformOffline": {
     "description": "Shown under the note that the search failed and these are games saved on this device, when the search is narrowed by platform type. The device doesn't know games' platform types, so nothing can match until that filter is cleared."
   },
+  "catalogPicksSelect": "Select",
+  "@catalogPicksSelect": {
+    "description": "A toggle beside the Filters button on the search screen. On, the data sources' results get checkboxes, and tapping one picks it to import, several at once; off, the picks are dropped. A data source is another catalog of games the server can search, such as BoardGameGeek."
+  },
+  "catalogPicksSelectSpoken": "Select games to import",
+  "@catalogPicksSelectSpoken": {
+    "description": "What a screen reader says for the Select toggle (catalogPicksSelect), which is drawn as 'Select' alone. It should start with the same word as catalogPicksSelect."
+  },
+  "catalogPicksCount": "{count} of {max} picked",
+  "@catalogPicksCount": {
+    "description": "In the bar under the search results while Select is on: how many games are picked to import, out of the most that can be imported at once.",
+    "placeholders": {
+      "count": {"type": "int", "example": "3"},
+      "max": {"type": "int", "example": "10"}
+    }
+  },
+  "catalogPicksImport": "{count, plural, =1{Import 1 game} other{Import {count} games}}",
+  "@catalogPicksImport": {
+    "description": "Button that imports the games picked on the search screen, counting them. With none picked it is shown but does nothing.",
+    "placeholders": {
+      "count": {"type": "int", "example": "3"}
+    }
+  },
+  "catalogPicksClear": "Clear",
+  "@catalogPicksClear": {
+    "description": "Button in the bar under the search results that unpicks every game picked to import, and stays in Select mode."
+  },
+  "catalogPicksCancel": "Cancel",
+  "@catalogPicksCancel": {
+    "description": "Button in the bar under the search results that turns Select off: the picks are dropped and the results open their quick looks again."
+  },
+  "catalogPicksLimit": "{max, plural, =1{Only 1 game can be imported at once.} other{Up to {max} games can be imported at once.}}",
+  "@catalogPicksLimit": {
+    "description": "Why no more games can be picked to import: shown in the bar under the search results once the most are picked, and said by a screen reader on each result that can't be picked then.",
+    "placeholders": {
+      "max": {"type": "int", "example": "10"}
+    }
+  },
   "catalogDetailTitle": "Game",
   "@catalogDetailTitle": {
     "description": "Title of a game's screen until the game has loaded, and when it cannot be shown."

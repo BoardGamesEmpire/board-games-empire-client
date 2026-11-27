@@ -183,6 +183,13 @@ void main() {
       ),
     );
 
+    test('a row that can be picked needs its toggle', () {
+      expect(
+        () => CatalogGameRow(title: 'Wingspan', picked: false),
+        throwsAssertionError,
+      );
+    });
+
     testWidgets('picked row is one checked node', (tester) async {
       final handle = tester.ensureSemantics();
       await pumpRow(tester, picked: true);
@@ -247,7 +254,9 @@ void main() {
       var taps = 0;
       await pumpRow(tester, picked: false, onTap: () => taps++);
 
-      await tester.tap(find.byType(Checkbox));
+      // The checkbox ignores the pointer, so the press is the row's: the
+      // tester's warning that it misses the checkbox is the point.
+      await tester.tap(find.byType(Checkbox), warnIfMissed: false);
       await tester.pump();
       expect(taps, 1);
 
@@ -317,6 +326,16 @@ void main() {
       await tester.pump();
       expect(taps, 1);
       handle.dispose();
+    });
+
+    testWidgets('the checkbox takes only the room it draws, leaving the '
+        'title the rest', (tester) async {
+      await pumpRow(tester, picked: true);
+
+      // The row is the target, so the checkbox pads itself to none.
+      final size = tester.getSize(find.byType(Checkbox));
+      expect(size.width, lessThan(kMinInteractiveDimension));
+      expect(size.height, lessThan(kMinInteractiveDimension));
     });
 
     testWidgets('a picked row and its expansions control fit at 320dp and '

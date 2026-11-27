@@ -6,6 +6,10 @@ import 'package:game_catalog/l10n/game_catalog_localizations.dart';
 import 'package:game_catalog/src/bloc/game_search_bloc.dart';
 import 'package:game_catalog/src/bloc/game_search_event.dart';
 import 'package:game_catalog/src/bloc/game_search_state.dart';
+import 'package:game_catalog/src/expansions/expansion_checklist_cubit.dart';
+import 'package:game_catalog/src/picks/import_picks_bar.dart';
+import 'package:game_catalog/src/picks/import_picks_cubit.dart';
+import 'package:game_catalog/src/picks/import_picks_state.dart';
 import 'package:game_catalog/src/quick_look/game_quick_look.dart';
 import 'package:game_catalog/src/quick_look/game_quick_look_seed.dart';
 import 'package:game_catalog/src/quick_look/quick_look_layout.dart';
@@ -103,6 +107,29 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// options: the screen holds the search's filter in its bloc, wraps it in a
 /// [CollectionFilter] for them, and searches with the
 /// [CollectionFilter.game] of what they hand back.
+///
+/// ## Picking several games to import
+///
+/// Where [access] allows `create` on `Game`, read as the screen builds, a
+/// Select toggle sits beside the Filters button, and the two wrap together
+/// under the field where they don't fit beside it (#595). It puts the
+/// DataGateway results into Select mode: a result the server doesn't hold
+/// shows a checkbox, and a tap picks or unpicks it instead of opening its
+/// quick look. A result the server holds opens its quick look as before,
+/// where Re-import stays.
+///
+/// The picks are the screen's ([ImportPicksCubit]), kept across searches and
+/// filters while it is open: a result a later search finds again shows
+/// picked. At most [ImportPicksCubit.maxPicks] can be picked. At the limit,
+/// an unpicked result keeps its tap, which does nothing, and says why as its
+/// hint, and the bar says it too.
+///
+/// While selecting, a bar heads the page's footer ([ImportPicksBar]): the
+/// count, Import, Clear and Cancel. The footer is always built, so the
+/// results keep their scroll position, and the focus on a row, as the bar
+/// comes and goes. Cancel, or Select pressed again, leaves the mode and
+/// drops the picks, and focus that was in the bar goes to Select. Picking
+/// is no write, so all of it works offline.
 class GameSearchScreen extends StatelessWidget {
   const GameSearchScreen({
     required this.remote,
@@ -215,6 +242,15 @@ class GameSearchScreen extends StatelessWidget {
   static Key sourceRowKey(String sourceId, String externalId) =>
       Key('catalog_search.source_${sourceId}_$externalId');
 
+  /// The row of a DataGateway's result, which Select mode picks (#595): its
+  /// [sourceRowKey].
+  static Key pickRowKey(String gatewayId, String externalId) =>
+      sourceRowKey(gatewayId, externalId);
+
+  /// The toggle that puts the DataGateway results into Select mode, and
+  /// takes them out of it (#595).
+  static const Key selectKey = Key('catalog_search.select');
+
   /// The content types the filter offers, in this order: the board-game
   /// kinds, then the video-game ones.
   static const List<ContentType> filterTypes =
@@ -273,17 +309,23 @@ class GameSearchScreen extends StatelessWidget {
   final WatchOwnedEntries? watchOwned;
 
   @override
-  Widget build(BuildContext context) => BlocProvider<GameSearchBloc>(
-    // The bloc owns the channel and closes it with itself, so the channel
-    // goes when the screen does.
-    create: (_) => GameSearchBloc(
-      remote: remote,
-      cache: cache,
-      stream: _openChannel(),
-      sourceNames: sourceNames,
-      gone: gone,
-      grant: grant,
-    ),
+  Widget build(BuildContext context) => MultiBlocProvider(
+    providers: [
+      BlocProvider<GameSearchBloc>(
+        // The bloc owns the channel and closes it with itself, so the
+        // channel goes when the screen does.
+        create: (_) => GameSearchBloc(
+          remote: remote,
+          cache: cache,
+          stream: _openChannel(),
+          sourceNames: sourceNames,
+          gone: gone,
+          grant: grant,
+        ),
+      ),
+      // The picks outlive each search and go with the screen (#595).
+      BlocProvider<ImportPicksCubit>(create: _newPicks),
+    ],
     child: _GameSearchPage(
       remote: remote,
       cache: cache,
@@ -293,6 +335,26 @@ class GameSearchScreen extends StatelessWidget {
       watchOwned: watchOwned,
     ),
   );
+
+  /// The screen's picks, each with the expansions it can be imported with
+  /// (#595). They are read from the DataGateway the result came from, as
+  /// the quick look's are, under the search's grant, so a refusal either
+  /// meets is kept for both (#795). Only results the server doesn't hold
+  /// are picked, so an expansion it holds can't be ticked (#713).
+  ImportPicksCubit _newPicks(BuildContext context) {
+    final grant = context.read<GameSearchBloc>().grant;
+    return ImportPicksCubit(
+      newChecklist: (pick) => ExpansionChecklistCubit(
+        remote: remote,
+        target: GameExpansionsTarget.dataGateway(
+          gatewayId: pick.source.id,
+          externalId: pick.hit.externalId,
+        ),
+        tickOnServer: false,
+        grant: grant,
+      ),
+    );
+  }
 
   /// This screen's channel on the server's socket, or null where its
   /// searches go over REST: there is no [streamSource], or its session's
@@ -339,6 +401,11 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   /// button beside the field and leaves the field room for its label.
   static const double _besideFieldWidth = 320;
 
+  /// What the Select toggle adds to that row where it is offered, scaled the
+  /// same way: its width while on, when it draws its check, and the gap
+  /// before it (#595).
+  static const double _selectToggleWidth = 112;
+
   /// The refusal note's sliver (#795). Keyed, so the note keeps its node as
   /// slivers arrive above it, and a screen reader's place on it stays.
   static const Key _refusalSliverKey = Key(
@@ -352,12 +419,51 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   /// (#715).
   final _filtersFocus = FocusNode(debugLabel: 'GameSearchScreen filters');
 
+  /// The Select toggle's, which takes the focus held in the picks bar as
+  /// the bar goes with Select mode (#595).
+  final _selectFocus = FocusNode(debugLabel: 'GameSearchScreen select');
+
   @override
   void dispose() {
     _query.dispose();
     _filtersFocus.dispose();
+    _selectFocus.dispose();
     super.dispose();
   }
+
+  /// Whether this session may import games (#713), read now: it offers
+  /// each quick look's Import, and Select (#595).
+  bool get _mayImport =>
+      widget.access?.current.allows(ResourceType.game, AccessAction.create) ??
+      false;
+
+  /// Turns Select mode on, or off, which drops the picks (#595).
+  static void _toggleSelecting(ImportPicksCubit picks) =>
+      picks.state.selecting ? picks.stopSelecting() : picks.startSelecting();
+
+  /// Gives focus held in the picks bar to the Select toggle as Select mode
+  /// ends (#595). The bar's controls go with it, and focus would otherwise
+  /// fall back to whatever the page focused last. Called as the mode's end
+  /// is heard, before the frame that takes the bar down.
+  ///
+  /// With no toggle to take it, as where the session has lost the right to
+  /// import meanwhile, the page's scope keeps it.
+  void _parkFocusFromBar() {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused == null || !focused.mounted) return;
+    if (focused.findAncestorWidgetOfExactType<ImportPicksBar>() == null) {
+      return;
+    }
+    if (_selectFocus.context != null) {
+      _selectFocus.requestFocus();
+    } else {
+      FocusScope.of(context, createDependency: false).requestScopeFocus();
+    }
+  }
+
+  /// Imports the picked games (#595). The pop-up that imports them is still
+  /// to come, so for now a press does nothing.
+  void _importPicks() {}
 
   void _changed(String text) =>
       context.read<GameSearchBloc>().add(GameSearchQueryChanged(text));
@@ -389,110 +495,170 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BlocListener<ImportPicksCubit, ImportPicksState>(
+        listenWhen: (before, now) => before.selecting && !now.selecting,
+        listener: (_, _) => _parkFocusFromBar(),
+        child: BlocBuilder<ImportPicksCubit, ImportPicksState>(
+          builder: (context, picks) =>
+              BlocBuilder<GameSearchBloc, GameSearchState>(
+                builder: (context, state) => _page(context, state, picks),
+              ),
+        ),
+      );
+
+  /// The page, as the search's [state] and Select mode's [picks] have it.
+  Widget _page(
+    BuildContext context,
+    GameSearchState state,
+    ImportPicksState picks,
+  ) {
     final l10n = GameCatalogLocalizations.of(context);
     final tokens = BgeTokens.of(context);
     final inset = tokens.spaceLg;
+    final mayImport = _mayImport;
+    final picksCubit = context.read<ImportPicksCubit>();
 
-    return BlocBuilder<GameSearchBloc, GameSearchState>(
-      builder: (context, state) => BgePage.slivers(
-        title: Text(l10n.catalogSearchTitle),
-        width: BgePageWidth.pane,
-        semanticChildCount: switch (state) {
-          GameSearchReady(:final resultCount) when resultCount > 0 =>
-            resultCount,
-          _ => null,
-        },
-        // The bottom inset ends the slivers instead. The page would put it
-        // around the footer, which would then be a band with nothing in it.
-        padding: EdgeInsets.fromLTRB(inset, inset, inset, 0),
-        // On every build, in every state: BgePage builds a different tree
-        // with a footer than without one, so a footer that came and went
-        // would lose the scroll position and focus.
-        footer: _SearchFooter(state: state),
-        slivers: [
-          SliverToBoxAdapter(
-            // The Filters button sits beside the field where both have room,
-            // and under it where they don't, as at a large text size, so the
-            // field is never squeezed to its icons. One Flex either way keeps
-            // the field, and its focus, when the layout changes.
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final beside =
-                    constraints.maxWidth >=
-                    MediaQuery.textScalerOf(context).scale(_besideFieldWidth);
-                return Flex(
-                  direction: beside ? Axis.horizontal : Axis.vertical,
-                  crossAxisAlignment: beside
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.stretch,
-                  children: [
-                    Flexible(
-                      flex: beside ? 1 : 0,
-                      fit: FlexFit.tight,
-                      child: ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _query,
-                        builder: (context, value, _) => TextField(
-                          key: GameSearchScreen.fieldKey,
-                          controller: _query,
-                          autofocus: true,
-                          textInputAction: TextInputAction.search,
-                          onChanged: _changed,
-                          decoration: InputDecoration(
-                            labelText: l10n.catalogSearchFieldLabel,
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: value.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    key: GameSearchScreen.clearKey,
-                                    tooltip: l10n.catalogSearchClear,
-                                    icon: const Icon(Icons.clear),
-                                    onPressed: _clear,
-                                  ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    BgeGap.sm(axis: beside ? Axis.horizontal : Axis.vertical),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      widthFactor: 1,
-                      heightFactor: 1,
-                      child: GameFiltersButton(
-                        focusNode: _filtersFocus,
-                        count: gameFiltersInUseCount(
-                          CollectionFilter(game: state.filter),
-                        ),
-                        onPressed: () => _openFilters(context),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.only(
-                top: tokens.spaceSm,
-                bottom: tokens.spaceMd,
-              ),
-              child: GameFiltersInUse(
-                filter: CollectionFilter(game: state.filter),
-                onChanged: (filter) =>
-                    _filterChanged(context.read<GameSearchBloc>(), filter),
-                onEmptied: _filtersFocus.requestFocus,
-              ),
-            ),
-          ),
-          ..._results(context, state),
-          const SliverToBoxAdapter(child: BgeGap.lg()),
-        ],
+    return BgePage.slivers(
+      title: Text(l10n.catalogSearchTitle),
+      width: BgePageWidth.pane,
+      semanticChildCount: switch (state) {
+        GameSearchReady(:final resultCount) when resultCount > 0 => resultCount,
+        _ => null,
+      },
+      // The bottom inset ends the slivers instead. The page would put it
+      // around the footer, which would then be a band with nothing in it.
+      padding: EdgeInsets.fromLTRB(inset, inset, inset, 0),
+      // On every build, in every state: BgePage builds a different tree
+      // with a footer than without one, so a footer that came and went
+      // would lose the scroll position and focus. The picks bar comes and
+      // goes inside it, for the same reason (#595).
+      footer: _SearchFooter(
+        state: state,
+        selecting: picks.selecting,
+        onImport: _importPicks,
       ),
+      slivers: [
+        SliverToBoxAdapter(
+          // The Filters button, and Select where it is offered, sit beside
+          // the field where all have room, and under it where they don't,
+          // as at a large text size, so the field is never squeezed to its
+          // icons. One Flex either way keeps the field, and its focus, when
+          // the layout changes.
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final beside =
+                  constraints.maxWidth >=
+                  MediaQuery.textScalerOf(context).scale(
+                    _besideFieldWidth + (mayImport ? _selectToggleWidth : 0),
+                  );
+              return Flex(
+                direction: beside ? Axis.horizontal : Axis.vertical,
+                crossAxisAlignment: beside
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.stretch,
+                children: [
+                  Flexible(
+                    flex: beside ? 1 : 0,
+                    fit: FlexFit.tight,
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _query,
+                      builder: (context, value, _) => TextField(
+                        key: GameSearchScreen.fieldKey,
+                        controller: _query,
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        onChanged: _changed,
+                        decoration: InputDecoration(
+                          labelText: l10n.catalogSearchFieldLabel,
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: value.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  key: GameSearchScreen.clearKey,
+                                  tooltip: l10n.catalogSearchClear,
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: _clear,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  BgeGap.sm(axis: beside ? Axis.horizontal : Axis.vertical),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    // One group, so under the field the two wrap together
+                    // where they don't fit on one line.
+                    child: Wrap(
+                      spacing: tokens.spaceSm,
+                      runSpacing: tokens.spaceSm,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        GameFiltersButton(
+                          focusNode: _filtersFocus,
+                          count: gameFiltersInUseCount(
+                            CollectionFilter(game: state.filter),
+                          ),
+                          onPressed: () => _openFilters(context),
+                        ),
+                        if (mayImport)
+                          FilterChip(
+                            key: GameSearchScreen.selectKey,
+                            focusNode: _selectFocus,
+                            // A checkbox's picture, empty or ticked, in place
+                            // of the check mark a chip adds when on: its state
+                            // isn't told by its colour alone, and it keeps its
+                            // width as it toggles. One that grew wrapped under
+                            // Filters at 320dp and twice the text size.
+                            showCheckmark: false,
+                            avatar: Icon(
+                              picks.selecting
+                                  ? Icons.check_box
+                                  : Icons.check_box_outline_blank,
+                            ),
+                            label: GameFilterChipLabel(
+                              l10n.catalogPicksSelect,
+                              semanticsLabel: l10n.catalogPicksSelectSpoken,
+                            ),
+                            selected: picks.selecting,
+                            onSelected: (_) => _toggleSelecting(picksCubit),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.only(
+              top: tokens.spaceSm,
+              bottom: tokens.spaceMd,
+            ),
+            child: GameFiltersInUse(
+              filter: CollectionFilter(game: state.filter),
+              onChanged: (filter) =>
+                  _filterChanged(context.read<GameSearchBloc>(), filter),
+              onEmptied: _filtersFocus.requestFocus,
+            ),
+          ),
+        ),
+        ..._results(context, state, picks, picksCubit),
+        const SliverToBoxAdapter(child: BgeGap.lg()),
+      ],
     );
   }
 
-  List<Widget> _results(BuildContext context, GameSearchState state) {
+  List<Widget> _results(
+    BuildContext context,
+    GameSearchState state,
+    ImportPicksState picks,
+    ImportPicksCubit picksCubit,
+  ) {
     final l10n = GameCatalogLocalizations.of(context);
     final tokens = BgeTokens.of(context);
     void retry() =>
@@ -643,7 +809,8 @@ class _GameSearchPageState extends State<_GameSearchPage> {
                 result.source.id,
                 result.hit.externalId,
               ),
-              itemBuilder: _sourceRow,
+              itemBuilder: (context, result) =>
+                  _sourceRow(context, result, picks, picksCubit),
               // The rows above hold the first indexes: one count across both
               // lists, as the page's semanticChildCount says.
               semanticIndexOffset: ready.onServer.length,
@@ -704,11 +871,23 @@ class _GameSearchPageState extends State<_GameSearchPage> {
     );
   }
 
-  Widget _sourceRow(BuildContext context, GameSearchSourceHit result) {
+  /// A DataGateway's result. In Select mode, one the server doesn't hold is
+  /// picked by its tap, and shows whether it is (#595). At the limit, an
+  /// unpicked one keeps its tap, which then does nothing, and its hint says
+  /// why: it is never drawn disabled, so it stays a stop the keyboard
+  /// reaches. One the server holds opens its quick look, in Select mode too.
+  Widget _sourceRow(
+    BuildContext context,
+    GameSearchSourceHit result,
+    ImportPicksState picks,
+    ImportPicksCubit picksCubit,
+  ) {
     final l10n = GameFiltersLocalizations.of(context);
     final hit = result.hit;
     final sourceName = result.source.name;
     final summary = hit.summary == null ? null : summaryPlainText(hit.summary!);
+    final pickable = picks.selecting && !hit.isOnServer;
+    final picked = pickable && picks.isPicked(result);
     return CatalogGameRow(
       title: hit.title,
       thumbnailUrl: hit.thumbnailUrl,
@@ -717,7 +896,15 @@ class _GameSearchPageState extends State<_GameSearchPage> {
         if (sourceName != null) sameFact(sourceName),
       ],
       summary: summary == null || summary.isEmpty ? null : summary,
-      onTap: () => _openSourceHit(result),
+      picked: pickable ? picked : null,
+      pickHint: pickable && !picked && picks.atLimit
+          ? GameCatalogLocalizations.of(
+              context,
+            ).catalogPicksLimit(ImportPicksCubit.maxPicks)
+          : null,
+      onTap: pickable
+          ? () => picksCubit.toggle(result)
+          : () => _openSourceHit(result),
     );
   }
 
@@ -748,10 +935,7 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   /// as the quick look opens.
   void _openSourceHit(GameSearchSourceHit result) {
     final hit = result.hit;
-    final mayImport =
-        widget.access?.current.allows(ResourceType.game, AccessAction.create) ??
-        false;
-    final importHost = mayImport ? _importHost(result) : null;
+    final importHost = _mayImport ? _importHost(result) : null;
     if (hit.isOnServer) {
       _openServerHit(hit, importHost: importHost);
       return;
@@ -914,6 +1098,11 @@ class _StillSearchingRow extends StatelessWidget {
 ///   note can be long, and the footer holds at most half the body, so a
 ///   count under it could be out of the footer's view, where Android does
 ///   not hear it (at 320dp and twice the text size, it was).
+/// - **While selecting,** the picks bar heads it ([ImportPicksBar], #595):
+///   a long list's action that counts its picks is pinned, in reach however
+///   far the list is scrolled. The lines above follow it, each keyed, so
+///   they keep their nodes, and aren't heard again, as the bar comes and
+///   goes.
 /// - **Otherwise it renders nothing,** and pads itself only while it says
 ///   something, so the page leaves no empty band. An answer that came whole
 ///   is said by the count above the results, as it always was.
@@ -921,9 +1110,19 @@ class _StillSearchingRow extends StatelessWidget {
 /// Given to the page on every build: [BgePage] builds a different tree with
 /// a footer than without one.
 class _SearchFooter extends StatelessWidget {
-  const _SearchFooter({required this.state});
+  const _SearchFooter({
+    required this.state,
+    required this.selecting,
+    required this.onImport,
+  });
 
   final GameSearchState state;
+
+  /// Whether the results are in Select mode, which the picks bar is for.
+  final bool selecting;
+
+  /// The picks bar's Import.
+  final VoidCallback onImport;
 
   @override
   Widget build(BuildContext context) {
@@ -976,7 +1175,7 @@ class _SearchFooter extends StatelessWidget {
           ),
         ),
     ];
-    if (said.isEmpty) return const SizedBox.shrink();
+    if (said.isEmpty && !selecting) return const SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.only(top: tokens.spaceSm, bottom: tokens.spaceLg),
       // Each line at the page's measure, starting where the page's do.
@@ -984,7 +1183,10 @@ class _SearchFooter extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: tokens.spaceSm,
-        children: said,
+        children: [
+          if (selecting) ImportPicksBar(onImport: onImport),
+          ...said,
+        ],
       ),
     );
   }

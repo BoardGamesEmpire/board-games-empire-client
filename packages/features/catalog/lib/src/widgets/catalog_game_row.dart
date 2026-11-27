@@ -42,7 +42,10 @@ class CatalogGameRow extends StatelessWidget {
     this.picked,
     this.pickHint,
     super.key,
-  });
+  }) : assert(
+         picked == null || onTap != null,
+         'A row that can be picked takes its toggle as onTap (#595).',
+       );
 
   /// Key on every thumbnail placeholder.
   static const Key thumbnailPlaceholderKey = Key(
@@ -158,6 +161,11 @@ class CatalogGameRow extends StatelessWidget {
 /// only. A press on it falls through to the row's tile, it is no focus
 /// stop, and the row's node speaks its state. Always drawn as enabled: the
 /// row is never disabled for the pick limit, so nothing here says it is.
+///
+/// It takes only the room it draws in. The row is the target, so the
+/// checkbox needs no target of its own, and the 48dp one a checkbox pads
+/// itself to took that room from the title: at 320dp and twice the text
+/// size, a one-word title broke mid-word beside it.
 class _PickedMark extends StatelessWidget {
   const _PickedMark({required this.picked});
 
@@ -167,7 +175,15 @@ class _PickedMark extends StatelessWidget {
   Widget build(BuildContext context) => ExcludeSemantics(
     child: ExcludeFocus(
       child: IgnorePointer(
-        child: Checkbox(value: picked, onChanged: _ignore),
+        child: Checkbox(
+          value: picked,
+          onChanged: _ignore,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: const VisualDensity(
+            horizontal: VisualDensity.minimumDensity,
+            vertical: VisualDensity.minimumDensity,
+          ),
+        ),
       ),
     ),
   );
