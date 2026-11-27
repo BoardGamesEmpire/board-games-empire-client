@@ -25,7 +25,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// part, is a banner in its place (STYLE_GUIDE §4), its tone said by its icon
 /// and its words as well as its colour. Line or banner, it is one focus node
 /// and one semantics node, a live region, so each change is heard once and
-/// focus on it stays as the outcome lands.
+/// focus on it stays as the outcome lands. A host that says how several
+/// imports stand in a summary of its own takes the live region away
+/// ([announce]), so a change is heard once there rather than once a game
+/// (#595).
 ///
 /// It takes focus only when handed it ([autofocus], or a button below going)
 /// and is no Tab stop: Tab goes on from it. While it has focus from a
@@ -48,17 +51,39 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// banner says so, and when they are still importing as the polls run out,
 /// the status does. Either way an Open button calls [onImported] when the
 /// user chooses.
+///
+/// A host that holds several imports has no one page to open, so it turns
+/// that first call off ([openWhenImported]): a completed import then offers
+/// Open as well, where the others do, and nothing opens until it is pressed
+/// (#595).
 class GameImportProgress extends StatefulWidget {
   const GameImportProgress({
     required this.requestedTitle,
     required this.onImported,
     this.titlesByExternalId = const {},
     this.autofocus = false,
+    this.announce = true,
+    this.openWhenImported = true,
     super.key,
   });
 
+  /// Whether the status is a live region, so a screen reader hears each
+  /// change to it.
+  ///
+  /// False for a host that holds several imports and says how they stand in
+  /// one summary of its own, so a change is heard once, not once a game
+  /// (#595). The status is the same node otherwise, with its one focus node.
+  final bool announce;
+
+  /// Whether a completed import calls [onImported] by itself.
+  ///
+  /// False for a host that holds several imports, where no one page is the
+  /// one to open (#595): a completed import then offers Open, as one
+  /// completed in part does, and only a press of it calls [onImported].
+  final bool openWhenImported;
+
   /// The status: the line, or the outcome's banner in its place. One node
-  /// across every state, in a live region.
+  /// across every state, in a live region unless [announce] is false.
   static const Key statusKey = Key('catalog_import.status');
 
   /// The row of the job [jobId].
@@ -78,7 +103,8 @@ class GameImportProgress extends StatefulWidget {
 
   /// Called with the requested game's id: once when the import completes, and
   /// on each press of Open after it completes in part, or while the others
-  /// still run.
+  /// still run. With [openWhenImported] false, only on a press of Open, which
+  /// a completed import offers too.
   final void Function(BuildContext context, String gameId) onImported;
 
   /// Whether the status takes focus once this is first drawn, from whatever
@@ -156,11 +182,13 @@ class _GameImportProgressState extends State<GameImportProgress> {
     // import that completed before then, as one can while the app sits in
     // the background with no frame drawn, is handed over once this frame is
     // built, since no page can be opened during a build.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final state = context.read<GameImportBloc>().state;
-      if (state is GameImportCompleted) _onState(context, state);
-    });
+    if (widget.openWhenImported) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final state = context.read<GameImportBloc>().state;
+        if (state is GameImportCompleted) _onState(context, state);
+      });
+    }
     if (widget.autofocus) {
       // After the frame that removed the control that had focus: a request
       // made then wins over the page's focus history (see autofocus). This
@@ -227,7 +255,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
       if (!keeps && _areas[pressed]!.hasFocus) _statusFocus.requestFocus();
       setState(() => _pressed = null);
     }
-    if (state is GameImportCompleted && !_imported) {
+    if (state is GameImportCompleted && widget.openWhenImported && !_imported) {
       _imported = true;
       widget.onImported(context, state.gameId);
     }
@@ -347,10 +375,12 @@ class _GameImportProgressState extends State<GameImportProgress> {
   }
 
   /// The requested game's id where [state] offers Open: the import completed
-  /// in part, or ran out of polls with that game on the server.
-  static String? _openable(GameImportState state) => switch (state) {
+  /// in part, or ran out of polls with that game on the server, or completed
+  /// where nothing opens by itself ([GameImportProgress.openWhenImported]).
+  String? _openable(GameImportState state) => switch (state) {
     GameImportPartlyCompleted(:final gameId) => gameId,
     GameImportStillRunning(:final gameId) => gameId,
+    GameImportCompleted(:final gameId) when !widget.openWhenImported => gameId,
     _ => null,
   };
 
@@ -372,33 +402,49 @@ class _GameImportProgressState extends State<GameImportProgress> {
 
   /// The status: a line while the import runs, a banner once it has failed
   /// or completed in part. One focus node and one merged node, a live
-  /// region, whichever it is (see "The status").
+  /// region unless [GameImportProgress.announce] is false, whichever it is
+  /// (see "The status").
   Widget _status(
     BuildContext context,
     GameCatalogLocalizations l10n,
     BgeTokens tokens,
     GameImportState state,
   ) {
+    final announce = widget.announce;
     final content = switch (state) {
-      GameImportStarting() => _Status(l10n.catalogImportStarting),
-      GameImportInProgress(running: false) => _Status(l10n.catalogImportQueued),
-      GameImportInProgress() => _Status(l10n.catalogImportRunning),
-      // Usually the caller replaces this at once; one that doesn't, or that
-      // waits for its page to be uncovered, still says the import ended.
+      GameImportStarting() => _Status(
+        l10n.catalogImportStarting,
+        announce: announce,
+      ),
+      GameImportInProgress(running: false) => _Status(
+        l10n.catalogImportQueued,
+        announce: announce,
+      ),
+      GameImportInProgress() => _Status(
+        l10n.catalogImportRunning,
+        announce: announce,
+      ),
+      // Usually the caller replaces this at once; one that doesn't, that
+      // waits for its page to be uncovered, or that waits for Open, still
+      // says the import ended.
       GameImportCompleted(:final jobs) => _Status(
         l10n.catalogImportCompleted(_requestedTitle(jobs)),
         progress: false,
+        announce: announce,
       ),
       GameImportStillRunning(gameId: null) => _Status(
         l10n.catalogImportStillRunning,
         progress: false,
+        announce: announce,
       ),
       GameImportStillRunning(:final jobs) => _Status(
         l10n.catalogImportStillRunningImported(_requestedTitle(jobs)),
         progress: false,
+        announce: announce,
       ),
       GameImportPartlyCompleted(:final jobs) => BgeInlineBanner(
         tone: BgeBannerTone.warning,
+        announce: announce,
         message: l10n.catalogImportPartlyCompleted(
           _requestedTitle(jobs),
           jobs
@@ -412,6 +458,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
       ),
       GameImportFailed(:final failure) => BgeInlineBanner(
         tone: BgeBannerTone.error,
+        announce: announce,
         // Some of the messages state only a cause (STYLE_GUIDE §4).
         title: l10n.catalogImportFailedTitle,
         message: _failureCopy(l10n, failure),
@@ -516,20 +563,24 @@ class _GameImportProgressState extends State<GameImportProgress> {
   };
 }
 
-/// A stage of the import, in a live region: a screen reader hears each
-/// change. Merged into the status's node with its focus.
+/// A stage of the import, in a live region unless [announce] is false: a
+/// screen reader hears each change. Merged into the status's node with its
+/// focus.
 class _Status extends StatelessWidget {
-  const _Status(this.text, {this.progress = true});
+  const _Status(this.text, {required this.announce, this.progress = true});
 
   final String text;
 
   /// Whether a spinner goes beside [text].
   final bool progress;
 
+  /// Whether this is a live region: see [GameImportProgress.announce].
+  final bool announce;
+
   @override
   Widget build(BuildContext context) => Semantics(
     container: true,
-    liveRegion: true,
+    liveRegion: announce,
     label: text,
     child: ExcludeSemantics(
       child: progress
