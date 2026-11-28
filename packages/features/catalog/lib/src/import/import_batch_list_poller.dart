@@ -15,19 +15,22 @@ import 'package:network_interface/network_interface.dart';
 ///
 /// Hand [read] to each follower as its `ImportBatchRead`. A read:
 ///
-/// - **joins a list request already in flight,** and answers from it;
-/// - **otherwise reuses the last answer** while that answer, timed from when
-///   it arrived, is younger than [maxAge], by a stopwatch: the device's
-///   clock can be set back, and an answer would then stay young until the
-///   clock caught up;
+/// - **joins a list request already in flight,** and ends as it does;
+/// - **otherwise reuses the last request's end,** an answer or a failure
+///   alike, while that end, timed from when it came, is younger than
+///   [maxAge], by a stopwatch: the device's clock can be set back, and an
+///   answer would then stay young until the clock caught up;
 /// - **otherwise sends a new request** for the first
 ///   [GamesRemoteDataSource.importsPageSize] batches.
 ///
 /// A batch the answer doesn't list reads as null: imports started elsewhere
 /// may have pushed it off the page, so it is no news, not a missing batch.
 ///
-/// A failed request is never reused. Its error goes to every read that
-/// joined it, as the remote threw it, and the next read asks again.
+/// A failed request's error goes to every read that joined it or reused it,
+/// as the remote threw it. Failures are held to [maxAge] as answers are, or
+/// the bound would go as the server failed: each follower polls at its own
+/// moment, so ten of them in an outage, or refused by the request limit
+/// itself, would send ten requests every 4 seconds.
 ///
 /// ## Closing
 ///
@@ -61,15 +64,19 @@ class ImportBatchListPoller {
   /// A time that only moves forward, from any start, to age answers by.
   final Duration Function() _elapsed;
 
-  Future<List<ImportBatch>>? _inFlight;
-  ({List<ImportBatch> batches, Duration at})? _answer;
+  /// The latest request, in flight or ended.
+  Future<List<ImportBatch>>? _request;
+
+  /// When [_request] ended, with an answer or a failure. Null while it is in
+  /// flight.
+  Duration? _endedAt;
   bool _closed = false;
 
   /// The batch [batchId] as the latest list answer has it, or null when that
   /// answer doesn't list it.
   ///
   /// Throws the remote's [GamesRemoteException] when the request this read
-  /// rode on failed, and a [StateError] once the poller has closed.
+  /// joined or reused failed, and a [StateError] once the poller has closed.
   Future<ImportBatch?> read(String batchId) async {
     if (_closed) {
       throw StateError('ImportBatchListPoller read after close');
@@ -85,25 +92,17 @@ class ImportBatchListPoller {
   void close() => _closed = true;
 
   Future<List<ImportBatch>> _batches() {
-    if (_inFlight case final inFlight?) return inFlight;
-    if (_answer case (:final batches, :final at)
-        when _elapsed() - at < maxAge) {
-      return Future.value(batches);
+    if (_request case final latest?) {
+      final endedAt = _endedAt;
+      if (endedAt == null || _elapsed() - endedAt < maxAge) return latest;
     }
 
-    final request = _ask();
-    _inFlight = request;
-    // Frees the slot however the request ends, so a failure is not reused.
-    // The reads that joined it take its error; this copy of it is dropped.
-    request.whenComplete(() {
-      if (identical(_inFlight, request)) _inFlight = null;
-    }).ignore();
+    final request = _remote.fetchImports();
+    _request = request;
+    _endedAt = null;
+    // However the request ends, so a failure is held to [maxAge] too. The
+    // reads that joined it take its error; this copy of it is dropped.
+    request.whenComplete(() => _endedAt = _elapsed()).ignore();
     return request;
-  }
-
-  Future<List<ImportBatch>> _ask() async {
-    final batches = await _remote.fetchImports();
-    _answer = (batches: batches, at: _elapsed());
-    return batches;
   }
 }

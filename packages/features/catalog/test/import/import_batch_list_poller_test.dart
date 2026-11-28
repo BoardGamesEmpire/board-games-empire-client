@@ -97,7 +97,8 @@ void main() {
   });
 
   test(
-    'a failed request reaches every joined read and is not reused',
+    'a failed request reaches every joined read, and is held to maxAge as an '
+    'answer is',
     () async {
       final answer = Completer<List<ImportBatch>>();
       remote.onFetchImports = (_) => answer.future;
@@ -117,7 +118,17 @@ void main() {
       await second;
       expect(remote.calls, hasLength(1));
 
+      // Followers poll each at its own moment. In an outage each would send
+      // its own request, past the limit the poller is there to stay under.
       listsBoth();
+      elapsed += const Duration(seconds: 3);
+      await expectLater(
+        poller.read(_first),
+        throwsA(isA<GamesRemoteTransientException>()),
+      );
+      expect(remote.calls, hasLength(1));
+
+      elapsed += const Duration(seconds: 1);
       expect((await poller.read(_first))?.batchId, _first);
       expect(remote.calls, hasLength(2));
     },

@@ -280,10 +280,11 @@ The same flows as the keyboard tests, plus the screens they don't reach:
    Pick until the limit: check "Up to 10 games can be imported at once." is
    read once as it appears, and that an unpicked row then says it as its
    hint, still a checkbox, not disabled. Press Cancel by a screen reader's
-   activation: check the picks go and focus lands on Select. Pick two games
-   again and press Import: check the pop-up is read with how many games it
-   holds, that each game's heading says its expansions and whether it is
-   expanded, and that the import's status is read once for all the games, as
+   activation: check the picks go and focus lands on Select. Press Select
+   again, pick two games and press the bar's Import: check the pop-up is read
+   with how many games it holds, and that each game's heading says its
+   expansions and whether it is expanded. Press Import in the pop-up: check
+   that the import's status is read once for all the games, as
    the one summary ("Importing: 1 of 2 games done"), with no game's own
    status read as it changes. Once a game is imported, press its Open: check
    the game's page opens, the pop-up is gone, and back from the page lands

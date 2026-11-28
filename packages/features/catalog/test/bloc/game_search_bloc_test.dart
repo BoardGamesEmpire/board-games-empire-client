@@ -1730,21 +1730,34 @@ void main() {
         search.answer(both, localDone: true, done: true);
         await settle();
       },
-      // No state ever lists the DataGateway's g1.
-      expect: () => [
-        const GameSearchLoading(query: 'catan'),
-        GameSearchReady(
-          query: 'catan',
-          onServer: [hit('g1', gameId: 'g1')],
-          searching: true,
-          streamed: true,
-        ),
-        GameSearchReady(
-          query: 'catan',
-          onServer: [hit('g1', gameId: 'g1')],
-          streamed: true,
-        ),
-      ],
+      // No state ever lists the DataGateway's g1, and this server's row
+      // stands for it.
+      expect: () {
+        final merged = {
+          'g1': [
+            GameSearchSourceHit(
+              source: const GameSearchSource(id: 'dg_bgg'),
+              hit: hit('13', gameId: 'g1'),
+            ),
+          ],
+        };
+        return [
+          const GameSearchLoading(query: 'catan'),
+          GameSearchReady(
+            query: 'catan',
+            onServer: [hit('g1', gameId: 'g1')],
+            mergedSources: merged,
+            searching: true,
+            streamed: true,
+          ),
+          GameSearchReady(
+            query: 'catan',
+            onServer: [hit('g1', gameId: 'g1')],
+            mergedSources: merged,
+            streamed: true,
+          ),
+        ];
+      },
     );
 
     blocTest<GameSearchBloc, GameSearchState>(

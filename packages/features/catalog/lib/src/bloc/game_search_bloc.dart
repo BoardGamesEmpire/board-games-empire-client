@@ -723,6 +723,25 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         if (hit.gameId != null) hit.gameId,
     };
 
+    final fromSources = <GameSearchSourceHit>[];
+    final mergedSources = <String, List<GameSearchSourceHit>>{};
+    for (final MapEntry(key: sourceId, value: hits)
+        in results.byDataGateway.entries) {
+      for (final hit in _onceEach(hits).map(_asImported(sourceId))) {
+        final gameId = hit.gameId;
+        if (_gone.contains(gameId)) continue;
+        final result = GameSearchSourceHit(
+          source: _source(sourceId),
+          hit: hit,
+        );
+        if (gameId != null && onServerIds.contains(gameId)) {
+          (mergedSources[gameId] ??= []).add(result);
+        } else {
+          fromSources.add(result);
+        }
+      }
+    }
+
     return GameSearchReady(
       query: _query,
       filter: _filter,
@@ -738,14 +757,8 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         for (final hit in _onceEach(results.local))
           if (!_gone.contains(hit.gameId)) hit,
       ],
-      fromSources: [
-        for (final MapEntry(key: sourceId, value: hits)
-            in results.byDataGateway.entries)
-          for (final hit in _onceEach(hits).map(_asImported(sourceId)))
-            if (!onServerIds.contains(hit.gameId) &&
-                !_gone.contains(hit.gameId))
-              GameSearchSourceHit(source: _source(sourceId), hit: hit),
-      ],
+      fromSources: fromSources,
+      mergedSources: mergedSources,
       // One note covers every way a DataGateway can fail to answer: the
       // screen tells the user some results may be missing, not why.
       missingSources: [

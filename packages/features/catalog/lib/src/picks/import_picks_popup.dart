@@ -31,7 +31,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// [onOpen] opens a game an import has made, from the pop-up's context: the
 /// page arrives over the pop-up, which removes itself once it has. Null
-/// opens nothing.
+/// opens nothing, and no game offers Open.
 ///
 /// [onFinished] is called once, when the pop-up's route has left after
 /// Import was pressed, with the id of every game the server holds by then,
@@ -91,7 +91,8 @@ Future<void> showImportPicksPopup(
 ///
 /// Where the session may not ask the DataGateways, the pop-up lists the
 /// games alone, as plain titles: a heading that folded nothing would be a
-/// button that does nothing.
+/// button that does nothing. A game whose checklist the server refuses
+/// after the pop-up opened becomes one too, and still imports alone.
 ///
 /// **Import is pinned in the footer**, as a quick look's is, counting the
 /// games and the expansions ticked across them all. It is a direct write:
@@ -137,10 +138,12 @@ Future<void> showImportPicksPopup(
 /// A game counts as imported once its import is done with the server
 /// holding it ([GameImportState.heldGameId]), whatever became of the other
 /// games of its import; one that failed, was cancelled, or is still running
-/// when its polls ran out is not. That is when its section offers Open, so
-/// the summary never counts a game its section doesn't offer, nor the
-/// other way round. Trying one again puts it back to running, and
-/// the summary follows.
+/// when its polls ran out is not. That is when its section comes to offer
+/// Open, so the summary never counts a game as imported that its section
+/// doesn't offer. Trying one again, or checking one again, puts it back to
+/// running, and the summary follows: it says how many imports are done, and
+/// one being checked isn't, though its section goes on offering a game it
+/// already offered.
 ///
 /// **Nothing opens by itself**: with several games there is no one page to
 /// open. Each game imported offers Open, which opens its page over the
@@ -196,7 +199,7 @@ class ImportPicksPopup extends StatefulWidget {
   final Map<String, String> sourceNames;
 
   /// Opens a game an import made, by its id, from this pop-up's context.
-  /// Null opens nothing.
+  /// Null opens nothing, and no game offers Open.
   final void Function(BuildContext popup, String gameId)? onOpen;
 
   /// Called once the pop-up's route has left after Import was pressed, with
@@ -283,7 +286,12 @@ class _ImportPicksPopupState extends State<ImportPicksPopup> {
     for (final game in _games) {
       final checklist = game.checklist;
       if (checklist != null) {
-        _subscriptions.add(checklist.stream.listen(_redraw));
+        _subscriptions.add(
+          checklist.stream.listen((state) {
+            if (state is ExpansionChecklistRefused) _parkFocusFrom(game.key);
+            _redraw(state);
+          }),
+        );
       }
     }
   }
@@ -310,6 +318,24 @@ class _ImportPicksPopupState extends State<ImportPicksPopup> {
     _stop();
     _summaryFocus.dispose();
     super.dispose();
+  }
+
+  /// Gives focus held in the section of [key], while choosing, to the
+  /// pop-up itself. The section's heading goes as the server refuses its
+  /// checklist, and focus would otherwise fall back to whatever the pop-up
+  /// focused last. Called before the frame that takes it.
+  void _parkFocusFrom(ImportPickKey key) {
+    if (!mounted || _imports != null) return;
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused == null || !focused.mounted) return;
+    final section = ImportPicksPopup.sectionKey(key);
+    var inside = false;
+    focused.visitAncestorElements((element) {
+      inside = element.widget.key == section;
+      return !inside;
+    });
+    if (!inside) return;
+    FocusScope.of(context, createDependency: false).requestScopeFocus();
   }
 
   void _redraw(Object? _) {
@@ -575,14 +601,14 @@ class _ImportPicksPopupState extends State<ImportPicksPopup> {
               announce: false,
               reveal: false,
               openWhenImported: false,
-              onImported: _open,
+              onImported: widget.onOpen == null ? null : _open,
             ),
           ),
         ),
       );
     }
 
-    if (checklist == null) {
+    if (checklist == null || checklist.state is ExpansionChecklistRefused) {
       // As a fold's heading is drawn, with nothing to press.
       return ListTile(
         title: Text(

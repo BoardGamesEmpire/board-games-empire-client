@@ -7,6 +7,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// One game in a list (#42): the thumbnail, the title line and the facts
 /// line, as one semantics node.
 ///
+/// The thumbnail stands beside the words, or over them where the row leaves
+/// the words too little room for the text size, as on a 320dp phone at twice
+/// the text size: a long word of a title broke in the middle there (#595).
+/// The rows of a list stack together: whatever their titles, nested or not,
+/// and with or without a checkbox or an expansions control.
+///
 /// Outlined as a [BgeOutlinedRow] (#647), each game its own bordered row with
 /// a gap below it.
 ///
@@ -46,6 +52,11 @@ class CatalogGameRow extends StatelessWidget {
          picked == null || onTap != null,
          'A row that can be picked takes its toggle as onTap (#595).',
        );
+
+  /// The least room beside the thumbnail for the words, scaled by the text
+  /// size, before the thumbnail goes over them: about eighteen letters of a
+  /// title, or twelve beside a checkbox at twice the text size.
+  static const double _besideThumbnailWidth = 140;
 
   /// Key on every thumbnail placeholder.
   static const Key thumbnailPlaceholderKey = Key(
@@ -92,8 +103,15 @@ class CatalogGameRow extends StatelessWidget {
   /// the reason elsewhere (#595).
   final String? pickHint;
 
+  // The list's width, taken outside a nested row's indent and the expansions
+  // control, so that the rows of a list stack together.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _row(context, stacked: _stacks(context, constraints.maxWidth)),
+  );
+
+  Widget _row(BuildContext context, {required bool stacked}) {
     // BgeExpansionsRow merges the tile's semantics, rather than a Semantics
     // container: a tappable ListTile builds an InkWell with its own node, and
     // merging keeps the tap action and the words on one node (the collection
@@ -114,37 +132,54 @@ class CatalogGameRow extends StatelessWidget {
           child: BgeRowFocusRing(
             focusNode: focusNode,
             focusOnTap: true,
-            builder: (context, row) => ListTile(
-              titleAlignment: BgeThumbnail.titleAlignmentOf(context),
-              minTileHeight: BgeThumbnail.minTileHeightOf(context),
-              focusNode: row.focusNode,
-              onFocusChange: row.onFocusChange,
-              focusColor: row.focusColor,
-              onTap: row.onTap(onTap),
-              leading: BgeThumbnail(
+            builder: (context, row) {
+              final thumbnail = BgeThumbnail(
                 url: thumbnailUrl,
                 placeholderIcon: Icons.casino_outlined,
                 placeholderKey: thumbnailPlaceholderKey,
-              ),
-              title: Text(title, semanticsLabel: spokenTitle),
-              subtitle: note == null && facts.isEmpty && summary == null
-                  ? null
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (note != null) Text(note!),
-                        if (facts.isNotEmpty) CatalogFactsText(facts),
-                        if (summary != null)
-                          Text(
-                            summary!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
+              );
+              final words = Text(title, semanticsLabel: spokenTitle);
+              final mark = picked == null ? null : _PickedMark(picked: picked!);
+              return ListTile(
+                titleAlignment: BgeThumbnail.titleAlignmentOf(context),
+                minTileHeight: BgeThumbnail.minTileHeightOf(context),
+                focusNode: row.focusNode,
+                onFocusChange: row.onFocusChange,
+                focusColor: row.focusColor,
+                onTap: row.onTap(onTap),
+                leading: stacked ? null : thumbnail,
+                title: stacked
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: tokens.spaceSm,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [thumbnail, ?mark],
                           ),
-                      ],
-                    ),
-              trailing: picked == null ? null : _PickedMark(picked: picked!),
-            ),
+                          words,
+                        ],
+                      )
+                    : words,
+                subtitle: note == null && facts.isEmpty && summary == null
+                    ? null
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (note != null) Text(note!),
+                          if (facts.isNotEmpty) CatalogFactsText(facts),
+                          if (summary != null)
+                            Text(
+                              summary!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
+                trailing: stacked ? null : mark,
+              );
+            },
           ),
         ),
       ),
@@ -154,6 +189,22 @@ class CatalogGameRow extends StatelessWidget {
       padding: EdgeInsetsDirectional.only(start: tokens.spaceLg),
       child: tile,
     );
+  }
+
+  /// Whether a row [width] wide has the thumbnail over its words: see the
+  /// class doc. The room is what the tile's padding, the thumbnail and the
+  /// gap after it leave, anything at the row's end aside. The scale is the one
+  /// the title's own size gets, as a nonlinear scaler leaves a width alone.
+  static bool _stacks(BuildContext context, double width) {
+    final tokens = BgeTokens.of(context);
+    final size =
+        Theme.of(context).textTheme.bodyLarge?.fontSize ?? kDefaultFontSize;
+    final scale = MediaQuery.textScalerOf(context).scale(size) / size;
+    // The gap, and Material 3's padding of 16 at a tile's start and 24 at its
+    // end.
+    final room =
+        width - 2 * tokens.spaceMd - tokens.spaceLg - BgeThumbnail.listExtent;
+    return room < _besideThumbnailWidth * scale;
   }
 }
 

@@ -65,6 +65,7 @@ final class GameSearchReady extends GameSearchState {
     required this.query,
     this.onServer = const [],
     this.fromSources = const [],
+    this.mergedSources = const {},
     this.missingSources = const [],
     this.unfilterableSources = const [],
     this.fromCache = false,
@@ -79,6 +80,12 @@ final class GameSearchReady extends GameSearchState {
   final String query;
   final List<GameSearchHit> onServer;
   final List<GameSearchSourceHit> fromSources;
+
+  /// The DataGateway results left out of [fromSources] because a row of
+  /// [onServer] is the same game, by its game id. A result picked to import
+  /// before the server came to hold its game is unpicked through that row
+  /// (#595).
+  final Map<String, List<GameSearchSourceHit>> mergedSources;
   final List<GameSearchSource> missingSources;
   final List<GameSearchSource> unfilterableSources;
   final bool fromCache;
@@ -96,6 +103,7 @@ final class GameSearchReady extends GameSearchState {
     query,
     onServer,
     fromSources,
+    mergedSources,
     missingSources,
     unfilterableSources,
     fromCache,

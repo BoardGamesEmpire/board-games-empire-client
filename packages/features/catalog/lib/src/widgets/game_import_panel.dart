@@ -101,8 +101,10 @@ class GameImportPanel extends StatefulWidget {
   final Map<String, String> sourceNames;
 
   /// Called with this panel's context and the imported game's id, once the
-  /// import completes, or when the user opens a game imported in part.
-  final void Function(BuildContext context, String gameId) onImported;
+  /// import completes, or when the user opens a game imported in part. Null
+  /// where nothing opens a game: no Open is offered, and an import ends in
+  /// place.
+  final void Function(BuildContext context, String gameId)? onImported;
 
   /// What holds the [GameImportSection] and the [GameImportButton]: the
   /// quick look's layout. A page can hold them too (#712).
@@ -236,7 +238,7 @@ class _GameImportPanelState extends State<GameImportPanel> {
     if (route != null && !route.isCurrent) return;
     _held = null;
     _heldFrom = null;
-    widget.onImported(context, gameId);
+    widget.onImported?.call(context, gameId);
   }
 
   @override
@@ -248,6 +250,7 @@ class _GameImportPanelState extends State<GameImportPanel> {
     checklist: _checklist,
     import: _import,
     titles: _titles,
+    opens: widget.onImported != null,
     child: widget.child,
   );
 }
@@ -263,6 +266,7 @@ class _GameImportScope extends InheritedWidget {
     required this.checklist,
     required this.import,
     required this.titles,
+    required this.opens,
     required super.child,
   });
 
@@ -280,6 +284,9 @@ class _GameImportScope extends InheritedWidget {
 
   /// The expansions' titles when the import started.
   final Map<String, String> titles;
+
+  /// Whether the panel's caller opens a game ([GameImportPanel.onImported]).
+  final bool opens;
 
   /// The scope above [context], which rebuilds with it. Throws where there
   /// is none: a part away from its panel has no import to draw.
@@ -303,6 +310,7 @@ class _GameImportScope extends InheritedWidget {
       !identical(titles, oldWidget.titles) ||
       hit != oldWidget.hit ||
       gatewayId != oldWidget.gatewayId ||
+      opens != oldWidget.opens ||
       !mapEquals(sourceNames, oldWidget.sourceNames);
 }
 
@@ -326,7 +334,7 @@ class GameImportSection extends StatelessWidget {
         child: GameImportProgress(
           requestedTitle: scope.hit.title,
           titlesByExternalId: scope.titles,
-          onImported: scope.panel._imported,
+          onImported: scope.opens ? scope.panel._imported : null,
           autofocus: true,
         ),
       );

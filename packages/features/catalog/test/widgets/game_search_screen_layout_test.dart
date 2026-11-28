@@ -35,7 +35,7 @@ void main() {
   );
 
   /// Fails for a label under [finder] that is cut: wider than its line with
-  /// no wrapping, or taller than its box lets it be.
+  /// no wrapping, at its last line, or taller than its box lets it be.
   void expectWholeLabels(WidgetTester tester, Finder finder) {
     final labels = find.descendant(of: finder, matching: find.byType(RichText));
     expect(labels, findsWidgets);
@@ -48,6 +48,11 @@ void main() {
                 paragraph.size.width + 0.5,
         isTrue,
         reason: '"$text" is cut at its end',
+      );
+      expect(
+        paragraph.didExceedMaxLines,
+        isFalse,
+        reason: '"$text" is cut to its lines',
       );
       expect(
         paragraph.size.height,
@@ -148,4 +153,55 @@ void main() {
       expectWholeLabels(tester, bar);
     });
   }
+
+  for (final width in [390.0, 412.0]) {
+    testWidgets('on a ${width.toInt()}dp screen, Filters stays beside the '
+        'field where Select is offered, and Select goes under it', (
+      tester,
+    ) async {
+      useViewSize(tester, Size(width, 844));
+      await tester.pumpWidget(
+        catalogApp(
+          GameSearchScreen(remote: FakeGamesRemote(), access: mayImport()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final field = tester.getRect(find.byKey(GameSearchScreen.fieldKey));
+      final filters = tester.getRect(
+        find.byKey(GameSearchScreen.filtersButtonKey),
+      );
+      final select = tester.getRect(find.byKey(GameSearchScreen.selectKey));
+      expect(filters.left, greaterThanOrEqualTo(field.right));
+      expect(filters.top, lessThan(field.bottom));
+      expect(select.top, greaterThanOrEqualTo(field.bottom));
+      expect(select.left, field.left);
+    });
+  }
+
+  testWidgets('Select keeps its focus as the window widens and it moves '
+      'beside Filters', (tester) async {
+    useViewSize(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      catalogApp(
+        GameSearchScreen(remote: FakeGamesRemote(), access: mayImport()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final select = find.byKey(GameSearchScreen.selectKey);
+    final node = tester.widget<FilterChip>(select).focusNode!..requestFocus();
+    await tester.pump();
+    final element = tester.element(select);
+
+    tester.view.physicalSize =
+        const Size(700, 844) * tester.view.devicePixelRatio;
+    await tester.pumpAndSettle();
+
+    final filters = tester.getRect(
+      find.byKey(GameSearchScreen.filtersButtonKey),
+    );
+    expect(tester.getRect(select).left, greaterThan(filters.right));
+    expect(tester.element(select), same(element));
+    expect(node.hasPrimaryFocus, isTrue);
+  });
 }

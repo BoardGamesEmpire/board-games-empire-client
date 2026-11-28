@@ -121,7 +121,10 @@ class GameImportProgress extends StatefulWidget {
   /// on each press of Open after it completes in part, or while the others
   /// still run. With [openWhenImported] false, only on a press of Open, which
   /// a completed import offers too.
-  final void Function(BuildContext context, String gameId) onImported;
+  ///
+  /// Null where nothing opens a game: no state offers Open then, a button
+  /// that would do nothing, and an import ends in place.
+  final void Function(BuildContext context, String gameId)? onImported;
 
   /// Whether the status takes focus once this is first drawn, from whatever
   /// had it, so a keyboard or screen-reader user lands on where the import
@@ -273,7 +276,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
     }
     if (state is GameImportCompleted && widget.openWhenImported && !_imported) {
       _imported = true;
-      widget.onImported(context, state.gameId);
+      widget.onImported?.call(context, state.gameId);
     }
   }
 
@@ -380,7 +383,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
               const BgeGap.md(),
               FilledButton(
                 key: GameImportProgress.openKey,
-                onPressed: () => widget.onImported(context, gameId),
+                onPressed: () => widget.onImported?.call(context, gameId),
                 child: Text(l10n.catalogImportOpenGame(_requestedTitle(jobs))),
               ),
             ],
@@ -393,12 +396,14 @@ class _GameImportProgressState extends State<GameImportProgress> {
   /// The requested game's id where [state] offers Open: the import completed
   /// in part, or ran out of polls with that game on the server, or completed
   /// where nothing opens by itself ([GameImportProgress.openWhenImported]).
+  /// Null in every state where nothing opens a game
+  /// ([GameImportProgress.onImported]).
   ///
   /// Never while the import is under way, though the server may hold the
   /// game by then ([GameImportState.heldGameId]): a host counting the games
   /// imported counts none under way either (#595).
   String? _openable(GameImportState state) {
-    if (_runs(state)) return null;
+    if (widget.onImported == null || _runs(state)) return null;
     if (state is GameImportCompleted && widget.openWhenImported) return null;
     return state.heldGameId;
   }

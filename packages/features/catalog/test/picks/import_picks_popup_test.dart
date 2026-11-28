@@ -563,6 +563,58 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('a game whose checklist the server refuses is a plain title, '
+        'and focus on its heading goes to the pop-up', (tester) async {
+      final refusal = Completer<GameSearchResults>();
+      remote.onFetchExpansions = (target) async =>
+          (target as DataGatewayExpansionsTarget).externalId == '13'
+          ? refusal.future
+          : const GameSearchResults();
+      queues();
+      pick([_catan, _azul]);
+      useViewSize(tester, const Size(400, 800));
+      await tester.pumpWidget(catalogApp(opener(tester)));
+      await tester.tap(find.text('open'));
+      // Its checklist's spinner never settles.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(heading(_catan), findsOneWidget);
+      // Azul's heading first, which focus would fall back to.
+      for (final game in [_azul, _catan]) {
+        Focus.of(
+          tester.element(
+            find.descendant(
+              of: heading(game),
+              matching: find.text(game.hit.title),
+            ),
+          ),
+        ).requestFocus();
+        await tester.pump();
+      }
+
+      refusal.completeError(const GamesForbiddenException('403'));
+      await tester.pumpAndSettle();
+
+      expect(heading(_catan), findsNothing);
+      expect(
+        find.descendant(of: section(_catan), matching: find.text('Catan')),
+        findsOneWidget,
+      );
+      // The other game's section still folds, and took no focus: the pop-up's
+      // own scope has it.
+      expect(heading(_azul), findsOneWidget);
+      expect(
+        FocusManager.instance.primaryFocus,
+        same(FocusScope.of(tester.element(find.byType(ImportPicksPopup)))),
+      );
+
+      // It still imports, alone.
+      await pressImport(tester);
+      expect(remote.importedExpansions, [<String>[], <String>[]]);
+      await close(tester);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
     testWidgets('offline: Import is disabled with its note, same tree', (
       tester,
     ) async {
@@ -976,7 +1028,7 @@ void main() {
       expansions(count: 1);
       queues();
       pick([_catan]);
-      await open(tester);
+      await open(tester, onOpen: (_, _) {});
       await tick(tester, '13-1');
       await pressImport(tester);
       // The game itself is on the server; its expansion never ends.
@@ -1012,6 +1064,20 @@ void main() {
       ]);
     });
 
+    testWidgets('with nothing to open a game, an imported one offers no '
+        'Open', (tester) async {
+      queues();
+      pick([_catan]);
+      await open(tester);
+      await pressImport(tester);
+      page = [_batch('13', ImportJobStatus.completed, gameId: 'g_catan')];
+      await poll(tester);
+
+      expect(summaryLabel(tester), '1 game imported.');
+      expect(find.byKey(GameImportProgress.openKey), findsNothing);
+      await close(tester);
+    });
+
     // A game whose own job has completed while its import runs on is held
     // by the server, but its import isn't done: its section offers no Open
     // yet and the summary doesn't count it, both by the one rule on the
@@ -1022,7 +1088,7 @@ void main() {
       expansions(count: 1);
       queues();
       pick([_catan, _azul]);
-      await open(tester);
+      await open(tester, onOpen: (_, _) {});
       await tick(tester, '13-1');
       await pressImport(tester);
       page = [

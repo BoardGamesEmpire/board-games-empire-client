@@ -46,6 +46,94 @@ void main() {
     });
   }
 
+  group('room for the words (#595)', () {
+    /// A title's box, and the row's thumbnail.
+    Future<(Rect, Rect)> pumpRow(
+      WidgetTester tester, {
+      required double width,
+      required TextScaler scaler,
+      bool? picked,
+      bool nested = false,
+    }) async {
+      useViewSize(tester, Size(width, 900));
+      await tester.pumpWidget(
+        catalogApp(
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: scaler),
+              child: Scaffold(
+                // A phone's page insets.
+                body: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: CatalogGameRow(
+                    title: 'Catan',
+                    nested: nested,
+                    picked: picked,
+                    onTap: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      return (
+        tester.getRect(find.text('Catan')),
+        tester.getRect(find.byType(BgeThumbnail)),
+      );
+    }
+
+    for (final (picked, nested) in [
+      (null, false),
+      (true, false),
+      (null, true),
+    ]) {
+      final row =
+          '${picked == null ? 'a' : 'a picked'}'
+          '${nested ? ' nested' : ''} row';
+
+      testWidgets('$row has its thumbnail beside its words on a 320dp phone', (
+        tester,
+      ) async {
+        final (title, thumbnail) = await pumpRow(
+          tester,
+          width: 320,
+          scaler: TextScaler.noScaling,
+          picked: picked,
+          nested: nested,
+        );
+        expect(title.left, greaterThan(thumbnail.right));
+      });
+
+      for (final (name, scaler) in [
+        ('twice the text size', const TextScaler.linear(2)),
+        // Android 14 and later scale text nonlinearly, and leave a width of
+        // 100 or more as it is.
+        ('a nonlinear twice', const _NonlinearScaler()),
+      ]) {
+        testWidgets('$row has it over them there at $name, and its words the '
+            "row's whole width", (tester) async {
+          final (title, thumbnail) = await pumpRow(
+            tester,
+            width: 320,
+            scaler: scaler,
+            picked: picked,
+            nested: nested,
+          );
+          expect(title.top, greaterThanOrEqualTo(thumbnail.bottom));
+          expect(title.left, thumbnail.left);
+          // The checkbox takes nothing from them.
+          expect(title.width, nested ? 208 : 232);
+          expect(
+            find.byType(Checkbox),
+            picked == null ? findsNothing : findsOneWidget,
+          );
+        });
+      }
+    }
+  });
+
   testWidgets('a focused row is ringed (#758)', (tester) async {
     await tester.pumpWidget(
       catalogApp(
@@ -371,4 +459,16 @@ void main() {
       expect(box.left, greaterThanOrEqualTo(row.left));
     });
   });
+}
+
+/// Doubles a text size under 100, and leaves any other as it is, as Android
+/// 14's table at 200% does.
+class _NonlinearScaler extends TextScaler {
+  const _NonlinearScaler();
+
+  @override
+  double scale(double fontSize) => fontSize < 100 ? fontSize * 2 : fontSize;
+
+  @override
+  double get textScaleFactor => 2;
 }

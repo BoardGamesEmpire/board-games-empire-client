@@ -1340,6 +1340,81 @@ void main() {
       handle.dispose();
     });
 
+    // A search that lists the game among this server's own leaves its
+    // DataGateway result out, as the same game. The pick is still unpicked
+    // alone, through the row that stands for it (#595).
+    testWidgets("a pick that a later search finds on this server's own row is "
+        'unpicked there, alone', (tester) async {
+      final handle = tester.ensureSemantics();
+      var held = false;
+      remote.onSearch = (_, _, _) async => GameSearchResults(
+        local: [
+          if (held)
+            hit('g_seafarers', gameId: 'g_seafarers', title: 'Seafarers here'),
+        ],
+        byDataGateway: {
+          'dg_bgg': [
+            hit(
+              '926',
+              gameId: held ? 'g_seafarers' : null,
+              title: 'Catan: Seafarers',
+            ),
+            hit('927', title: 'Catan: Cities & Knights'),
+          ],
+        },
+      );
+      readsAs(game('g_seafarers', title: 'Seafarers here'));
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      for (final id in ['926', '927']) {
+        await tester.tap(sourceRow(id));
+        await tester.pumpAndSettle();
+      }
+
+      held = true;
+      await search(tester, 'seafarers');
+      final row = find.byKey(GameSearchScreen.serverRowKey('g_seafarers'));
+      expect(sourceRow('926'), findsNothing);
+      expect(
+        rowNode(tester, 'Seafarers here').flagsCollection.isChecked,
+        CheckedState.isTrue,
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(GameQuickLook), findsNothing);
+      expect(barCount(tester), '1 of 10 picked');
+      expect(
+        rowNode(tester, 'Seafarers here').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+
+      await openQuickLook(tester, row);
+      expect(find.byType(GameQuickLook), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('Import pressed after the right to import went opens nothing, '
+        'and ends Select mode', (tester) async {
+      remote.onSearch = (_, _, _) async => results;
+      final access = mayImport();
+      await show(tester, access: access, onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      // Nothing rebuilds the screen between the two.
+      access.current = const CallerAccess.unknown();
+      await tester.tap(find.byKey(ImportPicksBar.importKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImportPicksPopup), findsNothing);
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(picksOf(tester).state.selecting, isFalse);
+    });
+
     testWidgets('the footer keeps one tree as the bar comes and goes', (
       tester,
     ) async {
@@ -2685,6 +2760,11 @@ void main() {
           reason: '"$text" is cut at its end',
         );
         expect(
+          paragraph.didExceedMaxLines,
+          isFalse,
+          reason: '"$text" is cut to its lines',
+        );
+        expect(
           paragraph.size.height,
           greaterThanOrEqualTo(
             paragraph.getMaxIntrinsicHeight(paragraph.size.width) - 0.5,
@@ -3065,9 +3145,11 @@ void main() {
       void Function(BuildContext context, String gameId)? onOpen,
       DataGatewaySearchGrant? grant,
       Stream<String>? gone,
+      CallerAccessRepository? access,
     }) async {
       await show(
         tester,
+        access: access,
         streamSource: _StreamSource(channel: channel),
         onOpen: onOpen,
         grant: grant,
@@ -3852,6 +3934,80 @@ void main() {
           isSemantics(label: refused, isLiveRegion: false),
         );
         handle.dispose();
+      });
+
+      // Measured on review: a bar that headed the footer pushed these out of
+      // its view at 320dp and twice the text size, where Android hears
+      // nothing (#595).
+      testWidgets('in Select mode with the most picked, at 320dp and twice '
+          'the text size, what the footer says is in view', (tester) async {
+        useViewSize(tester, const Size(320, 640));
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final handle = tester.ensureSemantics();
+
+        /// Fails unless the one node saying [label] is a live region in view.
+        void expectInView(String label) {
+          final nodes = find.semantics.byPredicate((node) {
+            final data = node.getSemanticsData();
+            return data.flagsCollection.isLiveRegion && data.label == label;
+          }).evaluate();
+          expect(nodes, hasLength(1), reason: label);
+          expect(
+            nodes.single.getSemanticsData().flagsCollection.isHidden,
+            isFalse,
+            reason: label,
+          );
+        }
+
+        final search = await startSearch(tester, access: mayImport());
+        await answer(tester, search, found);
+        final picks =
+            tester
+                .element(find.byType(CustomScrollView))
+                .read<ImportPicksCubit>()
+              ..startSelecting();
+        for (var n = 0; n < ImportPicksCubit.maxPicks; n++) {
+          picks.toggle(
+            GameSearchSourceHit(
+              source: const GameSearchSource(id: 'dg_bgg'),
+              hit: hit('seed_$n'),
+            ),
+          );
+        }
+        await tester.pump();
+        await tester.pump();
+
+        // The test font draws these words at over twice the length a phone's
+        // does, which leaves the limit's note no room until the search ends.
+        expectInView(stillSearching);
+
+        await answer(tester, search, found, done: true);
+        await tester.pumpAndSettle();
+        expectInView('3 results');
+        expectInView('Up to 10 games can be imported at once.');
+        handle.dispose();
+      });
+
+      testWidgets("the bar's controls stay put as the footer's lines come "
+          'and go', (tester) async {
+        useViewSize(tester, const Size(390, 844));
+        final search = await startSearch(tester, access: mayImport());
+        tester
+            .element(find.byType(CustomScrollView))
+            .read<ImportPicksCubit>()
+            .startSelecting();
+        await tester.pump();
+        await tester.pump();
+        final import = find.byKey(ImportPicksBar.importKey);
+        final element = tester.element(import);
+        final before = tester.getRect(import);
+
+        await answer(tester, search, found);
+        expect(tester.getRect(import), before, reason: 'still searching');
+        await answer(tester, search, found, done: true);
+        expect(tester.getRect(import), before, reason: 'the count');
+        expect(tester.element(import), same(element));
       });
 
       // Measured on review: with the announcements among the results, a

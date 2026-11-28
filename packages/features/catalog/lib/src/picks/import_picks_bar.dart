@@ -26,10 +26,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// - **Cancel** calls [onCancel], which leaves Select mode, dropping the
 ///   picks. The screen gives focus to its Select toggle first, as the bar
 ///   goes.
-/// - **Once the most are picked,** a note says so, as a live region heard
-///   once as it appears. The rows draw nothing to say it, as each still
-///   takes its tap and is never drawn disabled; each unpicked one carries
-///   the same words as its hint.
+/// - **Once the most are picked,** a note over the rest says so, as a live
+///   region heard once as it appears. The rows draw nothing to say it, as
+///   each still takes its tap and is never drawn disabled; each unpicked one
+///   carries the same words as its hint.
 class ImportPicksBar extends StatelessWidget {
   const ImportPicksBar({
     required this.onImport,
@@ -75,6 +75,20 @@ class ImportPicksBar extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: tokens.spaceXs,
       children: [
+        // Added only at the limit, so it is heard as it appears, and leaves
+        // no gap otherwise. Over the controls, which the footer it is in can
+        // be too short for at a large text size: a live region out of view
+        // isn't heard on Android. The bar stands at the foot of the window,
+        // so the controls don't move as the note arrives.
+        if (state.atLimit)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              l10n.catalogPicksLimit(ImportPicksCubit.maxPicks),
+              key: limitNoteKey,
+              style: textTheme.bodyMedium,
+            ),
+          ),
         Wrap(
           spacing: tokens.spaceSm,
           runSpacing: tokens.spaceXs,
@@ -116,17 +130,6 @@ class ImportPicksBar extends StatelessWidget {
             ),
           ],
         ),
-        // Added only at the limit, so it is heard as it appears, and leaves
-        // no gap otherwise.
-        if (state.atLimit)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              l10n.catalogPicksLimit(ImportPicksCubit.maxPicks),
-              key: limitNoteKey,
-              style: textTheme.bodyMedium,
-            ),
-          ),
       ],
     );
   }

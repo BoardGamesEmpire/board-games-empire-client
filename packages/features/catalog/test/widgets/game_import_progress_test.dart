@@ -81,6 +81,7 @@ void main() {
     bool openWhenImported = true,
     bool reveal = true,
     double above = 0,
+    bool opens = true,
     Map<String, String> titles = const {},
   }) => BlocProvider<GameImportBloc>.value(
     value: bloc,
@@ -98,7 +99,7 @@ void main() {
               announce: announce,
               openWhenImported: openWhenImported,
               reveal: reveal,
-              onImported: (_, gameId) => imported.add(gameId),
+              onImported: opens ? (_, gameId) => imported.add(gameId) : null,
             ),
             if (above > 0) SizedBox(height: above),
           ],
@@ -116,6 +117,7 @@ void main() {
     bool openWhenImported = true,
     bool reveal = true,
     double above = 0,
+    bool opens = true,
   }) => catalogApp(
     host(
       titles: titles ?? const {},
@@ -125,6 +127,7 @@ void main() {
       openWhenImported: openWhenImported,
       reveal: reveal,
       above: above,
+      opens: opens,
     ),
     offline: offline,
   );
@@ -461,6 +464,26 @@ void main() {
         expect(find.byKey(GameImportProgress.jobKey('j2')), findsOneWidget);
         expect(find.text('Jagged Earth'), findsOneWidget);
       });
+    }
+  });
+
+  testWidgets('with nothing to open a game, no end offers Open', (
+    tester,
+  ) async {
+    startAt(const GameImportStarting());
+    await tester.pumpWidget(app(openWhenImported: false, opens: false));
+
+    for (final ended in const [
+      GameImportCompleted(gameId: 'g1', jobs: []),
+      GameImportPartlyCompleted(gameId: 'g1', jobs: []),
+      GameImportStillRunning(gameId: 'g1'),
+    ]) {
+      await move(tester, ended);
+      expect(
+        find.byKey(GameImportProgress.openKey),
+        findsNothing,
+        reason: '$ended',
+      );
     }
   });
 
