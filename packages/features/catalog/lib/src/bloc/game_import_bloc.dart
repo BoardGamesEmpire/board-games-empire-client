@@ -120,10 +120,10 @@ class GameImportBloc extends Bloc<GameImportEvent, GameImportState> {
   /// The expansions imported with the game, by their ids at [gatewayId].
   final List<String> expansionExternalIds;
 
-  /// How long each poll waits before it is sent: 4 seconds, because the
-  /// server limits each route and a poll every 2 seconds sat close to the
-  /// limit (#595). The deadline counts time, so it is the same whatever this
-  /// is.
+  /// How long each poll waits before it is sent: 4 seconds, 15 polls a minute
+  /// where the server allows 20 on a route. Every 2 seconds was past that, and
+  /// a long import's polls were refused (#595). The deadline counts time, so
+  /// it is the same whatever this is.
   final Duration pollInterval;
 
   /// How long the polls run for a one-job batch before the import is said to
