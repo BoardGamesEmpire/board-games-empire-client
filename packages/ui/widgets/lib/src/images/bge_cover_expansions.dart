@@ -258,19 +258,26 @@ void handFocusOnFromBadge(
     if (leaving.context?.mounted == true && leaving.hasPrimaryFocus) {
       if (owner.context?.mounted == true && owner.canRequestFocus) {
         owner.requestFocus();
-      } else if (_scopeIsLaidOut(leaving)) {
-        _handOnAsTab(leaving);
+      } else {
+        handFocusOnAsTab(leaving);
       }
     }
     then();
   });
 }
 
-/// Moves the focus from [leaving] to the stop Tab would take it to, else to
-/// the one Shift+Tab would, brought into view as theirs are.
-void _handOnAsTab(FocusNode leaving) {
+/// Moves the focus from [leaving], which has it or has just asked for it, to
+/// the stop Tab would take it to, else to the one Shift+Tab would, brought
+/// into view as theirs are. With neither, it goes where the framework puts
+/// it: to the control the page focused before, else to the page.
+///
+/// [leaving] goes from the page's focus history with the focus, so that no
+/// pop gives focus back to it and no hand-off takes it for the control a pop
+/// would focus.
+void handFocusOnAsTab(FocusNode leaving) {
   final next = _stopBeside(leaving, forward: true);
   final stop = next ?? _stopBeside(leaving, forward: false);
+  leaving.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
   if (stop == null) return;
   FocusTraversalPolicy.defaultTraversalRequestFocusCallback(
     stop,
@@ -283,8 +290,9 @@ void _handOnAsTab(FocusNode leaving) {
 /// Whether every node in [node]'s scope has been laid out, which sorting
 /// the scope into Tab's order needs: it reads where each is drawn, and one
 /// with no size yet throws. At a frame's end each one built is laid out;
-/// this keeps a stop that some layout skipped from throwing, and leaves the
-/// focus to the framework then.
+/// this keeps a stop that some layout skipped, or that is asked about before
+/// its frame's layout, from throwing, and leaves the focus to the framework
+/// then.
 bool _scopeIsLaidOut(FocusNode node) {
   final scope = node.nearestScope;
   if (scope == null) return false;
@@ -301,8 +309,9 @@ bool _scopeIsLaidOut(FocusNode node) {
 /// The stop Tab, or Shift+Tab where not [forward], would move the focus to
 /// from [from], which has it, in the order the page's traversal groups set.
 /// Null at either end of the page's stops, where Tab would leave the page or
-/// go round to its other end.
+/// go round to its other end, and where the page isn't laid out.
 FocusNode? _stopBeside(FocusNode from, {required bool forward}) {
+  if (!_scopeIsLaidOut(from)) return null;
   // Asked of a policy that only notes where it would go: the order is the
   // traversal groups' own, whatever policy asks.
   FocusNode? found;

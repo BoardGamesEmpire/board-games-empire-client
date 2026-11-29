@@ -74,8 +74,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// A badge can also go while a route covers the page, and the page's focus
 /// history remembers it, as the control the pop gives focus back to. In a
 /// game's [BgeFocusHandoff], the pop then gives the focus to the cover, not
-/// to the control focused before the badge (#813). Outside one, as on a
-/// shelf, it goes to that control.
+/// to the control focused before the badge (#813). Where the cover takes no
+/// focus, the pop hands it on as Tab would, to the next stop after the tile,
+/// else to the one before it, brought into view (#1087). Outside a hand-off,
+/// as on a shelf, the pop gives it to the control focused before the badge,
+/// or with none, to the page.
 ///
 /// ## A missing part
 ///

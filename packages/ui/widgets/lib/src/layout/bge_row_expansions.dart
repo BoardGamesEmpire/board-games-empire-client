@@ -44,10 +44,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// and once the page is laid out, hands it on: to the tile, if the same
 /// update gave the row something to open, else as Tab would, to the next
 /// stop after the row, else to the one before it, brought into view, never
-/// to the page. It goes in the next frame. Under a covering route
-/// the pop gives focus to the item's first control, if it has one left,
-/// and otherwise to the control the page focused before this one, or with
-/// none, to the page.
+/// to the page. It goes in the next frame. Under a covering route, in a
+/// game's [BgeFocusHandoff], the pop gives focus to the item's first
+/// control, if it has one left, and otherwise hands it on in the same way,
+/// to the stop after the row or the one before it (#1087). Outside one, it
+/// goes to the control the page focused before this one, or with none, to
+/// the page.
 ///
 /// At large text, from [BgeThumbnail.titleHeightTextScale], the control
 /// stands [BgeTokens.spaceMd] down the row, level with the title's first

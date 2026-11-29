@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'package:ui/src/focus/focus_is_free.dart';
 import 'package:ui/src/focus/pointer_focus_flag.dart';
+import 'package:ui/src/images/bge_cover_expansions.dart';
 import 'package:ui/src/routes/bge_outer_route.dart';
 
 /// Where the items of one list or grid hand a game's keyboard focus to each
@@ -30,7 +31,9 @@ import 'package:ui/src/routes/bge_outer_route.dart';
 /// item gone, focus would land on the control focused before it, or on the
 /// page. So the scope keeps the game, and notes where the pop will put focus
 /// instead. Once the route above has gone, the replacement takes focus from
-/// there. Focus the user has moved since stays where it is.
+/// there. Focus the user has moved since stays where it is. An item that only
+/// moved, as under a [GlobalKey], has its control still, and the pop gives
+/// focus back to that.
 ///
 /// The control noted can go while the route covers the page, as a refresh
 /// banner's retry does once a sync succeeds, and the pop then puts focus on
@@ -49,8 +52,8 @@ import 'package:ui/src/routes/bge_outer_route.dart';
 /// A page route has gone when this route's secondary animation is dismissed.
 /// A pop-up, such as a picker, runs no secondary animation, and has gone once
 /// this route is current again. The scope acts once both hold, whichever comes
-/// last. Nothing happens if no item can take the game's focus by then, and a
-/// later pop gives it nothing either.
+/// last. Nothing happens if there is no item to take the game's focus by then,
+/// and a later pop gives it nothing either.
 ///
 /// A route can cover the page again during a page's exit. Its pop then gives
 /// the replacement the focus, unless the user had moved focus by the time it
@@ -80,6 +83,11 @@ import 'package:ui/src/routes/bge_outer_route.dart';
 /// place, among its controls, of the one that had it, else to its first. An
 /// item that folds the game away, or folds away the place it was in, takes
 /// it on the control it names (below).
+///
+/// An item with no control in it, such as an inert row whose expansions
+/// control went under a covering route, has nothing to take it. Focus goes
+/// on from the item as Tab would take it: to the next stop after it, else to
+/// the one before it, brought into view (#1087).
 ///
 /// ## A game in two places
 ///
@@ -207,6 +215,7 @@ class _Pending {
     this.identity,
     this.place, {
     required this.page,
+    required this.remembered,
     required this.control,
     required bool pointerFocus,
   }) : pointerFocus = PointerFocusFlag(value: pointerFocus);
@@ -217,7 +226,10 @@ class _Pending {
   /// The page whose focus history the pop gives focus back from.
   final FocusScopeNode page;
 
-  /// Which of the item's controls the pop would have given focus to.
+  /// The node in the item that the pop would have given focus to.
+  final FocusNode remembered;
+
+  /// Which of the item's controls takes the focus in its place.
   final int control;
 
   /// The item's focus a click gave, which a key press on the route above
@@ -279,9 +291,7 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
       // meanwhile is what this cover's pop gives back, to be kept in its turn
       // if its item leaves.
       if (pending != null && pending.page.focusedChild != pending.restoredTo) {
-        _pending = null;
-        _stopWatchingExit();
-        pending.pointerFocus.dispose();
+        _letGo(pending);
       }
       return;
     }
@@ -365,7 +375,12 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
     final remembered = page?.focusedChild;
     if (page == null || remembered == null) return;
     if (!remembered.ancestors.contains(node)) return;
-    _keep(item, page, control: item._controlHolding(remembered));
+    _keep(
+      item,
+      page,
+      remembered: remembered,
+      control: item._controlHolding(remembered),
+    );
   }
 
   /// Called as [leaving], a control inside [item], goes while [item] stays,
@@ -383,15 +398,21 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
     if (remembered != leaving && !remembered.ancestors.contains(leaving)) {
       return;
     }
-    _keep(item, page, control: item._controlHolding(to, without: leaving));
+    _keep(
+      item,
+      page,
+      remembered: remembered,
+      control: item._controlHolding(to, without: leaving),
+    );
   }
 
   /// Keeps [item]'s game for the pop to give focus back to, at [control]
   /// among the item's controls, and notes where the pop will put focus
-  /// instead once the frame has built.
+  /// instead of on [remembered] once the frame has built.
   void _keep(
     _BgeFocusHandoffState item,
     FocusScopeNode page, {
+    required FocusNode remembered,
     required int control,
   }) {
     // With a game already kept, this item is one the page focused before
@@ -401,6 +422,7 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
       item.widget.identity,
       item.widget.place,
       page: page,
+      remembered: remembered,
       control: control,
       pointerFocus: item._pointerFocus.value,
     );
@@ -410,14 +432,30 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
   /// Notes where the pop will put focus instead of on [pending]'s game,
   /// once the frame has built: the control its page focused last, or null
   /// for the page itself.
+  ///
+  /// If that is still the control the item left with, the item only moved,
+  /// as a row under a [GlobalKey] does, and the pop gives its control the
+  /// focus, so there is nothing to keep. A node that leaves the page leaves
+  /// its focus history too.
   void _noteAfterFrame(_Pending pending) {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
         if (!mounted) return;
-        pending.restoredTo = pending.page.focusedChild;
+        final noted = pending.page.focusedChild;
+        pending.restoredTo = noted;
+        if (noted == pending.remembered && pending == _pending) {
+          _letGo(pending);
+        }
       })
       // A post-frame callback doesn't ask for a frame.
       ..ensureVisualUpdate();
+  }
+
+  /// Ends [pending], the hand-off kept, with no focus handed on.
+  void _letGo(_Pending pending) {
+    _pending = null;
+    _stopWatchingExit();
+    pending.pointerFocus.dispose();
   }
 
   void _handOffAfterFrame(
@@ -510,7 +548,8 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
   }
 
   /// Gives the game's focus to the item [_targetOf] finds, with the state of
-  /// focus a click gave.
+  /// focus a click gave, or hands it on from that item if it has no control
+  /// to take it.
   ///
   /// When that state is new to the item, its controls were built for the
   /// other one. An ink fixes its focus tint's strength from the colour it
@@ -534,7 +573,10 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
     if (target == null) return;
     final item = target.item;
     final node = item._control(target.control);
-    if (node == null) return;
+    if (node == null) {
+      item._handOn();
+      return;
+    }
     if (item._pointerFocus.value == pointerFocus) {
       node.requestFocus();
       return;
@@ -703,7 +745,9 @@ class BgeFocusHandoff extends StatefulWidget {
   /// it, is the one the history holds last, the scope keeps the game as it
   /// does for an item that leaves: the pop gives focus to [to], or to the
   /// control in its place if the game has changed form meanwhile, once the
-  /// route above has gone, unless the user has moved focus since.
+  /// route above has gone, unless the user has moved focus since. If [to]
+  /// takes no focus, as an inert row's tile, it goes to the item's first
+  /// control, or with none left, on from the item as Tab would (#1087).
   ///
   /// It does nothing outside a [BgeFocusHandoffScope], or while no route
   /// covers the scope's page: a control that holds focus as it goes is the
@@ -818,6 +862,29 @@ class _BgeFocusHandoffState extends State<BgeFocusHandoff> {
   FocusNode? _control(int index) {
     final controls = _controls;
     return index < controls.length ? controls[index] : controls.firstOrNull;
+  }
+
+  /// Hands the focus on from the item, which has no control to take it, as
+  /// Tab would (#1087).
+  ///
+  /// Tab's order is read from a node the page's focus history holds last,
+  /// so the item's own is a stop for as long as that takes. The focus moves
+  /// once this has returned, straight to the stop found: nothing sees it on
+  /// the item, and no frame, rebuild or route finds the item a stop.
+  void _handOn() {
+    _node
+      ..canRequestFocus = true
+      ..skipTraversal = false
+      ..requestFocus();
+    try {
+      handFocusOnAsTab(_node);
+    } finally {
+      // Already off it, unless that threw.
+      _node
+        ..unfocus(disposition: UnfocusDisposition.previouslyFocusedChild)
+        ..canRequestFocus = false
+        ..skipTraversal = true;
+    }
   }
 
   @override
