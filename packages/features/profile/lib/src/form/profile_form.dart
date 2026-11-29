@@ -84,6 +84,13 @@ class _ProfileFormState extends State<ProfileForm> {
   /// check follows a new profile.
   late final FormGroup _form = profileFormGroup(() => widget.initial);
 
+  /// Around Save. It takes no focus itself.
+  final FocusNode _saveArea = FocusNode(
+    debugLabel: 'profile form save',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+
   StreamSubscription<Map<String, Object?>?>? _edits;
 
   /// Whether the form holds anything [ProfileForm.initial] doesn't.
@@ -120,10 +127,13 @@ class _ProfileFormState extends State<ProfileForm> {
       _form.reset(value: values);
       _changed = false;
     }
+    // The saved notice goes above Save, which may push it out of view.
+    if (widget.saved && !oldWidget.saved) keepFocusShownAfterFrame(_saveArea);
   }
 
   @override
   void dispose() {
+    _saveArea.dispose();
     unawaited(_edits?.cancel());
     _form.dispose();
     super.dispose();
@@ -297,10 +307,8 @@ class _ProfileFormState extends State<ProfileForm> {
   /// under it.
   ///
   /// Save disables as a save starts, and stays disabled once it lands, as
-  /// nothing then differs. A disabled button gives up keyboard focus to the
-  /// control focused before it, which for a user who tabbed to Save is the
-  /// search switch, so focus stays in the form rather than dropping to the
-  /// page; the form's test pins it.
+  /// nothing then differs. Keyboard focus stays in its place throughout,
+  /// held by [BgeOnlineOnly], until the user moves on (#741).
   List<Widget> _actions(BuildContext context, ProfileLocalizations l10n) {
     final failure = widget.failure;
     return [
@@ -312,21 +320,26 @@ class _ProfileFormState extends State<ProfileForm> {
         ),
         const BgeGap.md(),
       ],
-      BgeFormActions(
-        failure: failure == null
-            ? null
-            : BgeFormFailure(
-                key: ProfileForm.failureKey,
-                title: l10n.profileNotSavedTitle,
-                message: _failureMessage(l10n, failure),
-              ),
-        action: BgeOnlineOnly(
-          child: BgeSubmitButton(
-            key: ProfileForm.saveKey,
-            label: l10n.profileSave,
-            progressLabel: l10n.profileSaving,
-            submitting: widget.saving,
-            onPressed: _maySave(context) ? _submit : null,
+      Focus(
+        focusNode: _saveArea,
+        includeSemantics: false,
+        child: BgeFormActions(
+          failure: failure == null
+              ? null
+              : BgeFormFailure(
+                  key: ProfileForm.failureKey,
+                  title: l10n.profileNotSavedTitle,
+                  message: _failureMessage(l10n, failure),
+                ),
+          action: BgeOnlineOnly(
+            enabled: _maySave(context),
+            child: BgeSubmitButton(
+              key: ProfileForm.saveKey,
+              label: l10n.profileSave,
+              progressLabel: l10n.profileSaving,
+              submitting: widget.saving,
+              onPressed: _maySave(context) ? _submit : null,
+            ),
           ),
         ),
       ),

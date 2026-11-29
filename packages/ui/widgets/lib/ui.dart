@@ -34,10 +34,12 @@
 /// expansions under its row (#711),
 /// `BgeFocusHandoffScope` and `BgeFocusHandoff` by the Games and Collection
 /// lists and grids, whose games change form (#769, #711),
-/// `handFocusOnAfterFrame` and `focusAndShow` by the 14 post-frame hand-offs
+/// `handFocusOnAfterFrame` and `focusAndShow` by the 16 post-frame hand-offs
 /// and 5 direct ones of the admin dashboard, the staff households list,
-/// the household list and detail, the DataGateway list, detail and worklist,
-/// and the notifications list and row (#745),
+/// the household list, detail and invite list, the DataGateway list, detail
+/// and worklist, and the notifications list and row (#745, #741),
+/// `keepFocusShownAfterFrame` by `BgeFormActions`, the profile form and the
+/// settings groups, whose notices arrive above a focused Save (#741),
 /// `BgeRefreshBanner` by the 8 stale-data banners, on 4 lists, 2 detail
 /// screens, the home events section and the catalog's from-cache screens and
 /// quick look (#573, #607), `BgeRefreshButton` by the 3 lists with a Refresh
@@ -142,6 +144,7 @@ export 'src/focus/bge_pointer_focus.dart';
 export 'src/focus/bge_row_focus_ring.dart';
 export 'src/focus/focus_is_free.dart';
 export 'src/focus/hand_focus_on.dart';
+export 'src/focus/keep_focus_shown.dart';
 export 'src/forms/bge_dropdown_field.dart';
 export 'src/forms/bge_field_note.dart';
 export 'src/forms/bge_form_actions.dart';

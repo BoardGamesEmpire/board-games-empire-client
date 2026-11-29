@@ -22,10 +22,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// press of its own started is on its way.
 ///
 /// It relies on an enclosing `BgeOnlineOnly`, as both forms give it: that
-/// widget's `MergeSemantics` is what puts the [Semantics] this button sets
-/// above its [BgeInertButton], the live region and the disabled flag, on
-/// the button's own node. Without it they would not land on the button,
-/// and nothing would say why it is disabled offline.
+/// widget's `MergeSemantics` is what puts the live region this button sets
+/// above its [BgeInertButton] on the button's own node. Without it that
+/// would not land on the button, and nothing would say why it is disabled
+/// offline, nor keep its focus while it is. A caller that disables it online
+/// passes that to the `BgeOnlineOnly` too, as its `enabled`.
 class ApiKeySubmitButton extends StatelessWidget {
   const ApiKeySubmitButton({
     required this.label,
@@ -64,11 +65,6 @@ class ApiKeySubmitButton extends StatelessWidget {
     // Merged into one node with the button's, by a `BgeOnlineOnly` above.
     return Semantics(
       liveRegion: busy,
-      // Disabled, the merged node says so itself, as `BgeOnlineOnly` has it
-      // offline: Flutter's text-contrast guideline reads a node's own flags,
-      // and would otherwise hold the dimmed label to 4.5:1, which WCAG 1.4.3
-      // exempts. What a screen reader hears doesn't change.
-      enabled: onPressed == null ? false : null,
       child: BgeInertButton(
         inert: busy,
         label: label,

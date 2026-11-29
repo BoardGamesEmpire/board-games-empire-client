@@ -625,7 +625,9 @@ Flutter's semantics tree under `flutter test`.
   keep accessibility focus. On iOS they offer no focus action while busy.
 - **Online-only controls while offline** (the `BgeOnlineOnly` family, about 30
   controls). The reason should be read as part of the control's name or hint.
-  Menu items have it on a second line.
+  Menu items have it on a second line. A control that has focus as the
+  connection drops should keep it, in place, and read as unavailable; when the
+  connection is back it should read as available, still with focus (#741).
 - **`BgeLoadingState` and `BgeEmptyState`.** The label, or the title and body,
   should be one live region, read once.
 
@@ -640,6 +642,14 @@ follows input focus to:
 - the member outcome banner's Dismiss, or the member-count heading, after
   Make owner or Remove;
 - the leave-failure banner's Dismiss, after a failure disables the Leave row.
+
+The same check on the three lists of invites (a household's, the inbox and the
+sent invites), where Withdraw, Approve and Accept ask nothing (#741):
+
+- an action that its answer takes away, with its row or not: the outcome
+  banner's Dismiss;
+- that Dismiss, pressed: the page's heading. A second press there acts on no
+  invite.
 
 ### Focus hand-offs from #684 and #685
 
@@ -708,16 +718,12 @@ the press came: a key, a pointer, or the reader's double-tap, which moves
 no input focus. It moves focus only if focus is then free: on nothing, on
 the page, or still on the control that left. So with the reader, the
 cursor should land on the control named below. A press while input focus
-stays on another control moves nothing, but two kinds of press free focus
-first, and then the hand-off moves it as expected:
-
-- On desktop and the web, a mouse press on a chip while the search field
-  has focus first takes focus off the field, so the chip's neighbour takes
-  it.
-- While one row's take-back is out, every other Take back is disabled, so
-  one that held keyboard focus drops it. Once the pressed row has gone,
-  focus goes on from that row, and can land back on the Take back that
-  dropped it.
+stays on another control moves nothing, but one kind of press frees focus
+first, and then the hand-off moves it as expected: on desktop and the web, a
+mouse press on a chip while the search field has focus first takes focus off
+the field, so the chip's neighbour takes it. While one row's take-back is out,
+every other Take back is disabled; one that held keyboard focus keeps its
+place, and has the focus again once the write is over (#741).
 
 The hand-offs:
 
@@ -1040,11 +1046,13 @@ Fixed after the run, so no longer in the findings table:
 
 Two failures the guidelines report are not defects, and §3 describes both: a
 disabled control's dimmed label, and a control clipped by the viewport's top
-edge. The first reached the data gateway form's Add button and event detail's Add
-a date, answer chips and Add a note while a write is in flight:
-`BgeOnlineOnly` merges the control's semantics, and online the merged node
-carries no enabled state of its own, so the guideline measures its dimmed
-label. Those states pass `textContrast: false`; the enabled controls pass
-with contrast on. Offline the merged node now says disabled itself
-(`bge_online_only.dart`), so the offline states of those screens, the
-gateway detail and the household invite screens audit contrast too.
+edge. The first no longer reaches a control in `BgeOnlineOnly`, which merges the
+control's semantics: its merged node says disabled itself, offline, and online
+where the call site passes `enabled: false` (#50, #1123). So the states with
+such a control audit contrast too: the profile form with nothing to save, the
+data gateway and edit event forms as they send, Add people with no one picked,
+event detail with an answer in flight, and the sign-in methods withheld or
+offline. A call site that forgets `enabled` fails there. It still reaches the
+segments of create event and of the household invite form, which are disabled
+as the form sends and are merged by the segmented button: those two states pass
+`textContrast: false`.

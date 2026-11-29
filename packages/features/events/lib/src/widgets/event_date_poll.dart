@@ -270,6 +270,7 @@ class DatePollBlock extends StatelessWidget {
                           // wrapped, which would merge its chips into one
                           // node, and shows it once below.
                           BgeOnlineOnly(
+                            enabled: poll.answersOpen,
                             showNote: false,
                             child: ChoiceChip(
                               key: EventDetailScreen.pollAnswerKey(
@@ -350,6 +351,7 @@ class DatePollBlock extends StatelessWidget {
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: BgeOnlineOnly(
+                enabled: enabled,
                 child: TextButton.icon(
                   key: EventDetailScreen.confirmLeaderKey(id),
                   onPressed: enabled && online ? onConfirm : null,

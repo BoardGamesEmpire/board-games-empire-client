@@ -497,6 +497,7 @@ class NominationWriteButtonState extends State<NominationWriteButton>
       child: Listener(
         onPointerDown: (event) => widget.onPointerDown(event.kind),
         child: BgeOnlineOnly(
+          enabled: available || inert,
           showNote: false,
           child: BgeInertButton(
             inert: inert,

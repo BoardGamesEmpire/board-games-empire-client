@@ -83,9 +83,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///   with focus that it covers is brought back into view, as Tab would, for a
 ///   user who can see focus. So is the control that focus moves on to.
 /// - Offline the interview button and the switches are disabled, each saying
-///   why (#49). That is not a finished action, so by itself it moves no focus;
-///   the control just gives it up, as any disabled control does. Only in the
-///   same frame as an answer does focus move on, as above.
+///   why (#49). That is not a finished action, so by itself it moves no focus:
+///   the interview button's is held in its place until it is back (#741), and
+///   a switch just gives it up, as any disabled control does. Only in the same
+///   frame as an answer does focus move on, as above.
 ///
 /// A control also loses focus when the tree under it is rebuilt, so what comes
 /// and goes keeps the rest in place: the bar has a slot of its own whether it

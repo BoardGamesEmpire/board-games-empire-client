@@ -818,6 +818,7 @@ class _ApiKeyDetailState extends State<_ApiKeyDetail> {
           const BgeGap.md(),
         ],
         BgeOnlineOnly(
+          enabled: !toggling && !saving,
           key: const ValueKey('api_key_detail.delete_gate'),
           child: _DeleteButton(
             deleting: deleting,
@@ -964,6 +965,7 @@ class _ApiKeyDetailState extends State<_ApiKeyDetail> {
                     message: failureMessage,
                   ),
             action: BgeOnlineOnly(
+              enabled: !busy || saving,
               child: ApiKeySubmitButton(
                 buttonKey: ApiKeyDetailScreen.saveKey,
                 label: l10n.apiKeySaveSubmit,
@@ -1151,31 +1153,24 @@ class _DeleteButton extends StatelessWidget {
     final l10n = ApiKeysLocalizations.of(context);
     final label = deleting ? l10n.apiKeyDeleting : l10n.apiKeyDelete;
 
-    // Disabled while another write is out, the node `BgeOnlineOnly` merges
-    // it into says so itself, as `BgeOnlineOnly` has it offline: Flutter's
-    // text-contrast guideline reads a node's own flags, and would otherwise
-    // hold the dimmed label to 4.5:1, which WCAG 1.4.3 exempts.
-    return Semantics(
-      enabled: onPressed == null ? false : null,
-      child: BgeInertButton(
-        inert: deleting,
-        label: label,
-        onPressed: onPressed,
-        builder: (context, focusNode, onPressed) {
-          onFocusNode(focusNode);
-          return TextButton.icon(
-            key: ApiKeyDetailScreen.deleteKey,
-            focusNode: focusNode,
-            onPressed: onPressed,
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
-            icon: const Icon(Icons.delete_outline),
-            // TextButton.icon puts the label in a Flexible, so it wraps.
-            label: Text(label),
-          );
-        },
-      ),
+    return BgeInertButton(
+      inert: deleting,
+      label: label,
+      onPressed: onPressed,
+      builder: (context, focusNode, onPressed) {
+        onFocusNode(focusNode);
+        return TextButton.icon(
+          key: ApiKeyDetailScreen.deleteKey,
+          focusNode: focusNode,
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
+          icon: const Icon(Icons.delete_outline),
+          // TextButton.icon puts the label in a Flexible, so it wraps.
+          label: Text(label),
+        );
+      },
     );
   }
 }

@@ -510,16 +510,11 @@ void main() {
 
     auditScreen('ready', build: build, arrange: show);
 
-    // Add is on screen, disabled until someone is picked and dimmed by
-    // design: WCAG 1.4.3 exempts inactive controls. Online, its
-    // `BgeOnlineOnly` merge has no disabled state of its own, which is what
-    // the guideline reads, so it measures the label (#50). The page's other
-    // text is measured in 'ready' and 'picked, whole page'.
+    // Add is on screen, disabled until someone is picked.
     auditScreen(
       'ready, whole page',
       build: build,
       arrange: (tester) => wholePage(tester, show),
-      textContrast: false,
     );
 
     auditScreen(
@@ -539,13 +534,11 @@ void main() {
       },
     );
 
-    // As 'ready, whole page': Add is disabled, with no one picked. The
-    // note's own text is measured in 'someone already on'.
+    // As 'ready, whole page': Add is disabled, with no one picked.
     auditScreen(
       'someone already on, whole page',
       build: build,
       arrange: (tester) => wholePage(tester, alreadyOn),
-      textContrast: false,
     );
 
     auditScreen(

@@ -227,10 +227,11 @@ class _NominationVoteControlState extends State<NominationVoteControl> {
                     value: type,
                     enabled: pressable(type),
                     // Each choice carries the offline reason; the group is not
-                    // wrapped, which would merge its choices into one node, and
-                    // shows it once below.
-                    label: BgeOnlineOnly(
-                      showNote: false,
+                    // wrapped in a `BgeOnlineOnly`, which would merge its
+                    // choices into one node, and shows it once below. Nor is
+                    // the label, which is inside the choice's own focus stop.
+                    label: Semantics(
+                      hint: BgeConnectivityScope.onlineOnlyReasonOf(context),
                       // Three share the row's width, so a label too long for
                       // its third at large text scales down, its mark with it,
                       // and never wraps or clips. One line: a segment's height
@@ -327,6 +328,7 @@ class _NoteButton extends StatelessWidget {
     };
 
     return BgeOnlineOnly(
+      enabled: onPressed != null,
       showNote: false,
       child: BgeInertButton(
         inert: inert,

@@ -1190,6 +1190,7 @@ class _OfferGamesButtonState extends State<_OfferGamesButton>
           focusNode: widget.area,
           includeSemantics: false,
           child: BgeOnlineOnly(
+            enabled: (widget.enabled && !notGoing) || inert,
             showNote: false,
             child: Semantics(
               hint: reason,

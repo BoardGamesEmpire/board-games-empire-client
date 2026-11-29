@@ -57,7 +57,7 @@ bool settingsGroupMaySave(
 ///   not take focus itself. A failure still shows: a refused save whose
 ///   access check then takes [maySave] away must not vanish unexplained,
 ///   while the form puts back the saved values.
-class SettingsGroupActions extends StatelessWidget {
+class SettingsGroupActions extends StatefulWidget {
   const SettingsGroupActions({
     required this.maySave,
     required this.saving,
@@ -111,28 +111,43 @@ class SettingsGroupActions extends StatelessWidget {
   final Widget? trailing;
 
   @override
+  State<SettingsGroupActions> createState() => _SettingsGroupActionsState();
+}
+
+class _SettingsGroupActionsState extends State<SettingsGroupActions> {
+  @override
+  void didUpdateWidget(SettingsGroupActions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The saved notice goes above Save, which may push it out of view.
+    if (widget.saved && !oldWidget.saved) {
+      keepFocusShownAfterFrame(widget.focusNode);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = ServerSettingsLocalizations.of(context);
     final offline = BgeConnectivityScope.offlineOf(context);
-    final failure = this.failure;
-    final trailing = this.trailing;
+    final failure = widget.failure;
+    final trailing = widget.trailing;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (saved || maySave || failure != null) const BgeGap.lg(),
-        if (saved) ...[
+        if (widget.saved || widget.maySave || failure != null)
+          const BgeGap.lg(),
+        if (widget.saved) ...[
           BgeInlineBanner(
-            key: savedKey,
+            key: widget.savedKey,
             tone: BgeBannerTone.success,
-            message: savedMessage,
+            message: widget.savedMessage,
           ),
           const BgeGap.md(),
         ],
-        if (maySave)
+        if (widget.maySave)
           Focus(
-            focusNode: focusNode,
+            focusNode: widget.focusNode,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
@@ -141,11 +156,12 @@ class SettingsGroupActions extends StatelessWidget {
                   failure: failure == null
                       ? null
                       : BgeFormFailure(
-                          key: failureKey,
-                          title: failureTitle,
+                          key: widget.failureKey,
+                          title: widget.failureTitle,
                           message: settingsSaveFailureMessage(l10n, failure),
                         ),
                   action: BgeOnlineOnly(
+                    enabled: !widget.saving && !widget.otherGroupSaving,
                     // One note for the group, drawn below: Save and
                     // [trailing] alike.
                     showNote: false,
@@ -155,22 +171,22 @@ class SettingsGroupActions extends StatelessWidget {
                     // hint. The Send test email button's reasons are both
                     // drawn, so it carries both.
                     child: Semantics(
-                      hint: otherGroupSaving && !offline
+                      hint: widget.otherGroupSaving && !offline
                           ? l10n.settingsOtherGroupSaving
                           : null,
                       child: BgeSubmitButton(
-                        key: saveKey,
-                        label: saveLabel,
-                        progressLabel: savingLabel,
-                        submitting: saving,
+                        key: widget.saveKey,
+                        label: widget.saveLabel,
+                        progressLabel: widget.savingLabel,
+                        submitting: widget.saving,
                         onPressed:
                             settingsGroupMaySave(
                               context,
-                              maySave: maySave,
-                              saving: saving,
-                              otherGroupSaving: otherGroupSaving,
+                              maySave: widget.maySave,
+                              saving: widget.saving,
+                              otherGroupSaving: widget.otherGroupSaving,
                             )
-                            ? onSave
+                            ? widget.onSave
                             : null,
                       ),
                     ),
@@ -188,9 +204,9 @@ class SettingsGroupActions extends StatelessWidget {
         // As BgeFormActions draws it, without the Save it sits on.
         else if (failure != null)
           BgeInlineBanner(
-            key: failureKey,
+            key: widget.failureKey,
             tone: BgeBannerTone.error,
-            title: failureTitle,
+            title: widget.failureTitle,
             message: settingsSaveFailureMessage(l10n, failure),
           ),
       ],

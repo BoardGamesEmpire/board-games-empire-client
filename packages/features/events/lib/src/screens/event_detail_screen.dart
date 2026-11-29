@@ -2714,6 +2714,7 @@ class _AddPeopleButtonState extends State<_AddPeopleButton>
         : l10n.eventsAddAttendee;
 
     return BgeOnlineOnly(
+      enabled: widget.enabled || inert,
       child: BgeInertButton(
         inert: inert,
         label: label,

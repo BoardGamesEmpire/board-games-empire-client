@@ -471,6 +471,7 @@ class _MethodRow extends StatelessWidget {
         // The password row has none (#582).
         if (!row.method.isPassword)
           BgeOnlineOnly(
+            enabled: onUnlink != null,
             showNote: false,
             child: BgeInertButton(
               inert: unlinking,
@@ -535,6 +536,7 @@ class _LinkButton extends StatelessWidget {
     ).merge(_wrappingShape(context));
 
     return BgeOnlineOnly(
+      enabled: supported && onPressed != null,
       showNote: false,
       child: BgeInertButton(
         inert: linking,

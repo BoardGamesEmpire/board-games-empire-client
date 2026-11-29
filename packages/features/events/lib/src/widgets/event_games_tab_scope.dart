@@ -718,12 +718,17 @@ class EventGamesTabController extends ChangeNotifier {
   }
 
   /// Where among the controls of the row [area] holds the primary focus is,
-  /// as an index: 0, its head, where it is on none of them.
+  /// as an index: 0, its head, where it is on none of them. A `BgeFocusPark`
+  /// holds a disabled control's focus on a node around it, and counts as that
+  /// control (#741).
   static int _placeOfFocus(FocusNode area) {
     final focus = FocusManager.instance.primaryFocus;
     if (focus == null) return 0;
     final index = _controlsOf(area).indexWhere(
-      (control) => control == focus || focus.ancestors.contains(control),
+      (control) =>
+          control == focus ||
+          focus.ancestors.contains(control) ||
+          focus.descendants.contains(control),
     );
     return index < 0 ? 0 : index;
   }

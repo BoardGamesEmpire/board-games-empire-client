@@ -1236,10 +1236,9 @@ void main() {
           isTrue,
         );
       },
-      // The failing nodes are the mode segments and the Send button, all
-      // disabled while the send is in flight and drawn dimmed by design;
-      // WCAG 1.4.3 exempts inactive controls, and the enabled ones pass in
-      // 'ready'.
+      // The failing nodes are the mode segments, disabled while the send is
+      // in flight and drawn dimmed by design; WCAG 1.4.3 exempts inactive
+      // controls, and the enabled ones pass in 'ready'.
       textContrast: false,
       settle: false,
     );

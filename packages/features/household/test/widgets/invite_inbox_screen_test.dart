@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
 import 'package:household/l10n/household_localizations.dart';
@@ -12,6 +13,7 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/fake_household_invite_remote.dart';
+import '../support/focus_walk.dart';
 
 const _onlineOnlyCopy = "Available when you're online";
 
@@ -70,6 +72,77 @@ void main() {
       onOpenSent: onOpenSent,
     ),
   );
+
+  group('focus on an answer as it lands (#741)', () {
+    final dismiss = find.widgetWithText(TextButton, 'Dismiss');
+
+    Finder accept(String id) => find.byKey(InviteInboxScreen.acceptKey(id));
+    Finder decline(String id) => find.byKey(InviteInboxScreen.declineKey(id));
+
+    /// Three pending invites, all answered with success.
+    Future<void> load(WidgetTester tester) async {
+      remote
+        ..onFetchInbox = ((_, _) async => pageOf([
+          for (final id in const ['i_1', 'i_2', 'i_3']) _received(id),
+        ]))
+        ..onAccept = ((id) async => (
+          invite: _received(id, status: HouseholdInviteStatus.accepted),
+          householdId: 'hh_9',
+        ))
+        ..onDecline = (id) async =>
+            _received(id, status: HouseholdInviteStatus.declined);
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+    }
+
+    for (final backwards in const [false, true]) {
+      testWidgets('hands it from Accept to the Dismiss, and that to the '
+          'heading, with no other invite answered'
+          '${backwards ? ', by Shift+Tab' : ''}', (tester) async {
+        await load(tester);
+        await walkTo(tester, accept(backwards ? 'i_3' : 'i_1'));
+        await walkTo(tester, accept('i_2'), backwards: backwards);
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        await pumpHandOff(tester);
+        expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
+
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        await pumpHandOff(tester);
+        expect(dismiss, findsNothing);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'InviteInboxScreen.heading',
+        );
+
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(
+          remote.calls.where((call) => !call.startsWith('fetch')),
+          ['accept(i_2)'],
+        );
+      });
+    }
+
+    testWidgets('hands it from Decline, answered in its dialog, to no other '
+        "invite's button", (tester) async {
+      await load(tester);
+      await walkTo(tester, accept('i_2'));
+      await walkTo(tester, decline('i_2'));
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await walkTo(tester, find.byKey(InviteInboxScreen.declineConfirmKey));
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
+
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        remote.calls.where((call) => !call.startsWith('fetch')),
+        ['decline(i_2)'],
+      );
+    });
+  });
 
   testWidgets('every row is outlined (#647)', (tester) async {
     remote.onFetchInbox = (_, _) async =>

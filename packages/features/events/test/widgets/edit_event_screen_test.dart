@@ -1222,10 +1222,7 @@ void main() {
         }),
       );
 
-      // Save spins while the answer is held, so this never settles. The
-      // failing node is Save, disabled while the save is on its way and
-      // dimmed by design: WCAG 1.4.3 exempts inactive controls. A false
-      // finding: see `docs/design/ACCESSIBILITY_AUDIT.md` §3.
+      // Save spins while the answer is held, so this never settles.
       auditScreen(
         'saving',
         build: build(
@@ -1243,7 +1240,6 @@ void main() {
             isA<EditEventSaving>(),
           );
         },
-        textContrast: false,
         settle: false,
       );
 

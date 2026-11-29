@@ -16,6 +16,7 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/fake_household_invite_remote.dart';
+import '../support/focus_walk.dart';
 import '../support/invite_filter_menu_support.dart';
 
 class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
@@ -265,6 +266,190 @@ void main() {
         isNotNull,
       );
     }
+  });
+
+  group('focus on a row as its action lands (#741)', () {
+    late Completer<HouseholdInvite> answer;
+
+    /// Three rows of the viewer's own that await approval, with [answer]
+    /// held.
+    Future<void> load(
+      WidgetTester tester, {
+      HouseholdInviteFilter filter = HouseholdInviteFilter.open,
+    }) async {
+      answer = Completer<HouseholdInvite>();
+      remote
+        ..listing([
+          for (final id in const ['i_1', 'i_2', 'i_3'])
+            invite(
+              id,
+              inviterId: _me,
+              status: HouseholdInviteStatus.awaitingApproval,
+            ),
+        ])
+        ..onApprove = ((_, _) => answer.future)
+        ..onWithdraw = (id) async => invite(
+          id,
+          inviterId: _me,
+          status: HouseholdInviteStatus.withdrawn,
+        );
+      await tester.pumpWidget(harness(initialFilter: filter));
+      await tester.pumpAndSettle();
+    }
+
+    Finder action(HouseholdInviteRowAction action, String id) =>
+        find.byKey(HouseholdInviteTile.actionKey(action, id));
+
+    final dismiss = find.widgetWithText(TextButton, 'Dismiss');
+
+    for (final (way, filter) in const [
+      ('come to by Tab', HouseholdInviteFilter.open),
+      ('come to by Shift+Tab', HouseholdInviteFilter.open),
+      (
+        'whose row leaves with it',
+        HouseholdInviteFilter.awaitingApproval,
+      ),
+    ]) {
+      testWidgets('an Approve $way hands focus to the Dismiss, and a second '
+          'Enter acts on no invite', (tester) async {
+        await load(tester, filter: filter);
+        if (way.contains('Shift')) {
+          await walkTo(
+            tester,
+            action(HouseholdInviteRowAction.withdraw, 'i_2'),
+          );
+        }
+        await walkTo(
+          tester,
+          action(HouseholdInviteRowAction.approve, 'i_2'),
+          backwards: way.contains('Shift'),
+        );
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        answer.complete(invite('i_2', inviterId: _me));
+        await pumpHandOff(tester);
+
+        expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(
+          remote.calls.where((call) => !call.startsWith('fetch')),
+          ['approve(hh_1, i_2)'],
+        );
+      });
+    }
+
+    testWidgets('a refused Approve has its focus back', (tester) async {
+      await load(tester);
+      final approve = action(HouseholdInviteRowAction.approve, 'i_2');
+      await walkTo(tester, approve);
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      answer.completeError(refused(429));
+      await pumpHandOff(tester);
+
+      expect(dismiss, findsOneWidget);
+      expect(focusNodeOf(tester, approve).hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('a control that goes on a page over the list hands nothing '
+        'on', (tester) async {
+      await load(tester);
+      await walkTo(tester, action(HouseholdInviteRowAction.approve, 'i_2'));
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      final shown = ValueNotifier(true);
+      addTearDown(shown.dispose);
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (context) => Scaffold(
+                body: ValueListenableBuilder(
+                  valueListenable: shown,
+                  builder: (context, shown, _) => shown
+                      ? TextButton(
+                          autofocus: true,
+                          onPressed: () {},
+                          child: const Text('Over'),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          )
+          .ignore();
+      await tester.pumpAndSettle();
+      expect(
+        focusNodeOf(
+          tester,
+          find.widgetWithText(TextButton, 'Over'),
+        ).hasPrimaryFocus,
+        isTrue,
+        reason: 'precondition',
+      );
+      shown.value = false;
+      answer.complete(invite('i_2', inviterId: _me));
+      await pumpHandOff(tester);
+
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        isNot('HouseholdInviteListScreen.dismiss'),
+      );
+    });
+
+    testWidgets('a user who has gone on stays where they are', (tester) async {
+      await load(tester);
+      await walkTo(tester, action(HouseholdInviteRowAction.approve, 'i_2'));
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      final next = action(HouseholdInviteRowAction.approve, 'i_3');
+      await walkTo(tester, next);
+      answer.complete(invite('i_2', inviterId: _me));
+      await pumpHandOff(tester);
+
+      expect(dismiss, findsOneWidget);
+      expect(focusNodeOf(tester, next).hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets("the outcome's Dismiss hands focus to the heading, and the "
+        'next Enter withdraws nothing', (tester) async {
+      await load(tester, filter: HouseholdInviteFilter.awaitingApproval);
+      await walkTo(tester, action(HouseholdInviteRowAction.withdraw, 'i_1'));
+      await walkTo(tester, action(HouseholdInviteRowAction.withdraw, 'i_2'));
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await pumpHandOff(tester);
+      expect(
+        focusNodeOf(tester, dismiss).hasPrimaryFocus,
+        isTrue,
+        reason: 'precondition',
+      );
+
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await pumpHandOff(tester);
+      expect(dismiss, findsNothing);
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        'HouseholdInviteListScreen.heading',
+      );
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        remote.calls.where((call) => !call.startsWith('fetch')),
+        ['withdraw(i_2)'],
+      );
+    });
+
+    testWidgets('a Dismiss pressed with focus elsewhere leaves it there', (
+      tester,
+    ) async {
+      await load(tester, filter: HouseholdInviteFilter.awaitingApproval);
+      await tester.tap(action(HouseholdInviteRowAction.withdraw, 'i_2'));
+      await pumpHandOff(tester);
+      final next = action(HouseholdInviteRowAction.approve, 'i_3');
+      await walkTo(tester, next);
+      await tester.tap(dismiss);
+      await pumpHandOff(tester);
+
+      expect(dismiss, findsNothing);
+      expect(focusNodeOf(tester, next).hasPrimaryFocus, isTrue);
+    });
   });
 
   testWidgets('the empty, denied and failed states', (tester) async {

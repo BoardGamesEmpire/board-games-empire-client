@@ -63,6 +63,7 @@ class MailTestPanel extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         BgeOnlineOnly(
+          enabled: reason == null,
           showNote: false,
           // Merged into the button's node by the wrapper above it, so the
           // reason is read with the button.

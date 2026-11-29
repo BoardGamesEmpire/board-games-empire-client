@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:ui/src/connectivity/bge_connectivity_scope.dart';
+import 'package:ui/src/focus/bge_focus_park.dart';
 
 /// The reason line shared by [BgeOnlineOnly] and [BgeOnlineOnlyLabel]:
 /// `bodySmall` in `onSurfaceVariant`, which the scheme tests cover on every
@@ -13,7 +14,8 @@ TextStyle? _reasonStyle(BuildContext context) {
 }
 
 /// Wraps a direct-write control so that offline, its disabled state says why
-/// (#49).
+/// (#49), and so that disabled, online or off, it keeps the user's place
+/// (#741).
 ///
 /// The control sits in a `MergeSemantics(Semantics(hint: reason))`, so
 /// offline a screen reader meets one node: the control's own label and state,
@@ -24,18 +26,46 @@ TextStyle? _reasonStyle(BuildContext context) {
 /// The tree has one shape online and offline, so the control keeps its
 /// element, its state and its semantics node when the connection comes and
 /// goes: a busy submit's live progress label is not announced again, and a
-/// button keeps its ink and focus.
+/// button keeps its ink.
+///
+/// The control is unavailable while offline, and while [enabled] is false: the
+/// merged node then says that it isn't enabled. A disabled control can't hold
+/// focus, so a [BgeFocusPark] inside the `MergeSemantics` holds the focus it
+/// had, whatever disabled it, in its place, until it is available again or
+/// the user moves on. The node reads as focused meanwhile.
 ///
 /// The caller still sets `onPressed: null` (or `onSelected: null`) from
-/// `BgeConnectivityScope.offlineOf`; this widget only explains.
+/// `BgeConnectivityScope.offlineOf`, and passes [enabled]; this widget only
+/// explains, and keeps the place.
 ///
 /// Do not wrap a group of controls in one: `MergeSemantics` would fold a row
 /// of chips into a single node. Wrap each with `showNote: false`, and put one
 /// [BgeOnlineOnlyNote] under the group.
+///
+/// Nor put one inside a control, as on a segment's label: the stop that loses
+/// focus is the control's, and the park holds only focus that was under it.
+/// Such a label takes the reason alone, as a `Semantics` hint of
+/// `BgeConnectivityScope.onlineOnlyReasonOf`.
 class BgeOnlineOnly extends StatelessWidget {
-  const BgeOnlineOnly({required this.child, this.showNote = true, super.key});
+  const BgeOnlineOnly({
+    required this.child,
+    this.enabled = true,
+    this.showNote = true,
+    super.key,
+  });
 
   final Widget child;
+
+  /// Whether the control is available, the connection apart: false where the
+  /// caller builds it disabled for another reason (#1123). Without it the
+  /// merged node doesn't say disabled online, and the text-contrast check
+  /// fails the dimmed label.
+  ///
+  /// A caller whose own flag takes in the connection may pass that: offline
+  /// the control is unavailable either way. A control that is inert, as a
+  /// `BgeInertButton` is while its own press runs, is available here: its
+  /// own node says that it isn't enabled.
+  final bool enabled;
 
   /// Whether to draw the reason as a note below [child] while offline.
   final bool showNote;
@@ -50,15 +80,16 @@ class BgeOnlineOnly extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         MergeSemantics(
-          // Offline the merged node says disabled itself, not only through
-          // what it merges: Flutter's text-contrast guideline reads a node's
-          // own flags, and would otherwise hold the control's dimmed label to
-          // 4.5:1, which WCAG 1.4.3 exempts (#50). What a screen reader hears
-          // doesn't change: the merged control already says disabled.
+          // Unavailable, the merged node says disabled itself, not only
+          // through what it merges: Flutter's text-contrast guideline reads a
+          // node's own flags, and would otherwise hold the control's dimmed
+          // label to 4.5:1, which WCAG 1.4.3 exempts (#50). What a screen
+          // reader hears doesn't change: the merged control already says
+          // disabled.
           child: Semantics(
             hint: reason,
-            enabled: reason == null ? null : false,
-            child: child,
+            enabled: enabled && reason == null ? null : false,
+            child: BgeFocusPark(child: child),
           ),
         ),
         if (showNote && reason != null) const BgeOnlineOnlyNote(),

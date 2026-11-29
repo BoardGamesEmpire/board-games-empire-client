@@ -1243,10 +1243,6 @@ void main() {
           await loaded(methods: [_authentikRow, _retiredRow])(tester, theme);
         },
         arrange: wholePage,
-        // The withheld Unlink and the Link this device can't start are
-        // disabled and drawn dimmed by design; WCAG 1.4.3 exempts inactive
-        // controls, and the enabled ones pass in 'loaded, whole page'.
-        textContrast: false,
       );
 
       auditScreen(
@@ -1259,9 +1255,6 @@ void main() {
           await wholePage(tester);
           expect(find.text(_notOffered), findsOneWidget);
         },
-        // The withheld Unlink is disabled and drawn dimmed by design; WCAG
-        // 1.4.3 exempts inactive controls.
-        textContrast: false,
       );
 
       auditScreen(
@@ -1271,8 +1264,6 @@ void main() {
           await wholePage(tester);
           expect(find.text(_offlineReason), findsOneWidget);
         },
-        // Every control is disabled offline; WCAG 1.4.3 exempts them.
-        textContrast: false,
       );
 
       auditScreen(

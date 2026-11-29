@@ -216,6 +216,7 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
               ),
               const BgeGap.lg(),
               BgeOnlineOnly(
+                enabled: _picked != null,
                 child: BgeSubmitButton(
                   key: AddAttendeeScreen.addKey,
                   label: l10n.eventsAddAttendeeAdd,

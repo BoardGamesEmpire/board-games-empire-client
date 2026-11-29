@@ -230,6 +230,7 @@ class _EditHouseholdFormState extends State<EditHouseholdForm> {
           BgeFormActions(
             failure: widget.failure,
             action: BgeOnlineOnly(
+              enabled: !widget.submitting,
               child: BgeSubmitButton(
                 key: EditHouseholdForm.submitButtonKey,
                 label: l10n.editHouseholdSave,

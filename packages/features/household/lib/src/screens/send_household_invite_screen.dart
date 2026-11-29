@@ -705,6 +705,7 @@ class _SendFormState extends State<_SendForm> {
                       )
                     : null,
                 action: BgeOnlineOnly(
+                  enabled: !submitting,
                   child: BgeSubmitButton(
                     key: SendHouseholdInviteScreen.submitKey,
                     label: l10n.inviteSendSubmit,

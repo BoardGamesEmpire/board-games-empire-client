@@ -27,15 +27,18 @@ typedef BgeInertButtonBuilder = Widget Function(
 /// while the pass it started runs, a menu while the write it chose runs, a
 /// row's arrow at the end it moves towards. A control that is unavailable
 /// for a reason no press of its own causes, such as being offline (#49), is
-/// disabled instead. Two groups are the exception. While a provider sign-in is
-/// open, its sibling provider buttons are inert with the pressed one, so the
-/// group reads the same whichever a user lands on (#583). In the game search's
-/// picks bar, Import is inert with Clear: a screen reader's tap on Clear moves
-/// no input focus, so it can empty the picks while Import has it (#595).
+/// disabled instead, and `BgeOnlineOnly`, or a `BgeFocusPark`, holds its focus
+/// in its place until it is available again (#741). Two groups are the
+/// exception. While a provider sign-in is open, its sibling provider buttons
+/// are inert with the pressed one, so the group reads the same whichever a
+/// user lands on (#583). In the game search's picks bar, Import is inert with
+/// Clear: a screen reader's tap on Clear moves no input focus, so it can empty
+/// the picks while Import has it (#595).
 ///
 /// A null [onPressed] disables it in place, as it would a Material button: it
 /// takes no focus, and the same node reads as not enabled, with no tap and no
-/// focus action. For a control that is inert after its own press and disabled
+/// focus action. A park round it holds the focus it had, as for any disabled
+/// control (#741). For a control that is inert after its own press and disabled
 /// after another's, as each of a group of choices is (#508): one tree in all
 /// three states, so its focus node and its semantics node stay its own.
 ///

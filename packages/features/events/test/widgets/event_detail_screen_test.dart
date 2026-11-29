@@ -11285,12 +11285,6 @@ void main() {
         remote: () => serving(rsvp: (_) => Completer<EventAttendee>().future),
       ),
       settle: false,
-      // Add a date, Going, Not going and Add a note are disabled while it is
-      // out, and a disabled control's dimmed label is exempt (WCAG 1.4.3).
-      // Each sits in `BgeOnlineOnly`'s merge, whose own node says disabled
-      // only while offline, and that is what the guideline reads, so online
-      // it measures them all the same (#50).
-      textContrast: false,
       arrange: (tester) async {
         await showing(tester, host);
         await useWholePage(tester);

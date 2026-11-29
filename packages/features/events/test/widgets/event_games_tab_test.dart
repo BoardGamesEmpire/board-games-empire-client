@@ -645,6 +645,15 @@ void main() {
   FocusNode takeBackFocus(WidgetTester tester, String id) =>
       tester.widget<ButtonStyleButton>(takeBack(id)).focusNode!;
 
+  /// Where a disabled Take back's focus is held (#741).
+  FocusNode takeBackPark(WidgetTester tester, String id) => Focus.of(
+    tester.element(
+      find
+          .ancestor(of: takeBack(id), matching: find.byType(BgeInertButton))
+          .first,
+    ),
+  );
+
   FocusNode nominateFocus(WidgetTester tester, String id) =>
       tester.widget<ButtonStyleButton>(nominateOn(id)).focusNode!;
 
@@ -3706,9 +3715,35 @@ void main() {
         expect(takeBackFocus(tester, wingspanMine.id).hasPrimaryFocus, isTrue);
       });
 
+      testWidgets('on, from a Take back holding its place offline as a read '
+          "takes its row away, to the next row's Take back (#741)", (
+        tester,
+      ) async {
+        final offline = ValueNotifier(false);
+        addTearDown(offline.dispose);
+        served = [catanMine, wingspanMine, azul];
+        await showGames(tester, offline: offline);
+        takeBackFocus(tester, catanMine.id).requestFocus();
+        await tester.pump();
+        offline.value = true;
+        await tester.pump();
+        expect(takeBackPark(tester, catanMine.id).hasPrimaryFocus, isTrue);
+
+        // Back online as the read lands, in one frame.
+        offline.value = false;
+        served = [wingspanMine, azul];
+        blocOf<EventGamesBloc>(tester).add(
+          const EventGamesRequested('e-1', ['att-me', 'att-ada', 'att-bo']),
+        );
+        await animate(tester);
+
+        expect(row(catanMine.id), findsNothing);
+        expect(takeBackFocus(tester, wingspanMine.id).hasPrimaryFocus, isTrue);
+      });
+
       testWidgets("by pointer on one row while keyboard focus is on another's "
-          'Take back: that one is disabled for the write, drops focus, and '
-          'takes it back once the pressed row has gone', (tester) async {
+          'Take back: that one is disabled for the write, keeps its place, '
+          'and has focus again once the write is over (#741)', (tester) async {
         served = [azul, catanMine, wingspanMine];
         await showGames(tester);
         final held = Completer<void>();
@@ -3722,19 +3757,18 @@ void main() {
         await settle(tester);
 
         // One write at a time: Catan's Take back is disabled while
-        // Wingspan's is out, and a disabled button holds no focus.
+        // Wingspan's is out, and a disabled button holds no focus, so its
+        // place is held for it.
         expect(remote.takeBacks, hasLength(1));
         expect(
           tester.widget<ButtonStyleButton>(takeBack(catanMine.id)).onPressed,
           isNull,
         );
         expect(catan.hasFocus, isFalse);
-        expect(
-          FocusManager.instance.primaryFocus,
-          anyOf(isNull, isA<FocusScopeNode>()),
-        );
+        expect(takeBackPark(tester, catanMine.id).hasPrimaryFocus, isTrue);
 
-        // Wingspan's row goes, and focus, free, goes to the one before it.
+        // Wingspan's row goes, and Catan's Take back, on again, has the focus
+        // it held.
         served = [azul, catanMine];
         held.complete();
         await animate(tester);

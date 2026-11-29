@@ -1932,6 +1932,50 @@ void main() {
         expect(nameInput(tester).readOnly, isFalse);
       });
 
+      for (final (name, button, focus) in [
+        ('Save', saveButton, saveFocus),
+        ('Delete', deleteButton, deleteFocus),
+      ]) {
+        testWidgets('while a toggle is on its way $name, disabled, holds its '
+            'place, and has focus again after it (#741)', (tester) async {
+          final answer = Completer<ApiKey>();
+          when(
+            () => remote.update('k_1', any()),
+          ).thenAnswer((_) => answer.future);
+          final semantics = tester.ensureSemantics();
+          await show(tester);
+          focus(tester).requestFocus();
+          await tester.pump();
+
+          await tapSwitch(tester);
+          await pumpEvent(tester);
+
+          expect(focus(tester).canRequestFocus, isFalse);
+          expect(
+            Focus.of(
+              tester.element(
+                find.ancestor(
+                  of: button(),
+                  matching: find.byType(BgeInertButton),
+                ),
+              ),
+            ).hasPrimaryFocus,
+            isTrue,
+          );
+          await tester.pump();
+          expect(
+            tester.getSemantics(button()),
+            isSemantics(isEnabled: false, isFocused: true, hasTapAction: false),
+          );
+
+          answer.complete(key.copyWith(enabled: false));
+          await tester.pumpAndSettle();
+
+          expect(focus(tester).hasPrimaryFocus, isTrue);
+          semantics.dispose();
+        });
+      }
+
       testWidgets('while a toggle is on its way Save waits, disabled, and the '
           'fields are read-only', (tester) async {
         final answer = Completer<ApiKey>();
@@ -2330,6 +2374,24 @@ void main() {
         await tester.pumpAndSettle();
         await whole(tester);
         expect(find.text(notEditable), findsOneWidget);
+      },
+    );
+
+    auditScreen(
+      'turning it off, whole, with Save and Delete waiting',
+      build: screenWith(
+        () => when(
+          () => remote.update('k_1', any()),
+        ).thenAnswer((_) => Completer<ApiKey>().future),
+      ),
+      settle: false,
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        await whole(tester);
+        await tester.tap(enabledSwitch());
+        await pumpEvent(tester);
+        expect(tester.widget<FilledButton>(saveButton()).onPressed, isNull);
+        expect(tester.widget<TextButton>(deleteButton()).onPressed, isNull);
       },
     );
 

@@ -101,8 +101,14 @@ class HouseholdInviteTile extends StatelessWidget {
                       //
                       // Approve first: on a row awaiting approval it is the
                       // answer most likely wanted.
+                      //
+                      // Keyed, since they come and go: unkeyed, the place of
+                      // one that has gone would be the next one's, and a
+                      // second press would do that (#741).
                       if (actions.contains(HouseholdInviteRowAction.approve))
                         BgeOnlineOnly(
+                          key: const ValueKey(HouseholdInviteRowAction.approve),
+                          enabled: !busy,
                           showNote: false,
                           child: FilledButton.tonal(
                             key: actionKey(
@@ -119,6 +125,8 @@ class HouseholdInviteTile extends StatelessWidget {
                         ),
                       if (actions.contains(HouseholdInviteRowAction.revoke))
                         BgeOnlineOnly(
+                          key: const ValueKey(HouseholdInviteRowAction.revoke),
+                          enabled: !busy,
                           showNote: false,
                           child: TextButton(
                             key: actionKey(
@@ -137,6 +145,10 @@ class HouseholdInviteTile extends StatelessWidget {
                         ),
                       if (actions.contains(HouseholdInviteRowAction.withdraw))
                         BgeOnlineOnly(
+                          key: const ValueKey(
+                            HouseholdInviteRowAction.withdraw,
+                          ),
+                          enabled: !busy,
                           showNote: false,
                           child: OutlinedButton(
                             key: actionKey(

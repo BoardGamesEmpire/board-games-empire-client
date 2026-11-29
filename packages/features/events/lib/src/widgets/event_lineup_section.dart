@@ -527,6 +527,7 @@ class _AddGameButtonState extends State<_AddGameButton>
           focusNode: widget.area,
           includeSemantics: false,
           child: BgeOnlineOnly(
+            enabled: available || held,
             showNote: false,
             child: Semantics(
               hint: reason,

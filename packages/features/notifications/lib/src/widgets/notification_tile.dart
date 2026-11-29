@@ -133,6 +133,7 @@ class NotificationTile extends StatelessWidget {
               if (copy != null) _CopyErrorButton(copy),
               if (marksRead)
                 BgeOnlineOnly(
+                  enabled: onMarkRead != null,
                   showNote: false,
                   child: TextButton(
                     onPressed: offline ? null : onMarkRead,

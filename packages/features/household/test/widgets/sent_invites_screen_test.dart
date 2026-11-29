@@ -14,6 +14,7 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/fake_household_invite_remote.dart';
+import '../support/focus_walk.dart';
 import '../support/invite_filter_menu_support.dart';
 
 HouseholdInvite _sent(
@@ -98,6 +99,108 @@ void main() {
     await tester.tap(find.widgetWithText(MenuItemButton, label).hitTestable());
     await tester.pumpAndSettle();
   }
+
+  group('focus on a Withdraw as it lands (#741)', () {
+    final dismiss = find.widgetWithText(TextButton, 'Dismiss');
+
+    Finder withdraw(String id) => find.byKey(SentInvitesScreen.withdrawKey(id));
+
+    /// Three pending invites, with the withdraw answering [answer].
+    Future<void> load(
+      WidgetTester tester,
+      Future<HouseholdInvite> Function(String id) answer, {
+      SentInviteFilter filter = SentInviteFilter.openAndExpired,
+    }) async {
+      listing([
+        for (final id in const ['i_1', 'i_2', 'i_3']) _sent(id),
+      ]);
+      remote.onWithdraw = answer;
+      await tester.pumpWidget(harness(initialFilter: filter));
+      await tester.pumpAndSettle();
+    }
+
+    Future<HouseholdInvite> withdrawn(String id) async =>
+        _sent(id, status: HouseholdInviteStatus.withdrawn);
+
+    for (final backwards in const [false, true]) {
+      testWidgets('hands it to the Dismiss, and that to the heading, with no '
+          'other invite withdrawn${backwards ? ', by Shift+Tab' : ''}', (
+        tester,
+      ) async {
+        await load(tester, withdrawn);
+        await walkTo(tester, withdraw(backwards ? 'i_3' : 'i_1'));
+        await walkTo(tester, withdraw('i_2'), backwards: backwards);
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        await pumpHandOff(tester);
+        expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
+
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        await pumpHandOff(tester);
+        expect(dismiss, findsNothing);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'SentInvitesScreen.heading',
+        );
+
+        await pressKey(tester, LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(
+          remote.calls.where((call) => !call.startsWith('fetch')),
+          ['withdraw(i_2)'],
+        );
+      });
+    }
+
+    testWidgets('a refused Withdraw has its focus back', (tester) async {
+      await load(tester, (_) async => throw refused(429));
+      await walkTo(tester, withdraw('i_2'));
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await pumpHandOff(tester);
+
+      expect(dismiss, findsOneWidget);
+      expect(focusNodeOf(tester, withdraw('i_2')).hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('a user who has gone on stays where they are', (tester) async {
+      final answer = Completer<HouseholdInvite>();
+      await load(tester, (_) => answer.future);
+      await walkTo(tester, withdraw('i_2'));
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await walkTo(tester, withdraw('i_3'));
+      answer.complete(await withdrawn('i_2'));
+      await pumpHandOff(tester);
+
+      expect(dismiss, findsOneWidget);
+      expect(focusNodeOf(tester, withdraw('i_3')).hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('a touch on the Dismiss with focus on no control focuses '
+        'nothing', (tester) async {
+      await load(tester, withdrawn);
+      await tester.tap(withdraw('i_2'));
+      await pumpHandOff(tester);
+      final before = FocusManager.instance.primaryFocus;
+      expect(before, isA<FocusScopeNode>(), reason: 'precondition');
+      await tester.tap(dismiss);
+      await pumpHandOff(tester);
+
+      expect(FocusManager.instance.primaryFocus, same(before));
+    });
+
+    testWidgets('a Dismiss pressed with focus elsewhere leaves it there', (
+      tester,
+    ) async {
+      await load(tester, withdrawn);
+      await tester.tap(withdraw('i_2'));
+      await pumpHandOff(tester);
+      await walkTo(tester, withdraw('i_3'));
+      await tester.tap(dismiss);
+      await pumpHandOff(tester);
+
+      expect(dismiss, findsNothing);
+      expect(focusNodeOf(tester, withdraw('i_3')).hasPrimaryFocus, isTrue);
+    });
+  });
 
   testWidgets('starts on declined when asked (#475)', (tester) async {
     listing(const []);
