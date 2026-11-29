@@ -236,8 +236,8 @@ class _NotificationsPreviewState extends State<_NotificationsPreview> {
     }
   }
 
-  /// Marks [notification] read and opens [target], unless a page the preview
-  /// opened is still on its way.
+  /// Marks [notification] read and opens [target], unless a page is still on
+  /// its way.
   void _open(UserNotification notification, NotificationTarget target) =>
       _openPage(() {
         _add(NotificationListOpened(notification.id));

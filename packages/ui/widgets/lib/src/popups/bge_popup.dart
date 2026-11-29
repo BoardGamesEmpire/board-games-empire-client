@@ -44,7 +44,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// hears of it as the route above it (#707). A page pushed on the nested
 /// navigator [context] is under arrives beneath the pop-up, which hears of it
 /// only through a [BgePopupCoverObserver] installed on that navigator: the
-/// pop-up registers with the one it finds there (#414).
+/// pop-up registers with the one it finds there (#414). A pop-up opened from
+/// another one registers with the one that pop-up did, and so does one opened
+/// from it, so a page pushed there removes each that was open by then (#1072).
+/// One opened after, while the page is still arriving, stays over it.
 ///
 /// [semanticLabel] names the pop-up to a screen reader as it opens, as
 /// `AlertDialog.semanticLabel` does.
@@ -55,9 +58,15 @@ Future<T?> showBgePopup<T>(
 }) {
   final opener = Navigator.of(context);
   final navigator = Navigator.of(context, rootNavigator: true);
-  final coverObserver = opener.widget.observers
-      .whereType<BgePopupCoverObserver>()
-      .firstOrNull;
+  // A pop-up opened from a pop-up has the root navigator for its opener,
+  // which has none: it takes the one the pop-up it is opened from has, so a
+  // page that removes that one removes this too (#1072).
+  final coverObserver =
+      opener.widget.observers.whereType<BgePopupCoverObserver>().firstOrNull ??
+      switch (ModalRoute.of(context)) {
+        final BgeRemoveWhenCovered<dynamic> popup => popup.coverObserver,
+        _ => null,
+      };
   // A Theme or IconTheme set between the root navigator and [context] would
   // not reach a route on the root navigator. Captured, the content keeps it.
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
@@ -102,8 +111,9 @@ Future<T?> showBgePopup<T>(
 /// navigator its opener is on is pushed where the pop-up's route can't see
 /// it. Install one of these in that navigator's observers (with go_router,
 /// the `ShellRoute`'s `observers:`), and [showBgePopup] registers each pop-up
-/// opened from one of its pages with it. The pop-up then goes once such a
-/// page has arrived, as [BgeRemoveWhenCovered] says.
+/// opened from one of its pages with it, and each pop-up opened from such a
+/// pop-up (#1072). The pop-up then goes once such a page has arrived, as
+/// [BgeRemoveWhenCovered] says.
 ///
 /// One per navigator, as for any [NavigatorObserver]. The root navigator
 /// needs none: a pop-up hears of a page pushed over it there by itself.
@@ -168,15 +178,16 @@ class BgePopupCoverObserver extends NavigatorObserver {
 ///
 /// - **On its own navigator**, the page is the route pushed above it
 ///   ([didChangeNext]), and slides in over the pop-up as measured above.
-/// - **On a nested navigator**, the one its opener is on when the pop-up is
-///   on the root navigator, the page is reported by the
+/// - **On a nested navigator**, the one the pop-up was opened from, itself or
+///   through the pop-ups under it, the page is reported by the
 ///   [BgePopupCoverObserver] installed there ([coverObserver]), which the
-///   route registers with while it is installed (#414). The root navigator
-///   paints over the nested one, so the page arrives beneath the pop-up and
-///   its scrim, and the pop-up goes once the page has arrived: not in the
-///   first frame, when the navigator's [HeroController] holds the page
-///   offstage and its entrance reads as complete. Without that observer the
-///   pop-up never hears of the page, and stays over it.
+///   route registers with while it is installed (#414, #1072). The root
+///   navigator, with the pop-up on it, paints over the nested one, so the
+///   page arrives beneath the pop-up and its scrim, and the pop-up goes once
+///   the page has arrived: not in the first frame, when the navigator's
+///   [HeroController] holds the page offstage and its entrance reads as
+///   complete. Without that observer, or opened once the page had been
+///   pushed, the pop-up never hears of the page, and stays over it.
 ///
 /// A page popped before it has arrived leaves the pop-up in place: it was
 /// never covered.
@@ -195,7 +206,8 @@ class BgePopupCoverObserver extends NavigatorObserver {
 /// `MaterialPage` opener, one with a transition of its own.
 mixin BgeRemoveWhenCovered<T> on TransitionRoute<T> {
   /// The observer on the nested navigator this pop-up was opened from, for
-  /// a page pushed there; null when there is none.
+  /// a page pushed there; null when there is none. For one opened from
+  /// another pop-up, the one that pop-up has (#1072).
   BgePopupCoverObserver? get coverObserver => null;
 
   /// The page above this route on its own navigator.
@@ -209,8 +221,15 @@ mixin BgeRemoveWhenCovered<T> on TransitionRoute<T> {
   /// Whether a page opened through [openPage] is on its way.
   bool _opening = false;
 
+  /// Whether a page this pop-up watches is still arriving.
+  bool get _pageOnItsWay =>
+      (_over?.onItsWay ?? false) ||
+      _beneath.any((entrance) => entrance.onItsWay);
+
   /// Runs [open], which opens a page from this pop-up, unless a page it
-  /// opened is still on its way (#978). Returns whether [open] ran.
+  /// opened is still on its way (#978), or any page it watches is, such as
+  /// one opened from a pop-up over this one, since closed (#1072). Returns
+  /// whether [open] ran.
   ///
   /// So a pop-up opens its page once, however often what opens it is pressed
   /// while the page arrives: on a nested navigator the page arrives beneath
@@ -222,7 +241,7 @@ mixin BgeRemoveWhenCovered<T> on TransitionRoute<T> {
   /// pop-up, or leaves before it arrives, popped or removed outright, which
   /// leaves the pop-up in place and lets the next press open a page again.
   bool openPage(VoidCallback open) {
-    if (_opening) return false;
+    if (_opening || _pageOnItsWay) return false;
     _opening = true;
     try {
       open();
@@ -241,9 +260,7 @@ mixin BgeRemoveWhenCovered<T> on TransitionRoute<T> {
   /// navigator while that one arrives is watched too, and its leaving
   /// mustn't let a second press open the page again.
   void _pageLeft() {
-    if (_over?.onItsWay ?? false) return;
-    if (_beneath.any((entrance) => entrance.onItsWay)) return;
-    _opening = false;
+    if (!_pageOnItsWay) _opening = false;
   }
 
   @override

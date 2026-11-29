@@ -148,6 +148,11 @@ const _pushKey = Key('push a page');
 const _pushInstantKey = Key('push a page with no transition');
 const _nestedDialogKey = Key('open a dialog on the nested navigator');
 const _replaceKey = Key('replace the opener with a page');
+const _openUpperKey = Key('open a pop-up from the pop-up');
+
+Key _levelKey(int level) => Key('pop-up level $level');
+Key _levelOpenKey(int level) => Key('open level $level');
+Key _levelPushKey(int level) => Key('push a page from level $level');
 
 /// #414's navigation shell, cut down: every page on a navigator nested in
 /// the root one's home, with a [BgePopupCoverObserver] on it unless
@@ -172,6 +177,9 @@ class _NestedApp {
 
   bool closed = false;
   Object? closedWith;
+
+  /// The levels of [_stacked] pop-ups that have closed.
+  final closedLevels = <int>{};
 
   NavigatorState get nested => nestedKey.currentState!;
 
@@ -237,6 +245,11 @@ class _NestedApp {
         child: const Text('open a page in place of this one'),
       ),
       TextButton(
+        key: _openUpperKey,
+        onPressed: () => _openLevel(context, 2),
+        child: const Text('open a pop-up from the pop-up'),
+      ),
+      TextButton(
         key: _nestedDialogKey,
         onPressed: () => showDialog<void>(
           context: openerContext,
@@ -255,6 +268,36 @@ class _NestedApp {
     key: _pageKey,
     appBar: AppBar(title: const Text('page')),
     body: const Text('page'),
+  );
+
+  /// Opens the pop-up of [level] from [context], a pop-up's.
+  void _openLevel(BuildContext context, int level) => unawaited(
+    showBgePopup<void>(
+      context,
+      semanticLabel: '$_label $level',
+      builder: (context) => _stacked(context, level),
+    ).then((_) => closedLevels.add(level)),
+  );
+
+  /// A pop-up opened from another, which opens a page on the nested
+  /// navigator or one more pop-up.
+  Widget _stacked(BuildContext context, int level) => Column(
+    key: _levelKey(level),
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      TextButton(
+        key: _levelPushKey(level),
+        onPressed: () => nested.push(
+          page = MaterialPageRoute<void>(builder: (_) => _page()),
+        ),
+        child: Text('open a page from level $level'),
+      ),
+      TextButton(
+        key: _levelOpenKey(level + 1),
+        onPressed: () => _openLevel(context, level + 1),
+        child: Text('open level ${level + 1}'),
+      ),
+    ],
   );
 
   Future<void> pump(WidgetTester tester, Size size) async {
@@ -996,6 +1039,201 @@ void main() {
           expect(_anyPopup, findsNothing);
           expect(find.byKey(_pageKey), findsOneWidget);
           expect(app.closed, isTrue);
+        }, variant: _platforms);
+      });
+    }
+
+    // #1072: a pop-up opened from another pop-up, whose opener is on the root
+    // navigator, which has no observer.
+    for (final (shape, size) in [('sheet', _narrow), ('dialog', _wide)]) {
+      group('as a $shape opened from a pop-up', () {
+        /// The route of the pop-up of [level], which must be open.
+        ModalRoute<Object?> routeOf(WidgetTester tester, int level) =>
+            ModalRoute.of(tester.element(find.byKey(_levelKey(level))))!;
+
+        testWidgets('a page pushed on the nested navigator removes both '
+            'once it has arrived', (tester) async {
+          final app = _NestedApp();
+          await app.pump(tester, size);
+          final lower = await app.open(tester);
+          await tester.tap(find.byKey(_openUpperKey));
+          await tester.pumpAndSettle();
+          final upper = routeOf(tester, 2);
+
+          await tester.tap(find.byKey(_levelPushKey(2)));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 80));
+
+          expect(app.page!.animation!.status, AnimationStatus.forward);
+          expect(lower.isActive, isTrue);
+          expect(upper.isActive, isTrue);
+
+          await tester.pumpAndSettle();
+
+          expect(app.page!.animation!.isCompleted, isTrue);
+          expect(lower.isActive, isFalse);
+          expect(upper.isActive, isFalse);
+          expect(_anyPopup, findsNothing);
+          expect(find.byKey(_levelKey(2), skipOffstage: false), findsNothing);
+          expect(find.byKey(_pageKey), findsOneWidget);
+          expect(app.closed, isTrue);
+          expect(app.closedLevels, {2});
+
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(_homeKey), findsOneWidget);
+          expect(_anyPopup, findsNothing);
+        }, variant: _platforms);
+
+        testWidgets('one opened from that one is removed as well, three '
+            'deep', (tester) async {
+          final app = _NestedApp();
+          await app.pump(tester, size);
+          final first = await app.open(tester);
+          await tester.tap(find.byKey(_openUpperKey));
+          await tester.pumpAndSettle();
+          final second = routeOf(tester, 2);
+          await tester.tap(find.byKey(_levelOpenKey(3)));
+          await tester.pumpAndSettle();
+          final third = routeOf(tester, 3);
+
+          await tester.tap(find.byKey(_levelPushKey(3)));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 80));
+
+          expect(first.isActive, isTrue);
+          expect(second.isActive, isTrue);
+          expect(third.isActive, isTrue);
+
+          await tester.pumpAndSettle();
+
+          expect(first.isActive, isFalse);
+          expect(second.isActive, isFalse);
+          expect(third.isActive, isFalse);
+          expect(_anyPopup, findsNothing);
+          expect(find.byKey(_levelKey(3), skipOffstage: false), findsNothing);
+          expect(find.byKey(_pageKey), findsOneWidget);
+          expect(app.closed, isTrue);
+          expect(app.closedLevels, {2, 3});
+        }, variant: _platforms);
+
+        testWidgets('a page popped before it arrives leaves both', (
+          tester,
+        ) async {
+          final app = _NestedApp();
+          await app.pump(tester, size);
+          final lower = await app.open(tester);
+          await tester.tap(find.byKey(_openUpperKey));
+          await tester.pumpAndSettle();
+          final upper = routeOf(tester, 2);
+
+          await tester.tap(find.byKey(_levelPushKey(2)));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 40));
+          app.nested.pop();
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(_pageKey, skipOffstage: false), findsNothing);
+          expect(lower.isActive, isTrue);
+          expect(upper.isActive, isTrue);
+          expect(find.byKey(_popupKey), findsOneWidget);
+          expect(find.byKey(_levelKey(2)), findsOneWidget);
+          expect(app.closed, isFalse);
+          expect(app.closedLevels, isEmpty);
+        }, variant: _platforms);
+
+        testWidgets('closing the upper one alone leaves the lower', (
+          tester,
+        ) async {
+          final app = _NestedApp();
+          await app.pump(tester, size);
+          final lower = await app.open(tester);
+          await tester.tap(find.byKey(_openUpperKey));
+          await tester.pumpAndSettle();
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(_levelKey(2), skipOffstage: false), findsNothing);
+          expect(app.closedLevels, {2});
+          expect(lower.isActive, isTrue);
+          expect(find.byKey(_popupKey), findsOneWidget);
+          expect(app.closed, isFalse);
+
+          // The lower one still hears of a page.
+          await tester.tap(find.byKey(_pushKey));
+          await tester.pumpAndSettle();
+
+          expect(_anyPopup, findsNothing);
+          expect(app.closed, isTrue);
+        }, variant: _platforms);
+
+        /// Opens a pop-up from [app]'s, then a page from the upper one, and
+        /// closes that one while the page is arriving. Returns the lower one
+        /// and what its press opens.
+        Future<(BgeRemoveWhenCovered<Object?>, VoidCallback, int Function())>
+        closeUpperUnderWay(WidgetTester tester, _NestedApp app) async {
+          await app.pump(tester, size);
+          final lower = await app.open(tester) as BgeRemoveWhenCovered<Object?>;
+          await tester.tap(find.byKey(_openUpperKey));
+          await tester.pumpAndSettle();
+          final upper = routeOf(tester, 2) as BgeRemoveWhenCovered<Object?>;
+          var opened = 0;
+          void open() {
+            opened++;
+            app.nested.push(
+              app.page = MaterialPageRoute<void>(builder: (_) => app._page()),
+            );
+          }
+
+          expect(upper.openPage(open), isTrue);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 30));
+          upper.navigator!.pop();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 30));
+          expect(app.page!.animation!.status, AnimationStatus.forward);
+          expect(upper.isActive, isFalse);
+          expect(lower.isCurrent, isTrue);
+          return (lower, open, () => opened);
+        }
+
+        testWidgets('the lower one opens no second page while the page the '
+            'upper one opened arrives, the upper one closed (#957)', (
+          tester,
+        ) async {
+          final app = _NestedApp();
+          final (lower, open, opened) = await closeUpperUnderWay(tester, app);
+
+          expect(lower.openPage(open), isFalse);
+          expect(opened(), 1);
+
+          await tester.pumpAndSettle();
+          expect(lower.isActive, isFalse);
+          expect(find.byKey(_pageKey), findsOneWidget);
+
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(_homeKey), findsOneWidget);
+          expect(find.byKey(_pageKey, skipOffstage: false), findsNothing);
+        }, variant: _platforms);
+
+        testWidgets('the lower one opens a page once the page the upper one '
+            'opened is popped before it arrives', (tester) async {
+          final app = _NestedApp();
+          final (lower, open, opened) = await closeUpperUnderWay(tester, app);
+
+          app.nested.pop();
+          await tester.pumpAndSettle();
+
+          expect(lower.isActive, isTrue, reason: 'it was never covered');
+          expect(lower.openPage(open), isTrue);
+          expect(opened(), 2);
+          await tester.pumpAndSettle();
+          expect(lower.isActive, isFalse);
+          expect(find.byKey(_pageKey), findsOneWidget);
         }, variant: _platforms);
       });
     }
@@ -2179,6 +2417,23 @@ void main() {
         expect(popup.isActive, isFalse);
       });
 
+      testWidgets('opens one page though it is pushed a frame after the '
+          'press, as a router pushes it (#978)', (tester) async {
+        final app = _NestedApp();
+        final (popup, open, opened) = await openFromNested(tester, app);
+        void openNextFrame() => tester.binding
+          ..addPostFrameCallback((_) => open())
+          ..ensureVisualUpdate();
+
+        expect(popup.openPage(openNextFrame), isTrue);
+        expect(popup.openPage(openNextFrame), isFalse);
+        await tester.pump();
+
+        expect(opened(), 1);
+        await tester.pumpAndSettle();
+        expect(popup.isActive, isFalse);
+      });
+
       testWidgets('opens a page again once the one it opened is popped on '
           'its way, though another went beneath without an exit', (
         tester,
@@ -2261,6 +2516,35 @@ void main() {
         expect(opened, 2);
         await tester.pumpAndSettle();
         expect(popup.isActive, isFalse);
+      });
+
+      testWidgets('opens no page while one it did not open is on its way '
+          'over it', (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: Text('Home'))),
+        );
+        final navigator = tester.state<NavigatorState>(
+          find.byType(Navigator),
+        );
+        final popup = _PlainPopupRoute(const Text('Pop-up'));
+        navigator.push(popup);
+        await tester.pumpAndSettle();
+        var opened = 0;
+
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Text('Page')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+
+        expect(popup.openPage(() => opened++), isFalse);
+        expect(opened, 0);
+
+        navigator.pop();
+        await tester.pumpAndSettle();
+        expect(popup.isActive, isTrue, reason: 'it was never covered');
+        expect(popup.openPage(() => opened++), isTrue);
+        expect(opened, 1);
       });
 
       // A page with no transition has arrived by the time it is announced,
