@@ -35,9 +35,10 @@
 /// `BgeFocusHandoffScope` and `BgeFocusHandoff` by the Games and Collection
 /// lists and grids, whose games change form (#769, #711),
 /// `handFocusOnAfterFrame` and `focusAndShow` by the 16 post-frame hand-offs
-/// and 5 direct ones of the admin dashboard, the staff households list,
+/// and 6 direct ones of the admin dashboard, the staff households list,
 /// the household list, detail and invite list, the DataGateway list, detail
-/// and worklist, and the notifications list and row (#745, #741),
+/// and worklist, the notifications list and row, and the catalog's search
+/// (#745, #741),
 /// `keepFocusShownAfterFrame` by `BgeFormActions`, the profile form and the
 /// settings groups, whose notices arrive above a focused Save (#741),
 /// `BgeRefreshBanner` by the 8 stale-data banners, on 4 lists, 2 detail

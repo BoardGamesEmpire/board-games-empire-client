@@ -1111,6 +1111,63 @@ void main() {
       handle.dispose();
     });
 
+    /// Scrolls a long page of results down until Select is out of view,
+    /// with Select mode on.
+    Future<void> selectingFarDown(WidgetTester tester) async {
+      remote.onSearch = (_, _, _) async => GameSearchResults(
+        byDataGateway: {
+          'dg_bgg': [for (var n = 0; n < 40; n++) hit('$n', title: 'Game $n')],
+        },
+      );
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'game');
+      await startSelecting(tester);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
+      await tester.pumpAndSettle();
+      expect(select.hitTestable(), findsNothing, reason: 'precondition');
+    }
+
+    testWidgets('a keyboard Cancel far down the results brings Select, and '
+        'its focus, into view', (tester) async {
+      await selectingFarDown(tester);
+      Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byKey(ImportPicksBar.cancelKey),
+            matching: find.text('Cancel'),
+          ),
+        ),
+      ).requestFocus();
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        'GameSearchScreen select',
+      );
+      expect(select.hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a touch on Cancel far down the results leaves the view where '
+        'it is', (tester) async {
+      await selectingFarDown(tester);
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final before = position.pixels;
+
+      await tester.tap(find.byKey(ImportPicksBar.cancelKey));
+      await tester.pumpAndSettle();
+
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        'GameSearchScreen select',
+      );
+      expect(position.pixels, before);
+    });
+
     testWidgets('pressing Select while selecting is Cancel', (tester) async {
       remote.onSearch = (_, _, _) async => results;
       await show(tester, access: mayImport(), onOpen: (_, _) {});
