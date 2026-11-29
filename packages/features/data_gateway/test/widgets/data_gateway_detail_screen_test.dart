@@ -1002,6 +1002,48 @@ void main() {
       expect(focusIsIn(tester, capability(fetch)), isTrue);
     });
 
+    for (final (ending, error, next) in [
+      // Access denied has no refresh.
+      ('refused', forbidden(), 'the heading'),
+      ('failed', unreachable(), 'refresh'),
+    ]) {
+      testWidgets("the worklist's Dismiss with focus hands it to $next when a "
+          'read is $ending', (tester) async {
+        final worklistBanner = find.byKey(
+          LanguageLinkWorklist.outcomeKey,
+          skipOffstage: false,
+        );
+        remote
+          ..onFetchLanguageLinks = ((_, _, _, _) async =>
+              linkPageOf([languageLink('l1')]))
+          ..onIgnoreLanguageLink = (_, _) async => throw unreachable();
+        await open(tester);
+        tester
+            .element(capability(search))
+            .read<LanguageLinkListBloc>()
+            .add(
+              const LanguageLinkListActionRequested(
+                LanguageLinkAction.ignore,
+                'l1',
+              ),
+            );
+        await tester.pumpAndSettle();
+        await focus(tester, worklistBanner, 'Dismiss');
+
+        remote.onFetchOne = (_) async => throw error;
+        detailBloc(tester).add(const DataGatewayDetailLoadRequested());
+        await tester.pumpAndSettle();
+
+        expect(worklistBanner, findsNothing);
+        expect(
+          next == 'refresh'
+              ? focusIsIn(tester, refreshButton)
+              : headingHasFocus(tester),
+          isTrue,
+        );
+      });
+    }
+
     testWidgets('a switch with focus hands it on when update falls and comes '
         'back before the next frame, and a read drops its name', (
       tester,

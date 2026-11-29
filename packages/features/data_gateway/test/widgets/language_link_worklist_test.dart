@@ -15,7 +15,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
-import 'package:flutter_bloc/flutter_bloc.dart' show Bloc, BlocObserver;
+import 'package:flutter_bloc/flutter_bloc.dart'
+    show Bloc, BlocObserver, ReadContext;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -2319,6 +2320,173 @@ void main() {
 
       expect(live, isEmpty);
     });
+  });
+
+  group("focus when the banner's Dismiss goes", () {
+    final dismiss = find.descendant(
+      of: banner,
+      matching: find.byType(TextButton, skipOffstage: false),
+      skipOffstage: false,
+    );
+
+    LanguageLinkListBloc linksBloc(WidgetTester tester) =>
+        tester.element(heading).read<LanguageLinkListBloc>();
+
+    /// The page with rows a and b, and a banner saying that ignoring row a
+    /// got no answer, with focus on its Dismiss and nowhere before it.
+    Future<void> openOnDismiss(
+      WidgetTester tester, {
+      Size size = const Size(800, 2400),
+    }) async {
+      listing({
+        waiting: [a, b],
+        ignoredFilter: [ignoredOf(a), ignoredOf(b)],
+      });
+      remote.onIgnoreLanguageLink = (_, _) async => throw unreachable();
+      await pumpScreen(tester, size: size);
+      linksBloc(tester).add(
+        const LanguageLinkListActionRequested(LanguageLinkAction.ignore, 'a'),
+      );
+      await tester.pumpAndSettle();
+      await focusOn(tester, textIn(banner, 'Dismiss'));
+      expect(focusIsIn(tester, dismiss), isTrue);
+    }
+
+    testWidgets('pressed, with no menu focused before it: it goes to the '
+        'selected chip', (tester) async {
+      await openOnDismiss(tester);
+
+      await pressKey(tester);
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expect(focusIsIn(tester, filter(waiting)), isTrue);
+    });
+
+    testWidgets("pressed, with a control that is no row's menu focused before "
+        'it: it goes to the selected chip', (tester) async {
+      await openOnDismiss(tester);
+      await focusOn(tester, find.byIcon(Icons.refresh));
+      await focusOn(tester, textIn(banner, 'Dismiss'));
+
+      await pressKey(tester);
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expect(focusIsIn(tester, filter(waiting)), isTrue);
+    });
+
+    testWidgets('pressed, after an action from the keyboard: it goes back to '
+        "the row's menu", (tester) async {
+      listing({
+        waiting: [a, b, c],
+      });
+      remote.onIgnoreLanguageLink = (_, _) async => ignoredOf(b);
+      await pumpScreen(tester);
+      await chooseByKeyboard(tester, 'b', LanguageLinkWorklist.ignoreKey);
+      await tester.pumpAndSettle();
+      expect(focusIsIn(tester, menu('c')), isTrue);
+      await focusOn(tester, textIn(banner, 'Dismiss'));
+
+      await pressKey(tester);
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expect(focusIsIn(tester, menu('c')), isTrue);
+    });
+
+    testWidgets('with a read that fails: it goes to the selected chip', (
+      tester,
+    ) async {
+      await openOnDismiss(tester);
+
+      remote.onFetchLanguageLinks = (_, _, _, _) async => throw unreachable();
+      linksBloc(tester).add(const LanguageLinkListLoadRequested());
+      await tester.pumpAndSettle();
+
+      expect(errorSurface, findsOneWidget);
+      expect(focusIsIn(tester, filter(waiting)), isTrue);
+    });
+
+    testWidgets('with a read that is refused, which takes the chips too: it '
+        'goes to refresh', (tester) async {
+      await openOnDismiss(tester);
+
+      remote.onFetchLanguageLinks = (_, _, _, _) async => throw forbidden();
+      linksBloc(tester).add(const LanguageLinkListLoadRequested());
+      await tester.pumpAndSettle();
+
+      expect(filter(waiting), findsNothing);
+      expect(focusIsIn(tester, refreshButton), isTrue);
+    });
+
+    testWidgets("pressed in the frame the DataGateway's read answers: it goes "
+        'to the selected chip all the same', (tester) async {
+      await openOnDismiss(tester);
+
+      tester
+          .element(heading)
+          .read<DataGatewayDetailBloc>()
+          .add(const DataGatewayDetailLoadRequested());
+      tester.widget<TextButton>(dismiss).onPressed!();
+      remote.onFetchOne = (id) async => gateway(id, name: 'BGG again');
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expect(focusIsIn(tester, filter(waiting)), isTrue);
+    });
+
+    testWidgets('pressed by a screen reader with focus elsewhere, it moves '
+        'none', (tester) async {
+      await openOnDismiss(tester);
+      await focusOn(tester, iconOf(menu('b')));
+
+      // A screen reader's tap moves no keyboard focus.
+      tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expect(focusIsIn(tester, menu('b')), isTrue);
+    });
+
+    testWidgets('focus the user moves before the frame that takes it stays '
+        'where they put it', (tester) async {
+      await openOnDismiss(tester);
+
+      tester.widget<TextButton>(dismiss).onPressed!();
+      Focus.of(tester.element(iconOf(menu('b')))).requestFocus();
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expect(focusIsIn(tester, menu('b')), isTrue);
+    });
+
+    for (final (strategy, shown) in [
+      (FocusHighlightStrategy.alwaysTraditional, true),
+      (FocusHighlightStrategy.alwaysTouch, false),
+    ]) {
+      testWidgets('under ${strategy.name}, a chip out of view is '
+          '${shown ? 'brought into view' : 'left there'}', (tester) async {
+        await openOnDismiss(tester, size: const Size(400, 400));
+        FocusManager.instance.highlightStrategy = strategy;
+        addTearDown(
+          () => FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic,
+        );
+        await scrollPageTo(tester, 0);
+        await tester.pumpAndSettle();
+        expect(
+          rectOnScreen(tester, tester.getRect(filter(waiting))),
+          isFalse,
+        );
+
+        tester.widget<TextButton>(dismiss).onPressed!();
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, filter(waiting)), isTrue);
+        expect(focusOnScreen(tester), shown);
+      });
+    }
   });
 
   group('the page around an action, on a long list', () {

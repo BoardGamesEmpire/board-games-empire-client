@@ -1396,6 +1396,25 @@ void main() {
         expect(focusIsIn(tester, tile('Cy club')), isTrue);
       });
 
+      testWidgets('a row opened by $opener that goes twice while the detail '
+          'covers the list: focus goes to the row now next', (tester) async {
+        final dan = adminRow('h_dan', name: 'Dan den');
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        remote.listing([ada, cy]);
+        await readUnderCover(tester);
+        // Dan's row is new, and Cy's has gone.
+        remote.listing([ada, bea, dan]);
+        await readUnderCover(tester);
+        remote.listing([ada, dan]);
+        await readUnderCover(tester);
+        await goBack(tester);
+
+        expect(focusIsIn(tester, tile('Dan den')), isTrue);
+      });
+
       testWidgets('the last row, opened by $opener and gone on return: focus '
           'goes to the row before it', (tester) async {
         remote.listing([ada, bea]);

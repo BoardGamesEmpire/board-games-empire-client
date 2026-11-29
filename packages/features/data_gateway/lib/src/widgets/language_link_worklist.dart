@@ -53,6 +53,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///   for a user who can see focus, unless they moved the page on during the
 ///   action.
 ///
+/// - The banner's Dismiss goes when pressed, and with the rows when a read
+///   takes them. Focus on it then goes back to the row's menu it came from, if
+///   that is still listed, or else to the selected filter. With no filters
+///   either, under a refused read, it goes to the page's refresh.
+///
 /// Show more stays enabled while its page loads, and the bloc drops a press
 /// made meanwhile, because a disabled button gives up keyboard focus (#607).
 ///
@@ -64,7 +69,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// each a live region, so assistive tech says them as they appear. A status is
 /// an icon and words, never color alone.
 class LanguageLinkWorklist extends StatefulWidget {
-  const LanguageLinkWorklist({required this.remote, super.key});
+  const LanguageLinkWorklist({
+    required this.remote,
+    required this.dismiss,
+    required this.refresh,
+    super.key,
+  });
 
   static const Key linkKey = Key('language_link_worklist.link');
   static const Key ignoreKey = Key('language_link_worklist.ignore');
@@ -88,6 +98,13 @@ class LanguageLinkWorklist extends StatefulWidget {
   static Key menuKey(String id) => Key('language_link_worklist.menu_$id');
 
   final DataGatewayRemoteDataSource remote;
+
+  /// The node of the Dismiss on the [LanguageLinkOutcomeBanner].
+  final FocusNode dismiss;
+
+  /// The page's refresh control's node: what is left when the worklist has
+  /// nothing to take focus.
+  final FocusNode refresh;
 
   @override
   State<LanguageLinkWorklist> createState() => _LanguageLinkWorklistState();
@@ -156,6 +173,7 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
   /// Runs on every state, before the frame that builds it.
   void _onState(BuildContext context, LanguageLinkListState state) {
     final links = _linksOf(state);
+    _followFocusedDismiss();
     _followFocusedMenu(state, links);
     _listed = links;
     _listedUnder = state.filter;
@@ -221,6 +239,33 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
     if (menuStays) return;
     _letGoOfMenu(id);
     _moveFocus(id, place, _listedUnder, inView: true);
+  }
+
+  /// When the banner's Dismiss has focus and the next frame takes it, hands
+  /// focus on: see the worklist's doc. A banner made new keeps the Dismiss.
+  void _followFocusedDismiss() {
+    final dismiss = widget.dismiss;
+    if (!dismiss.hasFocus) return;
+    handFocusOnAfterFrame(
+      context,
+      untouched: dismiss,
+      to: () {
+        if (dismiss.context?.mounted ?? false) return null;
+        // What focus would fall back on, the last to have it before.
+        final before = FocusScope.of(
+          context,
+          createDependency: false,
+        ).focusedChild;
+        if (_menus.values.any((menu) => menu.descendants.contains(before))) {
+          return before;
+        }
+        return _focusBackTarget(
+              null,
+              context.read<LanguageLinkListBloc>().state.filter,
+            ) ??
+            widget.refresh;
+      },
+    );
   }
 
   /// Puts focus where it goes once the row [id], which was at [place] under

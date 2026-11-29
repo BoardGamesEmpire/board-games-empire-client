@@ -91,6 +91,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// and goes keeps the rest in place: the bar has a slot of its own whether it
 /// shows or not, and each switch is keyed.
 ///
+/// The Dismiss on the worklist's banner goes the same way when the row does.
+/// While the row shows, [LanguageLinkWorklist] hands focus on from it.
+///
 /// ## Access
 ///
 /// The interview button shows, and the switches take presses, while the
@@ -215,9 +218,14 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
     skipTraversal: true,
   );
 
+  /// On the Dismiss of the worklist's banner, so that it keeps focus when an
+  /// answer makes the banner new, and the worklist can tell when it goes.
+  final FocusNode _linksDismiss = FocusNode(debugLabel: 'language dismiss');
+
   @override
   void dispose() {
     _controls.dispose();
+    _linksDismiss.dispose();
     _refresh.dispose();
     _heading.dispose();
     super.dispose();
@@ -256,6 +264,7 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
             controls: _controls,
             refresh: _refresh,
             heading: _heading,
+            linksDismiss: _linksDismiss,
           ),
           actions: [
             // On every surface but denied, which has nothing to act on. That
@@ -353,7 +362,11 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
                             ],
                           ),
                         ),
-                        LanguageLinkWorklist(remote: widget.remote),
+                        LanguageLinkWorklist(
+                          remote: widget.remote,
+                          dismiss: _linksDismiss,
+                          refresh: _refresh,
+                        ),
                       ],
                   },
                   const SliverToBoxAdapter(child: BgeGap.lg()),
@@ -723,6 +736,7 @@ class _OutcomeFooter extends StatefulWidget {
     required this.controls,
     required this.refresh,
     required this.heading,
+    required this.linksDismiss,
   });
 
   /// Has focus while the interview button or a switch does.
@@ -735,6 +749,9 @@ class _OutcomeFooter extends StatefulWidget {
   /// The app bar's title's node: what is left with no refresh either.
   final FocusNode heading;
 
+  /// The node of the Dismiss on the worklist's banner.
+  final FocusNode linksDismiss;
+
   @override
   State<_OutcomeFooter> createState() => _OutcomeFooterState();
 }
@@ -742,10 +759,6 @@ class _OutcomeFooter extends StatefulWidget {
 class _OutcomeFooterState extends State<_OutcomeFooter> {
   /// The node of the Dismiss on the DataGateway's own banner.
   final FocusNode _dismiss = FocusNode(debugLabel: 'data gateway dismiss');
-
-  /// The node of the Dismiss on the worklist's banner, so that it keeps focus
-  /// when an answer makes the banner new.
-  final FocusNode _linksDismiss = FocusNode(debugLabel: 'language dismiss');
 
   /// How many actions on the DataGateway have answered.
   int _ownAnswers = 0;
@@ -756,7 +769,6 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   @override
   void dispose() {
     _dismiss.dispose();
-    _linksDismiss.dispose();
     super.dispose();
   }
 
@@ -798,6 +810,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   void _onState(BuildContext context, DataGatewayDetailState state) {
     if (!widget.controls.hasFocus &&
         !_dismiss.hasFocus &&
+        !widget.linksDismiss.hasFocus &&
         !widget.refresh.hasFocus) {
       return;
     }
@@ -828,6 +841,8 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
               ? widget.refresh
               : widget.heading;
         }
+        // The worklist's to hand on, while it is here.
+        if (focused == widget.linksDismiss) return null;
         if (now.outcome != null) {
           _focusDismiss();
           return null;
@@ -988,7 +1003,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
                       key: ValueKey('links $_linkAnswers'),
                       child: LanguageLinkOutcomeBanner(
                         outcome: worklist,
-                        dismissFocus: _linksDismiss,
+                        dismissFocus: widget.linksDismiss,
                       ),
                     ),
                 ],

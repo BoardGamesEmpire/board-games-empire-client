@@ -414,9 +414,13 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
   void _followOpened(AdminHouseholdListState state) {
     final opened = _opened;
     if (opened == null) return;
-    // The first rows noted stay: later states may list nothing, as while a
-    // failed read is tried again.
-    if (!_listsLive(state, opened)) _owed ??= _around(opened);
+    // Noted from the last state to list it: later states may list nothing, as
+    // while a failed read is tried again. One that lists it again and goes has
+    // its neighbours noted anew.
+    if (!_listsLive(state, opened) &&
+        (_owed == null || _listed.contains(opened))) {
+      _owed = _around(opened);
+    }
     if (!(_route?.isCurrent ?? true)) {
       _noteRestoredAfterFrame();
       return;

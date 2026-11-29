@@ -3163,12 +3163,19 @@ void main() {
 
           // Amy's answer lands in the turn of the press, so the bloc's two
           // states reach one build: the banner stays, with Amy's outcome.
+          // It fails, so that its message isn't Zed's.
           pressDismiss(tester);
-          amyReply.complete(amy);
+          amyReply.completeError(
+            const HouseholdMemberTransientException('down'),
+          );
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));
 
-          expect(inOutcome('Removed from the household.'), findsOneWidget);
+          expect(inOutcome('Removed from the household.'), findsNothing);
+          expect(
+            inOutcome("Couldn't reach the server. Try again."),
+            findsOneWidget,
+          );
           expectFocusOnDismiss(tester);
         });
       });
