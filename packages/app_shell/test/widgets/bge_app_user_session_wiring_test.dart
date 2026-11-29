@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:app_shell/app_shell.dart';
 import 'package:auth/auth.dart';
 import 'package:bge_test_support/domain.dart';
-import 'package:di/di.dart' show replayThenForward;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -131,33 +130,6 @@ class _GatedUserSessionScope implements UserSessionScope {
   }
 }
 
-/// An [ActiveServerScope] the test can switch, so a server change can land
-/// *during* a user-session activation.
-///
-/// The shell keys the auth bloc on `serverId`, so a switch disposes the
-/// bloc the in-flight handler captured — after which that bloc still
-/// answers `state` with the session it last emitted (#176).
-class _SwitchableActiveServerScope implements ActiveServerScope {
-  _SwitchableActiveServerScope(this._active);
-
-  ActiveServer _active;
-  final _controller = StreamController<ActiveServer?>.broadcast();
-
-  @override
-  ActiveServer? get active => _active;
-
-  @override
-  Stream<ActiveServer?> watchActive() => replayThenForward(
-    current: () => _active,
-    updates: () => _controller.stream,
-  );
-
-  void switchTo(ActiveServer next) {
-    _active = next;
-    _controller.add(next);
-  }
-}
-
 /// A repository whose [signIn] never answers, so the bloc parks in
 /// [AuthLoading] — a state the shell's auth listener deliberately ignores,
 /// and therefore one that queues no session-scope teardown.
@@ -169,19 +141,6 @@ class _HangingSignInAuthRepository extends FakeAuthRepository {
     required String email,
     required String password,
   }) => Completer<AuthResponse>().future;
-}
-
-/// Counts the sign-outs the shell drives through the repository.
-class _SignOutCountingAuthRepository extends FakeAuthRepository {
-  _SignOutCountingAuthRepository({super.initialSession});
-
-  int signOutCalls = 0;
-
-  @override
-  Future<void> signOut() {
-    signOutCalls++;
-    return super.signOut();
-  }
 }
 
 /// A seam whose [activate] parks until released and then **fails** — the
@@ -475,7 +434,7 @@ void main() {
     final sessionScope = _GatedActivateUserSessionScope();
     final feedback = _CountingFeedbackService();
 
-    final scope = _SwitchableActiveServerScope(
+    final scope = SwitchableActiveServerScope(
       buildActiveServer(repoA, userSessionScope: sessionScope),
     );
     final cubit = AppBootstrapCubit(
@@ -563,7 +522,7 @@ void main() {
 
   testWidgets('an activation that fails after auth already ended drives no '
       'second sign-out', (tester) async {
-    final repo = _SignOutCountingAuthRepository(
+    final repo = SignOutCountingAuthRepository(
       initialSession: testAuthResponse(),
     );
     final sessionScope = _GatedFailingUserSessionScope();
@@ -595,7 +554,7 @@ void main() {
 
   testWidgets('an activation that fails after the same user signed back in '
       'leaves the newer session alone', (tester) async {
-    final repo = _SignOutCountingAuthRepository(
+    final repo = SignOutCountingAuthRepository(
       initialSession: testAuthResponse(),
     );
     final sessionScope = _FailFirstThenSucceedUserSessionScope();
@@ -669,11 +628,11 @@ void main() {
 
   testWidgets('an activation that fails after a server switch drives no '
       'sign-out into the departed bloc', (tester) async {
-    final repoA = _SignOutCountingAuthRepository(
+    final repoA = SignOutCountingAuthRepository(
       initialSession: testAuthResponse(),
     );
     final sessionScope = _GatedFailingUserSessionScope();
-    final scope = _SwitchableActiveServerScope(
+    final scope = SwitchableActiveServerScope(
       buildActiveServer(repoA, userSessionScope: sessionScope),
     );
     final cubit = AppBootstrapCubit(

@@ -35,8 +35,9 @@ typedef DrawerStatusBuilder = Widget Function(
 ///
 /// The menu is a [MenuDrawer] holding [entries]. A pick in it closes the
 /// drawer and runs once the drawer has gone, so a pushed page's transition
-/// plays in full (#643). A destructive entry, sign out, runs at once. An
-/// entry that opens a screen pushes it, unless that screen is already the
+/// plays in full (#643). A destructive entry, sign out, runs at once, so a
+/// question it asks first (#459) comes up while the drawer closes. An entry
+/// that opens a screen pushes it, unless that screen is already the
 /// page on top. Under the drawer's header sits [drawerStatus]'s line, whose
 /// own actions are picks too (#47).
 ///

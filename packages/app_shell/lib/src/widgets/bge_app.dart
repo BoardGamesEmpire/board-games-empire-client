@@ -44,6 +44,7 @@ import 'package:app_shell/src/widgets/ownership_once_refreshed.dart';
 import 'package:app_shell/src/widgets/router_back_interceptor.dart';
 import 'package:app_shell/src/widgets/session_rehydrate_trigger.dart';
 import 'package:app_shell/src/widgets/session_sync_waiting.dart';
+import 'package:app_shell/src/widgets/sign_out_flow.dart';
 import 'package:auth/auth.dart';
 import 'package:data_export/data_export.dart';
 import 'package:data_gateway/data_gateway.dart';
@@ -1172,8 +1173,23 @@ class _BgeAppState extends State<BgeApp> {
         icon: Icons.logout,
         label: authL10n.authSignOutButton,
         isDestructive: true,
-        onSelected: (ctx) =>
-            ctx.read<AuthBloc>().add(const AuthSignOutRequested()),
+        // #459: asks first while this session has unsent changes. Gated on
+        // the queue alone, where Review needs the drain too: without a drain
+        // the changes are unsent all the same. What it says is sent at the
+        // next sign-in is that session's drain's to send, so whether this
+        // session has one doesn't come into it, as it does for the drawer's
+        // line ([_navigationFor]). A queue that fails to resolve signs out
+        // unasked, as a failed count does.
+        onSelected: (ctx) => unawaited(
+          signOutFromMenu(
+            ctx,
+            queue: () => _serverService<SyncQueueRepository>(active),
+            collection: () => _serverService<GameCollectionRepository>(active),
+            canReview: () => _canRecoverStuckChanges(container),
+            server: active,
+            scope: widget.bootstrapCubit.activeServerScope,
+          ),
+        ),
       ),
     ];
   }
