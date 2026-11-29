@@ -661,12 +661,17 @@ class _GameSearchPageState extends State<_GameSearchPage> {
           // is keeps the field, and its focus, when the layout changes.
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final scaler = MediaQuery.textScalerOf(context);
+              // The scale the buttons' own text gets, as a nonlinear scaler
+              // leaves a width alone.
+              final size =
+                  Theme.of(context).textTheme.labelLarge?.fontSize ??
+                  kDefaultFontSize;
+              final scale = MediaQuery.textScalerOf(context).scale(size) / size;
               final width = constraints.maxWidth;
-              final beside = width >= scaler.scale(_besideFieldWidth);
+              final beside = width >= _besideFieldWidth * scale;
               final selectByFilters =
                   !beside ||
-                  width >= scaler.scale(_besideFieldWidth + _selectToggleWidth);
+                  width >= (_besideFieldWidth + _selectToggleWidth) * scale;
               final select = mayImport
                   ? KeyedSubtree(
                       key: _selectToggle,

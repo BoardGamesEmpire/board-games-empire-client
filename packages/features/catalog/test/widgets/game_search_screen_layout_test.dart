@@ -179,6 +179,42 @@ void main() {
     });
   }
 
+  // Android 14 and later scale large sizes less than text, so the widths the
+  // header is laid out by grow with the text's own size.
+  for (final (width, beside) in [(440.0, false), (800.0, true)]) {
+    testWidgets('on a ${width.toInt()}dp screen where a nonlinear scaler '
+        'doubles the text, Filters goes ${beside ? 'beside' : 'under'} the '
+        'field, and Select under it', (tester) async {
+      useViewSize(tester, Size(width, 844));
+      await tester.pumpWidget(
+        catalogApp(
+          GameSearchScreen(remote: FakeGamesRemote(), access: mayImport()),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const _NonlinearScaler()),
+            child: child!,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final field = tester.getRect(find.byKey(GameSearchScreen.fieldKey));
+      final filters = tester.getRect(
+        find.byKey(GameSearchScreen.filtersButtonKey),
+      );
+      final select = tester.getRect(find.byKey(GameSearchScreen.selectKey));
+      if (beside) {
+        expect(filters.left, greaterThanOrEqualTo(field.right));
+        expect(filters.top, lessThan(field.bottom));
+      } else {
+        expect(filters.top, greaterThanOrEqualTo(field.bottom));
+      }
+      expect(select.top, greaterThanOrEqualTo(field.bottom));
+    });
+  }
+
   testWidgets('Select keeps its focus as the window widens and it moves '
       'beside Filters', (tester) async {
     useViewSize(tester, const Size(390, 844));
@@ -204,4 +240,16 @@ void main() {
     expect(tester.element(select), same(element));
     expect(node.hasPrimaryFocus, isTrue);
   });
+}
+
+/// Doubles a text size under 100, and leaves any other as it is, as Android
+/// 14's table at 200% does.
+class _NonlinearScaler extends TextScaler {
+  const _NonlinearScaler();
+
+  @override
+  double scale(double fontSize) => fontSize < 100 ? fontSize * 2 : fontSize;
+
+  @override
+  double get textScaleFactor => 2;
 }
