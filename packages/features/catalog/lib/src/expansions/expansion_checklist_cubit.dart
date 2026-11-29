@@ -14,6 +14,11 @@ import 'package:observability/observability.dart';
 /// on the grant and nothing asks again this session. For a game on this
 /// server it may instead mean the user may not read that game, so the grant
 /// is left as it is.
+///
+/// Once closed, [load], [toggle], [setAll] and [untickAll] do nothing. The
+/// import pop-up of picked games is on the root navigator, and can outlive
+/// the search screen whose picks close its checklists: a tick made there then
+/// is dropped, not an emit after close (#595).
 class ExpansionChecklistCubit extends Cubit<ExpansionChecklistState> {
   ExpansionChecklistCubit({
     required this._remote,
@@ -38,6 +43,7 @@ class ExpansionChecklistCubit extends Cubit<ExpansionChecklistState> {
 
   /// Reads the expansions, with nothing ticked.
   Future<void> load() async {
+    if (isClosed) return;
     if (state is! ExpansionChecklistLoading) {
       emit(const ExpansionChecklistLoading());
     }
@@ -65,6 +71,7 @@ class ExpansionChecklistCubit extends Cubit<ExpansionChecklistState> {
 
   /// Ticks or unticks a row. A row that can't be ticked stays as it is.
   void toggle(String gatewayId, String externalId) {
+    if (isClosed) return;
     final current = state;
     if (current is! ExpansionChecklistReady) return;
     final row = _rows(current, gatewayId).where(
@@ -78,6 +85,7 @@ class ExpansionChecklistCubit extends Cubit<ExpansionChecklistState> {
 
   /// Ticks every tickable row of a DataGateway, or clears them.
   void setAll(String gatewayId, {required bool ticked}) {
+    if (isClosed) return;
     final current = state;
     if (current is! ExpansionChecklistReady) return;
     _emitTicked(current, gatewayId, {
@@ -85,6 +93,14 @@ class ExpansionChecklistCubit extends Cubit<ExpansionChecklistState> {
         for (final hit in _rows(current, gatewayId))
           if (isTickable(hit)) hit.externalId,
     });
+  }
+
+  /// Unticks every row of every DataGateway, keeping what was read.
+  void untickAll() {
+    if (isClosed) return;
+    final current = state;
+    if (current is! ExpansionChecklistReady || current.ticked.isEmpty) return;
+    emit(ExpansionChecklistReady(results: current.results, ticked: const {}));
   }
 
   /// The External IDs ticked in a DataGateway, in the order of its rows.

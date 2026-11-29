@@ -1700,4 +1700,145 @@ void main() {
       );
     });
   });
+
+  group('fetchImports', () {
+    // Wire shape, from the backend's `listImports` in
+    // `libs/api/game-import/src/lib/game-import.controller.ts` and the
+    // `paginated('batches', ...)` helper it calls: `GET /api/games/import`
+    // takes `?page=` (1-based) and `?limit=`, and answers
+    // `{ batches: [...], pagination: { page, limit, total, totalPages,
+    // hasMore } }`, newest batch first. Each row has the shape of
+    // `GET /api/games/import/:batchId`.
+    String page(List<Map<String, dynamic>> batches) => jsonEncode({
+      'batches': batches,
+      'pagination': {
+        'page': 1,
+        'limit': 20,
+        'total': batches.length,
+        'totalPages': batches.isEmpty ? 0 : 1,
+        'hasMore': false,
+      },
+    });
+
+    Map<String, dynamic> batchRow(String id, List<Map<String, dynamic>> jobs) =>
+        {
+          'batchId': id,
+          'correlationId': _corr,
+          'status': 'Running',
+          'jobs': jobs,
+        };
+
+    const otherBatch = '7d3e8a10-5b2c-4f6d-8e1a-9c0b2d3e4f5a';
+
+    test('sends page 1 and the limit', () async {
+      final remote = answering(page([]));
+
+      await remote.fetchImports();
+
+      final sent = adapter.sent.single;
+      expect(sent.method, 'GET');
+      expect(sent.path, '/api/games/import');
+      expect(sent.query, {'page': '1', 'limit': '20'});
+    });
+
+    test('sends the limit it is given', () async {
+      final remote = answering(page([]));
+
+      await remote.fetchImports(limit: 5);
+
+      expect(adapter.sent.single.query, {'page': '1', 'limit': '5'});
+    });
+
+    test('maps every batch', () async {
+      final rows = [
+        batchRow(_batch, [
+          _jobRow(),
+          _jobRow(status: 'Pending', origin: 'ChosenExpansion'),
+        ]),
+        batchRow(otherBatch, [
+          _jobRow(
+            status: 'Completed',
+            gameId: 'game_1',
+            gameTitle: 'Catan',
+            platformGames: [
+              {'platformId': 'plat_1', 'platformGameId': 'pg_1'},
+            ],
+          ),
+        ]),
+      ];
+      final remote = answering(page(rows));
+
+      final batches = await remote.fetchImports();
+
+      // What `fetchImport` makes of the same rows.
+      final expected = <ImportBatch>[];
+      for (final row in rows) {
+        expected.add(
+          await answering(jsonEncode(row))
+              .fetchImport(row['batchId'] as String),
+        );
+      }
+      expect(batches, hasLength(2));
+      expect(batches, expected);
+      expect(batches.first.jobs, hasLength(2));
+      expect(batches.last.jobs.single.gameTitle, 'Catan');
+    });
+
+    test('an empty page is an empty list', () async {
+      final remote = answering(page([]));
+
+      expect(await remote.fetchImports(), isEmpty);
+    });
+
+    test('403 with the envelope is GamesForbiddenException', () {
+      final remote = answering(_envelope(403, 'Forbidden'), status: 403);
+
+      expect(remote.fetchImports(), throwsA(isA<GamesForbiddenException>()));
+    });
+
+    test('429 is GamesRemoteTransientException', () {
+      final remote = answering(
+        _envelope(429, 'Too Many Requests'),
+        status: 429,
+      );
+
+      expect(
+        remote.fetchImports(),
+        throwsA(
+          isA<GamesRemoteTransientException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            429,
+          ),
+        ),
+      );
+    });
+
+    test('a 404 is transient even with the envelope: the list route is not '
+        'deployed, no import is gone', () {
+      final remote = answering(_envelope(404, 'Not Found'), status: 404);
+
+      expect(
+        remote.fetchImports(),
+        throwsA(isA<GamesRemoteTransientException>()),
+      );
+    });
+
+    test('refuses a limit the server would reject, before sending', () {
+      final remote = answering(page([]));
+
+      expect(() => remote.fetchImports(limit: 0), throwsArgumentError);
+      expect(() => remote.fetchImports(limit: 101), throwsArgumentError);
+      expect(adapter.sent, isEmpty);
+    });
+
+    test('a body without the batches key is permanent', () {
+      final remote = answering(jsonEncode({'pagination': <String, Object>{}}));
+
+      expect(
+        remote.fetchImports(),
+        throwsA(isA<GamesRemotePermanentException>()),
+      );
+    });
+  });
 }

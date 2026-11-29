@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_catalog/src/bloc/debounce_restartable.dart';
 import 'package:game_catalog/src/bloc/game_search_event.dart';
 import 'package:game_catalog/src/bloc/game_search_state.dart';
+import 'package:game_catalog/src/picks/import_picks_state.dart';
 import 'package:game_catalog/src/search/data_gateway_search_grant.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
@@ -95,6 +96,16 @@ import 'package:observability/observability.dart';
 /// is taken down from both sections when `gone` says so, and stays down
 /// while this screen is open.
 ///
+/// ## Games imported from this screen
+///
+/// Games picked on this screen and imported together are told to the bloc
+/// with the ids the server gave them ([GameSearchGamesImported], #595).
+/// Each DataGateway result for such a game then carries its id, so it shows
+/// as on the server and opens its quick look, while this screen is open. A
+/// result the server names a game for keeps the server's word. Where that
+/// game is found gone, its result shows as not on the server again, to be
+/// imported again: the DataGateway still has it.
+///
 /// ## When the DataGateways are refused
 ///
 /// A user who may read the server's games but not its DataGateways is
@@ -170,6 +181,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     on<GameSearchRetryRequested>(_onRetryRequested);
     on<GameSearchSourceNamesLoaded>(_onSourceNamesLoaded);
     on<GameSearchGameGone>(_onGameGone);
+    on<GameSearchGamesImported>(_onGamesImported);
     _goneSubscription = gone?.listen((id) => add(GameSearchGameGone(id)));
 
     if (sourceNames != null) unawaited(_loadSourceNames(sourceNames));
@@ -203,12 +215,19 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   /// where they cannot be read.
   Map<String, String> _names = const {};
 
+  /// Each DataGateway's name, by id, as known now: see [_names].
+  Map<String, String> get sourceNames => _names;
+
   /// The last answer shown, the server's or this device's, kept so names
   /// that arrive later, and games found gone, can be applied to it.
   GameSearchResults? _shown;
 
   /// Games found gone since this screen opened, never shown again.
   final Set<String> _gone = {};
+
+  /// The games this screen imported, by the DataGateway result each came
+  /// from, with the id the server gave it (#595).
+  final Map<ImportPickKey, String> _imported = {};
   StreamSubscription<String>? _goneSubscription;
 
   /// The search whose answers are arriving, while one is. The next search
@@ -344,6 +363,15 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
 
   void _onGameGone(GameSearchGameGone event, Emitter<GameSearchState> emit) {
     if (_gone.add(event.gameId)) _showAgain(emit);
+  }
+
+  void _onGamesImported(
+    GameSearchGamesImported event,
+    Emitter<GameSearchState> emit,
+  ) {
+    if (event.gameIds.isEmpty) return;
+    _imported.addAll(event.gameIds);
+    _showAgain(emit);
   }
 
   /// Shows the last answer again, with what has changed since applied.
@@ -654,6 +682,20 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   GameSearchSource _source(String id) =>
       GameSearchSource(id: id, name: _names[id]);
 
+  /// Each of [sourceId]'s hits as the server holds it once this screen has
+  /// imported it (#595): with the id the import gave the game, unless that
+  /// game has been found gone. A hit the server already names a game for
+  /// keeps the server's word.
+  GameSearchHit Function(GameSearchHit hit) _asImported(String sourceId) =>
+      (hit) {
+        if (hit.gameId != null) return hit;
+        final gameId =
+            _imported[(gatewayId: sourceId, externalId: hit.externalId)];
+        return gameId == null || _gone.contains(gameId)
+            ? hit
+            : hit.copyWith(gameId: gameId);
+      };
+
   /// One source's [hits] with each `externalId` once, at its first copy's
   /// place, in their order.
   ///
@@ -681,6 +723,25 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         if (hit.gameId != null) hit.gameId,
     };
 
+    final fromSources = <GameSearchSourceHit>[];
+    final mergedSources = <String, List<GameSearchSourceHit>>{};
+    for (final MapEntry(key: sourceId, value: hits)
+        in results.byDataGateway.entries) {
+      for (final hit in _onceEach(hits).map(_asImported(sourceId))) {
+        final gameId = hit.gameId;
+        if (_gone.contains(gameId)) continue;
+        final result = GameSearchSourceHit(
+          source: _source(sourceId),
+          hit: hit,
+        );
+        if (gameId != null && onServerIds.contains(gameId)) {
+          (mergedSources[gameId] ??= []).add(result);
+        } else {
+          fromSources.add(result);
+        }
+      }
+    }
+
     return GameSearchReady(
       query: _query,
       filter: _filter,
@@ -696,14 +757,8 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         for (final hit in _onceEach(results.local))
           if (!_gone.contains(hit.gameId)) hit,
       ],
-      fromSources: [
-        for (final MapEntry(key: sourceId, value: hits)
-            in results.byDataGateway.entries)
-          for (final hit in _onceEach(hits))
-            if (!onServerIds.contains(hit.gameId) &&
-                !_gone.contains(hit.gameId))
-              GameSearchSourceHit(source: _source(sourceId), hit: hit),
-      ],
+      fromSources: fromSources,
+      mergedSources: mergedSources,
       // One note covers every way a DataGateway can fail to answer: the
       // screen tells the user some results may be missing, not why.
       missingSources: [

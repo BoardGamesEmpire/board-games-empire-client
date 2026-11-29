@@ -175,10 +175,11 @@ Know these limits before trusting a green run.
   DataGateway screens, event detail, game detail and the two collection
   screens audit every dialog, sheet and menu they open. Elsewhere only
   home's drawer, game search's filter sheet, the filter menus of sent
-  invites and a household's invites, stuck changes' discard dialog and the
-  game quick look are audited. The rest are not: the confirm dialogs of the
-  invite inbox, the household's invite list and the bootstrap error screen,
-  and create event's date and time pickers, among others.
+  invites and a household's invites, stuck changes' discard dialog, the game
+  quick look and the pop-up of games picked to import are audited. The rest
+  are not: the confirm dialogs of the invite inbox, the household's invite
+  list and the bootstrap error screen, and create event's date and time
+  pickers, among others.
 - **A pop-up drawn at its own text scale or theme (#794).** The cell check
   holds every `Scaffold` to the cell, and then needs only one piece of drawn
   text anywhere at it. A pop-up has no `Scaffold`, and the page under it
@@ -272,6 +273,22 @@ The same flows as the keyboard tests, plus the screens they don't reach:
    Enter on it or a screen reader's activation opens the game's page, and
    that back from the page lands on the search with no quick look, focus on
    that result's row (#798).
+   Then press Select (#595): check it is read as selected, that each result
+   this server doesn't hold is read as one checkbox with its title, not two
+   items, and that one it holds is read as before and opens its quick look.
+   Pick a game: check the row is read as checked and the bar's count changes.
+   Pick until the limit: check "Up to 10 games can be imported at once." is
+   read once as it appears, and that an unpicked row then says it as its
+   hint, still a checkbox, not disabled. Press Cancel by a screen reader's
+   activation: check the picks go and focus lands on Select. Press Select
+   again, pick two games and press the bar's Import: check the pop-up is read
+   with how many games it holds, and that each game's heading says its
+   expansions and whether it is expanded. Press Import in the pop-up: check
+   that the import's status is read once for all the games, as
+   the one summary ("Importing: 1 of 2 games done"), with no game's own
+   status read as it changes. Once a game is imported, press its Open: check
+   the game's page opens, the pop-up is gone, and back from the page lands
+   on the search.
 5. Settings, and the feedback flow with its review screen.
 6. The bootstrap error screen (stop the server, open the app).
 7. Event detail from Events: an answer, with its note and not-going dialogs,

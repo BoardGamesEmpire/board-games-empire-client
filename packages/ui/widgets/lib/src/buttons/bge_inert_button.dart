@@ -27,9 +27,11 @@ typedef BgeInertButtonBuilder = Widget Function(
 /// while the pass it started runs, a menu while the write it chose runs, a
 /// row's arrow at the end it moves towards. A control that is unavailable
 /// for a reason no press of its own causes, such as being offline (#49), is
-/// disabled instead. One group is the exception: while a provider sign-in is
+/// disabled instead. Two groups are the exception. While a provider sign-in is
 /// open, its sibling provider buttons are inert with the pressed one, so the
-/// group reads the same whichever a user lands on (#583).
+/// group reads the same whichever a user lands on (#583). In the game search's
+/// picks bar, Import is inert with Clear: a screen reader's tap on Clear moves
+/// no input focus, so it can empty the picks while Import has it (#595).
 ///
 /// A null [onPressed] disables it in place, as it would a Material button: it
 /// takes no focus, and the same node reads as not enabled, with no tap and no

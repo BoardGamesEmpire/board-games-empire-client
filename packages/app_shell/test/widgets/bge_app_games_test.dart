@@ -332,11 +332,27 @@ class _GamesRemote implements GamesRemoteDataSource {
     );
   }
 
-  /// The requested game's job at [importStatus], then one job for each
-  /// expansion chosen with it, which ends as the requested game does.
+  /// How many times the list of the caller's imports was asked for.
+  int listPolls = 0;
+
   @override
   Future<ImportBatch> fetchImport(String batchId) async {
     polls++;
+    return _batch(batchId);
+  }
+
+  /// The one batch every import here starts, as [fetchImport] has it.
+  @override
+  Future<List<ImportBatch>> fetchImports({
+    int limit = GamesRemoteDataSource.importsPageSize,
+  }) async {
+    listPolls++;
+    return [_batch('0b7c2f9e-3a41-4c8e-9d2a-5f6b7c8d9e0f')];
+  }
+
+  /// The requested game's job at [importStatus], then one job for each
+  /// expansion chosen with it, which ends as the requested game does.
+  ImportBatch _batch(String batchId) {
     final completed = importStatus == ImportJobStatus.completed;
     return ImportBatch(
       batchId: batchId,
@@ -956,7 +972,7 @@ void main() {
 
       await pressImport(tester);
       // The first poll waits its interval, and finds every job completed.
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
     }
 
@@ -1025,6 +1041,117 @@ void main() {
 
       expect(importButton, findsNothing);
       expect(games.expansionTargets, isEmpty);
+    });
+  });
+
+  group('search results picked to import together (#595)', () {
+    final seafarers = find.byKey(GameSearchScreen.pickRowKey('dg_bgg', '926'));
+    final select = find.byKey(GameSearchScreen.selectKey);
+
+    /// Searches for Catan, turns Select on, picks Seafarers and opens the
+    /// pop-up of picked games.
+    Future<void> openPicks(WidgetTester tester) async {
+      access.current = _mayImport;
+      games.expansions = _seafarersExpansions;
+      await pumpHome(tester);
+      await openGames(tester);
+      await searchFor(tester, 'catan');
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      await tester.tap(seafarers);
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 10 picked'), findsOneWidget);
+      await tester.tap(find.text('Import 1 game'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 picked game'), findsOneWidget);
+    }
+
+    /// Ticks Seafarers' expansion and presses the pop-up's Import. The
+    /// progress's spinner never settles, so this pumps.
+    Future<void> importWithExpansion(WidgetTester tester) async {
+      await tester.tap(find.text('Seafarers Scenario Pack'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import 1 game and 1 expansion'));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets("search → Select → pick → Import → Open → the game's page, "
+        'and back lands on the search, out of Select mode', (tester) async {
+      await openPicks(tester);
+      expect(games.expansionTargets, [
+        const GameExpansionsTarget.dataGateway(
+          gatewayId: 'dg_bgg',
+          externalId: '926',
+        ),
+      ]);
+
+      await importWithExpansion(tester);
+      // The first poll waits its interval, and finds every job completed.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(games.importedExpansions, [
+        ['927'],
+      ]);
+      // Followed through the list route, never the batch's own.
+      expect(games.listPolls, 1);
+      expect(games.polls, 0);
+      // Nothing opens by itself: the game offers Open.
+      expect(find.byType(GameDetailScreen), findsNothing);
+      expect(find.text('1 game imported.'), findsOneWidget);
+
+      await tester.tap(find.byKey(GameImportProgress.openKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GameDetailScreen), findsOneWidget);
+      expect(games.fetched, contains('g_seafarers'));
+      // Gone once the page has arrived, not just hidden under it.
+      expect(find.text('1 picked game', skipOffstage: false), findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GameDetailScreen), findsNothing);
+      expect(find.byKey(GameSearchScreen.fieldKey), findsOneWidget);
+      expect(find.text('1 picked game', skipOffstage: false), findsNothing);
+      // The picks went with the pop-up, and Select mode with them.
+      expect(find.text('1 of 10 picked'), findsNothing);
+      expect(tester.widget<FilterChip>(select).selected, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('closing the pop-up mid-import stops following, opens '
+        'nothing, and ends Select mode', (tester) async {
+      games.importStatus = ImportJobStatus.running;
+      await openPicks(tester);
+
+      await importWithExpansion(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 picked game'), findsNothing);
+      expect(games.listPolls, 0);
+      expect(games.polls, 0);
+      expect(find.byType(GameDetailScreen), findsNothing);
+      expect(find.byType(GameSearchScreen), findsOneWidget);
+      expect(find.text('1 of 10 picked'), findsNothing);
+      expect(tester.widget<FilterChip>(select).selected, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('closing the pop-up before Import keeps the picks', (
+      tester,
+    ) async {
+      await openPicks(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 picked game'), findsNothing);
+      expect(find.text('1 of 10 picked'), findsOneWidget);
+      expect(games.importedExpansions, isEmpty);
     });
   });
 
