@@ -231,6 +231,10 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
   /// the row. A row's place means nothing under another filter.
   ///
   /// Focus still on [untouched] counts as free, as on the page does.
+  ///
+  /// With [inView] it also brings that control into view, as Tab does, since
+  /// the footer arriving can cover it. Not for a touch, which shows no focus,
+  /// and would only have the page taken from it.
   void _moveFocus(
     String id,
     int place,
@@ -238,21 +242,20 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
     required bool inView,
     FocusNode? untouched,
   }) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final state = context.read<LanguageLinkListBloc>().state;
-      final menuToBeHad =
-          state is LanguageLinkListReady &&
-          state.mayUpdate &&
-          state.filter == filter;
-      final row = menuToBeHad ? _rowAfter(id, place, _linksOf(state)) : null;
-      _giveFocusBack(
-        row?.id,
-        state.filter,
-        inView: inView,
-        untouched: untouched,
-      );
-    });
+    handFocusOnAfterFrame(
+      context,
+      untouched: untouched,
+      reveal: inView ? FocusReveal.keyboard : FocusReveal.never,
+      to: () {
+        final state = context.read<LanguageLinkListBloc>().state;
+        final menuToBeHad =
+            state is LanguageLinkListReady &&
+            state.mayUpdate &&
+            state.filter == filter;
+        final row = menuToBeHad ? _rowAfter(id, place, _linksOf(state)) : null;
+        return _focusBackTarget(row?.id, state.filter);
+      },
+    );
   }
 
   /// Disposes the nodes of rows no longer listed, after the frame that takes
@@ -287,20 +290,10 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
       links.where((link) => link.id == id).firstOrNull ??
       (place < links.length ? links[place] : links.lastOrNull);
 
-  /// Puts focus on the menu of the row [rowId], or with no row to take it, on
-  /// the chip of [filter]. A row that is listed and not built takes nothing:
-  /// the page has moved on from it, and the chip would pull it back.
-  ///
-  /// With [inView] it also brings that control into view, as Tab does, since
-  /// the footer arriving can cover it. Not for a touch, which shows no focus,
-  /// and would only have the page taken from it.
-  void _giveFocusBack(
-    String? rowId,
-    LanguageLinkFilter filter, {
-    required bool inView,
-    FocusNode? untouched,
-  }) {
-    if (!focusIsFree(context, untouched: untouched)) return;
+  /// The menu of the row [rowId], or with no row to take focus, the chip of
+  /// [filter]. A row that is listed and not built takes nothing: the page has
+  /// moved on from it, and the chip would pull it back.
+  FocusNode? _focusBackTarget(String? rowId, LanguageLinkFilter filter) {
     final target = rowId == null
         ? _chips[filter]
         : _menus[rowId]?.descendants
@@ -308,12 +301,7 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
               .firstOrNull;
     final control = target?.context;
     // A node keeps its context after its widget is gone.
-    if (control == null || !control.mounted) return;
-    target?.requestFocus();
-    if (inView &&
-        FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
-      control.findRenderObject()?.showOnScreen();
-    }
+    return control == null || !control.mounted ? null : target;
   }
 
   @override

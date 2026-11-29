@@ -230,15 +230,6 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
       ? _dismiss
       : _heading;
 
-  /// Puts focus on [target], bringing it into view for a user who can see
-  /// focus: the footer's Dismiss within the footer, the heading at the top.
-  void _focus(FocusNode target) {
-    target.requestFocus();
-    if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
-      target.context?.findRenderObject()?.showOnScreen();
-    }
-  }
-
   void _onState(BuildContext context, AdminHouseholdListState state) {
     _handOffFocus(context, state);
     _forgetRowsGone(state);
@@ -283,26 +274,29 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
     final around = rowGoes == null ? const <String>[] : _around(rowGoes);
     final focused = FocusManager.instance.primaryFocus;
     final bloc = context.read<AdminHouseholdListBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(this.context, untouched: focused)) return;
-      // A tile turned deleted still holds focus here: it lets go only in a
-      // microtask after this frame. It keeps focus only if listed live again.
-      final kept = rowGoes != null
-          ? _listsLive(bloc.state, rowGoes) &&
-                (_rows[rowGoes]?.hasFocus ?? false)
-          : restoreGoes == null
-          ? _more.hasFocus
-          : _restores[restoreGoes]?.hasFocus ?? false;
-      if (kept) return;
-      // Looked up now, as that frame built it: a row that is not built has
-      // nothing to take focus.
-      final next = [
-        ?firstNew,
-        ...around,
-      ].map(_firstControlIn).nonNulls.firstOrNull;
-      _focus(next ?? _fallbackIn(bloc.state));
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    handFocusOnAfterFrame(
+      this.context,
+      untouched: focused,
+      to: () {
+        // A tile turned deleted still holds focus here: it lets go only in a
+        // microtask after this frame. It keeps focus only if listed live
+        // again.
+        final kept = rowGoes != null
+            ? _listsLive(bloc.state, rowGoes) &&
+                  (_rows[rowGoes]?.hasFocus ?? false)
+            : restoreGoes == null
+            ? _more.hasFocus
+            : _restores[restoreGoes]?.hasFocus ?? false;
+        if (kept) return null;
+        // Looked up now, as that frame built it: a row that is not built has
+        // nothing to take focus.
+        final next = [
+          ?firstNew,
+          ...around,
+        ].map(_firstControlIn).nonNulls.firstOrNull;
+        return next ?? _fallbackIn(bloc.state);
+      },
+    );
   }
 
   /// [id] then the ids listed around it, as the last state had them: those
@@ -436,14 +430,14 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
           focusIsFree(context) ||
           FocusScope.of(context, createDependency: false).hasFocus;
       if (!onPage) return;
-      _focus(_fallbackIn(bloc.state));
+      focusAndShow(_fallbackIn(bloc.state));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _dismissOutcome() {
     // Dismiss goes with the banner, and would take focus with it.
-    if (_dismiss.hasFocus) _focus(_heading);
+    if (_dismiss.hasFocus) focusAndShow(_heading);
     context.read<AdminHouseholdListBloc>().add(
       const AdminHouseholdListOutcomeDismissed(),
     );

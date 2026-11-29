@@ -277,12 +277,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final goneId = from[gone].id;
     final candidates = _around(from, gone);
     final focused = FocusManager.instance.primaryFocus;
-    _afterFrame(() {
-      if (!mounted || !focusIsFree(context, untouched: focused)) return;
-      // Back before this frame, so it never went, and kept its focus.
-      if (_listed.any((section) => section.id == goneId)) return;
-      _focus(_firstBuilt(candidates));
-    });
+    handFocusOnAfterFrame(
+      context,
+      untouched: focused,
+      to: () {
+        // Back before this frame, so it never went, and kept its focus.
+        if (_listed.any((section) => section.id == goneId)) return null;
+        return _firstBuilt(candidates);
+      },
+    );
   }
 
   /// The ids of the rows around [from]'s row at [index]: those after it,
@@ -362,16 +365,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     _restored = null;
     if (owed == null || !mounted) return;
     if (!focusIsFree(context, untouched: restored)) return;
-    _focus(_firstBuilt(owed));
-  }
-
-  /// Puts focus on [target], bringing it into view for a user who can see
-  /// focus.
-  void _focus(FocusNode target) {
-    target.requestFocus();
-    if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
-      target.context?.findRenderObject()?.showOnScreen();
-    }
+    focusAndShow(_firstBuilt(owed));
   }
 
   /// Runs [callback] after the next frame, and asks for one: a post-frame

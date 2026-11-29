@@ -229,35 +229,29 @@ class _DataGatewayListViewState extends State<_DataGatewayListView> {
         : null;
     final focused = FocusManager.instance.primaryFocus;
     final bloc = context.read<DataGatewayListBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(this.context, untouched: focused)) return;
-      final now = bloc.state;
-      final FocusNode target;
-      if (now is DataGatewayListReady) {
-        if (addGoes ? now.mayCreate : _offersMenus(now)) return;
+    // Shown on screen for a keyboard: the banner heads the list, which may be
+    // scrolled past it.
+    handFocusOnAfterFrame(
+      this.context,
+      untouched: focused,
+      to: () {
+        final now = bloc.state;
+        // A read refused or failed meanwhile: the list offers nothing.
+        if (now is! DataGatewayListReady) return _heading;
+        if (addGoes ? now.mayCreate : _offersMenus(now)) return null;
         // The banner and the row are looked up now, as that frame built them.
         // It may have dismissed the banner, or taken the row away, and
         // [_forgetRowsGone] has dropped its node. Or it left the row listed
         // but out of the built range, where its node would take focus only
         // once the row is built again.
         final ownRow = ownRowId == null ? null : _rows[ownRowId];
-        target = now.outcome != null
+        return now.outcome != null
             ? _dismiss
             : ownRow?.parent != null
             ? ownRow!
             : _heading;
-      } else {
-        // A read refused or failed meanwhile: the list offers nothing.
-        target = _heading;
-      }
-      target.requestFocus();
-      if (FocusManager.instance.highlightMode ==
-          FocusHighlightMode.traditional) {
-        // The banner heads the list, which may be scrolled past it.
-        target.context?.findRenderObject()?.showOnScreen();
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+      },
+    );
   }
 
   /// Disposes the nodes of rows no longer listed, after the frame that takes

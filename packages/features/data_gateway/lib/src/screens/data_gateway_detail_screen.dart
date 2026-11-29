@@ -805,29 +805,33 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
     final onInterview = widget.interview.hasFocus;
     final focused = FocusManager.instance.primaryFocus;
     final bloc = context.read<DataGatewayDetailBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(this.context, untouched: focused)) return;
-      // What that frame built: the control may be offered again, and the
-      // banner may have been dismissed.
-      final now = bloc.state;
-      // A switch is back only taking presses, as [_CapabilitiesSection] has
-      // it: an interview stops it, and it gives up focus.
-      final back =
-          now is DataGatewayDetailReady &&
-          now.mayUpdate &&
-          (onInterview
-              ? now.gateway.enabled
-              : now.busy != DataGatewayDetailBusy.interview &&
-                    !now.interviewWaiting);
-      if (back) return;
-      if (now is DataGatewayDetailReady && now.outcome != null) {
-        _focusDismiss();
-      } else {
-        final next = widget.controls.traversalDescendants.firstOrNull;
-        (next ?? widget.refresh).requestFocus();
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    // Nothing is brought into view here but the Dismiss, by [_focusDismiss].
+    handFocusOnAfterFrame(
+      this.context,
+      untouched: focused,
+      reveal: FocusReveal.never,
+      to: () {
+        // What that frame built: the control may be offered again, and the
+        // banner may have been dismissed.
+        final now = bloc.state;
+        // A switch is back only taking presses, as [_CapabilitiesSection] has
+        // it: an interview stops it, and it gives up focus.
+        final back =
+            now is DataGatewayDetailReady &&
+            now.mayUpdate &&
+            (onInterview
+                ? now.gateway.enabled
+                : now.busy != DataGatewayDetailBusy.interview &&
+                      !now.interviewWaiting);
+        if (back) return null;
+        if (now is DataGatewayDetailReady && now.outcome != null) {
+          _focusDismiss();
+          return null;
+        }
+        return widget.controls.traversalDescendants.firstOrNull ??
+            widget.refresh;
+      },
+    );
   }
 
   /// Puts focus on the Dismiss of the DataGateway's own banner.

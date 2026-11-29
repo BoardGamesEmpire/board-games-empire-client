@@ -1135,26 +1135,30 @@ class _RosterState extends State<_Roster> {
     final focused = FocusManager.instance.primaryFocus;
     final detail = context.read<HouseholdDetailBloc>();
     final actions = context.read<HouseholdMemberActionsBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(this.context, untouched: focused)) return;
-      final now = detail.state;
-      // No roster now (see the class doc), or the menu is back.
-      if (now is! HouseholdDetailReady || _offersMenu(now, memberId)) return;
-      final answered = actions.state;
-      if (answered.outcome == null && answered.busy.contains(memberId)) {
-        _pendingHandOff = memberId;
-        // On the page itself, which counts as free, rather than wherever the
-        // framework falls back to: the control the page had focused before
-        // the menu.
-        FocusScope.of(
-          this.context,
-          createDependency: false,
-        ).requestScopeFocus();
-        return;
-      }
-      _handFocusTo(answered.outcome != null ? _dismiss : _heading);
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    handFocusOnAfterFrame(
+      this.context,
+      untouched: focused,
+      to: () {
+        final now = detail.state;
+        // No roster now (see the class doc), or the menu is back.
+        if (now is! HouseholdDetailReady || _offersMenu(now, memberId)) {
+          return null;
+        }
+        final answered = actions.state;
+        if (answered.outcome == null && answered.busy.contains(memberId)) {
+          _pendingHandOff = memberId;
+          // On the page itself, which counts as free, rather than wherever
+          // the framework falls back to: the control the page had focused
+          // before the menu.
+          FocusScope.of(
+            this.context,
+            createDependency: false,
+          ).requestScopeFocus();
+          return null;
+        }
+        return answered.outcome != null ? _dismiss : _heading;
+      },
+    );
   }
 
   /// When the request a hand-off waits on ends, hands focus to the outcome
@@ -1166,15 +1170,12 @@ class _RosterState extends State<_Roster> {
     _pendingHandOff = null;
     final detail = context.read<HouseholdDetailBloc>();
     final actions = context.read<HouseholdMemberActionsBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          !focusIsFree(this.context) ||
-          detail.state is! HouseholdDetailReady) {
-        return;
-      }
-      _handFocusTo(actions.state.outcome != null ? _dismiss : _heading);
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    handFocusOnAfterFrame(
+      this.context,
+      to: () => detail.state is HouseholdDetailReady
+          ? (actions.state.outcome != null ? _dismiss : _heading)
+          : null,
+    );
   }
 
   /// Disposes the nodes of members no longer listed, after the frame that
@@ -1533,17 +1534,6 @@ class _MemberMenu extends StatelessWidget {
   }
 }
 
-/// Moves focus to [target] after a control holding it has gone or turned
-/// disabled: the roster's hand-off (#478) and the Leave row's (#479). Scrolled
-/// into view only for a keyboard user, whose focus ring would otherwise be
-/// off screen; a touch user's view is left where they put it.
-void _handFocusTo(FocusNode target) {
-  target.requestFocus();
-  if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
-    target.context?.findRenderObject()?.showOnScreen();
-  }
-}
-
 /// Asks before an action, and answers whether the user confirmed it: a
 /// member's removal or transfer (#480, #478), or leaving (#479).
 /// [destructive] colours the confirm button as an error.
@@ -1897,12 +1887,13 @@ class _LeaveRowState extends State<_LeaveRow> {
     if (!disabled || wasDisabled != false || !_row.hasFocus) return;
 
     final focused = FocusManager.instance.primaryFocus;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(context, untouched: focused)) return;
-      if (context.read<LeaveHouseholdBloc>().state.failure == null) return;
-      _handFocusTo(_dismiss);
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    handFocusOnAfterFrame(
+      context,
+      untouched: focused,
+      to: () => context.read<LeaveHouseholdBloc>().state.failure == null
+          ? null
+          : _dismiss,
+    );
   }
 
   Widget _tile(BuildContext context, LeaveHouseholdState leave) {
