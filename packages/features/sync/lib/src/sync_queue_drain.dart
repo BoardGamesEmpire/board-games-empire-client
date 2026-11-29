@@ -187,6 +187,38 @@ class SyncQueueDrain {
     _ => const Duration(hours: 6),
   };
 
+  /// The ids of the entries among [outstanding] that no pass sends until a
+  /// stuck add ahead of them is retried or discarded by hand (#459).
+  ///
+  /// They are not stuck themselves, so the pending count takes them in, yet
+  /// they go out no sooner than that add does. [outstanding] is what
+  /// [SyncQueueRepository.getOutstandingEntries] answers, in its order, and
+  /// [localOnly] what [GameCollectionRepository.getLocalOnlyIds] does. An op
+  /// waiting on anything that ends by itself, such as a cooldown, a claim or
+  /// an add that can still go out, isn't held.
+  static Set<String> heldByStuckAdd(
+    List<SyncQueueEntry> outstanding, {
+    required Set<String> localOnly,
+  }) {
+    final held = <String>{};
+    final heldTargets = <String>{};
+    // Targets an add that can go out confirms, which frees what is behind it.
+    final confirmed = <String>{};
+    for (final listed in _Snapshot(outstanding, localOnly: localOnly).entries) {
+      final target = listed.target;
+      if (listed.entry.isExhausted || target == null) continue;
+      if (heldTargets.contains(target)) {
+        held.add(listed.entry.id);
+      } else if (listed.op is AddToCollectionOperation) {
+        confirmed.add(target);
+      } else if (listed.behindAdd && !confirmed.contains(target)) {
+        held.add(listed.entry.id);
+        heldTargets.add(target);
+      }
+    }
+    return held;
+  }
+
   /// How long a completed entry is kept before a pass's purge deletes it.
   ///
   /// Far longer than any request outlives the claim lease, and so than any

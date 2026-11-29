@@ -176,7 +176,8 @@ Know these limits before trusting a green run.
   screens audit every dialog, sheet and menu they open. Elsewhere only
   home's drawer, game search's filter sheet, the filter menus of sent
   invites and a household's invites, stuck changes' discard dialog, the game
-  quick look and the pop-up of games picked to import are audited. The rest
+  quick look, the notifications preview, the pop-up of games picked to import
+  and the dialog before a sign-out with unsent changes are audited. The rest
   are not: the confirm dialogs of the invite inbox, the household's invite
   list and the bootstrap error screen, and create event's date and time
   pickers, among others.
@@ -884,9 +885,9 @@ no false finding.
 `dart run tool/check_a11y_audit.dart` checks every `*_screen.dart`, prints
 how many it checked, and fails on any that is neither audited nor exempt.
 A screen with more than one test file lists each file. Home's four sections,
-household detail's events section, the two quick looks and the notifications
-preview aren't `*_screen.dart`, so the check doesn't count them; they are
-listed after the audited screens.
+household detail's events section, the two quick looks, the notifications
+preview and the sign-out dialog aren't `*_screen.dart`, so the check doesn't
+count them; they are listed after the audited screens.
 
 | Screen | Test file | Status |
 |---|---|---|
@@ -934,6 +935,7 @@ listed after the audited screens.
 | `SearchHitQuickLook` (pop-up, from search) | `packages/features/catalog/test/quick_look/search_hit_quick_look_test.dart` | audited, sheet and dialog (#803; see #794) |
 | `HouseholdEventsSection` (household detail) | `packages/features/events/test/household/household_events_section_test.dart` | audited |
 | `NotificationsPreview` (pop-up, from the header bell) | `packages/features/notifications/test/preview/notifications_preview_test.dart` | audited, sheet and dialog when loaded; loading, empty, load failed, Mark all read failed and offline as a sheet (#475) |
+| `SignOutUnsentDialog` (pop-up, from the menu's Sign out) | `packages/features/sync/test/sign_out/sign_out_unsent_dialog_test.dart` | audited: waiting only, stuck with Review, and both (#459) |
 
 `_deferred` in `tool/check_a11y_audit.dart` is empty, so the run prints no
 exemption block.
