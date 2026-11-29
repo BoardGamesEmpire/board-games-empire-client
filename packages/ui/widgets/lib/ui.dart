@@ -136,6 +136,7 @@ export 'src/connectivity/bge_online_only.dart';
 export 'src/connectivity/bge_online_only_menu.dart';
 export 'src/connectivity/bge_online_only_popup_menu_item.dart';
 export 'src/focus/bge_focus_handoff.dart';
+export 'src/focus/bge_focus_park.dart';
 export 'src/focus/bge_focus_ring.dart';
 export 'src/focus/bge_pointer_focus.dart';
 export 'src/focus/bge_row_focus_ring.dart';
