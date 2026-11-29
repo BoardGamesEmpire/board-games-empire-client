@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -153,6 +154,29 @@ class _LaidOut extends StatelessWidget {
   );
 }
 
+/// What covers the page, and the navigator it is on (#1012).
+enum _Cover {
+  rootPopUp('root pop-up'),
+  rootPage('root page'),
+  nestedDialog('nested dialog'),
+  nestedPage('nested page');
+
+  const _Cover(this.label);
+
+  final String label;
+}
+
+/// A page whose exit takes [reverse], the theme's own time when null.
+class _PageRoute extends MaterialPageRoute<void> {
+  _PageRoute({required super.builder, this.reverse});
+
+  final Duration? reverse;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      reverse ?? super.reverseTransitionDuration;
+}
+
 /// Pins how a game's focus follows it from one form of its item to the next
 /// (#769, #711): the focused item hands focus to its replacement, and so does
 /// the item a covered route will give focus back to, once that route has
@@ -178,6 +202,69 @@ void main() {
   /// holds something besides the game's item, as a real page's does.
   ///
   /// [isShown] is the scope's, and [controller] the page's scroll.
+  Widget page({
+    bool Function(Object identity, Object? place)? isShown,
+    ScrollController? controller,
+  }) => Scaffold(
+    body: CustomScrollView(
+      controller: controller,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Row(
+            children: [
+              TextButton(
+                focusNode: other,
+                onPressed: () {},
+                child: const Text('other'),
+              ),
+              TextButton(
+                focusNode: elsewhere,
+                onPressed: () {},
+                child: const Text('elsewhere'),
+              ),
+            ],
+          ),
+        ),
+        BgeFocusHandoffScope(
+          isShown: isShown,
+          child: SliverMainAxisGroup(
+            slivers: [
+              ValueListenableBuilder<List<_Item>>(
+                valueListenable: items,
+                builder: (_, items, _) => BgeKeyedSliverList<_Item>(
+                  items: items,
+                  keyOf: (item) => ValueKey(item.key),
+                  itemBuilder: (_, item) => switch (item.game) {
+                    null when item.button => TextButton(
+                      onPressed: () {},
+                      child: Text(item.label),
+                    ),
+                    null => SizedBox(height: 48, child: Text(item.label)),
+                    final game => BgeFocusHandoff(
+                      identity: game,
+                      place: item.place,
+                      folded: item.folded,
+                      foldedPlace: item.foldedPlace,
+                      // A laid-out item's second control, as a cover's
+                      // expansions badge is.
+                      foldedControl: 1,
+                      child: item.laidOut
+                          ? _LaidOut(item.label)
+                          : item.stack
+                          ? _Stack(item.label)
+                          : _Row(item.label),
+                    ),
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  /// The page, with [initial] in its list.
   Future<void> show(
     WidgetTester tester,
     List<_Item> initial, {
@@ -187,64 +274,7 @@ void main() {
     items.value = initial;
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: CustomScrollView(
-            controller: controller,
-            slivers: [
-              SliverToBoxAdapter(
-                child: Row(
-                  children: [
-                    TextButton(
-                      focusNode: other,
-                      onPressed: () {},
-                      child: const Text('other'),
-                    ),
-                    TextButton(
-                      focusNode: elsewhere,
-                      onPressed: () {},
-                      child: const Text('elsewhere'),
-                    ),
-                  ],
-                ),
-              ),
-              BgeFocusHandoffScope(
-                isShown: isShown,
-                child: SliverMainAxisGroup(
-                  slivers: [
-                    ValueListenableBuilder<List<_Item>>(
-                      valueListenable: items,
-                      builder: (_, items, _) => BgeKeyedSliverList<_Item>(
-                        items: items,
-                        keyOf: (item) => ValueKey(item.key),
-                        itemBuilder: (_, item) => switch (item.game) {
-                          null when item.button => TextButton(
-                            onPressed: () {},
-                            child: Text(item.label),
-                          ),
-                          null => SizedBox(height: 48, child: Text(item.label)),
-                          final game => BgeFocusHandoff(
-                            identity: game,
-                            place: item.place,
-                            folded: item.folded,
-                            foldedPlace: item.foldedPlace,
-                            // A laid-out item's second control, as a cover's
-                            // expansions badge is.
-                            foldedControl: 1,
-                            child: item.laidOut
-                                ? _LaidOut(item.label)
-                                : item.stack
-                                ? _Stack(item.label)
-                                : _Row(item.label),
-                          ),
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+        home: page(isShown: isShown, controller: controller),
       ),
     );
   }
@@ -1186,6 +1216,616 @@ void main() {
       expect(find.text('Base badge'), findsOneWidget);
       expect(control(tester, 'Base badge').hasFocus, isFalse);
       expect(FocusManager.instance.primaryFocus, other);
+    });
+  });
+
+  // A navigation shell's page: on a navigator nested in a route of another,
+  // below the root one, which the app's pop-ups go on (#1012). The page's own
+  // route stays current under those, and the outer one says they cover it.
+  group('a page on a nested navigator (#1012)', () {
+    /// Counted up to build the hosts of the nested navigators again, as a
+    /// shell is at every navigation inside it.
+    late ValueNotifier<int> hosts;
+
+    setUp(() => hosts = ValueNotifier(0));
+    tearDown(() => hosts.dispose());
+
+    /// [page] on a navigator of its own, with the observer and the heroes
+    /// the app gives its shell's.
+    Widget onNavigator(Widget page) {
+      final heroes = HeroController();
+      addTearDown(heroes.dispose);
+      return HeroControllerScope(
+        controller: heroes,
+        child: Navigator(
+          observers: [BgePopupCoverObserver()],
+          onGenerateRoute: (settings) =>
+              MaterialPageRoute<void>(settings: settings, builder: (_) => page),
+        ),
+      );
+    }
+
+    Future<void> pumpHome(WidgetTester tester, Widget home) =>
+        tester.pumpWidget(
+          MaterialApp(
+            theme: BgeTheme.light().copyWith(platform: defaultTargetPlatform),
+            home: home,
+          ),
+        );
+
+    /// What hosts [page]'s navigator.
+    Widget host(Widget page) {
+      final navigator = onNavigator(page);
+      return ListenableBuilder(
+        listenable: hosts,
+        builder: (_, _) => BgeOuterRoute(child: navigator),
+      );
+    }
+
+    /// Covers the page, and returns a context inside the cover to pop it
+    /// from. [from] is the page's, unless a cover opens it, and [onClosed]
+    /// runs as it closes.
+    Future<BuildContext> coverWith(
+      WidgetTester tester,
+      _Cover cover, {
+      BuildContext? from,
+      VoidCallback? onClosed,
+    }) async {
+      late BuildContext above;
+      Widget build(BuildContext context) {
+        above = context;
+        return const Text('above');
+      }
+
+      final page = from ?? pageContext(tester);
+      final closed = switch (cover) {
+        _Cover.rootPopUp => showBgePopup<void>(
+          page,
+          semanticLabel: 'above',
+          builder: build,
+        ),
+        _Cover.rootPage => Navigator.of(
+          page,
+          rootNavigator: true,
+        ).push(_PageRoute(builder: build)),
+        _Cover.nestedDialog => showDialog<void>(
+          context: page,
+          useRootNavigator: false,
+          builder: build,
+        ),
+        _Cover.nestedPage => Navigator.of(page).push(
+          _PageRoute(builder: build),
+        ),
+      };
+      unawaited(closed.then((_) => onClosed?.call()));
+      await tester.pumpAndSettle();
+      return above;
+    }
+
+    void pop(BuildContext above) => Navigator.of(above).pop();
+
+    /// Every node focus comes to from now on, in turn.
+    List<FocusNode?> watchFocus() {
+      final seen = <FocusNode?>[];
+      void onMoved() => seen.add(FocusManager.instance.primaryFocus);
+      FocusManager.instance.addListener(onMoved);
+      addTearDown(() => FocusManager.instance.removeListener(onMoved));
+      return seen;
+    }
+
+    // One navigator below the root one, and two, as the app's pages are: each
+    // of its two shells has one.
+    for (final deep in [false, true]) {
+      group(deep ? 'two deep' : 'one deep', () {
+        Widget hosted(Widget page) => host(deep ? host(page) : page);
+
+        Future<void> showNested(WidgetTester tester, List<_Item> initial) {
+          items.value = initial;
+          return pumpHome(tester, hosted(page(isShown: shown)));
+        }
+
+        for (final cover in _Cover.values) {
+          group('under a ${cover.label}', () {
+            testWidgets("hands the pop's restore to the replacement", (
+              tester,
+            ) async {
+              await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+              await focus(tester, 'Wingspan');
+              final above = await coverWith(tester, cover);
+
+              items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+              await tester.pump();
+              final seen = watchFocus();
+              pop(above);
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              final replacement = control(tester, 'Wingspan copies');
+              expect(replacement.hasPrimaryFocus, isTrue);
+              expect(seen.where((node) => node == replacement), hasLength(1));
+            });
+
+            testWidgets('a noted fallback that leaves too still lets the '
+                'replacement take the pop', (tester) async {
+              await showNested(tester, [
+                _button('retry'),
+                _row('row-g', 'Wingspan'),
+              ]);
+              // The page's history: other, then the retry, then Wingspan.
+              other.requestFocus();
+              await tester.pump();
+              control(tester, 'retry').requestFocus();
+              await tester.pump();
+              control(tester, 'Wingspan').requestFocus();
+              await tester.pump();
+              final above = await coverWith(tester, cover);
+
+              items.value = [
+                _button('retry'),
+                _stack('stack-g', 'Wingspan copies'),
+              ];
+              await tester.pump();
+              items.value = [_stack('stack-g', 'Wingspan copies')];
+              await tester.pump();
+              pop(above);
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(
+                control(tester, 'Wingspan copies').hasPrimaryFocus,
+                isTrue,
+              );
+            });
+
+            testWidgets('a game that folds away gives focus to the folded '
+                'control of the item that folds it', (tester) async {
+              await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+              await focus(tester, 'Wingspan');
+              final above = await coverWith(tester, cover);
+
+              items.value = [
+                _line('a'),
+                _laidOut('laid-b', 'Base', game: 'b', folded: {'g'}),
+              ];
+              await tester.pump();
+              pop(above);
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(control(tester, 'Base badge').hasPrimaryFocus, isTrue);
+            });
+
+            testWidgets('a badge that goes gives the pop to its cover (#813)', (
+              tester,
+            ) async {
+              final badge = ValueNotifier<BgeCoverExpansions?>(
+                BgeCoverExpansions(
+                  count: 2,
+                  expanded: false,
+                  onToggle: () {},
+                  label: 'Azul expansions, 2',
+                  showLabel: 'Show expansions',
+                  hideLabel: 'Hide expansions',
+                ),
+              );
+              addTearDown(badge.dispose);
+              await pumpHome(
+                tester,
+                hosted(
+                  Scaffold(
+                    body: Column(
+                      children: [
+                        TextButton(
+                          focusNode: other,
+                          onPressed: () {},
+                          child: const Text('other'),
+                        ),
+                        BgeFocusHandoffScope(
+                          child: BgeFocusHandoff(
+                            identity: 'azul',
+                            child: ValueListenableBuilder(
+                              valueListenable: badge,
+                              builder: (_, badge, _) => BgeCoverTile(
+                                label: 'Azul',
+                                onTap: () {},
+                                expansions: badge,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+              await tester.pumpAndSettle();
+              other.requestFocus();
+              await tester.pump();
+              Focus.of(
+                tester.element(
+                  find.descendant(
+                    of: find.byKey(BgeCoverTile.expansionsBadgeKey),
+                    matching: find.byType(Icon),
+                  ),
+                ),
+              ).requestFocus();
+              await tester.pump();
+              expect(
+                _focusIsWithin(
+                  tester,
+                  find.byKey(BgeCoverTile.expansionsBadgeKey),
+                ),
+                isTrue,
+              );
+              final above = await coverWith(tester, cover);
+
+              badge.value = null;
+              await tester.pump();
+              pop(above);
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(find.byKey(BgeCoverTile.expansionsBadgeKey), findsNothing);
+              expect(_focusIsWithin(tester, find.byType(BgeCoverTile)), isTrue);
+            });
+
+            testWidgets(
+              'focus the opener moves as it closes stays where it is',
+              (
+                tester,
+              ) async {
+                await showNested(tester, [
+                  _line('a'),
+                  _row('row-g', 'Wingspan'),
+                ]);
+                await focus(tester, 'Wingspan');
+                final above = await coverWith(
+                  tester,
+                  cover,
+                  onClosed: elsewhere.requestFocus,
+                );
+
+                items.value = [
+                  _line('a'),
+                  _stack('stack-g', 'Wingspan copies'),
+                ];
+                await tester.pump();
+                pop(above);
+                await tester.pumpAndSettle();
+
+                expect(find.text('above'), findsNothing);
+                expect(elsewhere.hasPrimaryFocus, isTrue);
+                expect(control(tester, 'Wingspan copies').hasFocus, isFalse);
+              },
+            );
+          });
+        }
+
+        for (final cover in [_Cover.rootPage, _Cover.nestedPage]) {
+          testWidgets(
+            'waits out the exit of a ${cover.label}, and leaves focus '
+            'the user moves during it',
+            (tester) async {
+              await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+              await focus(tester, 'Wingspan');
+              final above = await coverWith(tester, cover);
+              items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+              await tester.pump();
+
+              pop(above);
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('above'), findsOneWidget);
+              expect(other.hasPrimaryFocus, isTrue);
+              elsewhere.requestFocus();
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(elsewhere.hasPrimaryFocus, isTrue);
+            },
+          );
+        }
+
+        testWidgets(
+          'hands focus on once, after the last of a dialog over a root '
+          'pop-up and the pop-up',
+          (tester) async {
+            await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+            await focus(tester, 'Wingspan');
+            final popUp = await coverWith(tester, _Cover.rootPopUp);
+            late BuildContext dialog;
+            unawaited(
+              showDialog<void>(
+                context: popUp,
+                builder: (context) {
+                  dialog = context;
+                  return const Text('dialog');
+                },
+              ),
+            );
+            await tester.pumpAndSettle();
+            items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+            await tester.pump();
+            final seen = watchFocus();
+
+            pop(dialog);
+            await tester.pumpAndSettle();
+            expect(find.text('dialog'), findsNothing);
+            expect(find.text('above'), findsOneWidget);
+            final replacement = control(tester, 'Wingspan copies');
+            expect(replacement.hasFocus, isFalse);
+            // Where the pop-up's own pop would still put focus.
+            expect(FocusScope.of(pageContext(tester)).focusedChild, other);
+
+            pop(popUp);
+            await tester.pumpAndSettle();
+            expect(find.text('above'), findsNothing);
+            expect(replacement.hasPrimaryFocus, isTrue);
+            expect(seen.where((node) => node == replacement), hasLength(1));
+          },
+        );
+
+        // A cover on each navigator, the root one's above, closed in turn.
+        for (final nested in [_Cover.nestedDialog, _Cover.nestedPage]) {
+          for (final rootFirst in [true, false]) {
+            testWidgets('hands focus on once, after the last of a root pop-up '
+                'over a ${nested.label}, '
+                '${rootFirst ? 'the pop-up' : 'the other'} closed first', (
+              tester,
+            ) async {
+              await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+              await focus(tester, 'Wingspan');
+              final under = await coverWith(tester, nested);
+              final popUp = await coverWith(
+                tester,
+                _Cover.rootPopUp,
+                from: under,
+              );
+              items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+              await tester.pump();
+              final seen = watchFocus();
+
+              final (first, last) = rootFirst ? (popUp, under) : (under, popUp);
+              pop(first);
+              await tester.pumpAndSettle();
+              expect(find.text('above', skipOffstage: false), findsOneWidget);
+              expect(other.hasFocus, isFalse);
+
+              pop(last);
+              await tester.pumpAndSettle();
+              expect(find.text('above'), findsNothing);
+              final replacement = control(tester, 'Wingspan copies');
+              expect(replacement.hasPrimaryFocus, isTrue);
+              expect(seen.where((node) => node == replacement), hasLength(1));
+            });
+          }
+        }
+
+        // A page on each navigator, closed at once, their exits ending in turn.
+        for (final rootLast in [true, false]) {
+          testWidgets('hands focus on once the last of two pages has gone, the '
+              '${rootLast ? 'root' : 'nested'} one', (tester) async {
+            await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+            await focus(tester, 'Wingspan');
+            final page = pageContext(tester);
+            final nested = Navigator.of(page);
+            final root = Navigator.of(page, rootNavigator: true);
+            const slow = Duration(seconds: 2);
+            for (final (navigator, text, isLast) in [
+              (nested, 'nested page', !rootLast),
+              (root, 'root page', rootLast),
+            ]) {
+              navigator.push(
+                _PageRoute(
+                  reverse: isLast ? slow : null,
+                  builder: (_) => Text(text),
+                ),
+              );
+              await tester.pumpAndSettle();
+            }
+            items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+            await tester.pump();
+            final seen = watchFocus();
+
+            root.pop();
+            nested.pop();
+            // The nested page's exit starts once the root one's shows it.
+            await tester.pump();
+            await tester.pump();
+            await tester.pump(slow ~/ 2);
+            await tester.pump();
+            // The first has gone, and the last hasn't.
+            expect(
+              find.text(rootLast ? 'nested page' : 'root page'),
+              findsNothing,
+            );
+            expect(
+              find.text(rootLast ? 'root page' : 'nested page'),
+              findsOneWidget,
+            );
+            expect(other.hasPrimaryFocus, isTrue);
+
+            await tester.pumpAndSettle();
+            final replacement = control(tester, 'Wingspan copies');
+            expect(replacement.hasPrimaryFocus, isTrue);
+            expect(seen.where((node) => node == replacement), hasLength(1));
+          });
+        }
+
+        for (final cover in [_Cover.rootPopUp, _Cover.nestedDialog]) {
+          testWidgets(
+            'a ${cover.label} that opens during the exit gives focus to '
+            'the replacement as it closes',
+            (tester) async {
+              await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+              await focus(tester, 'Wingspan');
+              final above = await coverWith(tester, _Cover.nestedPage);
+              items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+              await tester.pump();
+
+              pop(above);
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('above'), findsOneWidget);
+              // The page above goes under the pop-up.
+              final popUp = await coverWith(tester, cover);
+              expect(find.text('above'), findsOneWidget);
+              expect(control(tester, 'Wingspan copies').hasFocus, isFalse);
+
+              pop(popUp);
+              await tester.pumpAndSettle();
+              expect(
+                control(tester, 'Wingspan copies').hasPrimaryFocus,
+                isTrue,
+              );
+            },
+          );
+
+          testWidgets(
+            'a ${cover.label} that opens during the exit, from a game the '
+            'user moved to, gives focus back to that game',
+            (tester) async {
+              await showNested(tester, [
+                _row('row-g', 'Wingspan'),
+                _row('row-h', 'Azul', game: 'h'),
+              ]);
+              await focus(tester, 'Wingspan');
+              final above = await coverWith(tester, _Cover.nestedPage);
+              items.value = [
+                _stack('stack-g', 'Wingspan copies'),
+                _row('row-h', 'Azul', game: 'h'),
+              ];
+              await tester.pump();
+
+              pop(above);
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('above'), findsOneWidget);
+              control(tester, 'Azul').requestFocus();
+              await tester.pump();
+              final popUp = await coverWith(tester, cover);
+              items.value = [
+                _stack('stack-g', 'Wingspan copies'),
+                _stack('stack-h', 'Azul copies', game: 'h'),
+              ];
+              await tester.pump();
+
+              pop(popUp);
+              await tester.pumpAndSettle();
+              expect(control(tester, 'Azul copies').hasPrimaryFocus, isTrue);
+            },
+          );
+        }
+
+        for (final cover in [_Cover.rootPage, _Cover.nestedPage]) {
+          testWidgets(
+            'stops listening for the exit of a ${cover.label} when the '
+            'list goes during it',
+            (tester) async {
+              final present = ValueNotifier(true);
+              addTearDown(present.dispose);
+              items.value = [_line('a'), _row('row-g', 'Wingspan')];
+              await pumpHome(
+                tester,
+                hosted(
+                  ValueListenableBuilder(
+                    valueListenable: present,
+                    builder: (_, present, _) => present
+                        ? page(isShown: shown)
+                        : const SizedBox.shrink(),
+                  ),
+                ),
+              );
+              await focus(tester, 'Wingspan');
+              final above = await coverWith(tester, cover);
+              items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+              await tester.pump();
+
+              pop(above);
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('above'), findsOneWidget);
+              // The scope is told nothing of what the hosts publish afresh.
+              hosts.value++;
+              await tester.pump();
+              present.value = false;
+              // A listener left behind would end the hand-off a second time,
+              // which throws.
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(tester.takeException(), isNull);
+            },
+          );
+        }
+
+        for (final cover in [_Cover.rootPage, _Cover.nestedPage]) {
+          testWidgets('hands focus on once though the hosts are built again, '
+              'under a ${cover.label} and during its exit', (tester) async {
+            await showNested(tester, [_line('a'), _row('row-g', 'Wingspan')]);
+            await focus(tester, 'Wingspan');
+            hosts.value++;
+            await tester.pump();
+            final above = await coverWith(tester, cover);
+            items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+            hosts.value++;
+            await tester.pump();
+            final seen = watchFocus();
+
+            pop(above);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            hosts.value++;
+            await tester.pump();
+            expect(find.text('above'), findsOneWidget);
+            expect(other.hasPrimaryFocus, isTrue);
+            await tester.pumpAndSettle();
+
+            expect(find.text('above'), findsNothing);
+            final replacement = control(tester, 'Wingspan copies');
+            expect(replacement.hasPrimaryFocus, isTrue);
+            expect(seen.where((node) => node == replacement), hasLength(1));
+          });
+        }
+      });
+    }
+
+    testWidgets('follows the outer route when another is published above it', (
+      tester,
+    ) async {
+      // A shell inside another, whose own route is published late.
+      final published = ValueNotifier(false);
+      addTearDown(published.dispose);
+      final shell = KeyedSubtree(
+        key: GlobalKey(),
+        child: onNavigator(
+          BgeOuterRoute(child: onNavigator(page(isShown: shown))),
+        ),
+      );
+      items.value = [_line('a'), _row('row-g', 'Wingspan')];
+      await pumpHome(
+        tester,
+        ValueListenableBuilder(
+          valueListenable: published,
+          builder: (_, published, _) =>
+              published ? BgeOuterRoute(child: shell) : shell,
+        ),
+      );
+      published.value = true;
+      await tester.pump();
+
+      await focus(tester, 'Wingspan');
+      final above = await coverWith(tester, _Cover.rootPage);
+      items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+      await tester.pump();
+      pop(above);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('above'), findsOneWidget);
+      expect(other.hasPrimaryFocus, isTrue);
+      await tester.pumpAndSettle();
+
+      expect(control(tester, 'Wingspan copies').hasPrimaryFocus, isTrue);
     });
   });
 

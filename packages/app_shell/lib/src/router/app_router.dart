@@ -17,7 +17,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:models/domain.dart';
-import 'package:ui/ui.dart' show BgePopupCoverObserver, BgeTopLevelRoute;
+import 'package:ui/ui.dart'
+    show BgeOuterRoute, BgePopupCoverObserver, BgeTopLevelRoute;
 import 'package:ui_tokens/ui_tokens.dart' show BgeSelectionPage;
 
 /// Shell route locations.
@@ -1339,9 +1340,15 @@ GoRouter buildAppRouter({
       // #414: every signed-in route sits in the navigation shell nested here,
       // so the auth scope (and #145's unverified-session banner) reaches all of
       // them. `/auth` stays beside it, outside the shell.
+      //
+      // #1012: this shell and the navigation shell each put a navigator of
+      // their own over their pages, so a signed-in page is two below the root
+      // navigator, where pop-ups go. Each shell publishes whether its route is
+      // covered, this one's being the route a root pop-up covers.
       ShellRoute(
-        builder: (context, state, child) =>
-            authScopeBuilder?.call(context, child) ?? child,
+        builder: (context, state, child) => BgeOuterRoute(
+          child: authScopeBuilder?.call(context, child) ?? child,
+        ),
         routes: [
           GoRoute(
             path: AppRoutes.auth,
@@ -1378,13 +1385,15 @@ GoRouter buildAppRouter({
           // are not wrapped.
           ShellRoute(
             observers: [BgePopupCoverObserver(), modalGuard.shellObserver],
-            builder: (context, state, child) => modalGuard.wrapShell(
-              navigationShellBuilder?.call(
-                    context,
-                    state.uri.toString(),
+            builder: (context, state, child) => BgeOuterRoute(
+              child: modalGuard.wrapShell(
+                navigationShellBuilder?.call(
+                      context,
+                      state.uri.toString(),
+                      child,
+                    ) ??
                     child,
-                  ) ??
-                  child,
+              ),
             ),
             routes: [
               GoRoute(

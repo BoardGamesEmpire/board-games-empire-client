@@ -109,6 +109,9 @@
 /// and `BgeFoldedHandoffs` came with it for two call sites each, the Games
 /// and Collection lists, which lay out, hold open and hand focus across a
 /// base game's nested rows the same way.
+/// `BgeOuterRoute` came with #1012 for two call sites at once, the auth shell
+/// and the navigation shell inside it, whose pages are on navigators of their
+/// own and don't otherwise hear of the pop-ups over the root one.
 /// `BgePinnedFooter` came out of `BgePage` with #1037, for its second call
 /// site: the catalog's quick look, a pop-up that pins a counting action
 /// under its own scroll view and holds its footer to the page's rules.
@@ -158,6 +161,7 @@ export 'src/layout/bge_shelf.dart';
 export 'src/layout/bge_unfolding_cover_grid.dart';
 export 'src/popups/bge_popup.dart';
 export 'src/routes/any_route_over.dart';
+export 'src/routes/bge_outer_route.dart';
 export 'src/routes/close_when_settled.dart';
 export 'src/routes/read_again_when_uncovered.dart';
 export 'src/routes/session_messenger.dart';

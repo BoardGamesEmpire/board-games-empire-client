@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'package:ui/src/focus/focus_is_free.dart';
 import 'package:ui/src/focus/pointer_focus_flag.dart';
+import 'package:ui/src/routes/bge_outer_route.dart';
 
 /// Where the items of one list or grid hand a game's keyboard focus to each
 /// other as the game changes form (#769, #711). Each item is wrapped in a
@@ -36,7 +37,7 @@ import 'package:ui/src/focus/pointer_focus_flag.dart';
 /// the control focused before that one. The user can't move focus on a
 /// covered page, so focus where the pop put it is focus the user hasn't
 /// moved, and the note is taken again as the pop begins, in the frame after
-/// this route is current again (#813). Only then: while the control noted is
+/// nothing covers the page again (#813). Only then: while the control noted is
 /// still on the page, the note stands, so focus the route's caller moves as
 /// the route closes, as from the future the push returned, counts as moved.
 /// Focus moved during a page route's exit still counts as moved too. The
@@ -46,10 +47,14 @@ import 'package:ui/src/focus/pointer_focus_flag.dart';
 /// replacement still takes focus once the route has gone.
 ///
 /// A page route has gone when this route's secondary animation is dismissed.
-/// A pop-up, such as a picker, runs no secondary animation, so the scope also
-/// acts once this route is current again with none running. Whichever comes
-/// first takes the hand-off. Nothing happens if no item can take the game's
-/// focus by then, and a later pop gives it nothing either.
+/// A pop-up, such as a picker, runs no secondary animation, and has gone once
+/// this route is current again. The scope acts once both hold, whichever comes
+/// last. Nothing happens if no item can take the game's focus by then, and a
+/// later pop gives it nothing either.
+///
+/// A route can cover the page again during a page's exit. Its pop then gives
+/// the replacement the focus, unless the user had moved focus by the time it
+/// opened: the pop gives that back.
 ///
 /// A control can go from an item that stays, such as a cover's expansions
 /// badge once the game's last expansion goes, and be the control the page
@@ -57,6 +62,16 @@ import 'package:ui/src/focus/pointer_focus_flag.dart';
 /// [BgeFocusHandoff.controlLeaving], and the pop gives the focus to the
 /// control the caller names in its place, such as the cover, in the same way
 /// (#813).
+///
+/// ## A page on a nested navigator
+///
+/// The navigation shell's pages are on a nested navigator, and the app's
+/// pop-ups on the root one, so a page's own route stays current under a
+/// pop-up (#1012). Where the nested navigator's host publishes the route
+/// holding it, with a [BgeOuterRoute], the page is covered while either route
+/// is, and what covered it has gone once both are current and both secondary
+/// animations dismissed. With no [BgeOuterRoute] above, only the page's own
+/// route counts.
 ///
 /// ## Which control
 ///
@@ -228,7 +243,12 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
   /// comes in and goes.
   Animation<double>? _above;
 
-  /// Whether this route is the one on top.
+  /// The outer route's, if this one is on a nested navigator
+  /// ([BgeOuterRoute]).
+  Animation<double>? _outerAbove;
+
+  /// Whether this route is the one on top, and so is the outer one: no route
+  /// covers the page.
   bool _current = true;
 
   /// False while the scope itself is going, as its items go with it.
@@ -243,22 +263,34 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final above = ModalRoute.of(context)?.secondaryAnimation;
-    if (!identical(above, _above)) {
-      _above?.removeStatusListener(_onAboveChanged);
-      _above = above?..addStatusListener(_onAboveChanged);
-    }
-    final current = ModalRoute.isCurrentOf(context) ?? true;
-    final uncovered = current && !_current;
+    final outer = BgeOuterRoute.maybeOf(context);
+    _above = _listenTo(
+      ModalRoute.of(context)?.secondaryAnimation,
+      instead: _above,
+    );
+    _outerAbove = _listenTo(outer?.above, instead: _outerAbove);
+    final current =
+        (ModalRoute.isCurrentOf(context) ?? true) && (outer?.current ?? true);
+    if (current == _current) return;
     _current = current;
-    if (!uncovered) return;
+    final pending = _pending;
+    if (!current) {
+      // Covered again while the last cover's exit ran. Focus the user moved
+      // meanwhile is what this cover's pop gives back, to be kept in its turn
+      // if its item leaves.
+      if (pending != null && pending.page.focusedChild != pending.restoredTo) {
+        _pending = null;
+        _stopWatchingExit();
+        pending.pointerFocus.dispose();
+      }
+      return;
+    }
     // The pop has begun, and has given focus back to the control the page
     // focused last. The control noted may have gone meanwhile, as a refresh
     // banner's retry does once a sync succeeds, and focus is then on the
     // one before it: that is still focus the user hasn't moved (#813). A
     // control noted that is still there stays noted, so focus the caller
     // moves as the route closes isn't taken for the pop's.
-    final pending = _pending;
     final noted = pending?.restoredTo;
     // A node keeps its ancestors cached once it leaves, so the page is
     // asked.
@@ -270,8 +302,24 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
     if (pending != null) _watchExit();
     // A pop-up has gone, as no page route's exit is running. Its restore
     // runs after the note, in the same frame.
-    if (above?.isDismissed ?? true) _restoreAfterFrame();
+    if (_gone) _restoreAfterFrame();
   }
+
+  /// Listens to [above], if it isn't null, and no longer to [instead].
+  Animation<double>? _listenTo(
+    Animation<double>? above, {
+    required Animation<double>? instead,
+  }) {
+    if (identical(above, instead)) return above;
+    instead?.removeStatusListener(_onAboveChanged);
+    return above?..addStatusListener(_onAboveChanged);
+  }
+
+  /// Whether every route that covered the page has gone, its exit included.
+  bool get _gone =>
+      _current &&
+      (_above?.isDismissed ?? true) &&
+      (_outerAbove?.isDismissed ?? true);
 
   @override
   void activate() {
@@ -289,6 +337,7 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
   void dispose() {
     _stopWatchingExit();
     _above?.removeStatusListener(_onAboveChanged);
+    _outerAbove?.removeStatusListener(_onAboveChanged);
     _pending?.pointerFocus.dispose();
     super.dispose();
   }
@@ -393,15 +442,15 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
       ..ensureVisualUpdate();
   }
 
-  void _onAboveChanged(AnimationStatus status) {
-    if (!status.isDismissed) return;
+  void _onAboveChanged(AnimationStatus _) {
+    if (!_gone) return;
     final pending = _pending;
     _pending = null;
     if (pending != null) _restore(pending);
   }
 
   /// Takes the kept game now, so the page route's trigger finds nothing, and
-  /// hands it focus once the frame that showed this route again has built.
+  /// hands it focus once the frame that uncovered the page has built.
   void _restoreAfterFrame() {
     final pending = _pending;
     if (pending == null) return;
@@ -656,8 +705,8 @@ class BgeFocusHandoff extends StatefulWidget {
   /// control in its place if the game has changed form meanwhile, once the
   /// route above has gone, unless the user has moved focus since.
   ///
-  /// It does nothing outside a [BgeFocusHandoffScope], or while the scope's
-  /// route is current: a control that holds focus as it goes is the
+  /// It does nothing outside a [BgeFocusHandoffScope], or while no route
+  /// covers the scope's page: a control that holds focus as it goes is the
   /// caller's to hand on at once.
   static void controlLeaving(
     BuildContext context, {
