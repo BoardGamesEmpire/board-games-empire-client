@@ -99,7 +99,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// One write is out at a time. The control that started it stays enabled and
 /// ignores presses, so it keeps focus (STYLE_GUIDE §5); the others are
-/// disabled, since no press of their own made them wait. While any is out
+/// disabled, since no press of their own made them wait, and one with focus
+/// keeps its place, as it does offline (#741). While any is out
 /// the form's fields are read-only, not disabled, so each keeps its place in
 /// the focus order, and a save sends the form as it was pressed.
 ///
@@ -783,33 +784,38 @@ class _ApiKeyDetailState extends State<_ApiKeyDetail> {
         ],
         _SavingBar(saving: toggling),
         // Keyed, so it keeps its element and focus as a banner comes and
-        // goes above it.
-        BgeRowFocusRing(
+        // goes above it. The park keeps its place while it is disabled
+        // (#741).
+        MergeSemantics(
           key: const ValueKey('api_key_detail.enabled_ring'),
-          outsideSides: true,
-          builder: (context, row) => SwitchListTile(
-            key: ApiKeyDetailScreen.enabledKey,
-            focusNode: row.focusNode,
-            onFocusChange: row.onFocusChange,
-            contentPadding: EdgeInsets.zero,
-            // Offline the reason is a second line of the title, so the
-            // tile's one node carries it (#49).
-            title: BgeOnlineOnlyLabel(l10n.apiKeyEnabledSwitch),
-            subtitle: Text(
-              key.enabled ? l10n.apiKeyEnabledOn : l10n.apiKeyEnabledOff,
+          child: BgeFocusPark(
+            child: BgeRowFocusRing(
+              outsideSides: true,
+              builder: (context, row) => SwitchListTile(
+                key: ApiKeyDetailScreen.enabledKey,
+                focusNode: row.focusNode,
+                onFocusChange: row.onFocusChange,
+                contentPadding: EdgeInsets.zero,
+                // Offline the reason is a second line of the title, so the
+                // tile's one node carries it (#49).
+                title: BgeOnlineOnlyLabel(l10n.apiKeyEnabledSwitch),
+                subtitle: Text(
+                  key.enabled ? l10n.apiKeyEnabledOn : l10n.apiKeyEnabledOff,
+                ),
+                // What the server last answered, not what was last pressed:
+                // the bar says a change is on its way.
+                value: key.enabled,
+                // Through its own change it stays enabled and ignores
+                // presses, so it keeps focus (STYLE_GUIDE §5).
+                onChanged: offline || deleting || saving
+                    ? null
+                    : (on) {
+                        if (!toggling) {
+                          _bloc.add(ApiKeyEnabledChanged(enabled: on));
+                        }
+                      },
+              ),
             ),
-            // What the server last answered, not what was last pressed: the
-            // bar says a change is on its way.
-            value: key.enabled,
-            // Through its own change it stays enabled and ignores presses,
-            // so it keeps focus (STYLE_GUIDE §5).
-            onChanged: offline || deleting || saving
-                ? null
-                : (on) {
-                    if (!toggling) {
-                      _bloc.add(ApiKeyEnabledChanged(enabled: on));
-                    }
-                  },
           ),
         ),
         const BgeGap.lg(),

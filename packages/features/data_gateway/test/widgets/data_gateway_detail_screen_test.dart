@@ -107,6 +107,16 @@ void main() {
   SwitchListTile tile(WidgetTester tester, String name) =>
       tester.widget<SwitchListTile>(capability(name));
 
+  /// Where a disabled switch's focus is held (#741).
+  FocusNode parkOf(WidgetTester tester, String name) => Focus.of(
+    tester.element(
+      find.ancestor(
+        of: capability(name),
+        matching: find.byType(BgeRowFocusRing, skipOffstage: false),
+      ),
+    ),
+  );
+
   Finder textIn(Finder parent, String text) => find.descendant(
     of: parent,
     matching: find.text(text, skipOffstage: false),
@@ -550,8 +560,11 @@ void main() {
       );
     });
 
-    testWidgets('a focused switch moves on when access falls, which stops '
-        'it', (tester) async {
+    testWidgets('a focused switch keeps its place when access falls, which '
+        'stops it, and has focus again when access is back (#741)', (
+      tester,
+    ) async {
+      final mayUpdate = access.current;
       remote.onFetchOne = (_) async => row();
       await pumpScreen(tester);
       await tester.ensureVisible(capability(search));
@@ -562,7 +575,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tile(tester, search).onChanged, isNull);
-      expect(focusIsIn(tester, refreshButton), isTrue);
+      expect(parkOf(tester, search).hasPrimaryFocus, isTrue);
+
+      access.current = mayUpdate;
+      await tester.pumpAndSettle();
+
+      expect(focusIsIn(tester, capability(search)), isTrue);
     });
 
     for (final (control, label) in [
@@ -649,10 +667,9 @@ void main() {
       expect(focusIsIn(tester, refreshButton), isTrue);
     });
 
-    testWidgets('a focused switch moves on when update falls and comes back '
-        'before the next frame with an interview started, which stops it', (
-      tester,
-    ) async {
+    testWidgets('a focused switch keeps its place when update falls and comes '
+        'back before the next frame with an interview started, which stops it '
+        '(#741)', (tester) async {
       final mayUpdate = access.current;
       final interview = Completer<DataGatewayInterviewResult>();
       remote
@@ -677,10 +694,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tile(tester, search).onChanged, isNull);
-      expect(focusIsIn(tester, interviewButton), isTrue);
+      expect(parkOf(tester, search).hasPrimaryFocus, isTrue);
 
       interview.complete(answered(row()));
       await tester.pumpAndSettle();
+
+      expect(focusIsIn(tester, capability(search)), isTrue);
     });
 
     testWidgets('interview again shows busy, then the banner', (tester) async {
@@ -1087,21 +1106,64 @@ void main() {
       expect(focusIsIn(tester, capability(search)), isTrue);
     });
 
-    testWidgets('a switch with focus that a click on Interview again stops '
-        'hands it to that button', (tester) async {
+    for (final outcome in [false, true]) {
+      testWidgets('a switch with focus that a click on Interview again stops '
+          'keeps its place${outcome ? ', with an outcome showing' : ''}, and '
+          'has focus again once it has answered (#741)', (tester) async {
+        final interview = Completer<DataGatewayInterviewResult>();
+        await open(tester, outcome: outcome);
+        remote.onInterview = (_) => interview.future;
+        await focus(tester, capability(fetch), 'Fetch game details');
+
+        // A click focuses nothing.
+        await press(tester, interviewButton);
+
+        expect(tile(tester, fetch).onChanged, isNull);
+        expect(parkOf(tester, fetch).hasPrimaryFocus, isTrue);
+
+        interview.complete(answered(row(capabilities: names)));
+        await tester.pumpAndSettle();
+
+        expect(banner, findsOneWidget);
+        expect(focusIsIn(tester, capability(fetch)), isTrue);
+      });
+    }
+
+    testWidgets('a switch holding its place through an interview that drops '
+        "its name hands focus to the banner's Dismiss (#741)", (tester) async {
       final interview = Completer<DataGatewayInterviewResult>();
       await open(tester);
       remote.onInterview = (_) => interview.future;
-      await focus(tester, capability(search), 'Search');
-
-      // A click focuses nothing.
+      await focus(tester, capability(fetch), 'Fetch game details');
       await press(tester, interviewButton);
-
-      expect(tile(tester, search).onChanged, isNull);
-      expect(focusIsIn(tester, interviewButton), isTrue);
+      expect(parkOf(tester, fetch).hasPrimaryFocus, isTrue);
 
       interview.complete(answered(row()));
       await tester.pumpAndSettle();
+
+      expect(capability(fetch), findsNothing);
+      expect(focusIsIn(tester, dismiss), isTrue);
+    });
+
+    testWidgets('a switch holding its place without update hands focus to the '
+        'switch nearest after it when a read drops its name as update comes '
+        'back (#741)', (tester) async {
+      final mayUpdate = access.current;
+      await open(tester);
+      await focus(tester, capability(fetch), 'Fetch game details');
+      access.current = readOnly;
+      await tester.pumpAndSettle();
+      expect(parkOf(tester, fetch).hasPrimaryFocus, isTrue);
+
+      // Both answers reach the screen before a frame.
+      access.current = mayUpdate;
+      remote.onFetchOne = (_) async => row();
+      detailBloc(tester).add(const DataGatewayDetailLoadRequested());
+      await tester.binding.delayed(Duration.zero);
+      await tester.pumpAndSettle();
+
+      expect(capability(fetch), findsNothing);
+      expect(focusIsIn(tester, capability(languages)), isTrue);
     });
 
     group('in page order, whatever order the controls came in', () {
@@ -2556,6 +2618,63 @@ void main() {
       expect(focusIsIn(tester, refreshButton), isTrue);
     });
 
+    for (final drops in [false, true]) {
+      testWidgets('a switch holding its place that the banner covers is '
+          "brought back into view: ${drops ? 'offline' : 'without update'} "
+          '(#741)', (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(320, 568);
+        addTearDown(tester.view.reset);
+        final offline = ValueNotifier(false);
+        addTearDown(offline.dispose);
+        final answer = Completer<DataGatewayChangeResult>();
+        remote
+          ..onFetchOne = ((_) async => full())
+          ..onSetDisabledCapabilities = (_, _) => answer.future;
+        await pumpScreen(
+          tester,
+          // Offline the switch has a second line, and at 200% it is taller
+          // than the room the banner leaves.
+          textScaler: drops
+              ? null
+              : const TextScaler.linear(BgeTextScale.maxScaleFactor),
+          offline: offline,
+        );
+        final target = textIn(capability(listMechanics), 'List mechanics');
+        await tester.ensureVisible(target);
+        // At the foot of the view, where the banner arrives.
+        await Scrollable.ensureVisible(
+          tester.element(capability(listMechanics)),
+          alignment: 1,
+        );
+        await tester.pumpAndSettle();
+        await focusOn(tester, target);
+        await pressKey(tester);
+        if (!drops) {
+          // Access falls while the write is on its way.
+          access.current = readOnly;
+          await pumpEvent(tester);
+          expect(parkOf(tester, listMechanics).hasPrimaryFocus, isTrue);
+        }
+
+        answer.completeError(unreachable());
+        if (drops) {
+          // The connection drops as the answer lands, in one frame.
+          await tester.binding.delayed(Duration.zero);
+          offline.value = true;
+        }
+        await tester.pumpAndSettle();
+
+        expect(banner, findsOneWidget);
+        expect(parkOf(tester, listMechanics).hasPrimaryFocus, isTrue);
+        final view = tester.getRect(find.byType(Scrollable).first);
+        final focused = FocusManager.instance.primaryFocus!.rect;
+        expect(focused.bottom, lessThanOrEqualTo(view.bottom));
+        expect(focused.top, greaterThanOrEqualTo(view.top));
+      });
+    }
+
     testWidgets('a switch the banner covers stays put for a pointer', (
       tester,
     ) async {
@@ -3028,6 +3147,112 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('a connection that drops and comes back leaves a focused '
+        'switch its place, and its focus (#741)', (tester) async {
+      final handle = tester.ensureSemantics();
+      offline.value = false;
+      remote.onFetchOne = (_) async => row();
+      await pumpScreen(tester, offline: offline);
+      await tester.ensureVisible(capability(languages));
+      await tester.pumpAndSettle();
+      final node = tester.getSemantics(capability(languages)).id;
+      await focusOn(tester, textIn(capability(languages), 'List languages'));
+
+      offline.value = true;
+      await tester.pump();
+      expect(tile(tester, languages).onChanged, isNull);
+      expect(parkOf(tester, languages).hasPrimaryFocus, isTrue);
+      await tester.pump();
+      expect(
+        tester.getSemantics(capability(languages)),
+        isSemantics(
+          label: 'List languages\n$onlineOnlyCopy',
+          hasEnabledState: true,
+          isEnabled: false,
+          isFocused: true,
+          hasTapAction: false,
+        ),
+      );
+      expect(tester.getSemantics(capability(languages)).id, node);
+
+      await pressKey(tester);
+      expect(writes(), isEmpty);
+
+      offline.value = false;
+      await tester.pump();
+      expect(focusIsIn(tester, capability(languages)), isTrue);
+      expect(tester.getSemantics(capability(languages)).id, node);
+      handle.dispose();
+    });
+
+    for (final (control, target, label) in [
+      ('switch', capability(search), 'Search'),
+      ('Interview again', interviewButton, 'Interview again'),
+    ]) {
+      testWidgets('a connection that drops as an answer lands leaves a focused '
+          '$control its place, and its focus (#741)', (tester) async {
+        offline.value = false;
+        final change = Completer<DataGatewayChangeResult>();
+        final interview = Completer<DataGatewayInterviewResult>();
+        remote
+          ..onFetchOne = ((_) async => row())
+          ..onSetDisabledCapabilities = ((_, _) => change.future)
+          ..onInterview = (_) => interview.future;
+        await pumpScreen(tester, offline: offline);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await focusOn(tester, textIn(target, label));
+        await pressKey(tester);
+
+        // In one frame. The banner is no reason to leave a control that only
+        // waits for the connection.
+        if (control == 'switch') {
+          change.completeError(unreachable());
+        } else {
+          interview.complete(answered(row()));
+        }
+        await tester.binding.delayed(Duration.zero);
+        offline.value = true;
+        await tester.pumpAndSettle();
+
+        expect(banner, findsOneWidget);
+        expect(focusIsIn(tester, target), isFalse);
+        expect(focusIsIn(tester, banner), isFalse);
+
+        offline.value = false;
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, target), isTrue);
+      });
+    }
+
+    testWidgets('a switch holding its place hands focus on when a read drops '
+        'its name as the connection comes back (#741)', (tester) async {
+      offline.value = false;
+      remote.onFetchOne = (_) async =>
+          row(capabilities: const [search, fetch, languages]);
+      await pumpScreen(tester, offline: offline);
+      await tester.ensureVisible(capability(fetch));
+      await tester.pumpAndSettle();
+      await focusOn(tester, textIn(capability(fetch), 'Fetch game details'));
+      offline.value = true;
+      await tester.pump();
+      expect(parkOf(tester, fetch).hasPrimaryFocus, isTrue);
+
+      // In one frame.
+      remote.onFetchOne = (_) async => row();
+      tester
+          .element(refreshButton)
+          .read<DataGatewayDetailBloc>()
+          .add(const DataGatewayDetailLoadRequested());
+      await tester.binding.delayed(Duration.zero);
+      offline.value = false;
+      await tester.pumpAndSettle();
+
+      expect(capability(fetch), findsNothing);
+      expect(focusIsIn(tester, capability(languages)), isTrue);
+    });
+
     testWidgets('a press while offline sends nothing', (tester) async {
       remote.onFetchOne = (_) async => row();
       await pumpScreen(tester, offline: offline);
@@ -3082,8 +3307,9 @@ void main() {
       await pressKey(tester);
       expect(focusIsIn(tester, interviewButton), isTrue);
 
-      // The button goes disabled under focus, which is accepted; the app must
-      // not throw, and a disabled button is not a finished action.
+      // The button goes disabled under focus, and its place is held for it
+      // (#741); the app must not throw, and a disabled button is not a finished
+      // action.
       offline.value = true;
       await pumpEvent(tester);
       expect(tester.takeException(), isNull);

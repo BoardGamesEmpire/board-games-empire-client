@@ -3093,6 +3093,69 @@ void main() {
         });
       }
 
+      for (final popup in const [false, true]) {
+        testWidgets("a vote's choice holding its place hands focus to the same "
+            'choice on the next row, as a read takes its row away'
+            '${popup ? ', a pop-up opened and closed meanwhile' : ''} (#741)', (
+          tester,
+        ) async {
+          useViewSize(tester, const Size(800, 3200));
+          final root = _nomination('n-3', title: 'Root');
+          final offline = ValueNotifier(false);
+          addTearDown(offline.dispose);
+          nominationsAnswer = (_) => [catan, root];
+          await showGames(tester, offline: offline);
+          choiceOf(tester, 'n-2', VoteType.against).requestFocus();
+          await tester.pump();
+          offline.value = true;
+          await tester.pump();
+          expect(
+            choiceOf(tester, 'n-2', VoteType.against).canRequestFocus,
+            isFalse,
+          );
+
+          if (popup) {
+            final held = FocusManager.instance.primaryFocus;
+            final context = tester.element(row('n-2'));
+            showDialog<void>(
+              context: context,
+              builder: (context) => TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Over'),
+              ),
+            ).ignore();
+            await animate(tester);
+            expect(
+              FocusManager.instance.primaryFocus,
+              isNot(held),
+              reason: 'precondition',
+            );
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await animate(tester);
+            expect(
+              FocusManager.instance.primaryFocus,
+              held,
+              reason: 'precondition',
+            );
+          }
+
+          // Back online as the read lands, in one frame.
+          offline.value = false;
+          nominationsAnswer = (_) => [root];
+          blocOf<EventNominationsBloc>(
+            tester,
+          ).add(const EventNominationsRequested('e-1'));
+          await animate(tester);
+
+          expect(row('n-2'), findsNothing);
+          expect(
+            choiceOf(tester, 'n-3', VoteType.against).hasPrimaryFocus,
+            isTrue,
+          );
+        });
+      }
+
       testWidgets("a vote by a screen reader's activation under Not voted "
           "yet hands focus on where the row's own read fails", (tester) async {
         final handle = tester.ensureSemantics();

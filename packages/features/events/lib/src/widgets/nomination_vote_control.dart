@@ -34,7 +34,9 @@ String voteTypeLabel(EventsLocalizations l10n, VoteType type) => switch (type) {
 /// Each choice is named to a screen reader with its game, since every open
 /// nomination has the same three. Each is a direct write, so offline every
 /// control is disabled, carrying the reason as its hint, and one note under
-/// them says why (#49).
+/// them says why (#49). A choice with focus keeps its place while it is
+/// disabled, on a [BgeFocusPark] round the three, which then reads as the
+/// vote on its game (#741).
 ///
 /// ## Held through a write
 ///
@@ -203,72 +205,79 @@ class _NominationVoteControlState extends State<NominationVoteControl> {
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-            SegmentedButton<VoteType>(
-              // Nothing is chosen before the viewer votes; after, the chosen
-              // vote pressed again is ignored in [_choose], so it never clears.
-              emptySelectionAllowed: true,
-              selected: {?voted},
-              onSelectionChanged: choices.any((choice) => pressable(choice.$1))
-                  ? _choose
-                  : null,
-              // The chosen vote's check is drawn in its label instead, so that
-              // it scales down with the word rather than leave the word less
-              // room, and the segments' padding is tighter than a button's, for
-              // the same room.
-              showSelectedIcon: false,
-              style: ButtonStyle(
-                padding: WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(horizontal: tokens.spaceSm),
+            BgeFocusPark(
+              parkedLabel: l10n.eventsVoteParked(title),
+              child: SegmentedButton<VoteType>(
+                // Nothing is chosen before the viewer votes; after, the chosen
+                // vote pressed again is ignored in [_choose], so it never
+                // clears.
+                emptySelectionAllowed: true,
+                selected: {?voted},
+                onSelectionChanged:
+                    choices.any((choice) => pressable(choice.$1))
+                    ? _choose
+                    : null,
+                // The chosen vote's check is drawn in its label instead, so
+                // that it scales down with the word rather than leave the word
+                // less room, and the segments' padding is tighter than a
+                // button's, for the same room.
+                showSelectedIcon: false,
+                style: ButtonStyle(
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: tokens.spaceSm),
+                  ),
                 ),
-              ),
-              segments: [
-                for (final (type, label, named) in choices)
-                  ButtonSegment(
-                    value: type,
-                    enabled: pressable(type),
-                    // Each choice carries the offline reason; the group is not
-                    // wrapped in a `BgeOnlineOnly`, which would merge its
-                    // choices into one node, and shows it once below. Nor is
-                    // the label, which is inside the choice's own focus stop.
-                    label: Semantics(
-                      hint: BgeConnectivityScope.onlineOnlyReasonOf(context),
-                      // Three share the row's width, so a label too long for
-                      // its third at large text scales down, its mark with it,
-                      // and never wraps or clips. One line: a segment's height
-                      // comes from its label's, and a label that could wrap
-                      // would ask for the height of every line it might take.
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: tokens.spaceXs,
-                          children: [
-                            // The chosen vote is marked by more than its
-                            // colour. The vote its press sent is under way:
-                            // once it lands it is chosen, and the check takes
-                            // the spinner's place.
-                            if (voted == type)
-                              const Icon(Icons.check)
-                            else if (inert(type))
-                              const _SegmentSpinner(),
-                            Text(
-                              key: EventDetailScreen.nominationVoteKey(
-                                id,
-                                type,
+                segments: [
+                  for (final (type, label, named) in choices)
+                    ButtonSegment(
+                      value: type,
+                      enabled: pressable(type),
+                      // Each choice carries the offline reason; the group is
+                      // not wrapped in a `BgeOnlineOnly`, which would merge
+                      // its choices into one node, and shows it once below.
+                      // Nor is the label, which is inside the choice's own
+                      // focus stop.
+                      label: Semantics(
+                        hint: BgeConnectivityScope.onlineOnlyReasonOf(context),
+                        // Three share the row's width, so a label too long
+                        // for its third at large text scales down, its mark
+                        // with it, and never wraps or clips. One line: a
+                        // segment's height comes from its label's, and a label
+                        // that could wrap would ask for the height of every
+                        // line it might take.
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: tokens.spaceXs,
+                            children: [
+                              // The chosen vote is marked by more than its
+                              // colour. The vote its press sent is under way:
+                              // once it lands it is chosen, and the check takes
+                              // the spinner's place.
+                              if (voted == type)
+                                const Icon(Icons.check)
+                              else if (inert(type))
+                                const _SegmentSpinner(),
+                              Text(
+                                key: EventDetailScreen.nominationVoteKey(
+                                  id,
+                                  type,
+                                ),
+                                label,
+                                maxLines: 1,
+                                softWrap: false,
+                                semanticsLabel: inert(type)
+                                    ? l10n.eventsVoteInProgress(named)
+                                    : named,
                               ),
-                              label,
-                              maxLines: 1,
-                              softWrap: false,
-                              semanticsLabel: inert(type)
-                                  ? l10n.eventsVoteInProgress(named)
-                                  : named,
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
         ),

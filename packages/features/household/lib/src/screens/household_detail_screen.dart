@@ -112,10 +112,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// A failure can leave the row disabled: offline by the time it lands, or
 /// the last owner once a co-owner has gone, while the request was on its way
 /// or with the refresh a refusal starts. A disabled row can't hold focus, so
-/// focus that was on it moves to the banner's Dismiss, unless the user has
-/// moved it meanwhile. Pressing that Dismiss sends focus back to the row, or
-/// to the last heading above it while the row is still disabled (#742). The
-/// row's own doc has the details.
+/// while a failure shows, focus that was on it moves to the banner's Dismiss,
+/// unless the user has moved it meanwhile (#479). Pressing that Dismiss sends
+/// focus back to the row, or to the last heading above it while the row is
+/// still disabled (#742). With no failure, the row disabled keeps the user's
+/// place (#741). The row's own doc has the details.
 ///
 /// ## What this screen does not show
 ///
@@ -1853,9 +1854,9 @@ class _RoleBlock extends StatelessWidget {
 /// - **Busy**, from the moment a request goes until the screen has gone:
 ///   enabled and inert, so it keeps focus (#607), with a spinner, and named
 ///   as leaving. Whatever the roster or the connection does meanwhile, since
-///   being disabled would drop focus, and the answer is what settles the
-///   row. The left phase counts, so the row does not go back to Leave on the
-///   way out.
+///   a row busy with its own press keeps its focus, and the answer is what
+///   settles the row. The left phase counts, so the row does not go back to
+///   Leave on the way out.
 /// - **The last owner**, with others in the household or alone: disabled,
 ///   with the reason as its second line. Coming back online would not lift
 ///   it, so it comes before offline, and the row has no online-only note.
@@ -1878,20 +1879,22 @@ class _RoleBlock extends StatelessWidget {
 ///
 /// ## Where focus goes when the row turns disabled
 ///
-/// A disabled tile can't hold focus, so the row turning disabled drops focus
-/// that was on it. A failure can do that, since busy outranks the rest only
-/// until the answer. If the connection drops while the request is on its
-/// way, the row is idle and offline once the failure lands. If the co-owner
-/// who let the person leave goes, while the request is on its way or with
-/// the refresh a refusal starts, the person is the last owner once it has
-/// answered. Left to the framework, focus would fall back on whatever the
-/// page last had focused, which may be anywhere on it. So while a failure
-/// shows, focus moves to its banner's Dismiss.
+/// A disabled tile can't hold focus, so a [BgeFocusPark] round the row holds
+/// its place: the row reads as focused and not enabled, and has the focus
+/// again once it is enabled, if the user is still there (#741, #742). That is
+/// for the connection, and for a co-owner who goes.
+///
+/// A failure can leave the row disabled too, since busy outranks the rest
+/// only until the answer. If the connection drops while the request is on
+/// its way, the row is idle and offline once the failure lands. If the
+/// co-owner who let the person leave goes, while the request is on its way
+/// or with the refresh a refusal starts, the person is the last owner once
+/// it has answered. So while a failure shows, focus moves to its banner's
+/// Dismiss instead (#479).
 ///
 /// Decided before the frame that disables the row, while it still has focus,
-/// and done after that frame, as the roster's hand-off is. Not if the user
-/// has moved focus meanwhile. With no failure to show, focus is left to the
-/// framework, as it is for any online-only control disabled under it (#49).
+/// and done after that frame, as the roster's hand-off is, and after the
+/// park has taken the focus. Not if the user has moved focus meanwhile.
 ///
 /// The Dismiss goes with its banner, and focus with it. Pressed with focus on
 /// it, it hands focus to the row after the frame that takes the banner away,
@@ -1916,7 +1919,7 @@ class _LeaveRow extends StatefulWidget {
 
 class _LeaveRowState extends State<_LeaveRow> {
   /// On the row's tile in every state, so focus stays put from one to the
-  /// next until the tile is disabled.
+  /// next until the tile is disabled, and comes back to it after.
   final FocusNode _row = FocusNode(
     debugLabel: 'household leave row',
     onKeyEvent: _ignoreActivationRepeat,
@@ -1995,8 +1998,9 @@ class _LeaveRowState extends State<_LeaveRow> {
     leave.add(const LeaveHouseholdFailureDismissed());
   }
 
-  /// When the row turns disabled with focus on it, hands focus on, as the
-  /// class doc says. Called as the row is built, while it still has focus.
+  /// When the row turns disabled with focus on it, hands focus on while a
+  /// failure shows, as the class doc says. Called as the row is built, while
+  /// it still has focus.
   void _onShape({required bool disabled}) {
     final wasDisabled = _wasDisabled;
     _wasDisabled = disabled;
@@ -2042,60 +2046,67 @@ class _LeaveRowState extends State<_LeaveRow> {
       if (!inert) unawaited(_confirmLeave(context));
     }
 
-    return ListenableBuilder(
-      listenable: _row,
-      builder: (context, tile) => Semantics(
-        container: true,
-        button: true,
-        enabled: !inert,
-        // Only while the tile can take focus.
-        focused: disabled ? null : _row.hasPrimaryFocus,
-        // The tile's own semantics are left out, so the label carries its
-        // second line, as a merged tile would read it.
-        label: [
-          label,
-          ?reason,
-          if (offline) ?BgeConnectivityScope.onlineOnlyReasonOf(context),
-        ].join('\n'),
-        onTap: inert ? null : press,
-        // As `Focus` has it: withheld on iOS (flutter/flutter#150030).
-        onFocus: disabled || defaultTargetPlatform == TargetPlatform.iOS
-            ? null
-            : _row.requestFocus,
-        excludeSemantics: true,
-        child: tile,
-      ),
-      child: BgeRowFocusRing(
-        outsideSides: true,
-        focusNode: _row,
-        builder: (context, row) => ListTile(
-          key: HouseholdDetailScreen.leaveKey,
-          focusNode: row.focusNode,
-          onFocusChange: row.onFocusChange,
-          focusColor: row.focusColor,
-          contentPadding: EdgeInsets.zero,
-          enabled: !disabled,
-          iconColor: error,
-          textColor: error,
-          leading: const Icon(Icons.logout),
-          // A last owner's row has no online-only note, and nor does a busy
-          // one: neither changes when the connection does.
-          title: busy || reason != null
-              ? Text(label)
-              : BgeOnlineOnlyLabel(label),
-          // In the online-only reason's style, `bodySmall` in
-          // `onSurfaceVariant`, so the two reason lines match and this one
-          // stays legible on the disabled row.
-          subtitle: reason == null
-              ? null
-              : Text(
-                  reason,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-          trailing: busy ? const _BusyIconSpinner() : null,
-          onTap: row.onTap(press),
+    // The merge makes the one node, so that the park's flag is on it.
+    return MergeSemantics(
+      child: BgeFocusPark(
+        child: ListenableBuilder(
+          listenable: _row,
+          builder: (context, tile) => Semantics(
+            // In every state: on the web a node that loses its role loses its
+            // element, and the browser's focus with it.
+            button: true,
+            enabled: !inert,
+            // Only while the tile can take focus. While the park holds its
+            // place, the park says it has focus.
+            focused: disabled ? null : _row.hasPrimaryFocus,
+            // The tile's own semantics are left out, so the label carries its
+            // second line, as a merged tile would read it.
+            label: [
+              label,
+              ?reason,
+              if (offline) ?BgeConnectivityScope.onlineOnlyReasonOf(context),
+            ].join('\n'),
+            onTap: inert ? null : press,
+            // As `Focus` has it: withheld on iOS (flutter/flutter#150030).
+            onFocus: disabled || defaultTargetPlatform == TargetPlatform.iOS
+                ? null
+                : _row.requestFocus,
+            excludeSemantics: true,
+            child: tile,
+          ),
+          child: BgeRowFocusRing(
+            outsideSides: true,
+            focusNode: _row,
+            builder: (context, row) => ListTile(
+              key: HouseholdDetailScreen.leaveKey,
+              focusNode: row.focusNode,
+              onFocusChange: row.onFocusChange,
+              focusColor: row.focusColor,
+              contentPadding: EdgeInsets.zero,
+              enabled: !disabled,
+              iconColor: error,
+              textColor: error,
+              leading: const Icon(Icons.logout),
+              // A last owner's row has no online-only note, and nor does a busy
+              // one: neither changes when the connection does.
+              title: busy || reason != null
+                  ? Text(label)
+                  : BgeOnlineOnlyLabel(label),
+              // In the online-only reason's style, `bodySmall` in
+              // `onSurfaceVariant`, so the two reason lines match and this one
+              // stays legible on the disabled row.
+              subtitle: reason == null
+                  ? null
+                  : Text(
+                      reason,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+              trailing: busy ? const _BusyIconSpinner() : null,
+              onTap: row.onTap(press),
+            ),
+          ),
         ),
       ),
     );

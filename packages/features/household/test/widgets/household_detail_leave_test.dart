@@ -267,6 +267,20 @@ void main() {
   /// Whether the primary focus is the row's own.
   bool rowFocused() => focusedIn(leaveRow());
 
+  /// Puts focus on the row.
+  Future<void> focusRow(WidgetTester tester) async {
+    Focus.of(tester.element(inRow(_leaveCopy))).requestFocus();
+    await tester.pump();
+    expect(rowFocused(), isTrue);
+  }
+
+  /// Where the row's focus is held while it is disabled (#741).
+  FocusNode rowPark(WidgetTester tester) => Focus.of(
+    tester.element(
+      find.ancestor(of: leaveRow(), matching: find.byType(BgeRowFocusRing)),
+    ),
+  );
+
   /// From the keyboard alone: Tabs to the Leave row, presses it and
   /// confirms.
   Future<void> leaveFromKeyboard(WidgetTester tester) async {
@@ -461,6 +475,36 @@ void main() {
       expect(inRow(_lastOwnerCopy), findsOneWidget);
     });
 
+    testWidgets('a co-owner leaving elsewhere leaves the focused row its '
+        'place, and its focus once another is made (#742)', (tester) async {
+      final amy = _member('u-3', displayName: 'Amy');
+      await tester.pumpWidget(withLeave());
+      await settleWith(tester, roster: [_owner, _coOwner, amy]);
+      await focusRow(tester);
+
+      members.add([_owner, amy]);
+      await tester.pumpAndSettle();
+
+      expect(leaveTile(tester).enabled, isFalse);
+      expect(rowPark(tester).hasPrimaryFocus, isTrue);
+      expect(
+        tester.getSemantics(leaveRow()),
+        isSemantics(
+          label: '$_leaveCopy\n$_lastOwnerCopy',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: false,
+          isFocused: true,
+        ),
+      );
+
+      members.add([_owner, _member('u-3', role: HouseholdRole.householdOwner)]);
+      await tester.pumpAndSettle();
+
+      expect(leaveTile(tester).enabled, isTrue);
+      expect(rowFocused(), isTrue);
+    });
+
     group('offline (#49)', () {
       late ValueNotifier<bool> offline;
 
@@ -516,6 +560,47 @@ void main() {
         expect(leaveTile(tester).enabled, isTrue);
         expect(inRow(_onlineOnlyCopy), findsNothing);
         expect(tester.element(leaveRow()), same(element));
+        expect(tester.getSemantics(leaveRow()).id, node);
+      });
+
+      testWidgets('a connection that drops and comes back leaves the focused '
+          'row its place, and its focus (#741)', (tester) async {
+        offline.value = false;
+        await tester.pumpWidget(withLeave(offline: offline));
+        await settleWith(tester, roster: [_member('u-me'), _coOwner]);
+        final node = tester.getSemantics(leaveRow()).id;
+        await focusRow(tester);
+
+        offline.value = true;
+        await tester.pump();
+        expect(leaveTile(tester).enabled, isFalse);
+        expect(rowPark(tester).hasPrimaryFocus, isTrue);
+        await tester.pump();
+        // One node, a button throughout: on the web it keeps its element, and
+        // the browser's focus.
+        expect(
+          tester.getSemantics(leaveRow()),
+          isSemantics(
+            label: '$_leaveCopy\n$_onlineOnlyCopy',
+            isButton: true,
+            hasEnabledState: true,
+            isEnabled: false,
+            isFocused: true,
+            hasTapAction: false,
+          ),
+        );
+        expect(tester.getSemantics(leaveRow()).id, node);
+
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(confirm(), findsNothing);
+
+        offline.value = false;
+        await tester.pumpAndSettle();
+        expect(rowFocused(), isTrue);
+        expect(
+          tester.getSemantics(leaveRow()),
+          isSemantics(label: _leaveCopy, isButton: true, isFocused: true),
+        );
         expect(tester.getSemantics(leaveRow()).id, node);
       });
 

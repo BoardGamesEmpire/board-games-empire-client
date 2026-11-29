@@ -133,11 +133,14 @@ What an action answered shows in the page's footer: what an action on the
 DataGateway answered, then what an action on a language link answered, each
 with its own Dismiss. The footer is always built and always on screen, so a
 banner there is seen and announced wherever the admin is working on the long
-page, and its coming and going moves no control. When access that no longer
-allows update, or a row found disabled, takes away the control that had focus,
-focus goes to the banner's Dismiss, or with no banner to the first switch still
-taking presses, or else to refresh. A refusal takes nothing away by itself, so
-the control keeps focus through it until the next answer says otherwise.
+page, and its coming and going moves no control. When the control that had
+focus leaves the page, whatever takes it, focus goes to the banner's Dismiss,
+or with no banner to the nearest control still taking presses, or else to
+refresh (#692). A switch that is only disabled, by the connection, an interview
+or access that no longer allows update, keeps the user's place (#741); where
+access disabled it while the banner shows, focus goes to the Dismiss. A refusal
+takes nothing away by itself, so the control keeps focus through it until the
+next answer says otherwise.
 
 **Interview again** waits 60 seconds for the answer. In a browser that is the
 connect timeout as well, because a browser reports a slow answer as a connect

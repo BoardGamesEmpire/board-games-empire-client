@@ -687,7 +687,13 @@ The pieces, and the rules the build proved:
 - **A tile carries the reason in its own merged label.** Use
   `BgeOnlineOnlyLabel` as the tile's title or a menu item's label: it adds the
   reason as a second line while offline, and the item merges both lines, so the
-  reason is read once, with the item.
+  reason is read once, with the item. Such a tile has no `BgeOnlineOnly` round
+  it, so it takes its own `BgeFocusPark` inside a `MergeSemantics`, and a
+  segmented button takes one with a `parkedLabel` (#741). Where the tile's
+  label can be one line of text, a `Semantics(enabled: false)` goes between the
+  two while it is disabled, as `BgeOnlineOnly` has it: a switch tile's own node
+  is merged into the outer one, and the text-contrast check reads the outer
+  one's own flags (#1123).
 - **A menu that is open when the connection drops closes.** With every item
   disabled, Tab cannot leave the menu's panel (Escape can; measured). Own the
   menu's controller with `BgeOnlineOnlyMenu`, which closes it on the drop. One
