@@ -66,30 +66,34 @@ void main() {
 
   /// The screen as the app reaches it. [offline] puts it under a
   /// connectivity scope following it, above the navigator, as the shell
-  /// hosts it, so the dialog reads it too.
-  Widget harness({ThemeData? theme, ValueListenable<bool>? offline}) =>
-      MaterialApp(
-        theme: theme ?? BgeTheme.light(),
-        localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
-        supportedLocales: HouseholdLocalizations.supportedLocales,
-        builder: offline == null
-            ? null
-            : (context, child) => ValueListenableBuilder<bool>(
-                valueListenable: offline,
-                child: child,
-                builder: (context, isOffline, app) => BgeConnectivityScope(
-                  offline: isOffline,
-                  noticeShowing: isOffline,
-                  onlineOnlyReason: _onlineOnlyCopy,
-                  child: app!,
-                ),
-              ),
-        home: AdminHouseholdListScreen(
-          remote: remote,
-          access: access,
-          onOpen: (_, id) => opened.add(id),
-        ),
-      );
+  /// hosts it, so the dialog reads it too. [onOpen] opens a row, in place of
+  /// noting it in [opened].
+  Widget harness({
+    ThemeData? theme,
+    ValueListenable<bool>? offline,
+    void Function(BuildContext context, String id)? onOpen,
+  }) => MaterialApp(
+    theme: theme ?? BgeTheme.light(),
+    localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+    supportedLocales: HouseholdLocalizations.supportedLocales,
+    builder: offline == null
+        ? null
+        : (context, child) => ValueListenableBuilder<bool>(
+            valueListenable: offline,
+            child: child,
+            builder: (context, isOffline, app) => BgeConnectivityScope(
+              offline: isOffline,
+              noticeShowing: isOffline,
+              onlineOnlyReason: _onlineOnlyCopy,
+              child: app!,
+            ),
+          ),
+    home: AdminHouseholdListScreen(
+      remote: remote,
+      access: access,
+      onOpen: onOpen ?? (_, id) => opened.add(id),
+    ),
+  );
 
   Future<void> pumpScreen(
     WidgetTester tester, {
@@ -1240,6 +1244,842 @@ void main() {
 
       expectFocusOn(tester, heading());
     });
+  });
+
+  group('keeping keyboard focus on return from a household (#833)', () {
+    final cy = adminRow('h_cy', name: 'Cy club');
+    const detail = 'household detail';
+
+    /// A live row's tile, which takes focus.
+    Finder tile(String name) =>
+        find.ancestor(of: find.text(name), matching: find.byType(ListTile));
+
+    Route<void> page(String text) => MaterialPageRoute<void>(
+      builder: (_) => Scaffold(body: Text(text)),
+    );
+
+    /// The screen, with each row opening a page over it, as the app's do.
+    Future<void> pumpOpening(WidgetTester tester) async {
+      await tester.pumpWidget(
+        harness(
+          onOpen: (context, _) => Navigator.of(context).push(page(detail)),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openByKeyboard(WidgetTester tester, String name) async {
+      await focusOn(tester, find.text(name));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text(detail), findsOneWidget);
+    }
+
+    /// Opens [name]'s row with the tap action a screen reader's double tap
+    /// sends, which moves no keyboard focus.
+    Future<void> openByScreenReader(WidgetTester tester, String name) async {
+      // Let go at once: a handle still out when the test body ends fails it,
+      // before any tear-down runs.
+      final handle = tester.ensureSemantics();
+      await tester.pump();
+      final node = tester.getSemantics(tile(name));
+      node.owner!.performAction(node.id, SemanticsAction.tap);
+      handle.dispose();
+      await tester.pumpAndSettle();
+      expect(find.text(detail), findsOneWidget);
+    }
+
+    final openers = {
+      'a screen reader': openByScreenReader,
+      'the keyboard': openByKeyboard,
+    };
+
+    /// Reads the list again while the detail covers it, as a restore's answer
+    /// does.
+    Future<void> readUnderCover(WidgetTester tester) async {
+      tester
+          .element(
+            find.byKey(AdminHouseholdListScreen.searchKey, skipOffstage: false),
+          )
+          .read<AdminHouseholdListBloc>()
+          .add(const AdminHouseholdListLoadRequested());
+      await tester.pumpAndSettle();
+    }
+
+    void pop(WidgetTester tester) =>
+        Navigator.of(tester.element(find.text(detail))).pop();
+
+    Future<void> goBack(WidgetTester tester) async {
+      pop(tester);
+      await tester.pumpAndSettle();
+      expect(find.text(detail), findsNothing);
+    }
+
+    for (final MapEntry(key: opener, value: open) in openers.entries) {
+      testWidgets('a row opened by $opener that goes in a read while the '
+          'detail covers the list: focus goes to the next row', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        remote.listing([ada, cy]);
+        await readUnderCover(tester);
+        await goBack(tester);
+
+        expect(find.text('Bea games'), findsNothing);
+        expect(focusIsIn(tester, tile('Cy club')), isTrue);
+      });
+
+      testWidgets('a row opened by $opener that goes while the detail covers '
+          'the list, over a control focused before it: focus goes to the next '
+          'row, not back to that control', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await focusOn(tester, find.text("Ada's table"));
+        await open(tester, 'Bea games');
+
+        remote.listing([ada, cy]);
+        await readUnderCover(tester);
+        await goBack(tester);
+
+        expect(focusIsIn(tester, tile('Cy club')), isTrue);
+      });
+
+      testWidgets('a row opened by $opener that goes in the read the return '
+          'sets off, while the detail is still going: focus goes to the next '
+          'row', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        remote.listing([ada, cy]);
+        pop(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text(detail), findsOneWidget);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bea games'), findsNothing);
+        expect(focusIsIn(tester, tile('Cy club')), isTrue);
+      });
+
+      testWidgets('a row opened by $opener that goes only in the read that '
+          'lands after the return: focus goes to the next row', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        final late = Completer<_Page>();
+        remote.onFetchPage = (_) => late.future;
+        await goBack(tester);
+        expect(find.text('Bea games'), findsOneWidget);
+
+        late.complete(adminPageOf([ada, cy]));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bea games'), findsNothing);
+        expect(focusIsIn(tester, tile('Cy club')), isTrue);
+      });
+
+      testWidgets('a row opened by $opener that a failed read takes while the '
+          'detail covers the list, and the next leaves out: focus goes to the '
+          'next row', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await readUnderCover(tester);
+        remote.listing([ada, cy]);
+        await goBack(tester);
+
+        expect(focusIsIn(tester, tile('Cy club')), isTrue);
+      });
+
+      testWidgets('the last row, opened by $opener and gone on return: focus '
+          'goes to the row before it', (tester) async {
+        remote.listing([ada, bea]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        remote.listing([ada]);
+        await readUnderCover(tester);
+        await goBack(tester);
+
+        expect(focusIsIn(tester, tile("Ada's table")), isTrue);
+      });
+
+      testWidgets('the only row, opened by $opener and gone on return: focus '
+          'goes to the heading', (tester) async {
+        remote.listing([ada]);
+        await pumpOpening(tester);
+        await open(tester, "Ada's table");
+
+        remote.listing([]);
+        await readUnderCover(tester);
+        await goBack(tester);
+
+        expectFocusOn(tester, heading());
+      });
+
+      testWidgets('under All, a row opened by $opener that turns deleted: '
+          'focus goes to its own Restore', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await choose(tester, AdminHouseholdListScreen.statusKey, 'All');
+        await open(tester, 'Bea games');
+
+        remote.listing([
+          ada,
+          adminRow('h_bea', name: 'Bea games', deleted: true),
+          cy,
+        ]);
+        await readUnderCover(tester);
+        await goBack(tester);
+
+        expect(
+          focusIsIn(
+            tester,
+            find.byKey(AdminHouseholdListScreen.restoreKey('h_bea')),
+          ),
+          isTrue,
+        );
+      });
+
+      testWidgets('under All, a row opened by $opener that turns deleted, over '
+          'a control focused before it: focus goes to its own Restore, not '
+          'back to that control', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await choose(tester, AdminHouseholdListScreen.statusKey, 'All');
+        await tester.showKeyboard(
+          find.byKey(AdminHouseholdListScreen.searchKey),
+        );
+        await open(tester, 'Bea games');
+
+        remote.listing([
+          ada,
+          adminRow('h_bea', name: 'Bea games', deleted: true),
+          cy,
+        ]);
+        await readUnderCover(tester);
+        await goBack(tester);
+
+        expect(
+          focusIsIn(
+            tester,
+            find.byKey(AdminHouseholdListScreen.restoreKey('h_bea')),
+          ),
+          isTrue,
+        );
+      });
+
+      testWidgets('under All, focus moved while the detail is going, after a '
+          'row opened by $opener turned deleted, stays where it is', (
+        tester,
+      ) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await choose(tester, AdminHouseholdListScreen.statusKey, 'All');
+        await tester.showKeyboard(
+          find.byKey(AdminHouseholdListScreen.searchKey),
+        );
+        await open(tester, 'Bea games');
+
+        remote.listing([
+          ada,
+          adminRow('h_bea', name: 'Bea games', deleted: true),
+          cy,
+        ]);
+        await readUnderCover(tester);
+        pop(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text(detail), findsOneWidget);
+        await focusOn(tester, find.text("Ada's table"));
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, tile("Ada's table")), isTrue);
+      });
+
+      testWidgets('a read that lands after the return refused, with a row '
+          'opened by $opener: focus goes to the heading', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+        final late = Completer<_Page>();
+        remote.onFetchPage = (_) => late.future;
+        await goBack(tester);
+
+        late.completeError(_forbidden);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(AdminHouseholdListScreen.refusedKey), findsOneWidget);
+        expectFocusOn(tester, heading());
+      });
+
+      testWidgets('a route pushed while the detail is still going ends the '
+          'hand-off from a row opened by $opener', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+        remote.listing([ada, cy]);
+        await readUnderCover(tester);
+
+        pop(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text(detail), findsOneWidget);
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator))
+          ..push(page('another page'));
+        await tester.pumpAndSettle();
+        navigator.pop();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bea games'), findsNothing);
+        expect(FocusManager.instance.primaryFocus, isA<FocusScopeNode>());
+      });
+
+      testWidgets('a row opened by $opener that a failed read takes while the '
+          'detail covers the list, and the next brings back: focus goes to '
+          'the row itself', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await readUnderCover(tester);
+        final late = Completer<_Page>();
+        remote.onFetchPage = (_) => late.future;
+        pop(tester);
+        await pumpThrough(tester);
+        await pumpThrough(tester);
+        expect(find.byKey(AdminHouseholdListScreen.loadingKey), findsOneWidget);
+
+        late.complete(adminPageOf([ada, bea, cy]));
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, tile('Bea games')), isTrue);
+      });
+
+      testWidgets('focus moved while the detail is going, after a row opened '
+          'by $opener went, stays where it is', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+
+        remote.listing([ada, cy]);
+        await readUnderCover(tester);
+        pop(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text(detail), findsOneWidget);
+        await focusOn(tester, find.text("Ada's table"));
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, tile("Ada's table")), isTrue);
+      });
+
+      testWidgets('focus moved after the return, before the read that takes '
+          'a row opened by $opener lands, stays where it is', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+        final late = Completer<_Page>();
+        remote.onFetchPage = (_) => late.future;
+        await goBack(tester);
+
+        await focusOn(tester, find.text("Ada's table"));
+        late.complete(adminPageOf([ada, cy]));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bea games'), findsNothing);
+        expect(focusIsIn(tester, tile("Ada's table")), isTrue);
+      });
+
+      testWidgets('focus moved as the read lands that takes a row opened by '
+          '$opener, before its frame, stays where it is', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+        final late = Completer<_Page>();
+        remote.onFetchPage = (_) => late.future;
+        await goBack(tester);
+
+        late.complete(adminPageOf([ada, cy]));
+        await tester.idle();
+        expect(
+          (blocOf(tester).state as AdminHouseholdListReady).rows,
+          hasLength(2),
+        );
+        await focusOn(tester, find.text("Ada's table"));
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, tile("Ada's table")), isTrue);
+      });
+    }
+
+    testWidgets('a row opened by a screen reader that goes after the return, '
+        'which gave focus to a control focused before it: focus goes to the '
+        'next row', (tester) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      await focusOn(tester, find.text("Ada's table"));
+      await openByScreenReader(tester, 'Bea games');
+      final late = Completer<_Page>();
+      remote.onFetchPage = (_) => late.future;
+      await goBack(tester);
+      expect(focusIsIn(tester, tile("Ada's table")), isTrue);
+
+      late.complete(adminPageOf([ada, cy]));
+      await tester.pumpAndSettle();
+
+      expect(focusIsIn(tester, tile('Cy club')), isTrue);
+    });
+
+    testWidgets('a row opened by a screen reader that goes while the detail '
+        'is still going: focus goes on only once the detail has', (
+      tester,
+    ) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      await openByScreenReader(tester, 'Bea games');
+
+      remote.listing([ada, cy]);
+      pop(tester);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(find.text(detail), findsOneWidget);
+      expect(find.text('Bea games'), findsNothing);
+      expect(FocusManager.instance.primaryFocus, isA<FocusScopeNode>());
+      await tester.pumpAndSettle();
+
+      expect(focusIsIn(tester, tile('Cy club')), isTrue);
+    });
+
+    testWidgets('a row the user moved to while the detail was going, gone in '
+        'the same read as the one opened: focus goes to the row after the one '
+        'moved to', (tester) async {
+      final di = adminRow('h_di', name: 'Di den');
+      remote.listing([bea, cy, ada, di]);
+      await pumpOpening(tester);
+      await openByScreenReader(tester, 'Bea games');
+      final late = Completer<_Page>();
+      remote.onFetchPage = (_) => late.future;
+      pop(tester);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text(detail), findsOneWidget);
+      await focusOn(tester, find.text("Ada's table"));
+      await tester.pumpAndSettle();
+
+      late.complete(adminPageOf([cy, di]));
+      await tester.pumpAndSettle();
+
+      expect(focusIsIn(tester, tile('Di den')), isTrue);
+    });
+
+    for (final going in [false, true]) {
+      final when = going ? 'while the detail is still going' : 'after it';
+
+      /// Opens Bea's row by [open], and goes back over a read that fails
+      /// [when].
+      Future<void> backOverAFailedRead(
+        WidgetTester tester,
+        Future<void> Function(WidgetTester tester, String name) open,
+      ) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await open(tester, 'Bea games');
+        final late = Completer<_Page>();
+        remote.onFetchPage = (_) => late.future;
+        pop(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text(detail), findsOneWidget);
+        if (!going) await tester.pumpAndSettle();
+
+        late.completeError(_transient);
+        await tester.pumpAndSettle();
+        expect(find.byKey(AdminHouseholdListScreen.errorKey), findsOneWidget);
+      }
+
+      testWidgets('a read on return that fails $when leaves focus on Try again '
+          'for a screen-reader opener', (tester) async {
+        await backOverAFailedRead(tester, openByScreenReader);
+
+        expectFocusOn(tester, find.text('Try again'));
+      });
+
+      testWidgets('a read on return that fails $when sends focus to the '
+          'heading for a keyboard opener', (tester) async {
+        await backOverAFailedRead(tester, openByKeyboard);
+
+        expectFocusOn(tester, heading());
+      });
+    }
+
+    group('listed live again by the return, with the search field focused as '
+        'the row was opened', () {
+      Finder search() => find.byKey(AdminHouseholdListScreen.searchKey);
+
+      /// Focuses the search field, and opens Bea's row as a touch or a screen
+      /// reader's double tap does, which leaves focus there.
+      Future<void> openOverSearch(WidgetTester tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await tester.showKeyboard(search());
+        await openByScreenReader(tester, 'Bea games');
+      }
+
+      testWidgets('after a failed read under the cover: focus stays on the '
+          'field', (tester) async {
+        await openOverSearch(tester);
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await readUnderCover(tester);
+        remote.listing([ada, bea, cy]);
+        await goBack(tester);
+
+        expect(find.text('Bea games'), findsOneWidget);
+        expect(focusIsIn(tester, search()), isTrue);
+      });
+
+      testWidgets("after the return's read fails and is tried again: focus "
+          'stays where Try again put it', (tester) async {
+        await openOverSearch(tester);
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await goBack(tester);
+        expect(focusIsIn(tester, search()), isTrue);
+        remote.listing([ada, bea, cy]);
+        await tester.tap(find.text('Try again'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bea games'), findsOneWidget);
+        expectFocusOn(tester, heading());
+      });
+
+      testWidgets("after the return's read fails and is read again: focus "
+          'stays on the field', (tester) async {
+        await openOverSearch(tester);
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await goBack(tester);
+        remote.listing([ada, bea, cy]);
+        blocOf(tester).add(const AdminHouseholdListLoadRequested());
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bea games'), findsOneWidget);
+        expect(focusIsIn(tester, search()), isTrue);
+      });
+
+      testWidgets('after a search typed before the tap settles under the '
+          'cover: focus stays on the field', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await tester.enterText(search(), 'be');
+        await tester.pump();
+        remote.listing([bea]);
+        await openByScreenReader(tester, 'Bea games');
+        await settleSearch(tester);
+        expect(remote.calls, contains(describeFetchPage(query: 'be')));
+        await goBack(tester);
+
+        expect(find.text('Bea games'), findsOneWidget);
+        expect(find.text('Cy club'), findsNothing);
+        expect(focusIsIn(tester, search()), isTrue);
+      });
+
+      testWidgets('then gone in a later read: focus stays on the field', (
+        tester,
+      ) async {
+        await openOverSearch(tester);
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await readUnderCover(tester);
+        remote.listing([ada, bea, cy]);
+        await goBack(tester);
+        remote.listing([ada, cy]);
+        blocOf(tester).add(const AdminHouseholdListLoadRequested());
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bea games'), findsNothing);
+        expect(focusIsIn(tester, search()), isTrue);
+      });
+    });
+
+    group('listed live again by the return, opened from the keyboard over the '
+        'search field focused before it', () {
+      Finder search() => find.byKey(AdminHouseholdListScreen.searchKey);
+
+      testWidgets('after a failed read under the cover: focus goes to the row '
+          'itself', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await tester.showKeyboard(search());
+        await openByKeyboard(tester, 'Bea games');
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await readUnderCover(tester);
+        remote.listing([ada, bea, cy]);
+        await goBack(tester);
+
+        expect(focusIsIn(tester, tile('Bea games')), isTrue);
+      });
+
+      testWidgets('after a search typed before the press settles under the '
+          'cover: focus goes to the row itself', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await tester.enterText(search(), 'be');
+        await tester.pump();
+        remote.listing([bea]);
+        await openByKeyboard(tester, 'Bea games');
+        await settleSearch(tester);
+        expect(remote.calls, contains(describeFetchPage(query: 'be')));
+        await goBack(tester);
+
+        expect(find.text('Cy club'), findsNothing);
+        expect(focusIsIn(tester, tile('Bea games')), isTrue);
+      });
+
+      testWidgets('focus moved while the detail is going stays where it is', (
+        tester,
+      ) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await tester.showKeyboard(search());
+        await openByKeyboard(tester, 'Bea games');
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await readUnderCover(tester);
+        remote.listing([ada, bea, cy]);
+        pop(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text(detail), findsOneWidget);
+        await focusOn(tester, find.text("Ada's table"));
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, tile("Ada's table")), isTrue);
+      });
+
+      testWidgets('a row then opened by a screen reader leaves focus on the '
+          'field', (tester) async {
+        remote.listing([ada, bea, cy]);
+        await pumpOpening(tester);
+        await openByKeyboard(tester, 'Bea games');
+        await goBack(tester);
+        await tester.showKeyboard(search());
+        await openByScreenReader(tester, 'Bea games');
+
+        remote.onFetchPage = (_) async => throw _transient;
+        await readUnderCover(tester);
+        remote.listing([ada, bea, cy]);
+        await goBack(tester);
+
+        expect(focusIsIn(tester, search()), isTrue);
+      });
+    });
+
+    testWidgets('a search typed before the tap settles under the cover and '
+        'lists the row, with focus on nothing as it was opened: focus goes to '
+        'the row itself', (tester) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      await tester.enterText(
+        find.byKey(AdminHouseholdListScreen.searchKey),
+        'be',
+      );
+      FocusManager.instance.primaryFocus!.unfocus();
+      await tester.pump();
+      remote.listing([bea]);
+      await openByScreenReader(tester, 'Bea games');
+      await settleSearch(tester);
+      expect(remote.calls, contains(describeFetchPage(query: 'be')));
+      await goBack(tester);
+
+      expect(focusIsIn(tester, tile('Bea games')), isTrue);
+    });
+
+    testWidgets('a row opened from the keyboard that is still listed on '
+        'return keeps focus', (tester) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      await openByKeyboard(tester, 'Bea games');
+
+      // Another row goes, under the cover and then after the return.
+      remote.listing([bea, cy]);
+      await readUnderCover(tester);
+      final late = Completer<_Page>();
+      remote.onFetchPage = (_) => late.future;
+      await goBack(tester);
+      expect(focusIsIn(tester, tile('Bea games')), isTrue);
+
+      late.complete(adminPageOf([bea]));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cy club'), findsNothing);
+      expect(focusIsIn(tester, tile('Bea games')), isTrue);
+    });
+
+    testWidgets('a row opened by a screen reader that is still listed on '
+        'return leaves focus where the pop puts it', (tester) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      final before = FocusManager.instance.primaryFocus;
+      await openByScreenReader(tester, 'Bea games');
+
+      remote.listing([bea, cy]);
+      await goBack(tester);
+
+      expect(find.text("Ada's table"), findsNothing);
+      expect(FocusManager.instance.primaryFocus, same(before));
+    });
+
+    testWidgets('a search typed into the field the return gives focus back '
+        'to keeps it there when the row opened goes', (tester) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      final search = find.byKey(AdminHouseholdListScreen.searchKey);
+      await tester.showKeyboard(search);
+      await openByScreenReader(tester, 'Bea games');
+      final late = Completer<_Page>();
+      remote.onFetchPage = (_) => late.future;
+      await goBack(tester);
+      expect(focusIsIn(tester, search), isTrue);
+
+      // One letter, which the server is not sent, so the read still lands.
+      await tester.enterText(search, 'c');
+      late.complete(adminPageOf([ada, cy]));
+      await settleSearch(tester);
+
+      expect(find.text('Bea games'), findsNothing);
+      expect(focusIsIn(tester, search), isTrue);
+    });
+
+    testWidgets('a status chosen after the return takes the row away, and '
+        'focus is not moved', (tester) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      await openByScreenReader(tester, 'Bea games');
+      await goBack(tester);
+      final before = FocusManager.instance.primaryFocus;
+
+      remote.listing([gone]);
+      blocOf(tester).add(
+        const AdminHouseholdListStatusChanged(AdminHouseholdStatus.deleted),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bea games'), findsNothing);
+      expect(FocusManager.instance.primaryFocus, same(before));
+    });
+
+    testWidgets('a dialog on the root navigator, opened and closed after the '
+        'return, ends the hand-off', (tester) async {
+      // As the app hosts the screen: its own navigator under the root one,
+      // which a dialog opens on, so the page's route stays its navigator's
+      // top one.
+      remote.listing([ada, bea, cy, gone]);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: BgeTheme.light(),
+          localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+          supportedLocales: HouseholdLocalizations.supportedLocales,
+          home: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => AdminHouseholdListScreen(
+                remote: remote,
+                access: access,
+                onOpen: (context, _) =>
+                    Navigator.of(context).push(page(detail)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await openByScreenReader(tester, 'Bea games');
+      final late = Completer<_Page>();
+      remote.onFetchPage = (_) => late.future;
+      await goBack(tester);
+
+      await tester.tap(restoreWords('h_gone'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      late.complete(adminPageOf([ada, cy, gone]));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bea games'), findsNothing);
+      expect(FocusManager.instance.primaryFocus, isA<FocusScopeNode>());
+    });
+
+    testWidgets('a page pushed and popped after the return ends the hand-off', (
+      tester,
+    ) async {
+      remote.listing([ada, bea, cy]);
+      await pumpOpening(tester);
+      await openByScreenReader(tester, 'Bea games');
+      await goBack(tester);
+
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator))
+        ..push(page('another page'));
+      await tester.pumpAndSettle();
+      remote.listing([ada, cy]);
+      await readUnderCover(tester);
+      navigator.pop();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bea games'), findsNothing);
+      expect(FocusManager.instance.primaryFocus, isA<FocusScopeNode>());
+    });
+
+    for (final (strategy, shown) in [
+      (FocusHighlightStrategy.alwaysTraditional, true),
+      (FocusHighlightStrategy.alwaysTouch, false),
+    ]) {
+      testWidgets('under ${strategy.name}, a next row out of view is '
+          '${shown ? 'brought into view' : 'left there'}', (tester) async {
+        final before = FocusManager.instance.highlightStrategy;
+        FocusManager.instance.highlightStrategy = strategy;
+        addTearDown(() => FocusManager.instance.highlightStrategy = before);
+        remote.listing(_rows(1, 20));
+        await pumpOpening(tester);
+        await openByScreenReader(tester, 'Household h1');
+        final late = Completer<_Page>();
+        remote.onFetchPage = (_) => late.future;
+        await goBack(tester);
+
+        // Scrolled until the next row is above the view, still built.
+        final position = tester
+            .state<ScrollableState>(pageScrollable())
+            .position;
+        final top = tester.getRect(pageScrollable()).top;
+        final next = find.ancestor(
+          of: find.text('Household h2', skipOffstage: false),
+          matching: find.byType(ListTile, skipOffstage: false),
+        );
+        position.jumpTo(tester.getRect(next).bottom - top);
+        await tester.pump();
+        final offset = position.pixels;
+        late.complete(adminPageOf(_rows(2, 20)));
+        await tester.pumpAndSettle();
+
+        expect(focusIsIn(tester, next), isTrue);
+        final rect = tester.getRect(next);
+        if (shown) {
+          expect(rect.top, greaterThanOrEqualTo(top));
+        } else {
+          expect(position.pixels, offset);
+          expect(rect.bottom, lessThan(top));
+        }
+      });
+    }
   });
 
   group('keeping keyboard focus when Restore goes', () {
