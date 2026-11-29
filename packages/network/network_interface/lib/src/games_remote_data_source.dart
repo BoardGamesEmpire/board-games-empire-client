@@ -257,6 +257,10 @@ abstract class GamesRemoteDataSource {
   /// batches, so a batch started by someone else is read with [fetchImport].
   /// [limit] must be in `1..maxPageSize`. An empty list means there is no
   /// import batch the caller may read.
+  ///
+  /// A batch that can't be read is left out, so one doesn't fail every batch
+  /// being followed: it then reads as one the page doesn't list. A page with
+  /// batches none of which can be read is a [GamesRemotePermanentException].
   Future<List<ImportBatch>> fetchImports({int limit = importsPageSize});
 }
 

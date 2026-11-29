@@ -813,6 +813,153 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('Import sends none of the expansion reads still waiting', (
+      tester,
+    ) async {
+      final answers = <Completer<GameSearchResults>>[];
+      remote.onFetchExpansions = (_) {
+        final answer = Completer<GameSearchResults>();
+        answers.add(answer);
+        return answer.future;
+      };
+      queues();
+      pick([for (var n = 0; n < 10; n++) _game('$n', 'Game $n')]);
+      useViewSize(tester, const Size(400, 800));
+      await tester.pumpWidget(catalogApp(opener(tester)));
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(answers, hasLength(ImportPicksCubit.maxReads));
+
+      await pressImport(tester);
+      for (final answer in answers.toList()) {
+        answer.complete(const GameSearchResults());
+      }
+      await tester.pump();
+      await tester.pump(Duration.zero);
+
+      expect(answers, hasLength(ImportPicksCubit.maxReads));
+      expect(starts(), hasLength(10));
+      expect(tester.takeException(), isNull);
+      await close(tester);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('folding a section while Check again runs keeps it, and the '
+        'Open it offered', (tester) async {
+      expansions(count: 1);
+      queues();
+      pick([_catan]);
+      await open(tester, onOpen: (_, _) {});
+      await tick(tester, '13-1');
+      await pressImport(tester);
+      page = [
+        _batch(
+          '13',
+          ImportJobStatus.completed,
+          gameId: 'g_catan',
+          others: [_chosen('13', '13-1', ImportJobStatus.running)],
+        ),
+      ];
+      for (var i = 0; i < 31; i++) {
+        await poll(tester);
+      }
+      final checkAgain = find.byKey(GameImportProgress.checkAgainKey);
+      final openGame = find.byKey(GameImportProgress.openKey);
+      expect(openGame, findsOneWidget, reason: 'precondition');
+      await tester.ensureVisible(checkAgain);
+      await tester.pump();
+      await tester.tap(checkAgain);
+      await poll(tester);
+      expect(checkAgain, findsOneWidget);
+      expect(openGame, findsOneWidget);
+
+      Future<void> fold() async {
+        await tester.ensureVisible(heading(_catan));
+        await tester.pump();
+        await tester.tap(heading(_catan));
+        await poll(tester);
+      }
+
+      await fold();
+      expect(checkAgain, findsNothing);
+      await fold();
+      expect(checkAgain, findsOneWidget);
+      expect(openGame, findsOneWidget);
+      expect(
+        tester
+            .widget<BgeInertButton>(
+              find.ancestor(
+                of: checkAgain,
+                matching: find.byType(BgeInertButton),
+              ),
+            )
+            .inert,
+        isTrue,
+      );
+
+      // Landed while folded: what it was is over.
+      await fold();
+      page = [
+        _batch(
+          '13',
+          ImportJobStatus.completed,
+          gameId: 'g_catan',
+          others: [_chosen('13', '13-1', ImportJobStatus.completed)],
+        ),
+      ];
+      await poll(tester);
+      await fold();
+      expect(checkAgain, findsNothing);
+      expect(openGame, findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('folding a section while Try again runs keeps it', (
+      tester,
+    ) async {
+      queues();
+      final again = Completer<GameImportReceipt>();
+      var tries = 0;
+      remote.onStartImport = (_, _, _) async => tries++ == 0
+          ? throw const GamesRemotePermanentException('500')
+          : again.future;
+      pick([_catan]);
+      await open(tester, mayChooseExpansions: false);
+      await pressImport(tester);
+      await tester.pumpAndSettle();
+      final tryAgain = find.byKey(GameImportProgress.tryAgainKey);
+      await tester.tap(tryAgain);
+      await poll(tester);
+      expect(tryAgain, findsOneWidget, reason: 'precondition');
+
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(heading(_catan));
+        await poll(tester);
+      }
+      expect(tryAgain, findsOneWidget);
+
+      // Failed again while folded: live again.
+      await tester.tap(heading(_catan));
+      await poll(tester);
+      again.completeError(const GamesRemotePermanentException('500'));
+      await poll(tester);
+      await tester.tap(heading(_catan));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<BgeInertButton>(
+              find.ancestor(
+                of: tryAgain,
+                matching: find.byType(BgeInertButton),
+              ),
+            )
+            .inert,
+        isFalse,
+      );
+      await close(tester);
+    });
+
     testWidgets('ten picks poll the list route once per interval', (
       tester,
     ) async {

@@ -289,10 +289,15 @@ class GamesRemoteDataSourceImpl implements GamesRemoteDataSource {
         if (rows is! List) {
           throw const FormatException('response is missing a "batches" array');
         }
-        return [
-          for (final row in rows.cast<Map<String, dynamic>>())
-            _mapImportBatch(row),
-        ];
+        // A caller follows several imports by this one list, and the rest
+        // of it is whatever else the user has imported: a row that can't be
+        // read is left out, so it doesn't fail the others. With none that
+        // can, the server's answer isn't the contract's.
+        final batches = [for (final row in rows) ?_tryMapImportBatch(row)];
+        if (rows.isNotEmpty && batches.isEmpty) {
+          throw const FormatException('no row of "batches" can be read');
+        }
+        return batches;
       },
     );
   }
@@ -452,6 +457,20 @@ class GamesRemoteDataSourceImpl implements GamesRemoteDataSource {
         _mapImportJob(row),
     ],
   );
+
+  /// The batch in [row], or null where it can't be read.
+  static ImportBatch? _tryMapImportBatch(Object? row) {
+    if (row is! Map<String, dynamic>) return null;
+    try {
+      return _mapImportBatch(row);
+    } on FormatException {
+      return null;
+      // A field of another type fails its cast in _mapImportBatch.
+      // ignore: avoid_catching_errors
+    } on TypeError {
+      return null;
+    }
+  }
 
   /// Maps one job, as `toJobDto` builds it. A field the server leaves out
   /// until the job has a result reads as absent.

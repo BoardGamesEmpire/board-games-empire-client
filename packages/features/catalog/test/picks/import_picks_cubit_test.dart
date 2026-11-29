@@ -7,6 +7,7 @@ import 'package:game_catalog/src/expansions/expansion_checklist_cubit.dart';
 import 'package:game_catalog/src/expansions/expansion_checklist_state.dart';
 import 'package:game_catalog/src/picks/import_picks_cubit.dart';
 import 'package:game_catalog/src/picks/import_picks_state.dart';
+import 'package:game_catalog/src/search/data_gateway_search_grant.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
@@ -25,8 +26,11 @@ GameSearchSourceHit held(String externalId) => GameSearchSourceHit(
 
 /// A checklist that counts the times it is asked to close.
 class _CountingChecklist extends ExpansionChecklistCubit {
-  _CountingChecklist({required super.remote, required super.target})
-    : super(tickOnServer: false);
+  _CountingChecklist({
+    required super.remote,
+    required super.target,
+    super.grant,
+  }) : super(tickOnServer: false);
 
   int closeCalls = 0;
 
@@ -41,9 +45,11 @@ void main() {
   late FakeGamesRemote remote;
   late List<_CountingChecklist> made;
   late ImportPicksCubit cubit;
+  late DataGatewaySearchGrant grant;
 
   setUp(() {
     remote = FakeGamesRemote();
+    grant = DataGatewaySearchGrant();
     made = [];
     cubit = ImportPicksCubit(
       newChecklist: (pick) {
@@ -53,6 +59,7 @@ void main() {
             gatewayId: pick.source.id,
             externalId: pick.hit.externalId,
           ),
+          grant: grant,
         );
         made.add(checklist);
         return checklist;
@@ -444,6 +451,43 @@ void main() {
           'g${ImportPicksCubit.maxReads + 1}',
         );
         expect(made[ImportPicksCubit.maxReads].isClosed, isTrue);
+      });
+
+      test('none is sent once the DataGateways were refused, and the waiting '
+          'ones are refused too', () async {
+        tenAsked();
+        await pumpEventQueue();
+        answers.first.completeError(const GamesForbiddenException('403'));
+        await pumpEventQueue();
+
+        expect(answers, hasLength(ImportPicksCubit.maxReads));
+        expect(
+          made.skip(ImportPicksCubit.maxReads).map((c) => c.state),
+          everyElement(isA<ExpansionChecklistRefused>()),
+        );
+      });
+
+      test('none is sent once the waiting reads are dropped, and asking '
+          'again reads', () async {
+        tenAsked();
+        await pumpEventQueue();
+        cubit.dropWaitingReads();
+        for (final answer in answers.toList()) {
+          answer.complete(const GameSearchResults());
+        }
+        await pumpEventQueue();
+
+        expect(answers, hasLength(ImportPicksCubit.maxReads));
+        expect(
+          [for (final checklist in made) checklist.isClosed],
+          [
+            for (var n = 0; n < 10; n++) n >= ImportPicksCubit.maxReads,
+          ],
+        );
+
+        cubit.checklistFor(pickable('g9'));
+        await pumpEventQueue();
+        expect(answers, hasLength(ImportPicksCubit.maxReads + 1));
       });
 
       test('none is sent once the cubit has closed', () async {

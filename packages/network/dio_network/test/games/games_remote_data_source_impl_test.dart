@@ -1784,6 +1784,61 @@ void main() {
       expect(batches.last.jobs.single.gameTitle, 'Catan');
     });
 
+    // Each import followed is read from this one list, so a batch that can't
+    // be read must not fail the others.
+    for (final (what, row) in <(String, Object?)>[
+      (
+        'a platform game with no id',
+        batchRow(otherBatch, [
+          _jobRow(
+            platformGames: [
+              {'platformId': 'plat_1'},
+            ],
+          ),
+        ]),
+      ),
+      ('no batch id', batchRow(otherBatch, [_jobRow()])..remove('batchId')),
+      (
+        'a job that is no object',
+        {
+          ...batchRow(otherBatch, []),
+          'jobs': ['job'],
+        },
+      ),
+      ('no jobs', batchRow(otherBatch, [])..remove('jobs')),
+      ('a row that is no object', 'batch'),
+    ]) {
+      test('leaves out a batch it cannot read: $what', () async {
+        final remote = answering(
+          jsonEncode({
+            'batches': [
+              row,
+              batchRow(_batch, [_jobRow()]),
+            ],
+          }),
+        );
+
+        final batches = await remote.fetchImports();
+
+        expect([for (final batch in batches) batch.batchId], [_batch]);
+      });
+    }
+
+    test('a page whose every batch cannot be read is permanent', () {
+      final remote = answering(
+        jsonEncode({
+          'batches': [
+            {'id': _batch},
+          ],
+        }),
+      );
+
+      expect(
+        remote.fetchImports(),
+        throwsA(isA<GamesRemotePermanentException>()),
+      );
+    });
+
     test('an empty page is an empty list', () async {
       final remote = answering(page([]));
 

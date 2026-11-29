@@ -223,8 +223,13 @@ typedef _Listed = ({
 });
 
 /// One game's import, once Import has been pressed, with its expansions'
-/// titles as its checklist had them then, for the progress's rows.
-typedef _Import = ({GameImportBloc bloc, Map<String, String> titles});
+/// titles as its checklist had them then, for the progress's rows, and the
+/// press its progress last took, kept while its section is folded.
+typedef _Import = ({
+  GameImportBloc bloc,
+  Map<String, String> titles,
+  GameImportPress press,
+});
 
 /// How the imports stand, for the summary: how many there are, how many are
 /// done, how many of those left their game on the server, and how many of
@@ -389,8 +394,11 @@ class _ImportPicksPopupState extends State<ImportPicksPopup> {
       imports[game.key] = (
         bloc: bloc,
         titles: checklist?.titlesByExternalId ?? const {},
+        press: GameImportPress(),
       );
     }
+    // What they would list isn't shown again, nor imported.
+    widget.picks.dropWaitingReads();
     setState(() {
       _poller = poller;
       _imports = imports;
@@ -596,6 +604,9 @@ class _ImportPicksPopupState extends State<ImportPicksPopup> {
             child: GameImportProgress(
               requestedTitle: game.title,
               titlesByExternalId: import.titles,
+              // Folding takes the progress down, with the import still
+              // running.
+              press: import.press,
               // The summary says it, once for all the games, and stays in
               // view: see "Importing".
               announce: false,
