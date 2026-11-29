@@ -19,6 +19,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/event_list_items.dart';
 import '../support/fake_event_remote.dart';
+import '../support/held_through_read.dart';
 import '../support/kept_nominations.dart';
 
 class _MockEventRepository extends Mock implements EventRepository {}
@@ -661,6 +662,42 @@ void main() {
       expect(interested.hasPrimaryFocus, isTrue);
     });
 
+    for (final type in [
+      VoteType.forGame,
+      VoteType.against,
+      VoteType.interested,
+    ]) {
+      testWidgets('${type.name} keeps its place, focused, while a detail read '
+          'runs, and votes once after it (#1136)', (tester) async {
+        await showGames(tester);
+
+        await expectHeldThroughRead(
+          tester,
+          control: vote('n-1', type),
+          node: find
+              .ancestor(
+                of: control('n-1'),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Semantics && widget.container,
+                ),
+              )
+              .first,
+          start: () {
+            heldRead = Completer<EventSnapshot>();
+            blocOf<EventDetailBloc>(
+              tester,
+            ).add(const EventDetailRetryRequested());
+          },
+          end: () {
+            heldRead!.complete(detailOf().snapshot);
+            heldRead = null;
+          },
+          done: () => remote.votes.length,
+        );
+        expect(remote.votes.single.voteType, type);
+      });
+    }
+
     testWidgets('a vote dropped by the re-check says so in the footer', (
       tester,
     ) async {
@@ -706,6 +743,31 @@ void main() {
   });
 
   group('the note', () {
+    testWidgets('its button keeps its place, focused, while a detail read '
+        'runs, and opens the note once after it (#1136)', (tester) async {
+      nominationsAnswer = (_) => [
+        _nomination('n-1', votes: [_vote('att-me', VoteType.against)]),
+      ];
+      await showGames(tester);
+
+      await expectHeldThroughRead(
+        tester,
+        control: note('n-1'),
+        start: () {
+          heldRead = Completer<EventSnapshot>();
+          blocOf<EventDetailBloc>(
+            tester,
+          ).add(const EventDetailRetryRequested());
+        },
+        end: () {
+          heldRead!.complete(detailOf().snapshot);
+          heldRead = null;
+        },
+        done: () => find.byType(AlertDialog).evaluate().length,
+      );
+      expect(remote.votes, isEmpty);
+    });
+
     testWidgets('a note is sent with the current vote', (tester) async {
       nominationsAnswer = (_) => [
         _nomination('n-1', votes: [_vote('att-me', VoteType.against)]),

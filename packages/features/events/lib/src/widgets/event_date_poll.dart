@@ -68,8 +68,7 @@ final class DatesPollView {
   /// answers have been read: chips showing nothing would look as if they
   /// never answered, and would invite them to answer again. A read the server
   /// refused will never tell them, so that doesn't hold the chips. A read
-  /// running doesn't either, since none can overwrite a vote, and a disabled
-  /// chip would drop the focus of a keyboard user on it (#607).
+  /// running doesn't either, since none can overwrite a vote.
   final bool answersOpen;
 
   /// Whether the viewer may answer for a date. Null where they may answer for

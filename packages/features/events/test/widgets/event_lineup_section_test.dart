@@ -20,6 +20,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/event_list_items.dart';
 import '../support/fake_event_remote.dart';
+import '../support/held_through_read.dart';
 
 class _MockEventRepository extends Mock implements EventRepository {}
 
@@ -121,6 +122,9 @@ void main() {
   /// the server stop showing it.
   Object? detailFailure;
 
+  /// Holds the reads of the event open while a test sets it.
+  Completer<EventSnapshot>? heldRead;
+
   /// Holds each lineup removal's answer while set (#520).
   Completer<void>? removeHold;
 
@@ -189,6 +193,7 @@ void main() {
       () => repository.forgetEvent(any(), lastWrite: any(named: 'lastWrite')),
     ).thenAnswer((_) async => true);
     detailFailure = null;
+    heldRead = null;
     removeHold = null;
     addHold = null;
     addFailure = null;
@@ -215,7 +220,7 @@ void main() {
         // The fake throws what a test hands it.
         // ignore: only_throw_errors
         if (detailFailure case final failure?) throw failure;
-        return detail.snapshot;
+        return heldRead?.future ?? detail.snapshot;
       },
       pool: (_) => poolAnswer(),
       nominations: (_) => const [],
@@ -319,6 +324,18 @@ void main() {
     blocOf<EventDetailBloc>(tester).add(const EventDetailRetryRequested());
     await settle(tester);
     await animate(tester);
+  }
+
+  /// Starts a read of the event, which runs until [endRead].
+  void startRead(WidgetTester tester) {
+    heldRead = Completer<EventSnapshot>();
+    blocOf<EventDetailBloc>(tester).add(const EventDetailRetryRequested());
+  }
+
+  /// Ends the read of the event, which answers with [detail].
+  void endRead(EventDetail detail) {
+    heldRead!.complete(detail.snapshot);
+    heldRead = null;
   }
 
   // Rows below the view are built all the same, a viewport past its edge,
@@ -1442,6 +1459,26 @@ void main() {
       expect(addFocus(tester).hasPrimaryFocus, isTrue);
     });
 
+    testWidgets('keeps its place, focused, while a detail read runs, and adds '
+        'once after it (#1136)', (tester) async {
+      pool = [azul];
+      final shown = detailOf(viewer: host);
+      await showLineup(tester, detail: shown);
+
+      await expectHeldThroughRead(
+        tester,
+        control: addGame,
+        start: () => startRead(tester),
+        end: () => endRead(shown),
+        done: () => picker.evaluate().length,
+      );
+      await tester.tap(pick('o-2'));
+      await animate(tester);
+      await tester.tap(confirm);
+      await animate(tester);
+      expect(remote.directAdds, hasLength(1));
+    });
+
     testWidgets('closed with nothing picked, focus is back on Add a game, and '
         'nothing is sent', (tester) async {
       pool = [azul];
@@ -1782,6 +1819,63 @@ void main() {
       expect(row('l-1'), findsNothing);
       expect(removeFocus(tester, 'l-2').hasPrimaryFocus, isTrue);
       handle.dispose();
+    });
+
+    testWidgets('Remove keeps its place, focused, while a detail read runs, '
+        'and removes once after it (#1136)', (tester) async {
+      lineupAnswer = (_) => [_lineupGame('l-1'), _lineupGame('l-2')];
+      final shown = detailOf(viewer: host);
+      await showLineup(tester, detail: shown);
+
+      await expectHeldThroughRead(
+        tester,
+        control: remove('l-1'),
+        start: () => startRead(tester),
+        end: () => endRead(shown),
+        done: () => find.byType(AlertDialog).evaluate().length,
+      );
+      expect(remote.lineupRemovals, isEmpty);
+      await tester.tap(confirm);
+      await animate(tester);
+      expect(remote.lineupRemovals, hasLength(1));
+    });
+
+    testWidgets('a row taken away while its Remove holds its place through a '
+        "detail read hands focus to the next row's head, as its Remove waits "
+        'too (#1136)', (tester) async {
+      lineupAnswer = (_) => [_lineupGame('l-1'), _lineupGame('l-2')];
+      await showLineup(tester, detail: detailOf(viewer: host));
+      removeFocus(tester, 'l-1').requestFocus();
+      await tester.pump();
+      startRead(tester);
+      await settle(tester);
+      expect(enabled(tester, remove('l-1')), isFalse);
+
+      lineupAnswer = (_) => [_lineupGame('l-2')];
+      blocOf<EventLineupBloc>(tester).add(const EventLineupRequested('e-1'));
+      await animate(tester);
+
+      expect(row('l-1'), findsNothing);
+      expect(headFocus(tester, 'l-2').hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('a row the read after a detail read takes away, its Remove '
+        "having kept its place, hands focus to the next row's Remove "
+        '(#1136)', (tester) async {
+      lineupAnswer = (_) => [_lineupGame('l-1'), _lineupGame('l-2')];
+      final shown = detailOf(viewer: host);
+      await showLineup(tester, detail: shown);
+      removeFocus(tester, 'l-1').requestFocus();
+      await tester.pump();
+      startRead(tester);
+      await settle(tester);
+
+      lineupAnswer = (_) => [_lineupGame('l-2')];
+      endRead(shown);
+      await animate(tester);
+
+      expect(row('l-1'), findsNothing);
+      expect(removeFocus(tester, 'l-2').hasPrimaryFocus, isTrue);
     });
 
     testWidgets('Remove keeps focus, inert, while its removal is out', (
