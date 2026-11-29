@@ -781,6 +781,584 @@ void main() {
     });
   });
 
+  group('keeping keyboard focus when a control goes (#692)', () {
+    /// In the order the page shows their switches.
+    const names = [search, fetch, languages];
+
+    final dismiss = find.descendant(
+      of: banner,
+      matching: find.byType(TextButton),
+      skipOffstage: false,
+    );
+
+    DataGatewayDetailBloc detailBloc(WidgetTester tester) =>
+        tester.element(refreshButton).read<DataGatewayDetailBloc>();
+
+    /// The page of a DataGateway that declares [names], and with [outcome] a
+    /// banner saying that a capability write failed.
+    Future<void> open(
+      WidgetTester tester, {
+      bool enabled = true,
+      List<String>? capabilities,
+      bool outcome = false,
+    }) async {
+      remote
+        ..onFetchOne = ((_) async =>
+            row(enabled: enabled, capabilities: capabilities ?? names))
+        ..onSetDisabledCapabilities = (_, _) async => throw unreachable();
+      await pumpScreen(tester);
+      if (outcome) {
+        detailBloc(tester).add(
+          DataGatewayDetailCapabilitySwitched(
+            (capabilities ?? names).firstOrNull ?? search,
+            on: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(banner, outcome ? findsOneWidget : findsNothing);
+    }
+
+    /// Puts focus on [control], around its [label], which must take it.
+    Future<void> focus(
+      WidgetTester tester,
+      Finder control,
+      String label,
+    ) async {
+      await focusOn(tester, textIn(control, label));
+      expect(focusIsIn(tester, control), isTrue);
+    }
+
+    /// Whether the app bar's title has focus.
+    bool headingHasFocus(WidgetTester tester) => Focus.of(
+      tester.element(titled('Data gateways')),
+      createDependency: false,
+    ).hasPrimaryFocus;
+
+    /// Reads the row again, with focus where it is: a click focuses nothing.
+    Future<void> readAgain(WidgetTester tester) async {
+      await tester.tap(refreshButton);
+      await tester.pumpAndSettle();
+    }
+
+    for (final (control, target, label) in [
+      ('a switch', capability(search), 'Search'),
+      ('Interview again', interviewButton, 'Interview again'),
+      ('the Dismiss', dismiss, 'Dismiss'),
+    ]) {
+      for (final (ending, surface, error, next) in [
+        // Access denied has no refresh.
+        (
+          'refused',
+          DataGatewayDetailScreen.deniedKey,
+          forbidden(),
+          'the heading',
+        ),
+        (
+          'failed',
+          DataGatewayDetailScreen.errorKey,
+          unreachable(),
+          'refresh',
+        ),
+        (
+          'answered that the DataGateway is gone',
+          DataGatewayDetailScreen.goneKey,
+          const DataGatewayNotFoundException('gone', statusCode: 404),
+          'refresh',
+        ),
+      ]) {
+        testWidgets('$control with focus hands it to $next when a read is '
+            '$ending', (tester) async {
+          await open(tester, outcome: control == 'the Dismiss');
+          await focus(tester, target, label);
+
+          remote.onFetchOne = (_) async => throw error;
+          await readAgain(tester);
+
+          expect(find.byKey(surface), findsOneWidget);
+          expect(target, findsNothing);
+          expect(
+            next == 'refresh'
+                ? focusIsIn(tester, refreshButton)
+                : headingHasFocus(tester),
+            isTrue,
+          );
+        });
+      }
+    }
+
+    testWidgets('refresh with focus hands it to the heading when a read is '
+        'refused', (tester) async {
+      await open(tester);
+      await focusOn(tester, find.byIcon(Icons.refresh));
+
+      remote.onFetchOne = (_) async => throw forbidden();
+      await pressKey(tester);
+      await tester.pumpAndSettle();
+
+      expect(refreshButton, findsNothing);
+      expect(headingHasFocus(tester), isTrue);
+    });
+
+    testWidgets('the heading is not a Tab stop', (tester) async {
+      await open(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+
+      expect(focusIsIn(tester, refreshButton), isTrue);
+    });
+
+    for (final (dropped, label, next) in [
+      (search, 'Search', fetch),
+      (fetch, 'Fetch game details', languages),
+      // The last one, so the one before it.
+      (languages, 'List languages', fetch),
+    ]) {
+      testWidgets('a switch with focus hands it to the switch nearest after '
+          'it when a read drops its name: $dropped', (tester) async {
+        await open(tester);
+        await focus(tester, capability(dropped), label);
+
+        remote.onFetchOne = (_) async => row(
+          capabilities: [
+            for (final name in names)
+              if (name != dropped) name,
+          ],
+        );
+        await readAgain(tester);
+
+        expect(capability(dropped), findsNothing);
+        expect(focusIsIn(tester, capability(next)), isTrue);
+      });
+    }
+
+    for (final (enabled, next) in [
+      (true, 'Interview again'),
+      (false, 'refresh'),
+    ]) {
+      testWidgets('a switch with focus hands it to $next when a read drops '
+          'every name', (tester) async {
+        await open(tester, enabled: enabled);
+        await focus(tester, capability(search), 'Search');
+
+        remote.onFetchOne = (_) async =>
+            row(enabled: enabled, capabilities: const []);
+        await readAgain(tester);
+
+        expect(capability(search), findsNothing);
+        expect(
+          focusIsIn(tester, enabled ? interviewButton : refreshButton),
+          isTrue,
+        );
+      });
+    }
+
+    testWidgets("a switch with focus hands it to the banner's Dismiss when a "
+        'read drops its name while an outcome shows', (tester) async {
+      await open(tester, outcome: true);
+      await focus(tester, capability(search), 'Search');
+
+      remote.onFetchOne = (_) async => row(capabilities: const [languages]);
+      await readAgain(tester);
+
+      expect(capability(search), findsNothing);
+      expect(focusIsIn(tester, dismiss), isTrue);
+    });
+
+    testWidgets("with only the worklist's outcome showing, a switch with focus "
+        'hands it to the next switch when a read drops its name', (
+      tester,
+    ) async {
+      final worklistBanner = find.byKey(
+        LanguageLinkWorklist.outcomeKey,
+        skipOffstage: false,
+      );
+      remote
+        ..onFetchLanguageLinks = ((_, _, _, _) async =>
+            linkPageOf([languageLink('l1')]))
+        ..onIgnoreLanguageLink = (_, _) async => throw unreachable();
+      await open(tester);
+      tester
+          .element(capability(search))
+          .read<LanguageLinkListBloc>()
+          .add(
+            const LanguageLinkListActionRequested(
+              LanguageLinkAction.ignore,
+              'l1',
+            ),
+          );
+      await tester.pumpAndSettle();
+      expect(worklistBanner, findsOneWidget);
+      expect(banner, findsNothing);
+      await focus(tester, capability(search), 'Search');
+
+      remote.onFetchOne = (_) async =>
+          row(capabilities: const [fetch, languages]);
+      await readAgain(tester);
+
+      expect(capability(search), findsNothing);
+      expect(worklistBanner, findsOneWidget);
+      expect(focusIsIn(tester, capability(fetch)), isTrue);
+    });
+
+    testWidgets('a switch with focus hands it on when update falls and comes '
+        'back before the next frame, and a read drops its name', (
+      tester,
+    ) async {
+      final mayUpdate = access.current;
+      await open(tester);
+      await focus(tester, capability(search), 'Search');
+
+      // Each answer reaches the screen, but no frame is drawn between them.
+      access.current = readOnly;
+      await tester.binding.delayed(Duration.zero);
+      access.current = mayUpdate;
+      remote.onFetchOne = (_) async =>
+          row(capabilities: const [fetch, languages]);
+      detailBloc(tester).add(const DataGatewayDetailLoadRequested());
+      await tester.binding.delayed(Duration.zero);
+      await tester.pumpAndSettle();
+
+      expect(capability(search), findsNothing);
+      expect(focusIsIn(tester, capability(fetch)), isTrue);
+    });
+
+    testWidgets('a switch with focus keeps it when a read drops its name and '
+        'the next brings it back before a frame', (tester) async {
+      await open(tester);
+      await focus(tester, capability(search), 'Search');
+
+      final bloc = detailBloc(tester);
+      remote.onFetchOne = (_) async => row(capabilities: const [languages]);
+      bloc.add(const DataGatewayDetailLoadRequested());
+      await tester.binding.delayed(Duration.zero);
+      expect(
+        (bloc.state as DataGatewayDetailReady).gateway.capabilities,
+        const [languages],
+      );
+      remote.onFetchOne = (_) async => row(capabilities: names);
+      bloc.add(const DataGatewayDetailLoadRequested());
+      await tester.binding.delayed(Duration.zero);
+      await tester.pumpAndSettle();
+
+      expect(focusIsIn(tester, capability(search)), isTrue);
+    });
+
+    testWidgets('a switch with focus that a click on Interview again stops '
+        'hands it to that button', (tester) async {
+      final interview = Completer<DataGatewayInterviewResult>();
+      await open(tester);
+      remote.onInterview = (_) => interview.future;
+      await focus(tester, capability(search), 'Search');
+
+      // A click focuses nothing.
+      await press(tester, interviewButton);
+
+      expect(tile(tester, search).onChanged, isNull);
+      expect(focusIsIn(tester, interviewButton), isTrue);
+
+      interview.complete(answered(row()));
+      await tester.pumpAndSettle();
+    });
+
+    group('in page order, whatever order the controls came in', () {
+      /// The page as [open] gives it, with update allowed only after the row
+      /// shows, so that Interview again comes after the switches.
+      Future<void> openThenAllow(
+        WidgetTester tester, {
+        bool outcome = false,
+      }) async {
+        final mayUpdate = access.current;
+        access.current = readOnly;
+        await open(tester);
+        expect(interviewButton, findsNothing);
+        access.current = mayUpdate;
+        await tester.pumpAndSettle();
+        if (outcome) {
+          detailBloc(tester).add(
+            const DataGatewayDetailCapabilitySwitched(search, on: false),
+          );
+          await tester.pumpAndSettle();
+          expect(banner, findsOneWidget);
+        }
+      }
+
+      testWidgets('Interview again with focus hands it to the first switch '
+          'when a read disables the row', (tester) async {
+        await openThenAllow(tester);
+        await focus(tester, interviewButton, 'Interview again');
+
+        remote.onFetchOne = (_) async =>
+            row(enabled: false, capabilities: names);
+        await readAgain(tester);
+
+        expect(interviewButton, findsNothing);
+        expect(focusIsIn(tester, capability(search)), isTrue);
+      });
+
+      testWidgets('the Dismiss pressed hands focus to Interview again', (
+        tester,
+      ) async {
+        await openThenAllow(tester, outcome: true);
+        await focus(tester, dismiss, 'Dismiss');
+
+        await pressKey(tester);
+        await tester.pumpAndSettle();
+
+        expect(banner, findsNothing);
+        expect(focusIsIn(tester, interviewButton), isTrue);
+      });
+
+      testWidgets('the Dismiss pressed hands focus to Interview again once a '
+          'read has enabled the row again', (tester) async {
+        await open(tester, enabled: false, outcome: true);
+        remote.onFetchOne = (_) async => row(capabilities: names);
+        await readAgain(tester);
+        expect(interviewButton, findsOneWidget);
+        await focus(tester, dismiss, 'Dismiss');
+
+        await pressKey(tester);
+        await tester.pumpAndSettle();
+
+        expect(banner, findsNothing);
+        expect(focusIsIn(tester, interviewButton), isTrue);
+      });
+
+      testWidgets('the last switch with focus hands it to the one before it '
+          'when a read drops its name', (tester) async {
+        await openThenAllow(tester);
+        await focus(tester, capability(languages), 'List languages');
+
+        remote.onFetchOne = (_) async =>
+            row(capabilities: const [search, fetch]);
+        await readAgain(tester);
+
+        expect(capability(languages), findsNothing);
+        expect(focusIsIn(tester, capability(fetch)), isTrue);
+      });
+
+      testWidgets('a switch with focus hands it to the one after it that a '
+          'read brought back', (tester) async {
+        await open(tester);
+        // Without fetch.
+        remote.onFetchOne = (_) async => row();
+        await readAgain(tester);
+        expect(capability(fetch), findsNothing);
+        remote.onFetchOne = (_) async => row(capabilities: names);
+        await readAgain(tester);
+        await focus(tester, capability(search), 'Search');
+
+        remote.onFetchOne = (_) async =>
+            row(capabilities: const [fetch, languages]);
+        await readAgain(tester);
+
+        expect(capability(search), findsNothing);
+        expect(focusIsIn(tester, capability(fetch)), isTrue);
+      });
+
+      testWidgets('the Dismiss pressed with every control below the view '
+          'hands focus to Interview again', (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(320, 400);
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await openThenAllow(tester, outcome: true);
+        page0(tester).jumpTo(0);
+        await tester.pumpAndSettle();
+        final view = tester.getRect(find.byType(Scrollable).first);
+        for (final control in [interviewButton, ...names.map(capability)]) {
+          expect(
+            tester.getRect(control).top,
+            greaterThanOrEqualTo(view.bottom),
+          );
+        }
+        await focus(tester, dismiss, 'Dismiss');
+
+        await pressKey(tester);
+        await tester.pumpAndSettle();
+
+        expect(banner, findsNothing);
+        expect(focusIsIn(tester, interviewButton), isTrue);
+      });
+
+      testWidgets('the Dismiss pressed with every control above the view '
+          'hands focus to Interview again', (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(320, 568);
+        addTearDown(tester.view.reset);
+        remote.onFetchLanguageLinks = (_, _, _, _) async => linkPageOf([
+          for (var i = 0; i < 30; i++) languageLink('l$i'),
+        ]);
+        await openThenAllow(tester, outcome: true);
+        final page = page0(tester);
+        for (var i = 0; i < 3; i++) {
+          page.jumpTo(page.maxScrollExtent);
+          await tester.pumpAndSettle();
+        }
+        final view = tester.getRect(find.byType(Scrollable).first);
+        expect(
+          tester.getRect(capability(languages)).bottom,
+          lessThan(view.top),
+        );
+        await focus(tester, dismiss, 'Dismiss');
+
+        await pressKey(tester);
+        await tester.pumpAndSettle();
+
+        expect(banner, findsNothing);
+        expect(focusIsIn(tester, interviewButton), isTrue);
+      });
+    });
+
+    for (final (offered, next) in [
+      (true, 'the first control'),
+      (false, 'refresh, with no control to be had'),
+    ]) {
+      testWidgets('the Dismiss pressed hands focus to $next', (tester) async {
+        await open(tester, outcome: true);
+        if (!offered) {
+          access.current = readOnly;
+          await tester.pumpAndSettle();
+        }
+        await focus(tester, dismiss, 'Dismiss');
+
+        await pressKey(tester);
+        await tester.pumpAndSettle();
+
+        expect(banner, findsNothing);
+        expect(
+          focusIsIn(tester, offered ? interviewButton : refreshButton),
+          isTrue,
+        );
+      });
+    }
+
+    for (final (strategy, moves) in [
+      (FocusHighlightStrategy.alwaysTraditional, true),
+      (FocusHighlightStrategy.alwaysTouch, false),
+    ]) {
+      testWidgets('the Dismiss pressed with the first control out of view '
+          '${moves ? 'brings it into view' : 'leaves the page where it is'}: '
+          '${strategy.name}', (tester) async {
+        FocusManager.instance.highlightStrategy = strategy;
+        addTearDown(
+          () => FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic,
+        );
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(320, 568);
+        addTearDown(tester.view.reset);
+        await open(
+          tester,
+          capabilities: DataGatewayCapabilities.known,
+          outcome: true,
+        );
+        await tester.ensureVisible(
+          capability(DataGatewayCapabilities.known.last),
+        );
+        await tester.pumpAndSettle();
+        await focus(tester, dismiss, 'Dismiss');
+        final before = page0(tester).pixels;
+        final view = tester.getRect(find.byType(Scrollable).first);
+        expect(tester.getRect(interviewButton).bottom, lessThan(view.top));
+
+        await pressKey(tester);
+        await tester.pumpAndSettle();
+
+        expect(banner, findsNothing);
+        expect(focusIsIn(tester, interviewButton), isTrue);
+        if (moves) {
+          final after = tester.getRect(find.byType(Scrollable).first);
+          // What the button draws, without its tap target's padding.
+          final button = FocusManager.instance.primaryFocus!.rect;
+          expect(button.top, greaterThanOrEqualTo(after.top));
+          expect(button.bottom, lessThanOrEqualTo(after.bottom));
+        } else {
+          expect(page0(tester).pixels, before);
+        }
+      });
+    }
+
+    testWidgets('focus the user moves before a read drops the switch that had '
+        'it stays where they put it', (tester) async {
+      await open(tester);
+      await focus(tester, capability(search), 'Search');
+
+      // The answer reaches the screen, and the user moves on before the frame
+      // that takes the switch away.
+      remote.onFetchOne = (_) async =>
+          row(capabilities: const [fetch, languages]);
+      detailBloc(tester).add(const DataGatewayDetailLoadRequested());
+      await tester.binding.delayed(Duration.zero);
+      Focus.of(
+        tester.element(textIn(capability(languages), 'List languages')),
+      ).requestFocus();
+      await tester.binding.delayed(Duration.zero);
+      await tester.pumpAndSettle();
+
+      expect(capability(search), findsNothing);
+      expect(focusIsIn(tester, capability(languages)), isTrue);
+    });
+
+    testWidgets('the Dismiss pressed by a screen reader with focus elsewhere '
+        'moves none', (tester) async {
+      await open(tester, outcome: true);
+      await focus(tester, capability(fetch), 'Fetch game details');
+
+      // A screen reader's tap moves no keyboard focus.
+      tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expect(focusIsIn(tester, capability(fetch)), isTrue);
+    });
+
+    for (final (ending, error) in [
+      ('is refused', forbidden()),
+      ('fails', unreachable()),
+    ]) {
+      testWidgets('a Dismiss with focus keeps it when a read $ending and '
+          'the next brings the row back before a frame', (tester) async {
+        await open(tester, outcome: true);
+        await focus(tester, dismiss, 'Dismiss');
+        final bloc = detailBloc(tester);
+
+        remote.onFetchOne = (_) async => throw error;
+        bloc.add(const DataGatewayDetailLoadRequested());
+        await tester.binding.delayed(Duration.zero);
+        expect(bloc.state, isNot(isA<DataGatewayDetailReady>()));
+        remote.onFetchOne = (_) async => row(capabilities: names);
+        bloc.add(const DataGatewayDetailLoadRequested());
+        await tester.binding.delayed(Duration.zero);
+        expect(bloc.state, isA<DataGatewayDetailReady>());
+        await tester.pumpAndSettle();
+
+        expect(banner, findsOneWidget);
+        expect(focusIsIn(tester, dismiss), isTrue);
+      });
+    }
+
+    testWidgets('a Dismiss with focus keeps it when an answer makes the '
+        'banner new', (tester) async {
+      await open(tester, outcome: true);
+      await focus(tester, dismiss, 'Dismiss');
+      final first = tester.state(find.byType(BgeInlineBanner));
+
+      detailBloc(tester).add(
+        const DataGatewayDetailCapabilitySwitched(search, on: false),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.state(find.byType(BgeInlineBanner)), isNot(first));
+      expect(focusIsIn(tester, dismiss), isTrue);
+    });
+  });
+
   group('the lists', () {
     testWidgets('a declared list with no section reads as not loaded yet, not '
         'as a failure', (tester) async {
