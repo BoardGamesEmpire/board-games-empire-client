@@ -7996,6 +7996,36 @@ void main() {
       expect(openedGames, hasLength(1));
     });
 
+    testWidgets('View game opens the page again once the one it opened left '
+        'before it arrived (#1102)', (tester) async {
+      openGameAnswer = (context, _) => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+      );
+      await showGames(tester);
+      await openQuickLook(tester, catanMine.id);
+
+      await tester.tap(openGame);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(openedGames, hasLength(1));
+
+      // Back, while the page is still arriving.
+      Navigator.of(
+        tester.element(find.byType(EventDetailScreen)),
+        rootNavigator: true,
+      ).pop();
+      await animate(tester);
+      expect(
+        find.byKey(EventDetailScreen.quickLookKey, skipOffstage: false),
+        findsOneWidget,
+      );
+
+      await tester.tap(openGame);
+      await tester.pump();
+
+      expect(openedGames, hasLength(2));
+    });
+
     testWidgets('a nominate from it says its outcome inside the pop-up: the '
         "nominations' banner", (tester) async {
       await showGames(tester);

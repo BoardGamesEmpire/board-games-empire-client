@@ -97,7 +97,6 @@ Future<void> showEventGameQuickLook(
   BuildContext context, {
   required EventGameEntry entry,
   required String title,
-  bool overNomination = false,
 }) async {
   final controller = EventGamesTabScope.of(context);
   final detail = context.read<EventDetailBloc>();
@@ -120,11 +119,7 @@ Future<void> showEventGameQuickLook(
         ],
         child: EventGamesTabScope.value(
           controller: controller,
-          child: EventGameQuickLook(
-            entry: entry,
-            title: title,
-            overNomination: overNomination,
-          ),
+          child: EventGameQuickLook(entry: entry, title: title),
         ),
       ),
     );
@@ -145,9 +140,11 @@ Future<void> showEventGameQuickLook(
 /// the game's page ([EventGamesTabController.openGame]) from the quick
 /// look's own context, as Home's does: the row it was opened from can leave
 /// while it is open. The quick look stays until the page has arrived over it
-/// (`showBgePopup`), so View game opens the page once: a second press while
-/// the page arrives would open it again, and Back would land on the first.
-/// Without a way to the page there is no View game.
+/// (`showBgePopup`), so View game opens one page while it arrives
+/// ([BgeRemoveWhenCovered.openPage]): a second press then would open it
+/// again, and Back would land on the first. A page that leaves before it has
+/// arrived lets the next press open one again (#1102). Without a way to the
+/// page there is no View game.
 ///
 /// ## An offered copy
 ///
@@ -195,10 +192,10 @@ Future<void> showEventGameQuickLook(
 /// one, as *Who voted* opens its list, and takes focus back as it closes
 /// (#519). It is offered only while the lineup, as read, holds the game, so
 /// the quick look over this one never says the game has gone for a lineup
-/// that wasn't read. That quick look offers no View game: this one has it
-/// for the same game, and a page opened from the upper pop-up would land
-/// beneath it. What follows the clock, the
-/// deadline's line and the dates' names, moves on as the page does.
+/// that wasn't read. That quick look offers View game too, and the page it
+/// opens takes both pop-ups with it as it arrives (#1072). What follows the
+/// clock, the deadline's line and the dates' names, moves on as the page
+/// does.
 ///
 /// A write's answer takes the nomination's place, so the quick look stays,
 /// as Withdrawn or as decided, and the button whose write it was goes with
@@ -269,18 +266,10 @@ class EventGameQuickLook extends StatefulWidget {
   const EventGameQuickLook({
     required this.entry,
     required this.title,
-    this.overNomination = false,
     super.key,
   });
 
   final EventGameEntry entry;
-
-  /// Whether this is a lineup game's quick look opened by *See in lineup*
-  /// over a nomination's, which already offers View game for the same game,
-  /// so this one offers none. Its pop-up takes its cover observer from the
-  /// root navigator, which has none, so a page View game opened from here
-  /// would land under the pop-up above the nomination's.
-  final bool overNomination;
 
   /// The game's name as the row gave it: the heading until the entry is
   /// found.
@@ -316,9 +305,6 @@ class _EventGameQuickLookState extends State<EventGameQuickLook> {
   /// The lineup game as the lineup last held it, for the heading once it has
   /// gone (#519).
   LineupGame? _lineupGame;
-
-  /// Whether View game has opened the game's page, which it does once.
-  bool _gameOpened = false;
 
   @override
   void initState() {
@@ -466,7 +452,6 @@ class _EventGameQuickLookState extends State<EventGameQuickLook> {
       context,
       entry: LineupEntry(lineupGameId),
       title: title,
-      overNomination: true,
     );
     if (!mounted) return;
     setState(() {
@@ -483,16 +468,23 @@ class _EventGameQuickLookState extends State<EventGameQuickLook> {
   }
 
   /// View game's press, for [gameId], or null where there is no way to the
-  /// game's page. Once: the page arrives beneath the quick look, which stays
-  /// over it until then.
+  /// game's page. It opens one page while it arrives (#957): the page
+  /// arrives beneath the quick look, which stays over it until then. A page
+  /// that leaves before it has arrived lets the next press open one again
+  /// (#1102).
+  ///
+  /// The guard is the pop-up route's, read as the quick look is built (as
+  /// the catalog's is): the route knows when the page has gone back without
+  /// arriving, which this state doesn't.
   VoidCallback? _viewGame(EventGamesTabController controller, String gameId) {
     final openGame = controller.openGame;
     if (openGame == null) return null;
-    return () {
-      if (_gameOpened) return;
-      _gameOpened = true;
-      openGame(context, gameId);
+    final guard = switch (ModalRoute.of(context)) {
+      final BgeRemoveWhenCovered<dynamic> route => route,
+      _ => null,
     };
+    void view() => openGame(context, gameId);
+    return guard == null ? view : () => guard.openPage(view);
   }
 
   /// The quick look of the offered copy [id].
@@ -830,9 +822,7 @@ class _EventGameQuickLookState extends State<EventGameQuickLook> {
       // A write.
       offlineNote: remove != null,
       outcomes: outcomes,
-      onOpenGame: widget.overNomination
-          ? null
-          : _viewGame(controller, shown.gameId),
+      onOpenGame: _viewGame(controller, shown.gameId),
     );
   }
 }

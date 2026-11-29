@@ -195,6 +195,14 @@ void main() {
   /// was asked from, and the game's id.
   final openedGames = <(Route<Object?>?, String)>[];
 
+  /// The navigator the screen is on where a test asks for one with the
+  /// shell's cover observer (#1072), as the app's shell has.
+  final shell = GlobalKey<NavigatorState>();
+
+  /// What View game does once it has been recorded: nothing, unless a test
+  /// opens a page.
+  late void Function(BuildContext context, String gameId) openGameAnswer;
+
   // The viewer, Ada, Bo and someone with no name, in the roster's order.
   final me = _row('att-me', name: 'Me');
   final ada = _row('att-ada', name: 'Ada');
@@ -290,6 +298,7 @@ void main() {
     );
     heldRead = null;
     openedGames.clear();
+    openGameAnswer = (_, _) {};
   });
 
   tearDown(() {
@@ -300,10 +309,32 @@ void main() {
   /// Back or Forward would.
   late ValueNotifier<String?> location;
 
+  /// The event's screen, which [harness] puts on the app.
+  Widget screen(
+    Future<HouseholdRole?> Function(String householdId)? householdRole,
+  ) => ValueListenableBuilder(
+    valueListenable: location,
+    builder: (context, date, _) => EventDetailScreen(
+      eventId: 'e-1',
+      repository: repository,
+      session: FakeSessionLease(),
+      remote: remote,
+      householdRole: householdRole,
+      date: date,
+      onBack: (_) {},
+      onOpenGame: (context, gameId) {
+        openedGames.add((ModalRoute.of(context), gameId));
+        openGameAnswer(context, gameId);
+      },
+      now: () => now,
+    ),
+  );
+
   Widget harness(
     EventDetail detail, {
     ValueListenable<bool>? offline,
     Future<HouseholdRole?> Function(String householdId)? householdRole,
+    bool shelled = false,
   }) {
     location = ValueNotifier(null);
     addTearDown(location.dispose);
@@ -347,21 +378,15 @@ void main() {
           ),
         );
       },
-      home: ValueListenableBuilder(
-        valueListenable: location,
-        builder: (context, date, _) => EventDetailScreen(
-          eventId: 'e-1',
-          repository: repository,
-          session: FakeSessionLease(),
-          remote: remote,
-          householdRole: householdRole,
-          date: date,
-          onBack: (_) {},
-          onOpenGame: (context, gameId) =>
-              openedGames.add((ModalRoute.of(context), gameId)),
-          now: () => now,
-        ),
-      ),
+      home: shelled
+          ? Navigator(
+              key: shell,
+              observers: [BgePopupCoverObserver()],
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => screen(householdRole),
+              ),
+            )
+          : screen(householdRole),
     );
   }
 
@@ -382,15 +407,23 @@ void main() {
   /// its Nominations sub-tab (#945), with the reads that
   /// starts ended. [householdRole] answers the viewer's role in the event's
   /// household; [offline] is the connection, online where it isn't given.
+  /// [shelled] puts the screen on a navigator with the shell's cover
+  /// observer, [shell], as the app has it (#1072).
   Future<void> showGames(
     WidgetTester tester, {
     EventDetail? detail,
     Future<HouseholdRole?> Function(String householdId)? householdRole,
     ValueListenable<bool>? offline,
+    bool shelled = false,
   }) async {
     final shown = detail ?? detailOf();
     await tester.pumpWidget(
-      harness(shown, householdRole: householdRole, offline: offline),
+      harness(
+        shown,
+        householdRole: householdRole,
+        offline: offline,
+        shelled: shelled,
+      ),
     );
     cache.add(shown);
     await settle(tester);
@@ -3870,8 +3903,16 @@ void main() {
         });
       }
 
-      testWidgets('the lineup quick look opened from it offers no View game, '
-          'the nomination under it has one', (tester) async {
+      testWidgets('the lineup quick look opened from it offers View game, and '
+          'the page it opens shows with no pop-up over it (#1072)', (
+        tester,
+      ) async {
+        const page = Key('game page');
+        openGameAnswer = (_, _) => shell.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(key: page, body: Text('The game')),
+          ),
+        );
         nominationsAnswer = (_) => [
           _nomination(
             'n-1',
@@ -3880,18 +3921,27 @@ void main() {
           ),
         ];
         lineupAnswer = (_) => [_lineupGame('l-1', nominationId: 'n-1')];
-        await showGames(tester);
+        await showGames(tester, shelled: true);
         await openQuickLook(tester, 'n-1');
         await press(tester, lineupIn);
         await animate(tester);
 
         expect(quickLook, findsNWidgets(2));
+        final upper = find.descendant(of: quickLook.last, matching: openGame);
         expect(
           find.descendant(of: quickLook.first, matching: openGame),
           findsOneWidget,
         );
+        expect(upper, findsOneWidget);
+
+        await press(tester, upper);
+        await animate(tester);
+        await animate(tester);
+
+        expect(openedGames, hasLength(1));
+        expect(find.byKey(page), findsOneWidget);
         expect(
-          find.descendant(of: quickLook.last, matching: openGame),
+          find.byKey(EventDetailScreen.quickLookKey, skipOffstage: false),
           findsNothing,
         );
       });
