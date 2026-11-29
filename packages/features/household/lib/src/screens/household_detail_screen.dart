@@ -67,7 +67,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// goes. Focus that was on it moves to the outcome banner's Dismiss, or,
 /// with no outcome to show, to the member count. It moves only while the
 /// bloc holds a roster, and not if the user has moved it meanwhile. The
-/// roster's own doc has the details.
+/// roster's own doc has the details. Pressing that Dismiss sends focus to
+/// the member count in turn (#742).
 ///
 /// ## Leaving (#479)
 ///
@@ -112,7 +113,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// the last owner once a co-owner has gone, while the request was on its way
 /// or with the refresh a refusal starts. A disabled row can't hold focus, so
 /// focus that was on it moves to the banner's Dismiss, unless the user has
-/// moved it meanwhile. The row's own doc has the details.
+/// moved it meanwhile. Pressing that Dismiss sends focus back to the row, or
+/// to the last heading above it while the row is still disabled (#742). The
+/// row's own doc has the details.
 ///
 /// ## What this screen does not show
 ///
@@ -760,7 +763,7 @@ class _LeaveOutcomeState extends State<_LeaveOutcome> {
 }
 
 /// The household itself.
-class _ReadyPage extends StatelessWidget {
+class _ReadyPage extends StatefulWidget {
   const _ReadyPage({
     required this.state,
     this.onBack,
@@ -800,18 +803,47 @@ class _ReadyPage extends StatelessWidget {
   final bool hasMemberActionsBloc;
 
   @override
+  State<_ReadyPage> createState() => _ReadyPageState();
+}
+
+class _ReadyPageState extends State<_ReadyPage> {
+  /// On the member count, which the roster hands focus to. It is no Tab
+  /// stop.
+  final FocusNode _membersHeading = FocusNode(
+    debugLabel: 'household roster heading',
+    skipTraversal: true,
+  );
+
+  /// On the Events heading, where the failure banner's Dismiss hands focus
+  /// when the Leave row can't take it (#742). It is no Tab stop.
+  final FocusNode _eventsHeading = FocusNode(
+    debugLabel: 'household events heading',
+    skipTraversal: true,
+  );
+
+  @override
+  void dispose() {
+    _membersHeading.dispose();
+    _eventsHeading.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = HouseholdLocalizations.of(context);
     final theme = Theme.of(context);
+    final state = widget.state;
     final description = state.household.description;
     final hasDescription = description != null && description.isNotEmpty;
-    final invites = this.invites;
-    final openInvites = onOpenInvites;
-    final edit = onEdit;
-    final invite = onInvite;
-    final newEvent = onNewEvent;
-    final eventsSection = this.eventsSection;
-    final back = onBack;
+    final invites = widget.invites;
+    final openInvites = widget.onOpenInvites;
+    final edit = widget.onEdit;
+    final invite = widget.onInvite;
+    final newEvent = widget.onNewEvent;
+    final eventsSection = widget.eventsSection;
+    final back = widget.onBack;
+    final hasMemberActionsBloc = widget.hasMemberActionsBloc;
+    final showsEvents = eventsSection != null && !state.household.isLocalOnly;
     // Empty for a household the server does not know yet, so none of the
     // controls below is offered for one.
     final actions = householdActionsFor(state.household, state.role);
@@ -837,7 +869,7 @@ class _ReadyPage extends StatelessWidget {
           if (state.refreshFailed || state.refreshing) ...[
             _refreshBanner(
               context,
-              canRetry: canRetry,
+              canRetry: widget.canRetry,
               refreshing: state.refreshing,
             ),
             const BgeGap.md(),
@@ -846,7 +878,11 @@ class _ReadyPage extends StatelessWidget {
             Text(description, style: theme.textTheme.bodyLarge),
             const BgeGap.lg(),
           ],
-          _Roster(state: state, hasMemberActionsBloc: hasMemberActionsBloc),
+          _Roster(
+            state: state,
+            hasMemberActionsBloc: hasMemberActionsBloc,
+            headingFocus: _membersHeading,
+          ),
           // Omitted entirely when there is no role to state (#270): a null
           // binding, or an identity we could not resolve. An empty "Your role"
           // label would be a question the screen asks itself.
@@ -890,14 +926,17 @@ class _ReadyPage extends StatelessWidget {
             ),
           ],
           // Every role sees the events of a household the server knows (#503).
-          if (eventsSection != null && !state.household.isLocalOnly) ...[
+          if (eventsSection != null && showsEvents) ...[
             const BgeGap.lg(),
-            Semantics(
-              header: true,
-              child: Text(
-                key: HouseholdDetailScreen.eventsHeadingKey,
-                l10n.householdDetailEvents,
-                style: theme.textTheme.titleMedium,
+            Focus(
+              focusNode: _eventsHeading,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  key: HouseholdDetailScreen.eventsHeadingKey,
+                  l10n.householdDetailEvents,
+                  style: theme.textTheme.titleMedium,
+                ),
               ),
             ),
             const BgeGap.xs(),
@@ -936,7 +975,10 @@ class _ReadyPage extends StatelessWidget {
               back != null &&
               actions.contains(HouseholdAction.leave)) ...[
             const BgeGap.lg(),
-            _LeaveRow(state: state),
+            _LeaveRow(
+              state: state,
+              lastHeading: showsEvents ? _eventsHeading : _membersHeading,
+            ),
           ],
         ],
       ),
@@ -1076,10 +1118,27 @@ Set<HouseholdMemberAction> _menuActionsOn(
 /// Nor while the page is held after a leave (#479). The roster then drawn is
 /// the one it last had, menus and all, whatever the bloc now holds: the
 /// person's own row can go before the household does.
+///
+/// ## Where focus goes when the banner is dismissed (#742)
+///
+/// The Dismiss goes with its banner, and focus with it. Pressed with focus on
+/// it, it hands focus to the member count, which is no Tab stop, after the
+/// frame that takes the banner away, unless the user has moved focus
+/// meanwhile. Pressed with focus elsewhere, as a touch or a screen reader's
+/// tap does, it leaves focus where it is.
 class _Roster extends StatefulWidget {
-  const _Roster({required this.state, required this.hasMemberActionsBloc});
+  const _Roster({
+    required this.state,
+    required this.hasMemberActionsBloc,
+    required this.headingFocus,
+  });
 
   final HouseholdDetailReady state;
+
+  /// On the member count, which takes focus only when sent there: it is no
+  /// Tab stop. The page owns it, as the failure banner's Dismiss may send
+  /// focus there too (#742).
+  final FocusNode headingFocus;
 
   /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
   /// provided above.
@@ -1090,12 +1149,7 @@ class _Roster extends StatefulWidget {
 }
 
 class _RosterState extends State<_Roster> {
-  /// On the member count, which takes focus only when sent there: it is no
-  /// Tab stop.
-  final FocusNode _heading = FocusNode(
-    debugLabel: 'household roster heading',
-    skipTraversal: true,
-  );
+  FocusNode get _heading => widget.headingFocus;
 
   /// The outcome banner's Dismiss.
   final FocusNode _dismiss = FocusNode(debugLabel: 'household member dismiss');
@@ -1178,6 +1232,24 @@ class _RosterState extends State<_Roster> {
     );
   }
 
+  /// Dismisses the outcome banner. With focus on its Dismiss, hands focus
+  /// to the member count after the frame that takes the banner away, as the
+  /// class doc says. A press with focus elsewhere, such as a touch or a
+  /// screen reader's, leaves focus where it is.
+  void _dismissOutcome(BuildContext context) {
+    final actions = context.read<HouseholdMemberActionsBloc>();
+    if (_dismiss.hasPrimaryFocus) {
+      handFocusOnAfterFrame(
+        this.context,
+        untouched: _dismiss,
+        // Another member's answer can land before the frame, and the banner
+        // then stays, with the Dismiss and its focus.
+        to: () => actions.state.outcome == null ? _heading : null,
+      );
+    }
+    actions.add(const HouseholdMemberOutcomeDismissed());
+  }
+
   /// Disposes the nodes of members no longer listed, after the frame that
   /// takes them down: a [Focus] holds its node until then.
   void _forgetMembersGone(HouseholdDetailState state) {
@@ -1191,16 +1263,17 @@ class _RosterState extends State<_Roster> {
     ];
     if (gone.isEmpty) return;
     final nodes = [for (final id in gone) ?_menus.remove(id)];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final node in nodes) {
-        node.dispose();
-      }
-    });
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        for (final node in nodes) {
+          node.dispose();
+        }
+      })
+      ..ensureVisualUpdate();
   }
 
   @override
   void dispose() {
-    _heading.dispose();
     _dismiss.dispose();
     for (final node in _menus.values) {
       node.dispose();
@@ -1271,7 +1344,11 @@ class _RosterState extends State<_Roster> {
         ),
         const BgeGap.xs(),
         if (outcome != null) ...[
-          _MemberOutcomeBanner(outcome: outcome, dismissFocus: _dismiss),
+          _MemberOutcomeBanner(
+            outcome: outcome,
+            dismissFocus: _dismiss,
+            onDismiss: () => _dismissOutcome(context),
+          ),
           const BgeGap.xs(),
         ],
         for (final member in state.members)
@@ -1684,6 +1761,7 @@ class _MemberOutcomeBanner extends StatelessWidget {
   const _MemberOutcomeBanner({
     required this.outcome,
     required this.dismissFocus,
+    required this.onDismiss,
   });
 
   final HouseholdMemberOutcome outcome;
@@ -1691,6 +1769,10 @@ class _MemberOutcomeBanner extends StatelessWidget {
   /// For the Dismiss button, which takes focus when the menu the action was
   /// chosen from goes (#478).
   final FocusNode dismissFocus;
+
+  /// What the Dismiss button does: it hands focus on, as the roster's doc
+  /// says (#742).
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -1703,9 +1785,7 @@ class _MemberOutcomeBanner extends StatelessWidget {
       action: TextButton(
         key: HouseholdDetailScreen.memberOutcomeDismissKey,
         focusNode: dismissFocus,
-        onPressed: () => context.read<HouseholdMemberActionsBloc>().add(
-          const HouseholdMemberOutcomeDismissed(),
-        ),
+        onPressed: onDismiss,
         child: Text(l10n.householdMemberDismiss),
       ),
     );
@@ -1812,13 +1892,23 @@ class _RoleBlock extends StatelessWidget {
 /// and done after that frame, as the roster's hand-off is. Not if the user
 /// has moved focus meanwhile. With no failure to show, focus is left to the
 /// framework, as it is for any online-only control disabled under it (#49).
-/// The member count, where the roster sends focus, is the roster's own node.
+///
+/// The Dismiss goes with its banner, and focus with it. Pressed with focus on
+/// it, it hands focus to the row after the frame that takes the banner away,
+/// or, while the row can't take it, to the last section heading above the
+/// row (#742). Not if the user has moved focus meanwhile. Pressed with focus
+/// elsewhere, as a touch or a screen reader's tap does, it leaves focus where
+/// it is.
 class _LeaveRow extends StatefulWidget {
-  const _LeaveRow({required this.state});
+  const _LeaveRow({required this.state, required this.lastHeading});
 
   /// The household as the page draws it. It is the held one once a leave is
   /// accepted.
   final HouseholdDetailReady state;
+
+  /// The last section heading above the row, where the failure banner's
+  /// Dismiss hands focus while the row can't take it (#742).
+  final FocusNode lastHeading;
 
   @override
   State<_LeaveRow> createState() => _LeaveRowState();
@@ -1869,7 +1959,11 @@ class _LeaveRowState extends State<_LeaveRow> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (failure != null) ...[
-              _LeaveFailureBanner(failure: failure, dismissFocus: _dismiss),
+              _LeaveFailureBanner(
+                failure: failure,
+                dismissFocus: _dismiss,
+                onDismiss: () => _dismissFailure(context),
+              ),
               const BgeGap.xs(),
             ],
             _tile(context, leave),
@@ -1877,6 +1971,28 @@ class _LeaveRowState extends State<_LeaveRow> {
         );
       },
     );
+  }
+
+  /// Dismisses the failure banner. With focus on its Dismiss, hands focus on
+  /// after the frame that takes the banner away, as the class doc says. A
+  /// press with focus elsewhere, such as a touch or a screen reader's, leaves
+  /// focus where it is.
+  void _dismissFailure(BuildContext context) {
+    final leave = context.read<LeaveHouseholdBloc>();
+    if (_dismiss.hasPrimaryFocus) {
+      handFocusOnAfterFrame(
+        this.context,
+        untouched: _dismiss,
+        // A new failure can land before the frame, and the banner then
+        // stays, with the Dismiss and its focus.
+        to: () => leave.state.failure != null
+            ? null
+            : _row.canRequestFocus
+            ? _row
+            : widget.lastHeading,
+      );
+    }
+    leave.add(const LeaveHouseholdFailureDismissed());
   }
 
   /// When the row turns disabled with focus on it, hands focus on, as the
@@ -2010,6 +2126,7 @@ class _LeaveFailureBanner extends StatelessWidget {
   const _LeaveFailureBanner({
     required this.failure,
     required this.dismissFocus,
+    required this.onDismiss,
   });
 
   /// Gone, refused or failed.
@@ -2018,6 +2135,10 @@ class _LeaveFailureBanner extends StatelessWidget {
   /// For the Dismiss button, which takes focus when the failure leaves the
   /// row disabled.
   final FocusNode dismissFocus;
+
+  /// What the Dismiss button does: it hands focus on, as the row's doc says
+  /// (#742).
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -2033,9 +2154,7 @@ class _LeaveFailureBanner extends StatelessWidget {
       message: leaveFailureMessage(l10n, failure),
       action: TextButton(
         focusNode: dismissFocus,
-        onPressed: () => context.read<LeaveHouseholdBloc>().add(
-          const LeaveHouseholdFailureDismissed(),
-        ),
+        onPressed: onDismiss,
         child: Text(l10n.householdMemberDismiss),
       ),
     );
