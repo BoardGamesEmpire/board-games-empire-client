@@ -737,8 +737,8 @@
   "@collectionExportName": {
     "description": "Name of the game collection in the export screen's list of the categories a data export includes (#93)."
   },
-  "collectionExportDescription": "Every game in your collection, with its copies, ratings, comments and play history.",
+  "collectionExportDescription": "Every game in your collection, with each copy's edition, condition, price, value, where you got it and your notes, plus ratings, comments and play history.",
   "@collectionExportDescription": {
-    "description": "One-line description under the game collection's name in the export screen's list of the categories a data export includes (#93)."
+    "description": "One-line description under the game collection's name in the export screen's list of the categories a data export includes (#93). It names what the file holds about each copy, including the prices, values, sources and notes that only the owner sees (#1134)."
   }
 }

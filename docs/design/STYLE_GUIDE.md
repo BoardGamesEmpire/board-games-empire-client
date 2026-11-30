@@ -626,10 +626,10 @@ without it. While the app is offline its control is disabled, through the
 and sent when the connection returns, so its control stays enabled. Offline
 is the state the app is built to work in, and a queued write is the work.
 
-Five operations are queued today (`SyncOperation`): add, update and remove a
-collection entry; create a household; create an event. Every other write is
-direct. A new direct-write control takes the gate; a new queued operation
-leaves its control alone.
+Seven operations are queued today (`SyncOperation`): add, update and remove a
+collection entry; add and remove a copy; create a household; create an event.
+Every other write is direct. A new direct-write control takes the gate; a new
+queued operation leaves its control alone.
 
 The failure banner stays as the fallback. The gate follows a debounced flag
 (the strip's 2 s wait), so a write can still start in the moments before the

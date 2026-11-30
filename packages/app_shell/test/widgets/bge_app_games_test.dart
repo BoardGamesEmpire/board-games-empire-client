@@ -178,12 +178,6 @@ _MockGameCollectionRepository _collection({
     ),
   );
   when(
-    () => repository.getCollectionEntry(
-      platformGameId: any(named: 'platformGameId'),
-      medium: any(named: 'medium'),
-    ),
-  ).thenAnswer((_) async => null);
-  when(
     () => repository.addToCollection(
       platformGameId: any(named: 'platformGameId'),
       medium: any(named: 'medium'),
