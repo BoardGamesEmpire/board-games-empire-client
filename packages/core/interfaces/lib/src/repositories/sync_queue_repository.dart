@@ -68,12 +68,12 @@ abstract class SyncQueueRepository {
   /// completed or exhausted, and an id that doesn't exist or belongs to
   /// another user. Every sender must claim before sending.
   ///
-  /// A collection op (add, update or removal) is also refused while
-  /// another op of this user for the same collection entry holds a live
-  /// claim: `inProgress` and claimed no longer than
-  /// [SyncQueueEntry.claimLease] ago, at any retry count. Two ops of one
-  /// entry sent together can reach the server out of order, so the later
-  /// one waits and stays pending (#677). A claim past its lease holds
+  /// A collection op (an add, an update or a removal, of an entry or of one
+  /// of its copies) is also refused while another op of this user for the
+  /// same collection entry holds a live claim: `inProgress` and claimed no
+  /// longer than [SyncQueueEntry.claimLease] ago, at any retry count. Two ops
+  /// of one entry sent together can reach the server out of order, so the
+  /// later one waits and stays pending (#677). A claim past its lease holds
   /// nothing back, and household and event ops have no entry and are never
   /// held. The check and the take run in one transaction, so it is atomic
   /// wherever a transaction is: native, and web's three durable storage
@@ -172,10 +172,9 @@ abstract class SyncQueueRepository {
   ///
   /// Used by `GameCollectionRepository.reconcileFromServer` when the
   /// server returns a canonical id different from the one the local
-  /// row was created with: pending [UpdateCollectionOperation] /
-  /// [RemoveFromCollectionOperation] entries queued against the
-  /// local-only id would otherwise be sent to the server with an id
-  /// the server doesn't know.
+  /// row was created with: pending updates and removals, and adds and
+  /// removals of copies (#1134), queued against the local-only id would
+  /// otherwise be sent to the server with an id the server doesn't know.
   ///
   /// Affects:
   ///
@@ -185,6 +184,11 @@ abstract class SyncQueueRepository {
   /// - [UpdateCollectionOperation.collectionId] (the actual target).
   /// - [RemoveFromCollectionOperation.collectionId] (the actual
   ///   target).
+  /// - [AddCopyOperation.collectionId] and
+  ///   [RemoveCopyOperation.collectionId] (the entry of the copy). Neither
+  ///   op's copy id changes: an add's is its idempotency key.
+  ///
+  /// Every other field of an op is kept as it was queued.
   ///
   /// Status filter: every entry not yet completed is touched — pending,
   /// failed, claimed and exhausted alike, the set
@@ -214,9 +218,9 @@ abstract class SyncQueueRepository {
   /// collection entry dirty, and to replay its later changes, while any
   /// remain.
   ///
-  /// The target is [AddToCollectionOperation.localId],
-  /// [UpdateCollectionOperation.collectionId] or
-  /// [RemoveFromCollectionOperation.collectionId]. After a reassignment
+  /// The target is [AddToCollectionOperation.localId], or the `collectionId`
+  /// of an [UpdateCollectionOperation], [RemoveFromCollectionOperation],
+  /// [AddCopyOperation] or [RemoveCopyOperation]. After a reassignment
   /// [remapCollectionId] has moved every one of them to the new id, so one
   /// id finds them all. Entries whose payload cannot be parsed are
   /// skipped.

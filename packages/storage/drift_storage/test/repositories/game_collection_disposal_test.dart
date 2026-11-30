@@ -31,7 +31,6 @@ void main() {
         localId: '',
         platformGameId: '',
         medium: '',
-        quantity: 0,
       ),
     );
   });
@@ -159,6 +158,7 @@ void main() {
 
       expect(repoA.watchCollection, returnsNormally);
       expect(() => repoA.watchEntry('any-id'), returnsNormally);
+      expect(() => repoA.watchCopies('any-id'), returnsNormally);
     });
 
     test('read methods after disposal throw StateError', () async {
@@ -190,10 +190,22 @@ void main() {
         throwsStateError,
       );
       await expectLater(
-        repoA.updateCollectionEntry(id: entry.id, quantity: 2),
+        repoA.updateCollectionEntry(id: entry.id, rating: 2),
         throwsStateError,
       );
       await expectLater(repoA.removeFromCollection(entry.id), throwsStateError);
+      await expectLater(
+        repoA.addCopy(collectionId: entry.id),
+        throwsStateError,
+      );
+      await expectLater(
+        repoA.removeCopy(
+          collectionId: entry.id,
+          copyId: 'any-copy',
+          removedOn: PartialDate.year(2026),
+        ),
+        throwsStateError,
+      );
     });
 
     test('reconcileFromServer after disposal throws StateError', () async {

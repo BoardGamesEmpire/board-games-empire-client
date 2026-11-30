@@ -49,6 +49,7 @@ import 'package:drift/drift.dart'
         QueryExecutor,
         QueryExecutorUser,
         QueryInterceptor,
+        Value,
         Variable,
         driftRuntimeOptions;
 // The library is @experimental for its wire protocol; its API, this type
@@ -296,10 +297,12 @@ void main() {
       final serverId = _uniqueServerId();
       final first = await open(serverId);
       await first.customSelect('SELECT 1').get();
-      // Back to v19: undo what the v20 step adds.
-      await first.customStatement('DROP TABLE collection_moves');
-      await first.customStatement('DROP TABLE collection_refresh_markers');
-      await first.customStatement('PRAGMA user_version = 19');
+      // Back to v20: undo what the v21 step does.
+      await first.customStatement('DROP TABLE collection_copies');
+      await first.customStatement(
+        'ALTER TABLE game_collections ADD COLUMN release_id TEXT NULL',
+      );
+      await first.customStatement('PRAGMA user_version = 20');
       await first.close();
 
       final second = await open(serverId);
@@ -309,7 +312,100 @@ void main() {
         WebWasmExecutorFactory.databaseName(serverId),
       );
       expect(header?.userVersion, second.schemaVersion);
-      expect(second.schemaVersion, 20);
+      expect(second.schemaVersion, 21);
+    });
+  });
+
+  // #1134: SQLite deletes an entry's copies with it only while foreign keys
+  // are on, and the v21 step drops a column from a table that holds rows. Both
+  // are sqlite's own work, and here it is sqlite3-wasm's.
+  group('collection copies (#1134)', () {
+    test('an upgrade from v20 keeps each entry, and deleting one then deletes '
+        'its copies', () async {
+      final serverId = _uniqueServerId();
+      Future<ServerDatabase> open() async {
+        final opening = await const WebWasmExecutorFactory().serverDatabase(
+          serverId,
+        );
+        return ServerDatabase(opening.executor, enableWriteAheadLog: false);
+      }
+
+      final first = await open();
+      await GameRepositoryImpl(first, userId: _kUserId).cacheGame(_game());
+      final now = DateTime.utc(2026, 11, 28);
+      await first
+          .into(first.platformGamesTable)
+          .insert(
+            PlatformGamesTableCompanion.insert(
+              id: 'pg-1',
+              gameId: 'g-1',
+              platformId: 'plat-1',
+              platformName: 'Tabletop',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await first
+          .into(first.gameCollectionsTable)
+          .insert(
+            GameCollectionsTableCompanion.insert(
+              id: 'gc-1',
+              userId: _kUserId,
+              platformGameId: 'pg-1',
+              medium: 'Physical',
+              quantity: const Value(2),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      // Back to v20, with an edition on the entry.
+      await first.customStatement('DROP TABLE collection_copies');
+      await first.customStatement(
+        'ALTER TABLE game_collections ADD COLUMN release_id TEXT NULL',
+      );
+      await first.customStatement(
+        "UPDATE game_collections SET release_id = 'rel-1'",
+      );
+      await first.customStatement('PRAGMA user_version = 20');
+      await first.close();
+
+      final db = await open();
+      addTearDown(db.close);
+      final entry = await db
+          .customSelect('SELECT * FROM game_collections')
+          .getSingle();
+      expect(entry.data['id'], 'gc-1');
+      expect(entry.data['quantity'], 2);
+      expect(entry.data, isNot(contains('release_id')));
+
+      const clock = LocalClockService();
+      final collection = GameCollectionRepositoryImpl(
+        db: db,
+        syncQueue: SyncQueueRepositoryImpl(
+          db,
+          clock,
+          userId: _kUserId,
+          localNowUtc: clock.nowUtc,
+        ),
+        currentUserId: _kUserId,
+        clock: clock,
+      );
+      final seen = <int>[];
+      final sub = collection
+          .watchCopies('gc-1')
+          .listen((copies) => seen.add(copies.length));
+      addTearDown(sub.cancel);
+      await collection.addCopy(collectionId: 'gc-1');
+      expect(await collection.watchCopies('gc-1').first, hasLength(1));
+
+      await (db.delete(
+        db.gameCollectionsTable,
+      )..where((t) => t.id.equals('gc-1'))).go();
+
+      expect(await db.select(db.collectionCopiesTable).get(), isEmpty);
+      expect(await collection.watchCopies('gc-1').first, isEmpty);
+      await pumpEventQueue();
+      expect(seen.last, 0);
     });
   });
 
@@ -699,7 +795,6 @@ void main() {
             localId: 'local-1',
             platformGameId: 'pg-1',
             medium: 'Physical',
-            quantity: 1,
           ),
         );
 

@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import 'package:drift/drift.dart' show Value;
 import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
 import 'package:drift_storage/src/databases/server_database.dart';
@@ -74,7 +71,7 @@ void main() {
 
   /// A clean row the server has confirmed, with nothing queued for it.
   Future<void> seedConfirmed({int quantity = 1, int? rating}) async {
-    await add(quantity: quantity, rating: rating);
+    await add(rating: rating);
     final addOp = (await queue.getAllEntries()).single;
     await repo.reconcileFromServer(
       _server(quantity: quantity, rating: rating),
@@ -129,7 +126,7 @@ void main() {
         for (var i = 0; i < SyncQueueEntry.maxRetries; i++) {
           await queue.markFailed(removeOp.id, error: 'timeout $i');
         }
-        await add(quantity: 2);
+        await add();
         final readdOp = await parkNewest();
 
         await repo.discardQueuedOp(readdOp.id);
@@ -153,7 +150,7 @@ void main() {
       final addOp = await parkNewest();
       final added = (await rows()).single;
       await repo.removeFromCollection(added.id);
-      await add(quantity: 2);
+      await add();
       final readdOp = await parkNewest();
 
       await repo.discardQueuedOp(readdOp.id);
@@ -176,7 +173,7 @@ void main() {
       final raiseOp = await parkNewest();
       await repo.removeFromCollection(_kServerId);
       final removeOp = (await queue.getOutstandingEntries()).last;
-      await add(quantity: 2);
+      await add();
       final readdOp = await parkNewest();
 
       await repo.discardQueuedOp(readdOp.id);
@@ -204,7 +201,7 @@ void main() {
       final addOp = (await queue.getOutstandingEntries()).single;
       final added = (await rows()).single;
       await repo.removeFromCollection(added.id);
-      await add(quantity: 2);
+      await add();
       final readdOp = await parkNewest();
       await repo.reconcileFromServer(_server(), completedSyncQueueId: addOp.id);
 
@@ -223,7 +220,7 @@ void main() {
       final updateOp = await parkNewest();
       await repo.removeFromCollection(_kServerId);
       final removeOp = (await queue.getOutstandingEntries()).last;
-      await add(quantity: 2);
+      await add();
       final readdOp = await parkNewest();
       await repo.confirmRemoved(_kServerId, completedSyncQueueId: removeOp.id);
 
@@ -256,16 +253,16 @@ void main() {
 
     test('of a raise queued before raises were recorded, keeps the entry the '
         'add before it created', () async {
-      await add();
+      final added = await add();
       final [addOp] = await queue.getOutstandingEntries();
-      await add();
-      final raiseOp = (await queue.getOutstandingEntries()).last;
       // As an older version queued it: nothing says it raised the quantity.
-      final payload = jsonDecode(raiseOp.payload) as Map<String, Object?>;
-      expect(payload.remove('raised'), isTrue);
-      await (db.update(db.syncQueueTable)
-            ..where((t) => t.id.equals(raiseOp.id)))
-          .write(SyncQueueTableCompanion(payload: Value(jsonEncode(payload))));
+      final raiseOp = await queue.enqueue(
+        AddToCollectionOperation(
+          localId: added.id,
+          platformGameId: kFixturePlatformGameId,
+          medium: 'Physical',
+        ),
+      );
       await queue.park(raiseOp.id, error: 'rejected: 400');
 
       expect(await repo.discardQueuedOp(raiseOp.id), isTrue);
@@ -303,7 +300,7 @@ void main() {
       await add();
       final raiseOp = await parkNewest();
       await repo.removeFromCollection(_kServerId);
-      await add(quantity: 3);
+      await add();
 
       expect(await repo.discardQueuedOp(raiseOp.id), isTrue);
 
@@ -323,7 +320,7 @@ void main() {
       await seedConfirmed();
       await repo.removeFromCollection(_kServerId);
       final removeOp = await parkNewest();
-      await add(quantity: 2);
+      await add();
       final readdOp = await parkNewest();
       await repo.removeFromCollection(_kServerId);
 
@@ -385,13 +382,13 @@ void main() {
     test('with nothing else queued, waits for a hydrate that asked after '
         'the discard', () async {
       await seedConfirmed();
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 2);
-      final quantityOp = (await queue.getPendingEntries()).single;
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
+      final commentOp = (await queue.getPendingEntries()).single;
       // A hydrate asks for its page before that update is acknowledged.
       final askedBefore = await repo.removalMark();
       await repo.reconcileFromServer(
-        _server(quantity: 2),
-        completedSyncQueueId: quantityOp.id,
+        _server(comment: 'Two'),
+        completedSyncQueueId: commentOp.id,
       );
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       final ratingOp = await parkNewest();
@@ -400,15 +397,15 @@ void main() {
       await repo.mergeFromServer([_server()], removalsSince: askedBefore);
 
       expect(
-        (await rows()).single.quantity,
-        2,
+        (await rows()).single.comment,
+        'Two',
         reason: 'the acknowledged copy, not the page',
       );
 
-      await hydrate(_server(quantity: 2));
+      await hydrate(_server(comment: 'Two'));
 
       final row = (await rows()).single;
-      expect(row.quantity, 2);
+      expect(row.comment, 'Two');
       expect(row.rating, isNull, reason: 'the discarded update is undone');
       expect(row.isDirty, isFalse);
     });
@@ -417,7 +414,7 @@ void main() {
       await seedConfirmed();
       await repo.updateCollectionEntry(id: _kServerId, rating: 9);
       final updateOp = await parkNewest();
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 3);
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
 
       await repo.discardQueuedOp(updateOp.id);
 
@@ -425,8 +422,8 @@ void main() {
       final remaining = await queue.getAllEntries();
       expect(remaining, hasLength(1));
       expect(
-        (remaining.single.operation as UpdateCollectionOperation).quantity,
-        3,
+        (remaining.single.operation as UpdateCollectionOperation).comment,
+        'Three',
       );
     });
 
@@ -435,14 +432,18 @@ void main() {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       final ratingOp = await parkNewest();
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 3);
-      final quantityOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
+      final commentOp = await parkNewest();
 
-      await repo.discardQueuedOp(quantityOp.id);
+      await repo.discardQueuedOp(commentOp.id);
       await hydrate(_server(rating: 5));
 
       final row = (await rows()).single;
-      expect(row.quantity, 1, reason: "the server's, as before the discard");
+      expect(
+        row.comment,
+        isNull,
+        reason: "the server's, as before the discard",
+      );
       expect(row.rating, 7, reason: 'the op still queued');
       expect(row.isDirty, isTrue);
       expect((await queue.getAllEntries()).map((e) => e.id), [ratingOp.id]);
@@ -453,11 +454,11 @@ void main() {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       final ratingOp = await parkNewest();
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 3);
-      final quantityOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
+      final commentOp = await parkNewest();
       await repo.updateCollectionEntry(id: _kServerId, favorite: true);
 
-      await repo.discardQueuedOp(quantityOp.id);
+      await repo.discardQueuedOp(commentOp.id);
       await repo.reconcileFromServer(
         _server(rating: 7),
         completedSyncQueueId: ratingOp.id,
@@ -473,13 +474,13 @@ void main() {
     test('with another op still queued, waits for a hydrate that asked '
         'after the discard', () async {
       await seedConfirmed();
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 2);
-      final quantityOp = (await queue.getPendingEntries()).single;
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
+      final commentOp = (await queue.getPendingEntries()).single;
       // A hydrate asks for its page before that update is acknowledged.
       final askedBefore = await repo.removalMark();
       await repo.reconcileFromServer(
-        _server(quantity: 2),
-        completedSyncQueueId: quantityOp.id,
+        _server(comment: 'Two'),
+        completedSyncQueueId: commentOp.id,
       );
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       await parkNewest();
@@ -490,13 +491,13 @@ void main() {
       await repo.mergeFromServer([_server()], removalsSince: askedBefore);
 
       var row = (await rows()).single;
-      expect(row.quantity, 2, reason: 'the acknowledged copy, not the page');
+      expect(row.comment, 'Two', reason: 'the acknowledged copy, not the page');
       expect(row.rating, 7);
 
-      await hydrate(_server(quantity: 2));
+      await hydrate(_server(comment: 'Two'));
 
       row = (await rows()).single;
-      expect(row.quantity, 2);
+      expect(row.comment, 'Two');
       expect(row.rating, 7, reason: 'the op still queued');
       expect(row.favorite, isNull, reason: 'the discarded update is undone');
       expect(row.isDirty, isTrue);
@@ -507,16 +508,16 @@ void main() {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       await parkNewest();
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 3);
-      final quantityOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
+      final commentOp = await parkNewest();
 
-      await repo.discardQueuedOp(quantityOp.id);
+      await repo.discardQueuedOp(commentOp.id);
       // Removed on another device, and then added back under the same id.
       await hydrate(_server(rating: 5, deletedAt: DateTime.utc(2026, 3)));
       await hydrate(_server(rating: 5));
 
       final row = (await rows()).single;
-      expect(row.quantity, 1, reason: 'the discarded update is undone');
+      expect(row.comment, isNull, reason: 'the discarded update is undone');
       expect(row.rating, 7, reason: 'the op still queued');
       expect(row.deletedAt, isNull);
       expect(row.isDirty, isTrue);
@@ -527,27 +528,27 @@ void main() {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       final ratingOp = await parkNewest();
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 2);
-      final quantityOp = (await queue.getPendingEntries()).single;
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
+      final commentOp = (await queue.getPendingEntries()).single;
       await repo.updateCollectionEntry(id: _kServerId, favorite: true);
       await parkNewest();
 
-      // The quantity is acknowledged while the discard is still running.
+      // The comment is acknowledged while the discard is still running.
       await Future.wait([
         repo.discardQueuedOp(ratingOp.id),
         repo.reconcileFromServer(
           _server(
-            quantity: 2,
+            comment: 'Two',
             rating: 5,
           ).copyWith(updatedAt: DateTime.utc(2026, 3)),
-          completedSyncQueueId: quantityOp.id,
+          completedSyncQueueId: commentOp.id,
         ),
       ]);
-      // Asked after the discard, and read before the quantity arrived.
+      // Asked after the discard, and read before the comment arrived.
       await hydrate(_server(rating: 5));
 
       final row = (await rows()).single;
-      expect(row.quantity, 2, reason: 'the acknowledged copy, not the page');
+      expect(row.comment, 'Two', reason: 'the acknowledged copy, not the page');
       expect(row.rating, 5, reason: 'the discarded update is undone');
       expect(row.favorite, isTrue, reason: 'the op still queued');
       expect(row.isDirty, isTrue);
@@ -594,15 +595,15 @@ void main() {
         _server(rating: 7),
         completedSyncQueueId: laterRating.id,
       );
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 3);
-      final quantityOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
+      final commentOp = await parkNewest();
 
-      await repo.discardQueuedOp(quantityOp.id);
+      await repo.discardQueuedOp(commentOp.id);
       await hydrate(_server(rating: 7));
 
       final row = (await rows()).single;
       expect(row.rating, 7, reason: 'as the acknowledgement left it');
-      expect(row.quantity, 1, reason: "the server's");
+      expect(row.comment, isNull, reason: "the server's");
       expect(row.isDirty, isTrue);
       expect((await queue.getOutstandingEntries()).map((e) => e.id), [
         stuckRating.id,
@@ -635,7 +636,7 @@ void main() {
       await seedConfirmed();
       await repo.removeFromCollection(_kServerId);
       final removeOp = await parkNewest();
-      await add(quantity: 2);
+      await add();
       final readdOp = await parkNewest();
       await repo.removeFromCollection(_kServerId);
 
@@ -656,7 +657,7 @@ void main() {
       await seedConfirmed();
       await repo.removeFromCollection(_kServerId);
       final removeOp = await parkNewest();
-      await add(quantity: 2);
+      await add();
       await parkNewest();
       await repo.updateCollectionEntry(id: _kServerId, rating: 8);
 
@@ -675,7 +676,7 @@ void main() {
       final ratingOp = await parkNewest();
       await repo.removeFromCollection(_kServerId);
       final removeOp = await parkNewest();
-      await add(quantity: 3);
+      await add();
 
       await repo.discardQueuedOp(removeOp.id);
       await hydrate(_server(rating: 5));
@@ -693,7 +694,7 @@ void main() {
       await seedConfirmed();
       await repo.removeFromCollection(_kServerId);
       final removeOp = await parkNewest();
-      await add(quantity: 2);
+      await add();
       final readdOp = (await queue.getOutstandingEntries()).last;
       expect(await queue.claim(readdOp.id), isTrue);
       final before = await rows();

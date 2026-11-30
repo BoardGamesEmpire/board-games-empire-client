@@ -13,7 +13,6 @@ const _kOperation = AddToCollectionOperation(
   localId: 'local-1',
   platformGameId: 'pg-1',
   medium: 'Physical',
-  quantity: 1,
 );
 
 /// The user every repository instance in this file is scoped to (#147).
@@ -201,7 +200,6 @@ void main() {
             localId: 'gc-1',
             platformGameId: 'pg-1',
             medium: 'Physical',
-            quantity: 1,
           ),
         );
         clock.current = later;
@@ -511,7 +509,6 @@ void main() {
           localId: localId,
           platformGameId: 'pg-1',
           medium: 'Physical',
-          quantity: 1,
         ),
       );
 
@@ -547,6 +544,33 @@ void main() {
 
         expect(await clockRepo.claim(add.id), isFalse);
         expect(await statusOf(add.id), SyncStatus.pending);
+      });
+
+      test('so are a copy add and a copy removal of it (#1134)', () async {
+        final add = await addFor('e1');
+        final copyAdd = await clockRepo.enqueue(
+          const AddCopyOperation(
+            collectionId: 'e1',
+            clientRequestId: 'copy-1',
+            draft: CopyDraft.empty,
+          ),
+        );
+        final copyRemoval = await clockRepo.enqueue(
+          RemoveCopyOperation(
+            collectionId: 'e1',
+            copyId: 'copy-1',
+            removedOn: PartialDate.year(2026),
+          ),
+        );
+        expect(await clockRepo.claim(add.id), isTrue);
+
+        expect(await clockRepo.claim(copyAdd.id), isFalse);
+        expect(await clockRepo.claim(copyRemoval.id), isFalse);
+
+        await clockRepo.markCompleted(add.id);
+
+        expect(await clockRepo.claim(copyAdd.id), isTrue);
+        expect(await clockRepo.claim(copyRemoval.id), isFalse);
       });
 
       test('an expired claim holds nothing back', () async {
@@ -601,7 +625,6 @@ void main() {
             localId: 'e1',
             platformGameId: 'pg-1',
             medium: 'Physical',
-            quantity: 1,
           ),
         );
         expect(await theirs.claim(theirAdd.id), isTrue);
@@ -895,7 +918,6 @@ void main() {
               localId: 'local-1',
               platformGameId: 'pg-7',
               medium: 'Digital',
-              quantity: 1,
               raised: true,
             ),
           );
@@ -928,7 +950,6 @@ void main() {
               localId: 'local-X',
               platformGameId: 'pg-1',
               medium: 'Physical',
-              quantity: 1,
             ),
           );
           await repo.enqueue(
@@ -952,6 +973,8 @@ void main() {
                   AddToCollectionOperation() => op.localId,
                   UpdateCollectionOperation() => op.collectionId,
                   RemoveFromCollectionOperation() => op.collectionId,
+                  AddCopyOperation() => op.collectionId,
+                  RemoveCopyOperation() => op.collectionId,
                   CreateHouseholdOperation() => op.localId,
                   CreateEventOperation() => op.localId,
                 },
@@ -960,6 +983,70 @@ void main() {
           expect(ids, everyElement(equals('server-Y')));
         },
       );
+
+      test('changes the entry an op names and nothing else of it '
+          '(#1134)', () async {
+        final removedOn = PartialDate.day(2026, 3, 5);
+        final draft = CopyDraft(
+          condition: GameCondition.good,
+          acquiredOn: PartialDate.month(2019, 3),
+          acquiredFrom: 'A friend',
+          pricePaid: const Money(amount: 4999, currency: 'USD'),
+          currentValue: const Money(amount: 12000, currency: 'JPY'),
+          note: 'First edition',
+        );
+        // Every field of every op, so one left out of the rewrite shows.
+        List<SyncOperation> opsOn(String id) => [
+          AddToCollectionOperation(
+            localId: id,
+            platformGameId: 'pg-7',
+            medium: 'Digital',
+            copyId: 'copy-1',
+            rating: 8,
+            comment: 'Mine',
+            raised: true,
+          ),
+          UpdateCollectionOperation(
+            collectionId: id,
+            rating: 7,
+            playAgain: false,
+            favorite: true,
+            clear: const {ClearableEntryField.comment},
+          ),
+          UpdateCollectionOperation(collectionId: id, comment: 'Edited'),
+          RemoveFromCollectionOperation(
+            collectionId: id,
+            reason: GameRemovalReason.gifted,
+            removedOn: removedOn,
+          ),
+          AddCopyOperation(
+            collectionId: id,
+            clientRequestId: 'copy-2',
+            draft: draft,
+          ),
+          RemoveCopyOperation(
+            collectionId: id,
+            copyId: 'copy-2',
+            reason: GameRemovalReason.sold,
+            removedOn: removedOn,
+            emptied: true,
+          ),
+        ];
+        for (final op in opsOn('local-1')) {
+          await repo.enqueue(op);
+        }
+
+        final remapped = await repo.remapCollectionId(
+          oldCollectionId: 'local-1',
+          newCollectionId: 'server-1',
+        );
+
+        expect(remapped, 6);
+        expect(
+          (await repo.getAllEntries()).map((entry) => entry.payload),
+          opsOn('server-1').map((op) => op.serialized),
+        );
+      });
 
       test('leaves ops that do not target oldId untouched', () async {
         // Mix of targets — only the local-1 ops should be rewritten.
@@ -986,6 +1073,8 @@ void main() {
                 AddToCollectionOperation() => op.localId,
                 UpdateCollectionOperation() => op.collectionId,
                 RemoveFromCollectionOperation() => op.collectionId,
+                AddCopyOperation() => op.collectionId,
+                RemoveCopyOperation() => op.collectionId,
                 CreateHouseholdOperation() => op.localId,
                 CreateEventOperation() => op.localId,
               },
@@ -1213,17 +1302,38 @@ void main() {
           entries.map((e) => e.id).toList();
 
       test('returns every op targeting the id, in queue order, across all '
-          'three op types', () async {
+          'op types of an entry', () async {
         final add = await repo.enqueue(
           const AddToCollectionOperation(
             localId: 'gc-1',
             platformGameId: 'pg-1',
             medium: 'Physical',
-            quantity: 1,
           ),
         );
         final update = await repo.enqueue(
           const UpdateCollectionOperation(collectionId: 'gc-1', rating: 9),
+        );
+        final copyAdd = await repo.enqueue(
+          const AddCopyOperation(
+            collectionId: 'gc-1',
+            clientRequestId: 'copy-1',
+            draft: CopyDraft.empty,
+          ),
+        );
+        // Names the copy of one entry and the id of another.
+        await repo.enqueue(
+          const AddCopyOperation(
+            collectionId: 'gc-2',
+            clientRequestId: 'gc-1',
+            draft: CopyDraft.empty,
+          ),
+        );
+        final copyRemoval = await repo.enqueue(
+          RemoveCopyOperation(
+            collectionId: 'gc-1',
+            copyId: 'copy-1',
+            removedOn: PartialDate.year(2026),
+          ),
         );
         final remove = await repo.enqueue(
           const RemoveFromCollectionOperation(collectionId: 'gc-1'),
@@ -1231,7 +1341,13 @@ void main() {
 
         final entries = await repo.getOutstandingOpsFor('gc-1');
 
-        expect(idsOf(entries), [add.id, update.id, remove.id]);
+        expect(idsOf(entries), [
+          add.id,
+          update.id,
+          copyAdd.id,
+          copyRemoval.id,
+          remove.id,
+        ]);
       });
 
       test('finds every op the remap moved, under the new id', () async {
@@ -1627,7 +1743,6 @@ void main() {
           localId: 'l-1',
           platformGameId: 'pg-2',
           medium: 'Digital',
-          quantity: 2,
           rating: 8,
         );
         final restored = SyncOperation.deserialize(op.serialized);

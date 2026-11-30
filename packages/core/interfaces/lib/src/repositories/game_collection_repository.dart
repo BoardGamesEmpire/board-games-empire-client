@@ -1,5 +1,10 @@
 import 'package:models/domain.dart';
 
+/// An op a collection write queued: its queue entry's id, and the op as it was
+/// queued. The caller sends it at once with `SendQueuedOpNow.sendNow` (#45);
+/// nothing wakes the drain on an enqueue.
+typedef QueuedCollectionOp = ({String syncQueueId, SyncOperation operation});
+
 /// Read-write repository for the current user's [GameCollection] entries.
 ///
 /// All writes are applied locally first (optimistic) and a [SyncQueueEntry]
@@ -9,6 +14,15 @@ import 'package:models/domain.dart';
 /// [GameCollection.isDirty] on a [GameCollection] signals a pending local
 /// change.
 /// `isLocalOnly` signals an entry not yet confirmed by the server.
+///
+/// ## Copies (#1134)
+///
+/// An entry holds copies, and [GameCollection.quantity] counts the ones the
+/// user owns. This device caches the owned copies of its user's entries
+/// ([watchCopies]), and may hold fewer than [GameCollection.quantity]: an entry
+/// cached before copies were has none until a read brings them. So a write here
+/// moves the quantity by one for each copy it adds or removes, and never
+/// recounts it. An entry is removed with its last copy.
 ///
 /// ## Current-user boundary
 ///
@@ -30,9 +44,9 @@ import 'package:models/domain.dart';
 /// owns. Choose by where the entry came from, not by what it looks
 /// like.
 abstract class GameCollectionRepository {
-  /// The most copies one entry can hold: the server keeps `quantity` in a
-  /// Postgres `Int`.
-  static const int maxQuantity = 2147483647;
+  /// The most copies one entry can own at a time. The server counts owned
+  /// copies only, so a removed one makes room (#1134).
+  static const int maxCopies = 100;
 
   /// Returns all collection entries for the current user.
   Future<List<GameCollection>> getCollection();
@@ -51,7 +65,8 @@ abstract class GameCollectionRepository {
   /// add's acknowledgement can still change the id those ops name.
   Future<Set<String>> getLocalOnlyIds();
 
-  /// Adds a game to the collection.
+  /// Adds a game to the collection, with [quantity] copies of which nothing
+  /// more is said. [addCopy] adds one copy with what is known about it.
   ///
   /// [quantity] must be `> 0`. Implementations should throw
   /// [ArgumentError] before opening the local transaction if it isn't,
@@ -59,28 +74,39 @@ abstract class GameCollectionRepository {
   /// Use [removeFromCollection] to delete an entry rather than
   /// passing `quantity: 0`.
   ///
-  /// The entry's quantity after the add can't pass [maxQuantity].
-  /// Implementations throw [CollectionQuantityLimitExceeded] before the
+  /// The entry can't own more than [maxCopies] after the add.
+  /// Implementations throw [CollectionCopyLimitExceeded] before the
   /// transaction for a [quantity] past it, and inside it, before writing
-  /// anything, when a live entry's copies and [quantity] together would
-  /// pass it (with `held` set to those copies). The second
-  /// check reads the live entry in the transaction, so a caller's own check
-  /// against an earlier read can't let a total through.
+  /// anything, when the copies a live entry owns and [quantity] together would
+  /// pass it (with `held` set to the copies it owns). The second check reads
+  /// the live entry in the transaction, so a caller's own check against an
+  /// earlier read can't let a total through.
   ///
-  /// Writes locally, enqueues [AddToCollectionOperation], and returns the
-  /// entry as written, with the queue entry's `syncQueueId` and the
-  /// `operation` as it was queued. The caller sends that op at once with
-  /// `SendQueuedOpNow.sendNow` (#45): nothing wakes the drain on an enqueue.
+  /// Writes the entry and its copies locally and queues what sends them, in
+  /// one transaction. Returns the entry as written and every op it queued, in
+  /// the order a drain sends them.
+  ///
+  /// ### What is queued
+  ///
+  /// - **A game the user doesn't own**, or one they removed: an
+  ///   [AddToCollectionOperation], which makes one copy, under its `copyId`,
+  ///   with any [rating] and [comment]; then one [AddCopyOperation] for each
+  ///   further copy, under its own `clientRequestId`.
+  /// - **A game they own**: an [UpdateCollectionOperation] first, if a [rating]
+  ///   or [comment] came; then one [AddCopyOperation] for each copy. An entry
+  ///   add for an owned game makes no copy on the server.
+  ///
+  /// Each copy is in the local collection at once, under the id its op holds.
   ///
   /// ### Re-adding a previously removed entry (resurrection)
   ///
   /// If a tombstoned row exists for the same
   /// `(userId, platformGameId, medium)` triplet — i.e. the user
   /// previously called [removeFromCollection] for this game and
-  /// medium — implementations MUST resurrect that row rather than
-  /// inserting a new one. The resurrection's per-field handling
-  /// reflects a product decision: in BGE, removing a collection
-  /// entry means "I don't own this anymore", not "I never played
+  /// medium, or [removeCopy] for its last copy — implementations MUST
+  /// resurrect that row rather than inserting a new one. The resurrection's
+  /// per-field handling reflects a product decision: in BGE, removing a
+  /// collection entry means "I don't own this anymore", not "I never played
   /// this." A user's relationship with a game — play history,
   /// opinions — survives an ownership-state toggle.
   ///
@@ -89,11 +115,10 @@ abstract class GameCollectionRepository {
   /// - **Lifecycle markers reset**: `deletedAt` cleared, `isDirty`
   ///   and `isLocalOnly` set to true, `updatedAt` touched. The row
   ///   re-enters the normal sync flow under its existing id.
-  /// - **`quantity` overwritten** with the caller-supplied value
-  ///   (or the `quantity: 1` default). A resurrection is a fresh
-  ///   ownership declaration, NOT an increment of the prior
-  ///   quantity — contrast the duplicate-triplet-on-live-row case,
-  ///   which increments.
+  /// - **Copies replaced**: the new copies take the place of any the removed
+  ///   entry still held, and `quantity` is [quantity]. A resurrection is a
+  ///   fresh ownership declaration, NOT an addition to the prior copies —
+  ///   contrast the duplicate-triplet-on-live-row case, which adds.
   /// - **`rating` and `comment`**: same null-handling semantic as
   ///   [updateCollectionEntry] — `null`/omitted means
   ///   leave-unchanged, supplied value overwrites. The prior
@@ -105,22 +130,11 @@ abstract class GameCollectionRepository {
   ///   current ownership entry. The resurrection write MUST NOT
   ///   touch these columns.
   ///
-  /// An [AddToCollectionOperation] is enqueued with the final
-  /// post-write quantity regardless of whether the row was a fresh
-  /// insert, a live-row increment, or a tombstone resurrection.
-  /// The server is expected to dedup or merge on its side.
-  ///
   /// If a "fresh-start" semantic is needed for a specific UI flow
   /// (e.g. an explicit "clear my history for this game" action),
   /// it should be added as a separate operation rather than
   /// changing the default add-after-remove behaviour.
-  Future<
-    ({
-      GameCollection entry,
-      String syncQueueId,
-      AddToCollectionOperation operation,
-    })
-  >
+  Future<({GameCollection entry, List<QueuedCollectionOp> queued})>
   addToCollection({
     required String platformGameId,
     required GameMedium medium,
@@ -129,15 +143,74 @@ abstract class GameCollectionRepository {
     String? comment,
   });
 
+  /// Adds a copy to an entry the user owns (#1134), with what [draft] says
+  /// about it.
+  ///
+  /// The copy is in the local collection at once, under the id the queued
+  /// [AddCopyOperation] holds as its `clientRequestId`, and the entry's
+  /// quantity rises by one.
+  ///
+  /// A [collectionId] whose entry has moved ([reconciledCollectionEntryId],
+  /// #693) adds it to the entry where it went, as [updateCollectionEntry]
+  /// does.
+  ///
+  /// Throws [CollectionCopyLimitExceeded] when the entry owns [maxCopies]
+  /// already, and [StateError] for an id with no live entry for the current
+  /// user and no move to one. Neither writes anything.
+  Future<QueuedCollectionOp> addCopy({
+    required String collectionId,
+    CopyDraft draft = CopyDraft.empty,
+  });
+
+  /// Removes one copy from an entry (#1134): it was sold, given away or lost.
+  ///
+  /// [removedOn] is the day it left, as exactly as the user knows it, and
+  /// [today] for one leaving now. It is queued with the removal, so a removal
+  /// made offline and sent days later still records it.
+  ///
+  /// The copy is marked as being removed, not deleted, until the server
+  /// confirms it. It leaves [watchCopies] at once, and the entry's quantity
+  /// falls by one. Removing the last copy the entry owns removes the entry as
+  /// [removeFromCollection] does, in the same transaction, and the queued
+  /// [RemoveCopyOperation] says so (`emptied`).
+  ///
+  /// Returns null, with nothing written or queued, when the copy is already
+  /// removed: it is marked, or its entry is.
+  ///
+  /// A [collectionId] whose entry has moved ([reconciledCollectionEntryId],
+  /// #693) removes the copy from the entry where it went.
+  ///
+  /// Throws [StateError], as [removeFromCollection] and
+  /// [updateCollectionEntry] do for an entry, when the current user has no
+  /// entry under [collectionId] and it has not moved, and when that entry has
+  /// no copy under [copyId] here. That is a copy never cached, one of another
+  /// entry, or one whose removal the server has confirmed: like an entry's,
+  /// its row is gone by then.
+  Future<QueuedCollectionOp?> removeCopy({
+    required String collectionId,
+    required String copyId,
+    required PartialDate removedOn,
+    GameRemovalReason? reason,
+  });
+
+  /// The local calendar day of `ClockService.nowUtc()`: the day a removal
+  /// being made now is dated (#1134).
+  ///
+  /// The user's own day, not UTC's, which is already the next one in the
+  /// evening west of UTC. Never throws, including after disposal: it reads only
+  /// the clock.
+  PartialDate today();
+
   /// Updates an existing collection entry.
   ///
-  /// Only non-null fields are updated. [quantity] must be `> 0` when
-  /// provided and no more than [maxQuantity], the bound [addToCollection]
-  /// keeps the entry within; implementations should throw
-  /// [CollectionQuantityLimitExceeded] before opening the transaction for a
-  /// value past it, and [ArgumentError] for zero or less and likewise
-  /// when every field is `null`, since that update has nothing to send.
-  /// Enqueues [UpdateCollectionOperation].
+  /// Only non-null fields are set, and the fields [clear] names are set to
+  /// none (#679): for a nullable field, `null` means leave-unchanged, so
+  /// clearing one is said separately. Enqueues [UpdateCollectionOperation].
+  ///
+  /// Implementations should throw [ArgumentError] before opening the
+  /// transaction when nothing is set or cleared, since that update has nothing
+  /// to send, and when a field is both set and cleared, since it can't be
+  /// both.
   ///
   /// Returns the updated [GameCollection] and what it queued: the queue
   /// entry's id and the [UpdateCollectionOperation] itself. A caller that
@@ -150,20 +223,12 @@ abstract class GameCollectionRepository {
   /// lands on the server's row. The result's entry and operation carry the
   /// id it went to. An id with no entry and no move throws [StateError].
   ///
+  /// The quantity is not edited here: it counts copies, and each is added or
+  /// removed on its own ([addCopy], [removeCopy], #1134).
+  ///
   /// Play history (`playCount`, `lastPlayed`) is not editable here. The
   /// server owns it and rejects both fields on this update (#258), so
   /// it reaches the cache only from server data.
-  ///
-  /// **TODO(clear-fields)**: this method cannot currently distinguish
-  /// "don't touch this field" from "explicitly clear this nullable
-  /// field to null". For nullable columns ([rating], [comment]),
-  /// `null` always means leave-unchanged. A planned
-  /// follow-up will add a separate `clearFields` method (or an enum
-  /// parameter on this one) plus a `ClearFieldsOperation` sync op,
-  /// so callers can explicitly null out a previously-set rating or
-  /// comment. Until then a rating or comment can't be cleared: removing
-  /// and re-adding the entry doesn't do it, since a re-add keeps the
-  /// rating and comment it isn't given (see [addToCollection]). See #679.
   Future<
     ({
       GameCollection entry,
@@ -173,11 +238,11 @@ abstract class GameCollectionRepository {
   >
   updateCollectionEntry({
     required String id,
-    int? quantity,
     int? rating,
     bool? playAgain,
     bool? favorite,
     String? comment,
+    Set<ClearableEntryField> clear = const {},
   });
 
   /// Removes an entry from the collection.
@@ -189,6 +254,15 @@ abstract class GameCollectionRepository {
   /// [watchCollection], [watchEntry] — but the row physically
   /// remains in the local cache until the server confirms the
   /// removal.
+  ///
+  /// Every copy it holds is marked as being removed, as [removeCopy] marks one
+  /// (#1134). The tombstone keeps its quantity, for a discard of the removal
+  /// to bring back.
+  ///
+  /// [reason] and [removedOn] say why and when every copy left. A null
+  /// [removedOn] records [today], as [removeCopy]'s callers pass for one
+  /// leaving now: the server would otherwise date the removal on the day it
+  /// received it.
   ///
   /// ### Idempotence
   ///
@@ -236,7 +310,11 @@ abstract class GameCollectionRepository {
   /// [StateError] if the id is not found for the current user (i.e.
   /// belongs to another user or was never cached), and has not moved.
   Future<({String syncQueueId, RemoveFromCollectionOperation operation})?>
-  removeFromCollection(String id);
+  removeFromCollection(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  });
 
   /// Reconciles a confirmed server response after a sync.
   ///
@@ -330,11 +408,11 @@ abstract class GameCollectionRepository {
   /// replayed.
   ///
   /// Replay repeats what the local write did: an update sets only the
-  /// fields it carries, an add sets its absolute quantity and revives the
-  /// entry, a remove tombstones it. An add that revives an entry the
-  /// replay tombstoned is a re-add the server hasn't seen, so the row is
-  /// left `isLocalOnly`, which keeps the tombstone purge above from
-  /// deleting it when the removal is acknowledged.
+  /// fields it carries, an add revives the entry, a copy add or removal
+  /// moves its quantity by one, a remove tombstones it. An add that revives
+  /// an entry the replay tombstoned is a re-add the server hasn't seen, so
+  /// the row is left `isLocalOnly`, which keeps the tombstone purge above
+  /// from deleting it when the removal is acknowledged.
   ///
   /// A server-driven pull must not come here; it goes through
   /// [mergeFromServer] (#259), which leaves a dirty or local-only row
@@ -644,6 +722,23 @@ abstract class GameCollectionRepository {
     Set<String> platformGameIds,
   );
 
+  /// Watches the copies of the entry [collectionId] that the user owns
+  /// (#1134), oldest first and then by id, with any the server did not date
+  /// last.
+  ///
+  /// A copy being removed is left out from the moment it is marked, so this
+  /// shows what the user has left. It can hold fewer copies than the entry's
+  /// quantity: see the class doc. Emits an empty list for an entry that is
+  /// removed, unknown or another user's.
+  ///
+  /// Follows the entry when it moves ([reconciledCollectionEntryId], #693): a
+  /// watch on an add's local id goes on with the server's entry, with no
+  /// emission in between, and one opened on it afterwards finds it there.
+  ///
+  /// Re-emits only when those copies change. Closes, rather than errors, when
+  /// the repository is disposed.
+  Stream<List<CollectionCopy>> watchCopies(String collectionId);
+
   /// Whether a collection pass has completed for this user on this device,
   /// in this session or an earlier one (#771).
   ///
@@ -661,24 +756,21 @@ abstract class GameCollectionRepository {
   Future<void> recordRefreshConfirmed();
 }
 
-/// An add or edit would take an entry past
-/// [GameCollectionRepository.maxQuantity].
+/// An add would take an entry past [GameCollectionRepository.maxCopies]
+/// (#1134).
 ///
-/// [quantity] is the copies the call asked for. [held] is the copies the
-/// live entry already had when the check ran inside the transaction, and `0`
-/// when the quantity alone passed the limit (#676).
-final class CollectionQuantityLimitExceeded implements Exception {
-  const CollectionQuantityLimitExceeded({
-    required this.quantity,
-    this.held = 0,
-  });
+/// [requested] is the copies the call asked to add. [held] is the copies the
+/// live entry already owned when the check ran inside the transaction, and `0`
+/// when the request alone passed the limit (#676).
+final class CollectionCopyLimitExceeded implements Exception {
+  const CollectionCopyLimitExceeded({required this.requested, this.held = 0});
 
-  final int quantity;
+  final int requested;
   final int held;
 
   @override
   String toString() =>
-      'CollectionQuantityLimitExceeded: $quantity copies with $held already '
-      'held pass the most one entry can hold '
-      '(${GameCollectionRepository.maxQuantity})';
+      'CollectionCopyLimitExceeded: $requested copies with $held already '
+      'owned pass the most one entry can own '
+      '(${GameCollectionRepository.maxCopies})';
 }

@@ -1,6 +1,7 @@
 import 'package:cuid2/cuid2.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/collection_copies_dao.dart';
 import 'package:drift_storage/src/repositories/expansion_links_codec.dart';
 import 'package:drift_storage/src/repositories/game_cache_access.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
@@ -26,9 +27,9 @@ import 'package:models/domain.dart';
 ///
 /// ## Atomicity
 ///
-/// Every mutation method wraps its local write **and** the matching
-/// sync-queue enqueue in a single [GeneratedDatabase.transaction]. If
-/// the enqueue fails (e.g. queue table constraint), the local write
+/// Every mutation method wraps its local writes **and** the matching
+/// sync-queue enqueues in a single [GeneratedDatabase.transaction]. If
+/// an enqueue fails (e.g. queue table constraint), the local write
 /// rolls back so the on-disk state cannot drift away from the sync
 /// log. [reconcileFromServer] applies the same rule to the local
 /// upsert + the optional `markCompleted` of the originating queue
@@ -36,8 +37,9 @@ import 'package:models/domain.dart';
 ///
 /// ## Current-user boundary
 ///
-/// `updateCollectionEntry`, `removeFromCollection`, and `watchEntry`
-/// filter by `userId == currentUserId` in addition to `id`. A caller
+/// `updateCollectionEntry`, `removeFromCollection`, `addCopy`,
+/// `removeCopy`, `watchEntry` and `watchCopies` filter by
+/// `userId == currentUserId` in addition to `id`. A caller
 /// that guesses another user's row id cannot mutate or observe it.
 /// The mutation methods preflight the row for the current user and
 /// throw [StateError] if it does not exist; the transaction then
@@ -65,31 +67,41 @@ import 'package:models/domain.dart';
 /// emitting A's frozen rows after A signs out and B signs in.
 ///
 /// The contract splits by return type: after `onDispose()` the
-/// `Future`-returning methods throw [StateError], while
-/// [watchCollection] and [watchEntry] **close** rather than error — a
+/// `Future`-returning methods throw [StateError], while the `watch*`
+/// methods **close** rather than error — a
 /// live subscription ends with `onDone` on the scope pop, and a call made
 /// after disposal returns an already-closed stream. The container calls
 /// `onDispose` when the user scope pops, because the repository is
 /// `Disposable`.
 ///
-/// ## Quantity validation
+/// ## Copies (#1134)
 ///
-/// `addToCollection.quantity` must be `> 0`. `updateCollectionEntry.quantity`
-/// must be `> 0` and no more than `GameCollectionRepository.maxQuantity`
-/// when provided (`null` means "leave unchanged"). Both methods throw
-/// [ArgumentError] for zero or less **before** opening the transaction, so the
-/// local cache and sync queue stay untouched on invalid input.
-/// `updateCollectionEntry` with every field `null` throws the same way:
-/// it has nothing to send. Removing an entry uses [removeFromCollection], not
-/// `addToCollection(quantity: 0)` or `updateCollectionEntry(quantity: 0)`.
+/// An entry's copies are rows of their own, in `collection_copies`
+/// ([CollectionCopiesDao]). [addToCollection] and [addCopy] insert one for each
+/// copy they queue, local-only, under the id its op holds. [removeCopy] and
+/// [removeFromCollection] mark theirs `removed_at` and leave them, so a
+/// removal that is discarded can bring them back.
 ///
-/// An add can't take the entry past `GameCollectionRepository.maxQuantity`.
-/// A quantity past it throws before the transaction like the checks above,
-/// for an update as well as an add.
-/// The limit throws [CollectionQuantityLimitExceeded], not [ArgumentError].
-/// A live row whose copies and the quantity together pass it throws it
-/// inside the transaction, before anything is written: only
-/// there is the row read as it is.
+/// `quantity` moves by one for each copy added or removed, whether or not the
+/// rest of the entry's copies are cached. Counting the cached ones instead
+/// would be wrong for an entry cached before copies were: a quantity of 2 with
+/// none cached becomes 3 with one, and a count would then say 1, and remove
+/// the entry with that copy. Where every copy is cached the two agree. An
+/// entry whose quantity reaches 0 is tombstoned.
+///
+/// An entry can't own more than `GameCollectionRepository.maxCopies`. An add of
+/// more throws [CollectionCopyLimitExceeded] before the transaction. One that
+/// passes it together with what a live row owns throws it inside the
+/// transaction, before anything is written: only there is the row read as it
+/// is.
+///
+/// ## Validation
+///
+/// `addToCollection.quantity` must be `> 0`, and `updateCollectionEntry` must
+/// set or clear at least one field and must not do both to one. Each throws
+/// [ArgumentError] **before** opening the transaction, so the local cache and
+/// sync queue stay untouched on invalid input. Removing an entry uses
+/// [removeFromCollection], not `addToCollection(quantity: 0)`.
 ///
 /// ## Tombstones
 ///
@@ -109,9 +121,12 @@ import 'package:models/domain.dart';
 /// - [updateCollectionEntry] preflight filters `deletedAt IS NULL`,
 ///   so an id whose row is tombstoned throws [StateError] rather
 ///   than silently mutating a removed entry.
+/// - [addCopy]'s preflight does the same.
 /// - [removeFromCollection] is idempotent: re-removing an already
 ///   tombstoned row is a silent no-op returning `null`, neither bumping
 ///   `deletedAt` nor enqueuing a second `RemoveFromCollectionOperation`.
+///   So is [removeCopy], for a copy already marked or an entry already
+///   tombstoned.
 ///
 /// Tombstones are physically purged when the server confirms a
 /// removal: by [reconcileFromServer] when it returns a tombstone, or
@@ -162,11 +177,11 @@ import 'package:models/domain.dart';
 ///   path — if the caller supplies a new value, the prior value
 ///   is overwritten; if null/omitted, the prior value is
 ///   preserved (`Value.absent()` on the companion).
-/// - **Quantity**: always uses the caller-supplied value; the
-///   prior quantity was tied to the previous ownership, which is
-///   over. (Contrast the live-row branch, which INCREMENTS
-///   quantity — a resurrected row is a fresh ownership
-///   declaration, not an increment of the prior one.)
+/// - **Copies and quantity**: the caller's copies replace any the
+///   tombstone holds; those were tied to the previous ownership,
+///   which is over. (Contrast the live-row branch, which ADDS to
+///   them — a resurrected row is a fresh ownership declaration, not
+///   an addition to the prior one.)
 /// - **Lifecycle markers** (`deletedAt`, `isDirty`, `isLocalOnly`,
 ///   `updatedAt`): reset to "new local-only entry" state so the
 ///   row goes through the normal sync flow.
@@ -194,17 +209,19 @@ import 'package:models/domain.dart';
 /// `addToCollection` branches on the result:
 ///
 /// - **No row exists**: fresh insert with a new cuid2 id.
-/// - **Live row exists**: increment `quantity` by the requested
-///   amount (rating/comment overwritten only if the caller supplied
-///   them; existing values otherwise preserved).
+/// - **Live row exists**: add the copies to it (rating/comment
+///   overwritten only if the caller supplied them; existing values
+///   otherwise preserved).
 /// - **Tombstoned row(s) exist, no live row**: resurrect the **most
 ///   recent** tombstone — see "Resurrection preserves play history"
 ///   above for the field-by-field semantics. Older tombstones are
 ///   left alone.
 ///
-/// Whatever branch fires, an `AddToCollectionOperation` is enqueued
-/// with the final post-write quantity; the server is expected to
-/// dedup or merge on its side.
+/// The first and last queue an `AddToCollectionOperation`, which makes
+/// one copy, and an `AddCopyOperation` for each further one. A live row
+/// queues an `UpdateCollectionOperation` for a rating or comment, and an
+/// `AddCopyOperation` for every copy: the server makes no copy for an
+/// entry add of a game the user owns.
 ///
 /// `reconcileFromServer` uses the same helper to detect id
 /// reassignment and tombstone confirmation — see [reconcileFromServer]
@@ -218,7 +235,8 @@ class GameCollectionRepositoryImpl
     required String currentUserId,
     required this._clock,
   }) : _userId = currentUserId,
-       _access = GameCacheAccess(_db);
+       _access = GameCacheAccess(_db),
+       _copies = CollectionCopiesDao(_db);
 
   final ServerDatabase _db;
   final SyncQueueRepository _syncQueue;
@@ -227,6 +245,9 @@ class GameCollectionRepositoryImpl
   /// Ends the user's `collection` records once their last entry for a
   /// platform game goes (#469).
   final GameCacheAccess _access;
+
+  /// The rows of the entries' copies (#1134).
+  final CollectionCopiesDao _copies;
 
   /// The platform games the open transaction purged entries on, and a
   /// merge's whole page, for it to release once its other writes are done
@@ -334,13 +355,7 @@ class GameCollectionRepositoryImpl
   // ── Mutations ──────────────────────────────────────────────────────────────
 
   @override
-  Future<
-    ({
-      GameCollection entry,
-      String syncQueueId,
-      AddToCollectionOperation operation,
-    })
-  >
+  Future<({GameCollection entry, List<QueuedCollectionOp> queued})>
   addToCollection({
     required String platformGameId,
     required GameMedium medium,
@@ -351,10 +366,8 @@ class GameCollectionRepositoryImpl
     checkNotDisposed();
     // Validate BEFORE opening the transaction so the cache and the
     // sync queue stay untouched on bad input. A zero or negative
-    // quantity makes no business sense — the duplicate-triplet path
-    // would increment a live row by 0 (no-op DB write that still
-    // enqueues an Add op) or DECREMENT it (silently corrupts the
-    // count). Use [removeFromCollection] to delete an entry.
+    // quantity makes no business sense: there is no copy to add. Use
+    // [removeFromCollection] to delete an entry.
     if (quantity <= 0) {
       throw ArgumentError.value(
         quantity,
@@ -362,8 +375,8 @@ class GameCollectionRepositoryImpl
         'must be positive (use removeFromCollection to delete an entry)',
       );
     }
-    if (quantity > GameCollectionRepository.maxQuantity) {
-      throw CollectionQuantityLimitExceeded(quantity: quantity);
+    if (quantity > GameCollectionRepository.maxCopies) {
+      throw CollectionCopyLimitExceeded(requested: quantity);
     }
 
     return _db.transaction(() async {
@@ -375,136 +388,228 @@ class GameCollectionRepositoryImpl
         wireMedium: wireMedium,
       );
 
+      final queued = <QueuedCollectionOp>[];
       final String entryId;
-      final int finalQuantity;
-      bool? raised;
+      // The copies left to add one by one: all of them to a live entry, and
+      // all but the one the entry add makes otherwise.
+      var copiesToAdd = quantity;
 
-      if (existing == null) {
-        // Fresh insert. cuid2 id — matches the backend's id format
-        // (the backend uses cuid2 explicitly). The server assigns its
-        // own id (the create DTO has no id field), so a different
-        // canonical id comes back and `reconcileFromServer` calls
-        // `_syncQueue.remapCollectionId` to rewrite any pending
-        // ops still referencing this local id.
-        entryId = cuid();
-        finalQuantity = quantity;
-        await _db
-            .into(_db.gameCollectionsTable)
-            .insert(
-              GameCollectionsTableCompanion.insert(
-                id: entryId,
-                userId: _userId,
-                platformGameId: platformGameId,
-                medium: wireMedium,
-                quantity: Value(quantity),
-                rating: Value(rating),
-                comment: Value(comment),
-                isDirty: const Value(true),
-                isLocalOnly: const Value(true),
-                createdAt: now,
-                updatedAt: now,
-              ),
-            );
-      } else if (existing.deletedAt != null) {
-        // Resurrect the most recent tombstone. Keep the id (server
-        // may still know about it from a prior sync) and the
-        // per-game metadata that survives ownership toggles — see
-        // the "Resurrection preserves play history" section in the
-        // class doc for the full rationale.
-        //
-        // What this write TOUCHES (lifecycle + caller-supplied):
-        //   - deletedAt:    cleared (alive again)
-        //   - isDirty:      true (queued for sync)
-        //   - isLocalOnly:  true (server hasn't seen this
-        //                   re-add yet; reconcileFromServer
-        //                   will flip it back after the AddOp
-        //                   completes)
-        //   - updatedAt:    now
-        //   - quantity:     caller-supplied value (a fresh
-        //                   ownership declaration, NOT an
-        //                   increment of the prior quantity)
-        //   - rating:       caller-supplied IF provided;
-        //                   else preserved
-        //   - comment:      caller-supplied IF provided;
-        //                   else preserved
-        //
-        // What this write LEAVES UNTOUCHED (preserved per-game
-        // metadata):
-        //   - playCount:    factual play history
-        //   - lastPlayed:   factual play history
-        //   - playAgain:    opinion about the game itself
-        //   - favorite:     opinion about the game itself
-        //   - releaseId:    server-managed edition reference
-        //   - lastUpdated:  display-only timestamp
-        //
-        // The Value.absent() guards on rating/comment match the
-        // live-row branch's "null means leave-unchanged" semantic,
-        // closing an asymmetry where the resurrection
-        // branch always overwrote with whatever the caller passed
-        // (including null) while the live-row branch preserved.
-        entryId = existing.id;
-        finalQuantity = quantity;
-        await (_db.update(
-          _db.gameCollectionsTable,
-        )..where((t) => t.id.equals(entryId))).write(
-          GameCollectionsTableCompanion(
-            quantity: Value(quantity),
-            rating: rating != null ? Value(rating) : const Value.absent(),
-            comment: comment != null ? Value(comment) : const Value.absent(),
-            deletedAt: const Value(null),
-            isDirty: const Value(true),
-            isLocalOnly: const Value(true),
-            updatedAt: Value(now),
-          ),
-        );
-      } else {
-        // Live row: increment quantity by the requested amount.
-        // Preserve existing rating/comment unless the caller supplied
-        // a new value.
+      if (existing != null && existing.deletedAt == null) {
+        // Live row: add the copies to it. Preserve existing rating/comment
+        // unless the caller supplied a new value.
         //
         // The total is checked against this row, read in the transaction:
         // the caller's own check may have used an earlier read, or none.
-        if (existing.quantity >
-            GameCollectionRepository.maxQuantity - quantity) {
-          throw CollectionQuantityLimitExceeded(
-            quantity: quantity,
-            held: existing.quantity,
-          );
-        }
+        _checkRoomFor(quantity, held: existing.quantity);
         entryId = existing.id;
-        finalQuantity = existing.quantity + quantity;
-        raised = true;
-        await (_db.update(
-          _db.gameCollectionsTable,
-        )..where((t) => t.id.equals(entryId))).write(
+        await _edit(
+          entryId,
           GameCollectionsTableCompanion(
-            quantity: Value(finalQuantity),
+            quantity: Value(existing.quantity + quantity),
             rating: rating != null ? Value(rating) : const Value.absent(),
             comment: comment != null ? Value(comment) : const Value.absent(),
-            isDirty: const Value(true),
-            updatedAt: Value(now),
+          ),
+          at: now,
+        );
+        // An entry add for an owned game would change nothing on the server
+        // but the rating and comment it carries, so those go as the edit
+        // they are, ahead of the copies.
+        if (rating != null || comment != null) {
+          queued.add(
+            await _enqueue(
+              UpdateCollectionOperation(
+                collectionId: entryId,
+                rating: rating,
+                comment: comment,
+              ),
+            ),
+          );
+        }
+      } else {
+        if (existing == null) {
+          // Fresh insert. cuid2 id — matches the backend's id format
+          // (the backend uses cuid2 explicitly). The server assigns its
+          // own id (the create DTO has no id field), so a different
+          // canonical id comes back and `reconcileFromServer` calls
+          // `_syncQueue.remapCollectionId` to rewrite any pending
+          // ops still referencing this local id.
+          entryId = cuid();
+          await _db
+              .into(_db.gameCollectionsTable)
+              .insert(
+                GameCollectionsTableCompanion.insert(
+                  id: entryId,
+                  userId: _userId,
+                  platformGameId: platformGameId,
+                  medium: wireMedium,
+                  quantity: Value(quantity),
+                  rating: Value(rating),
+                  comment: Value(comment),
+                  isDirty: const Value(true),
+                  isLocalOnly: const Value(true),
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+              );
+        } else {
+          // Resurrect the most recent tombstone. Keep the id (server
+          // may still know about it from a prior sync) and the
+          // per-game metadata that survives ownership toggles — see
+          // the "Resurrection preserves play history" section in the
+          // class doc for the full rationale.
+          //
+          // What this write TOUCHES (lifecycle + caller-supplied):
+          //   - deletedAt:    cleared (alive again)
+          //   - isDirty:      true (queued for sync)
+          //   - isLocalOnly:  true (server hasn't seen this
+          //                   re-add yet; reconcileFromServer
+          //                   will flip it back after the AddOp
+          //                   completes)
+          //   - updatedAt:    now
+          //   - quantity:     caller-supplied value (a fresh
+          //                   ownership declaration, NOT an
+          //                   addition to the prior copies), and
+          //                   the copies with it
+          //   - rating:       caller-supplied IF provided;
+          //                   else preserved
+          //   - comment:      caller-supplied IF provided;
+          //                   else preserved
+          //
+          // What this write LEAVES UNTOUCHED (preserved per-game
+          // metadata):
+          //   - playCount:    factual play history
+          //   - lastPlayed:   factual play history
+          //   - playAgain:    opinion about the game itself
+          //   - favorite:     opinion about the game itself
+          //   - lastUpdated:  display-only timestamp
+          //
+          // The Value.absent() guards on rating/comment match the
+          // live-row branch's "null means leave-unchanged" semantic,
+          // closing an asymmetry where the resurrection
+          // branch always overwrote with whatever the caller passed
+          // (including null) while the live-row branch preserved.
+          entryId = existing.id;
+          await (_db.update(
+            _db.gameCollectionsTable,
+          )..where((t) => t.id.equals(entryId))).write(
+            GameCollectionsTableCompanion(
+              quantity: Value(quantity),
+              rating: rating != null ? Value(rating) : const Value.absent(),
+              comment: comment != null ? Value(comment) : const Value.absent(),
+              deletedAt: const Value(null),
+              isDirty: const Value(true),
+              isLocalOnly: const Value(true),
+              updatedAt: Value(now),
+            ),
+          );
+          await _copies.replaceAll(entryId, const []);
+        }
+
+        final copyId = cuid();
+        await _copies.insertLocal(
+          entryId: entryId,
+          copyId: copyId,
+          createdAt: now,
+        );
+        copiesToAdd--;
+        queued.add(
+          await _enqueue(
+            AddToCollectionOperation(
+              localId: entryId,
+              platformGameId: platformGameId,
+              medium: wireMedium,
+              copyId: copyId,
+              rating: rating,
+              comment: comment,
+            ),
           ),
         );
       }
 
-      final operation = AddToCollectionOperation(
-        localId: entryId,
-        platformGameId: platformGameId,
-        medium: wireMedium,
-        quantity: finalQuantity,
-        rating: rating,
-        comment: comment,
-        raised: raised,
-      );
-      final queued = await _syncQueue.enqueue(operation);
+      for (var i = 0; i < copiesToAdd; i++) {
+        queued.add(await _addLocalCopy(entryId, at: now));
+      }
 
       final row = await (_db.select(
         _db.gameCollectionsTable,
       )..where((t) => t.id.equals(entryId))).getSingle();
-      return (
-        entry: _mapRow(row),
-        syncQueueId: queued.id,
-        operation: operation,
+      return (entry: _mapRow(row), queued: queued);
+    });
+  }
+
+  @override
+  Future<QueuedCollectionOp> addCopy({
+    required String collectionId,
+    CopyDraft draft = CopyDraft.empty,
+  }) async {
+    checkNotDisposed();
+    return _db.transaction(() async {
+      final now = _clock.nowUtc();
+
+      // An id whose entry moved takes the copy where it went (#693).
+      final (id: target, row: existing) = await _followingMoves(
+        collectionId,
+        _liveRow,
+      );
+      if (existing == null) throw _noLiveEntry(collectionId);
+      _checkRoomFor(1, held: existing.quantity);
+
+      await _edit(
+        target,
+        GameCollectionsTableCompanion(quantity: Value(existing.quantity + 1)),
+        at: now,
+      );
+      return _addLocalCopy(target, draft: draft, at: now);
+    });
+  }
+
+  @override
+  Future<QueuedCollectionOp?> removeCopy({
+    required String collectionId,
+    required String copyId,
+    required PartialDate removedOn,
+    GameRemovalReason? reason,
+  }) async {
+    checkNotDisposed();
+    return _db.transaction(() async {
+      final now = _clock.nowUtc();
+
+      // An id whose entry moved loses the copy where it went (#693).
+      final (id: target, row: existing) = await _followingMoves(
+        collectionId,
+        _anyRow,
+      );
+      if (existing == null) throw _noEntry(collectionId);
+      final copy = await _copies.find(entryId: target, copyId: copyId);
+      if (copy == null) {
+        throw StateError(
+          'Copy $copyId of GameCollection entry $target not found',
+        );
+      }
+      // Already on its way out, by its own removal or the entry's.
+      if (copy.removedAt != null || existing.deletedAt != null) return null;
+
+      // The entry goes with the last copy it owns, as removeFromCollection
+      // takes it.
+      final emptied = existing.quantity <= 1;
+      await _copies.markRemoved(copyId, at: now);
+      await _edit(
+        target,
+        GameCollectionsTableCompanion(
+          quantity: Value(emptied ? 0 : existing.quantity - 1),
+          deletedAt: emptied ? Value(now) : const Value.absent(),
+        ),
+        at: now,
+      );
+
+      return _enqueue(
+        RemoveCopyOperation(
+          collectionId: target,
+          copyId: copyId,
+          reason: reason,
+          removedOn: removedOn,
+          emptied: emptied,
+        ),
       );
     });
   }
@@ -519,90 +624,72 @@ class GameCollectionRepositoryImpl
   >
   updateCollectionEntry({
     required String id,
-    int? quantity,
     int? rating,
     bool? playAgain,
     bool? favorite,
     String? comment,
+    Set<ClearableEntryField> clear = const {},
   }) async {
     checkNotDisposed();
-    // Every field null is an update with nothing in it: the transport
-    // rejects that as an empty patch, so queueing it would leave an
-    // operation that can never be delivered.
-    if (quantity == null &&
-        rating == null &&
+    final clearsRating = clear.contains(ClearableEntryField.rating);
+    final clearsComment = clear.contains(ClearableEntryField.comment);
+    // Nothing set and nothing cleared is an update with nothing in it: the
+    // transport rejects that as an empty patch, so queueing it would leave
+    // an operation that can never be delivered.
+    if (rating == null &&
         playAgain == null &&
         favorite == null &&
-        comment == null) {
+        comment == null &&
+        clear.isEmpty) {
       throw ArgumentError.value(
         null,
         'fields',
-        'at least one field must be supplied — an update with nothing in '
-            'it cannot be sent',
+        'at least one field must be supplied or cleared — an update with '
+            'nothing in it cannot be sent',
       );
     }
-    // null = "leave unchanged" by the API contract; only validate
-    // when the caller actually supplied a value. Same pre-transaction
-    // fail-fast rationale as addToCollection.
-    if (quantity != null && quantity <= 0) {
+    // The transport refuses this too, and it doesn't say which was meant.
+    if ((rating != null && clearsRating) ||
+        (comment != null && clearsComment)) {
       throw ArgumentError.value(
-        quantity,
-        'quantity',
-        'must be positive when provided (omit to leave unchanged; '
-            'use removeFromCollection to delete the entry entirely)',
+        clear.map((field) => field.name).toList(),
+        'clear',
+        'names a field that is also being set',
       );
-    }
-    if (quantity != null && quantity > GameCollectionRepository.maxQuantity) {
-      throw CollectionQuantityLimitExceeded(quantity: quantity);
     }
 
     return _db.transaction(() async {
       final now = _clock.nowUtc();
 
-      // Preflight: the row must exist, belong to the current user,
-      // AND be live (not tombstoned). A tombstoned row is treated as
-      // "not found" — mutating a removed entry would leave the local
-      // state inconsistent with what the user can see in the UI.
-      Future<GameCollectionsTableData?> liveRow(String id) =>
-          (_db.select(_db.gameCollectionsTable)..where(
-                (t) =>
-                    t.id.equals(id) &
-                    t.userId.equals(_userId) &
-                    t.deletedAt.isNull(),
-              ))
-              .getSingleOrNull();
       // An id whose entry moved is edited where it went (#693).
-      final (id: target, row: existing) = await _followingMoves(id, liveRow);
-      if (existing == null) {
-        throw StateError(
-          'GameCollection entry $id not found for current user '
-          '(either absent or already removed)',
-        );
-      }
+      final (id: target, row: existing) = await _followingMoves(id, _liveRow);
+      if (existing == null) throw _noLiveEntry(id);
 
-      await (_db.update(
-        _db.gameCollectionsTable,
-      )..where((t) => t.id.equals(target) & t.userId.equals(_userId))).write(
+      await _edit(
+        target,
         GameCollectionsTableCompanion(
-          quantity: quantity != null ? Value(quantity) : const Value.absent(),
-          rating: rating != null ? Value(rating) : const Value.absent(),
+          // A field being cleared is null here, and is written as that.
+          rating: rating != null || clearsRating
+              ? Value(rating)
+              : const Value.absent(),
           playAgain: playAgain != null
               ? Value(playAgain)
               : const Value.absent(),
           favorite: favorite != null ? Value(favorite) : const Value.absent(),
-          comment: comment != null ? Value(comment) : const Value.absent(),
-          isDirty: const Value(true),
-          updatedAt: Value(now),
+          comment: comment != null || clearsComment
+              ? Value(comment)
+              : const Value.absent(),
         ),
+        at: now,
       );
 
       final operation = UpdateCollectionOperation(
         collectionId: target,
-        quantity: quantity,
         rating: rating,
         playAgain: playAgain,
         favorite: favorite,
         comment: comment,
+        clear: clear,
       );
       final queued = await _syncQueue.enqueue(operation);
 
@@ -621,24 +708,20 @@ class GameCollectionRepositoryImpl
 
   @override
   Future<({String syncQueueId, RemoveFromCollectionOperation operation})?>
-  removeFromCollection(String id) async {
+  removeFromCollection(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  }) async {
     checkNotDisposed();
     return _db.transaction(() async {
       final now = _clock.nowUtc();
 
       // An id whose entry moved is removed where it went (#693).
-      final (id: target, row: existing) = await _followingMoves(
-        id,
-        (id) =>
-            (_db.select(_db.gameCollectionsTable)
-                  ..where((t) => t.id.equals(id) & t.userId.equals(_userId)))
-                .getSingleOrNull(),
-      );
-      if (existing == null) {
-        // Genuinely missing or cross-user: throw to keep the existing
-        // contract for callers that pass an id they shouldn't.
-        throw StateError('GameCollection entry $id not found for current user');
-      }
+      final (id: target, row: existing) = await _followingMoves(id, _anyRow);
+      // Genuinely missing or cross-user: throw to keep the existing
+      // contract for callers that pass an id they shouldn't.
+      if (existing == null) throw _noEntry(id);
       if (existing.deletedAt != null) {
         // Already tombstoned. Re-remove is an idempotent silent
         // no-op: no DB write, no second
@@ -652,22 +735,104 @@ class GameCollectionRepositoryImpl
       // tombstoned rows, so a subsequent addToCollection on the same
       // triplet can resurrect this row (see addToCollection).
       // Physical purge happens later, via reconcileFromServer or
-      // confirmRemoved.
-      await (_db.update(
-        _db.gameCollectionsTable,
-      )..where((t) => t.id.equals(target) & t.userId.equals(_userId))).write(
-        GameCollectionsTableCompanion(
-          deletedAt: Value(now),
-          isDirty: const Value(true),
-          updatedAt: Value(now),
-        ),
+      // confirmRemoved. The quantity stays, for a discard of the removal
+      // to bring back.
+      await _copies.markAllRemoved(target, at: now);
+      await _edit(
+        target,
+        GameCollectionsTableCompanion(deletedAt: Value(now)),
+        at: now,
       );
 
-      final operation = RemoveFromCollectionOperation(collectionId: target);
+      final operation = RemoveFromCollectionOperation(
+        collectionId: target,
+        reason: reason,
+        removedOn: removedOn ?? today(),
+      );
       final queued = await _syncQueue.enqueue(operation);
       return (syncQueueId: queued.id, operation: operation);
     });
   }
+
+  @override
+  PartialDate today() {
+    final local = _clock.nowUtc().toLocal();
+    return PartialDate.day(local.year, local.month, local.day);
+  }
+
+  /// Queues [operation] and returns it with its queue entry's id.
+  Future<QueuedCollectionOp> _enqueue(SyncOperation operation) async {
+    final queued = await _syncQueue.enqueue(operation);
+    return (syncQueueId: queued.id, operation: operation);
+  }
+
+  /// Puts a copy the server has yet to see under [entryId], and queues the op
+  /// that adds it, under the same id. Runs inside the caller's transaction,
+  /// which moves the entry's quantity.
+  Future<QueuedCollectionOp> _addLocalCopy(
+    String entryId, {
+    required DateTime at,
+    CopyDraft draft = CopyDraft.empty,
+  }) async {
+    // The copy's id and the add's idempotency key, so it is minted once.
+    final copyId = cuid();
+    await _copies.insertLocal(
+      entryId: entryId,
+      copyId: copyId,
+      draft: draft,
+      createdAt: at,
+    );
+    return _enqueue(
+      AddCopyOperation(
+        collectionId: entryId,
+        clientRequestId: copyId,
+        draft: draft,
+      ),
+    );
+  }
+
+  /// Throws [CollectionCopyLimitExceeded] when [requested] more copies would
+  /// take an entry that owns [held] past the limit.
+  static void _checkRoomFor(int requested, {required int held}) {
+    if (held > GameCollectionRepository.maxCopies - requested) {
+      throw CollectionCopyLimitExceeded(requested: requested, held: held);
+    }
+  }
+
+  /// Writes [changes] to the entry [id] as a local edit made at [at]: the row
+  /// is dirty from then on.
+  Future<void> _edit(
+    String id,
+    GameCollectionsTableCompanion changes, {
+    required DateTime at,
+  }) =>
+      (_db.update(
+        _db.gameCollectionsTable,
+      )..where((t) => t.id.equals(id) & t.userId.equals(_userId))).write(
+        changes.copyWith(isDirty: const Value(true), updatedAt: Value(at)),
+      );
+
+  /// The current user's row under [id], tombstoned or live.
+  Future<GameCollectionsTableData?> _anyRow(String id) =>
+      (_db.select(_db.gameCollectionsTable)
+            ..where((t) => t.id.equals(id) & t.userId.equals(_userId)))
+          .getSingleOrNull();
+
+  /// The current user's live row under [id]. A tombstoned one is treated as
+  /// "not found": mutating a removed entry would leave the local state
+  /// inconsistent with what the user can see in the UI.
+  Future<GameCollectionsTableData?> _liveRow(String id) async {
+    final row = await _anyRow(id);
+    return row?.deletedAt == null ? row : null;
+  }
+
+  static StateError _noEntry(String id) =>
+      StateError('GameCollection entry $id not found for current user');
+
+  static StateError _noLiveEntry(String id) => StateError(
+    'GameCollection entry $id not found for current user '
+    '(either absent or already removed)',
+  );
 
   /// Reconciles a confirmed server response.
   ///
@@ -852,6 +1017,8 @@ class GameCollectionRepositoryImpl
         AddToCollectionOperation(:final localId) => localId,
         UpdateCollectionOperation(:final collectionId) => collectionId,
         RemoveFromCollectionOperation(:final collectionId) => collectionId,
+        AddCopyOperation(:final collectionId) => collectionId,
+        RemoveCopyOperation(:final collectionId) => collectionId,
         CreateHouseholdOperation() => throw ArgumentError.value(
           syncQueueId,
           'syncQueueId',
@@ -1027,9 +1194,10 @@ class GameCollectionRepositoryImpl
   /// replayed.
   ///
   /// The ops carry what the local writes recorded, so replaying them is
-  /// those writes again: an add sets its absolute quantity and any rating
-  /// or comment it carried, and revives the entry; an update sets the
-  /// fields it carries and leaves the rest; a remove tombstones. An add
+  /// those writes again: an add sets any rating or comment it carried, and
+  /// revives the entry with one copy; an update sets the fields it carries
+  /// and leaves the rest; a copy's add or removal moves the quantity; a remove
+  /// tombstones. An add
   /// that revives an entry the replay had tombstoned is a re-add the
   /// server hasn't seen, so the row is local-only, as `addToCollection`
   /// leaves it. That keeps the tombstone purge, when the removal is
@@ -1053,27 +1221,22 @@ class GameCollectionRepositoryImpl
     var isLocalOnly = false;
     for (final queued in outstanding.skip(acknowledgedIndex + 1)) {
       switch (queued.operation) {
-        case AddToCollectionOperation(
-          :final quantity,
-          :final rating,
-          :final comment,
-        ):
-          if (replayed.deletedAt != null) isLocalOnly = true;
+        case AddToCollectionOperation(:final rating, :final comment):
+          final revives = replayed.deletedAt != null;
+          if (revives) isLocalOnly = true;
           replayed = replayed.copyWith(
-            quantity: quantity,
+            quantity: revives ? 1 : replayed.quantity,
             rating: rating ?? replayed.rating,
             comment: comment ?? replayed.comment,
             deletedAt: null,
           );
         case UpdateCollectionOperation(
-          :final quantity,
           :final rating,
           :final playAgain,
           :final favorite,
           :final comment,
         ):
           replayed = replayed.copyWith(
-            quantity: quantity ?? replayed.quantity,
             rating: rating ?? replayed.rating,
             playAgain: playAgain ?? replayed.playAgain,
             favorite: favorite ?? replayed.favorite,
@@ -1081,6 +1244,14 @@ class GameCollectionRepositoryImpl
           );
         case RemoveFromCollectionOperation():
           replayed = replayed.copyWith(deletedAt: now);
+        case AddCopyOperation():
+          replayed = replayed.copyWith(quantity: replayed.quantity + 1);
+        case RemoveCopyOperation():
+          final left = replayed.quantity - 1;
+          replayed = replayed.copyWith(
+            quantity: left < 0 ? 0 : left,
+            deletedAt: left <= 0 ? now : replayed.deletedAt,
+          );
         case CreateHouseholdOperation():
         case CreateEventOperation():
           // The lookup returns collection ops only.
@@ -1526,6 +1697,20 @@ class GameCollectionRepositoryImpl
         });
       });
 
+  /// The query follows the entry's moves itself, where the other watches
+  /// leave that to their subscriber: nothing on a copy names its entry's id.
+  ///
+  /// Drift re-runs it on every write to the copies, the entries or the moves;
+  /// the `distinct` keeps the ones that leave these copies as they were from
+  /// waking a watcher.
+  @override
+  Stream<List<CollectionCopy>> watchCopies(String collectionId) =>
+      untilDisposed(
+        () => _copies
+            .watchOwned(userId: _userId, entryId: collectionId)
+            .distinct(listEquals),
+      );
+
   @override
   String? reconciledCollectionEntryId(String localId) => _moves[localId];
 
@@ -1671,7 +1856,6 @@ class GameCollectionRepositoryImpl
     userId: row.userId,
     platformGameId: row.platformGameId,
     medium: GameMedium.fromWire(row.medium),
-    releaseId: row.releaseId,
     quantity: row.quantity,
     rating: row.rating,
     playCount: row.playCount,
@@ -1730,7 +1914,6 @@ class GameCollectionRepositoryImpl
         userId: m.userId,
         platformGameId: m.platformGameId,
         medium: m.medium.toWire(),
-        releaseId: Value(m.releaseId),
         quantity: Value(m.quantity),
         rating: Value(m.rating),
         playCount: Value(m.playCount),

@@ -81,7 +81,7 @@ void main() {
     test('an edit queued behind the acknowledged add stays applied, '
         'and the row stays dirty', () async {
       final added = await add();
-      await repo.updateCollectionEntry(id: added.id, quantity: 2);
+      await repo.updateCollectionEntry(id: added.id, comment: 'Edited');
       final [addOp, updateOp] = await queue.getAllEntries();
 
       await repo.reconcileFromServer(
@@ -91,7 +91,7 @@ void main() {
 
       final row = await onlyRow();
       expect(row.id, _kServerId);
-      expect(row.quantity, 2);
+      expect(row.comment, 'Edited');
       expect(row.isDirty, isTrue);
       expect(row.isLocalOnly, isFalse);
       expect(row.deletedAt, isNull);
@@ -109,7 +109,7 @@ void main() {
       // Today's backend always assigns its own id; this pins the client
       // branch that skips the remap.
       final added = await add();
-      await repo.updateCollectionEntry(id: added.id, quantity: 2);
+      await repo.updateCollectionEntry(id: added.id, comment: 'Edited');
       final [addOp, _] = await queue.getAllEntries();
 
       await repo.reconcileFromServer(
@@ -119,7 +119,7 @@ void main() {
 
       final row = await onlyRow();
       expect(row.id, added.id);
-      expect(row.quantity, 2);
+      expect(row.comment, 'Edited');
       expect(row.isDirty, isTrue);
     });
 
@@ -142,7 +142,7 @@ void main() {
     test('an edit that exhausts after the acknowledgement never reads '
         'as cleanly synced', () async {
       final added = await add();
-      await repo.updateCollectionEntry(id: added.id, quantity: 2);
+      await repo.updateCollectionEntry(id: added.id, comment: 'Edited');
       final [addOp, updateOp] = await queue.getAllEntries();
 
       await repo.reconcileFromServer(
@@ -152,7 +152,7 @@ void main() {
       await exhaust(updateOp.id);
 
       final row = await onlyRow();
-      expect(row.quantity, 2);
+      expect(row.comment, 'Edited');
       expect(row.isDirty, isTrue);
       // The count no longer includes the edit. Surfacing an exhausted op is
       // #190's; this suite only pins that the row doesn't say "synced".
@@ -162,7 +162,7 @@ void main() {
     test('an edit that exhausted before the acknowledgement is still '
         'replayed', () async {
       final added = await add();
-      await repo.updateCollectionEntry(id: added.id, quantity: 2);
+      await repo.updateCollectionEntry(id: added.id, comment: 'Edited');
       final [addOp, updateOp] = await queue.getAllEntries();
       await exhaust(updateOp.id);
 
@@ -172,14 +172,14 @@ void main() {
       );
 
       final row = await onlyRow();
-      expect(row.quantity, 2);
+      expect(row.comment, 'Edited');
       expect(row.isDirty, isTrue);
     });
 
     test('an edit a sender holds right now is replayed, and moved to the '
         'server id for its retry', () async {
       final added = await add();
-      await repo.updateCollectionEntry(id: added.id, quantity: 2);
+      await repo.updateCollectionEntry(id: added.id, comment: 'Edited');
       final [addOp, updateOp] = await queue.getAllEntries();
       expect(await queue.claim(updateOp.id), isTrue);
 
@@ -189,7 +189,7 @@ void main() {
       );
 
       final row = await onlyRow();
-      expect(row.quantity, 2);
+      expect(row.comment, 'Edited');
       expect(row.isDirty, isTrue);
       final claimed = (await queue.getAllEntries()).singleWhere(
         (e) => e.id == updateOp.id,
@@ -206,9 +206,9 @@ void main() {
       // The first acknowledgement moves the id. Every later one must still
       // find the exhausted op, under the server id.
       final added = await add();
-      await repo.updateCollectionEntry(id: added.id, quantity: 2);
-      final [addOp, quantityOp] = await queue.getAllEntries();
-      await exhaust(quantityOp.id);
+      await repo.updateCollectionEntry(id: added.id, comment: 'Edited');
+      final [addOp, commentOp] = await queue.getAllEntries();
+      await exhaust(commentOp.id);
       await repo.reconcileFromServer(
         _server(),
         completedSyncQueueId: addOp.id,
@@ -223,7 +223,7 @@ void main() {
 
       final row = await onlyRow();
       expect(row.rating, 5);
-      expect(row.isDirty, isTrue, reason: 'the quantity edit never landed');
+      expect(row.isDirty, isTrue, reason: 'the comment edit never landed');
     });
 
     test(
@@ -251,7 +251,7 @@ void main() {
       final added = await add();
       await repo.removeFromCollection(added.id);
       await add(quantity: 3);
-      final [addOp, removeOp, _] = await queue.getAllEntries();
+      final [addOp, removeOp, ...] = await queue.getAllEntries();
 
       await repo.reconcileFromServer(
         _server(),
@@ -284,7 +284,7 @@ void main() {
 
     test('acknowledging the last queued op leaves the row clean', () async {
       final added = await add();
-      await repo.updateCollectionEntry(id: added.id, quantity: 2);
+      await repo.updateCollectionEntry(id: added.id, comment: 'Edited');
       final [addOp, updateOp] = await queue.getAllEntries();
 
       await repo.reconcileFromServer(
@@ -292,12 +292,12 @@ void main() {
         completedSyncQueueId: addOp.id,
       );
       await repo.reconcileFromServer(
-        _server(quantity: 2),
+        _server(comment: 'Edited'),
         completedSyncQueueId: updateOp.id,
       );
 
       final row = await onlyRow();
-      expect(row.quantity, 2);
+      expect(row.comment, 'Edited');
       expect(row.isDirty, isFalse);
       expect(row.isLocalOnly, isFalse);
     });
@@ -329,26 +329,26 @@ void main() {
       // An expired lease lets one op be delivered twice. By the second
       // acknowledgement the first has completed it, so it is no longer
       // outstanding; it must still be placed among the others, or the
-      // exhausted quantity 2 is replayed over the server's 5.
+      // exhausted 'Two' is replayed over the server's 'Five'.
       final mark = await repo.removalMark();
       await repo.mergeFromServer([_server()], removalsSince: mark);
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 2);
-      await repo.updateCollectionEntry(id: _kServerId, quantity: 5);
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Five');
       await repo.updateCollectionEntry(id: _kServerId, rating: 4);
       final [olderOp, deliveredTwice, _] = await queue.getAllEntries();
       await exhaust(olderOp.id);
 
       await repo.reconcileFromServer(
-        _server(quantity: 5),
+        _server(comment: 'Five'),
         completedSyncQueueId: deliveredTwice.id,
       );
       await repo.reconcileFromServer(
-        _server(quantity: 5),
+        _server(comment: 'Five'),
         completedSyncQueueId: deliveredTwice.id,
       );
 
       final row = await onlyRow();
-      expect(row.quantity, 5);
+      expect(row.comment, 'Five');
       expect(row.rating, 4, reason: 'the newer edit is still replayed');
       expect(row.isDirty, isTrue);
     });

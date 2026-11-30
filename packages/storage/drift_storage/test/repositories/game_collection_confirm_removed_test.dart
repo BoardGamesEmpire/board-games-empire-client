@@ -120,7 +120,10 @@ void main() {
       expect(row.isLocalOnly, isTrue);
       expect(row.quantity, 2);
       final pending = await queue.getPendingEntries();
-      expect(pending.single.operation, isA<AddToCollectionOperation>());
+      expect(pending.map((queued) => queued.operation), [
+        isA<AddToCollectionOperation>(),
+        isA<AddCopyOperation>(),
+      ]);
     });
 
     test('with no local row, completes the removal alone', () async {

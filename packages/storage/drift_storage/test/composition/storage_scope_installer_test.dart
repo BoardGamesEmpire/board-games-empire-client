@@ -262,7 +262,6 @@ void main() {
           localId: 'local-1',
           platformGameId: 'pg-1',
           medium: 'Physical',
-          quantity: 1,
         ),
       );
       final notice = container.get<UnsentChangesNoticeRepository>();

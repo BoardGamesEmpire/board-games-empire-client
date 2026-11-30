@@ -46,7 +46,6 @@ void main() {
         localId: '',
         platformGameId: '',
         medium: '',
-        quantity: 0,
       ),
     );
   });
@@ -116,12 +115,12 @@ void main() {
 
     test('leaves a dirty row untouched, values and flags', () async {
       await repo.mergeFromServer([_server()], removalsSince: mark);
-      await repo.updateCollectionEntry(id: 'gc-server', quantity: 9);
+      await repo.updateCollectionEntry(id: 'gc-server', rating: 9);
 
       await repo.mergeFromServer([_server()], removalsSince: mark);
 
       final entry = (await repo.getCollection()).single;
-      expect(entry.quantity, 9);
+      expect(entry.rating, 9);
       expect(entry.isDirty, isTrue);
     });
 
@@ -172,14 +171,14 @@ void main() {
 
     test('a server tombstone skips a dirty row', () async {
       await repo.mergeFromServer([_server()], removalsSince: mark);
-      await repo.updateCollectionEntry(id: 'gc-server', quantity: 9);
+      await repo.updateCollectionEntry(id: 'gc-server', rating: 9);
 
       await repo.mergeFromServer([
         _server(deletedAt: DateTime.utc(2026, 3)),
       ], removalsSince: mark);
 
       final entry = (await repo.getCollection()).single;
-      expect(entry.quantity, 9);
+      expect(entry.rating, 9);
       expect(entry.isDirty, isTrue);
     });
 

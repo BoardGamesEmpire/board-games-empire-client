@@ -441,9 +441,10 @@ class SyncQueueRepositoryImpl
   static bool _targets(String payload, String collectionId) =>
       _targetOf(payload) == collectionId;
 
-  /// The collection entry [payload]'s op targets: an add's local id, or an
-  /// update's or removal's collection id. Null for a household or event op,
-  /// which belong to no entry, and for a payload that won't decode.
+  /// The collection entry [payload]'s op targets: an entry add's local id, or
+  /// the collection id of any other, a copy's add or removal included. Null
+  /// for a household or event op, which belong to no entry, and for a payload
+  /// that won't decode.
   static String? _targetOf(String payload) {
     final SyncOperation op;
     try {
@@ -455,6 +456,8 @@ class SyncQueueRepositoryImpl
       AddToCollectionOperation() => op.localId,
       UpdateCollectionOperation() => op.collectionId,
       RemoveFromCollectionOperation() => op.collectionId,
+      AddCopyOperation() => op.collectionId,
+      RemoveCopyOperation() => op.collectionId,
       CreateHouseholdOperation() => null,
       CreateEventOperation() => null,
     };
@@ -555,8 +558,8 @@ class SyncQueueRepositoryImpl
     return deleted == 1;
   }
 
-  /// Returns [op] pointed at [newId]; null for an op that targets no
-  /// collection entry.
+  /// Returns [op] pointed at [newId], with every other field as it was
+  /// queued; null for an op that targets no collection entry.
   ///
   /// The caller passes only ops [getOutstandingOpsFor] matched, so which
   /// ops target the entry is decided there, once. No wildcard: like the
@@ -568,21 +571,35 @@ class SyncQueueRepositoryImpl
         localId: newId,
         platformGameId: op.platformGameId,
         medium: op.medium,
-        quantity: op.quantity,
+        copyId: op.copyId,
         rating: op.rating,
         comment: op.comment,
         raised: op.raised,
       ),
       UpdateCollectionOperation() => UpdateCollectionOperation(
         collectionId: newId,
-        quantity: op.quantity,
         rating: op.rating,
         playAgain: op.playAgain,
         favorite: op.favorite,
         comment: op.comment,
+        clear: op.clear,
       ),
       RemoveFromCollectionOperation() => RemoveFromCollectionOperation(
         collectionId: newId,
+        reason: op.reason,
+        removedOn: op.removedOn,
+      ),
+      AddCopyOperation() => AddCopyOperation(
+        collectionId: newId,
+        clientRequestId: op.clientRequestId,
+        draft: op.draft,
+      ),
+      RemoveCopyOperation() => RemoveCopyOperation(
+        collectionId: newId,
+        copyId: op.copyId,
+        reason: op.reason,
+        removedOn: op.removedOn,
+        emptied: op.emptied,
       ),
       CreateHouseholdOperation() => null,
       CreateEventOperation() => null,

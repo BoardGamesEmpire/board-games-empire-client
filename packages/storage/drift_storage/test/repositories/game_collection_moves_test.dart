@@ -226,15 +226,15 @@ void main() {
       final reconciling = reconcile(added);
       final updated = await repo.updateCollectionEntry(
         id: added.entry.id,
-        quantity: 3,
+        rating: 3,
       );
       await reconciling;
 
       expect(updated.entry.id, _kServerId);
-      expect(updated.entry.quantity, 3);
+      expect(updated.entry.rating, 3);
       expect(updated.operation.collectionId, _kServerId);
       final row = await serverRow();
-      expect(row?.quantity, 3);
+      expect(row?.rating, 3);
       expect(row?.isDirty, isTrue);
     });
 
@@ -277,7 +277,7 @@ void main() {
 
     test('an id with no row and no move still throws', () async {
       await expectLater(
-        repo.updateCollectionEntry(id: 'gc-unknown', quantity: 2),
+        repo.updateCollectionEntry(id: 'gc-unknown', rating: 2),
         throwsStateError,
       );
       await expectLater(
