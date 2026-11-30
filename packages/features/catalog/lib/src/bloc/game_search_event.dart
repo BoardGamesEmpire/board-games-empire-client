@@ -1,5 +1,5 @@
 import 'package:equatable/equatable.dart';
-
+import 'package:game_catalog/src/picks/import_picks_state.dart';
 import 'package:models/domain.dart';
 
 /// Events of `GameSearchBloc`.
@@ -57,4 +57,17 @@ final class GameSearchGameGone extends GameSearchEvent {
 
   @override
   List<Object?> get props => [gameId];
+}
+
+/// Games picked on this screen were imported (#595): the server now holds
+/// them.
+final class GameSearchGamesImported extends GameSearchEvent {
+  const GameSearchGamesImported(this.gameIds);
+
+  /// The id the server gave each game imported, by the DataGateway result it
+  /// was imported from.
+  final Map<ImportPickKey, String> gameIds;
+
+  @override
+  List<Object?> get props => [gameIds];
 }

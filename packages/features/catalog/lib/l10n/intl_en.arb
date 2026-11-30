@@ -361,6 +361,91 @@
   "@catalogSearchPlatformOffline": {
     "description": "Shown under the note that the search failed and these are games saved on this device, when the search is narrowed by platform type. The device doesn't know games' platform types, so nothing can match until that filter is cleared."
   },
+  "catalogPicksSelect": "Select",
+  "@catalogPicksSelect": {
+    "description": "A toggle beside the Filters button on the search screen. On, the data sources' results get checkboxes, and tapping one picks it to import, several at once; off, the picks are dropped. A data source is another catalog of games the server can search, such as BoardGameGeek."
+  },
+  "catalogPicksSelectSpoken": "Select games to import",
+  "@catalogPicksSelectSpoken": {
+    "description": "What a screen reader says for the Select toggle (catalogPicksSelect), which is drawn as 'Select' alone. It should start with the same word as catalogPicksSelect."
+  },
+  "catalogPicksCount": "{count} of {max} picked",
+  "@catalogPicksCount": {
+    "description": "In the bar under the search results while Select is on: how many games are picked to import, out of the most that can be imported at once.",
+    "placeholders": {
+      "count": {"type": "int", "example": "3"},
+      "max": {"type": "int", "example": "10"}
+    }
+  },
+  "catalogPicksImport": "{count, plural, =1{Import 1 game} other{Import {count} games}}",
+  "@catalogPicksImport": {
+    "description": "Button that imports the games picked on the search screen, counting them. It is used twice. In the bar under the search results it opens the pop-up of picked games, and with none picked it is shown but does nothing. In that pop-up it starts the imports, while no expansions are ticked there; with some ticked the pop-up's button is catalogPicksImportWithExpansions.",
+    "placeholders": {
+      "count": {"type": "int", "example": "3"}
+    }
+  },
+  "catalogPicksClear": "Clear",
+  "@catalogPicksClear": {
+    "description": "Button in the bar under the search results that unpicks every game picked to import, and stays in Select mode."
+  },
+  "catalogPicksCancel": "Cancel",
+  "@catalogPicksCancel": {
+    "description": "Button in the bar under the search results that turns Select off: the picks are dropped and the results open their quick looks again."
+  },
+  "catalogPicksLimit": "{max, plural, =1{Only 1 game can be imported at once.} other{Up to {max} games can be imported at once.}}",
+  "@catalogPicksLimit": {
+    "description": "Why no more games can be picked to import: shown in the bar under the search results once the most are picked, and said by a screen reader on each result that can't be picked then.",
+    "placeholders": {
+      "max": {"type": "int", "example": "10"}
+    }
+  },
+  "catalogPicksPopupLabel": "{count, plural, =1{1 picked game} other{{count} picked games}}",
+  "@catalogPicksPopupLabel": {
+    "description": "Title of the pop-up the search screen's Import button (catalogPicksImport) opens, and the pop-up's name for a screen reader. The pop-up lists the games picked to import, each with its expansions to choose from, and then shows how each game's import goes.",
+    "placeholders": {
+      "count": {"type": "int", "example": "3"}
+    }
+  },
+  "catalogPicksSectionSpoken": "{count, plural, =0{{title}, no expansions} =1{{title}, 1 expansion} other{{title}, {count} expansions}}",
+  "@catalogPicksSectionSpoken": {
+    "description": "What a screen reader says for a picked game's heading in the pop-up of picked games, once that game's expansions have been read: the game's title, then how many expansions are listed under it to choose from. The heading is drawn as the title alone. It is a button that folds the list away, so the screen reader adds 'expanded' or 'collapsed' after it.",
+    "placeholders": {
+      "title": {"type": "String", "example": "Catan"},
+      "count": {"type": "int", "example": "12"}
+    }
+  },
+  "catalogPicksImportWithExpansions": "{games, plural, =1{Import 1 game} other{Import {games} games}} {expansions, plural, =1{and 1 expansion} other{and {expansions} expansions}}",
+  "@catalogPicksImportWithExpansions": {
+    "description": "The Import button in the pop-up of picked games (catalogPicksImport there with nothing ticked), once expansions are ticked under any of the games: every picked game is imported, each together with the expansions ticked under it. {games} counts the games, and {expansions} the expansions ticked across all of them.",
+    "placeholders": {
+      "games": {"type": "int", "example": "3"},
+      "expansions": {"type": "int", "example": "5"}
+    }
+  },
+  "catalogPicksSummary": "{total, plural, =1{Importing: {done} of 1 game done} other{Importing: {done} of {total} games done}}",
+  "@catalogPicksSummary": {
+    "description": "In the pop-up of picked games while their imports run: how many of the games' imports have ended, whether or not the game was imported, out of all the games being imported. A screen reader says it each time the count changes.",
+    "placeholders": {
+      "done": {"type": "int", "example": "2"},
+      "total": {"type": "int", "example": "3"}
+    }
+  },
+  "catalogPicksSummaryEnded": "{notImported, plural, =0{{imported, plural, =1{1 game imported.} other{{imported} games imported.}}} other{{imported, plural, =0{No games imported, {notImported} not imported.} =1{1 game imported, {notImported} not imported.} other{{imported} games imported, {notImported} not imported.}}}}",
+  "@catalogPicksSummaryEnded": {
+    "description": "Takes the place of catalogPicksSummary in the pop-up of picked games once every import has ended: how many games were imported, then how many were not. A game is not imported when its import failed or was cancelled, or when the server is still working on it. With none left out, only the first count is said.",
+    "placeholders": {
+      "imported": {"type": "int", "example": "2"},
+      "notImported": {"type": "int", "example": "1"}
+    }
+  },
+  "catalogPicksSummaryEndedIncomplete": "{summary} {incomplete, plural, =1{The import of 1 imported game didn't finish.} other{The imports of {incomplete} imported games didn't finish.}}",
+  "@catalogPicksSummaryEndedIncomplete": {
+    "description": "catalogPicksSummaryEnded followed by a second sentence, shown and announced in its place when some of the games it counts as imported were imported without everything else in their import: an expansion chosen with the game, or a base game it needs, failed or was cancelled, or the server is still importing it as the client stops checking. The second sentence names the imported games, so it isn't heard as the games the first says were not imported. 'Didn't finish' covers both a failure and one still running, so it doesn't call either a failure. {summary} is the whole catalogPicksSummaryEnded sentence, and {incomplete} counts those games. Each such game says which in its own section (catalogImportPartlyCompleted, catalogImportStillRunningImported).",
+    "placeholders": {
+      "summary": {"type": "String", "example": "3 games imported."},
+      "incomplete": {"type": "int", "example": "1"}
+    }
+  },
   "catalogDetailTitle": "Game",
   "@catalogDetailTitle": {
     "description": "Title of a game's screen until the game has loaded, and when it cannot be shown."
@@ -830,6 +915,13 @@
   "catalogExpansionsSelectAll": "Select all",
   "@catalogExpansionsSelectAll": {
     "description": "Checkbox that ticks every expansion of a data source that can be ticked, or clears them. Mixed while only some are ticked."
+  },
+  "catalogExpansionsSelectAllOf": "Select all expansions of {subject}",
+  "@catalogExpansionsSelectAllOf": {
+    "description": "What a screen reader says for a Select all checkbox (drawn as 'Select all') where several games' expansion checklists share a pop-up, naming the game whose expansions it ticks (#595).",
+    "placeholders": {
+      "subject": {"type": "String", "example": "Catan"}
+    }
   },
   "catalogExpansionOnServer": "On this server",
   "@catalogExpansionOnServer": {

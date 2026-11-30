@@ -34,6 +34,29 @@ sealed class GameImportState extends Equatable {
   /// until a poll has answered.
   List<ImportJob> get jobs => const [];
 
+  /// The requested game's id once the server holds it, whatever the rest of
+  /// its import is doing: from its own job's completion, while the others
+  /// still run, through every end that left it on the server. Null until
+  /// then, and for an import that ended without it.
+  ///
+  /// The one rule for whether an import made its game (#595). A host that
+  /// offers Open, or counts the games imported, does so only once the import
+  /// is no longer under way, so the two agree; one that hears where the
+  /// imports were left reads it as it stands, so a game held mid-import is
+  /// still known to be held.
+  String? get heldGameId => switch (this) {
+    GameImportCompleted(:final gameId) ||
+    GameImportPartlyCompleted(:final gameId) => gameId,
+    GameImportStillRunning(:final gameId) => gameId,
+    GameImportInProgress(:final jobs) => switch (jobs
+        .where((job) => job.origin == ImportJobOrigin.requested)
+        .firstOrNull) {
+      ImportJob(status: ImportJobStatus.completed, :final gameId) => gameId,
+      _ => null,
+    },
+    GameImportStarting() || GameImportFailed() => null,
+  };
+
   @override
   List<Object?> get props => [jobs];
 }

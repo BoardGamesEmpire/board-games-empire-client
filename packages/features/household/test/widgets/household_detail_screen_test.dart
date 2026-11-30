@@ -2969,6 +2969,216 @@ void main() {
 
         expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
       });
+
+      group("the outcome banner's Dismiss (#742)", () {
+        /// Removes Zed and lets the roster drop his row, which sends focus
+        /// to the banner's Dismiss.
+        Future<void> focusDismiss(
+          WidgetTester tester, {
+          HouseholdMember? alsoListed,
+        }) async {
+          when(() => remote.remove(any(), any())).thenAnswer((_) async => zed);
+          await tester.pumpWidget(withMembers());
+          await settleWith(
+            tester,
+            roster: [owner, ?alsoListed, zed],
+          );
+          await confirmFromKeyboard(tester, 'u-2', down: toRemove);
+          await tester.pumpAndSettle();
+          members.add([owner, ?alsoListed]);
+          await tester.pumpAndSettle();
+          expectFocusOnDismiss(tester);
+        }
+
+        /// What Enter on the Dismiss does, without the pump that follows a
+        /// key event, so that the test can act before the frame.
+        void pressDismiss(WidgetTester tester) =>
+            tester.widget<TextButton>(dismiss).onPressed!();
+
+        void expectFocusOnCount(WidgetTester tester) {
+          expect(outcome(), findsNothing);
+          expect(
+            FocusManager.instance.primaryFocus,
+            same(Focus.of(tester.element(count))),
+          );
+          expect(
+            tester.getSemantics(count),
+            isSemantics(label: '1 member', isHeader: true, isFocused: true),
+          );
+        }
+
+        testWidgets('pressed from the keyboard, it hands focus to the member '
+            'count', (tester) async {
+          await focusDismiss(tester);
+
+          await press(tester, LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+
+          expectFocusOnCount(tester);
+        });
+
+        testWidgets('pressed with Space, it hands focus to the member count', (
+          tester,
+        ) async {
+          await focusDismiss(tester);
+
+          await press(tester, LogicalKeyboardKey.space);
+          await tester.pumpAndSettle();
+
+          expectFocusOnCount(tester);
+        });
+
+        for (final (strategy, shown) in [
+          (FocusHighlightStrategy.alwaysTraditional, true),
+          (FocusHighlightStrategy.alwaysTouch, false),
+        ]) {
+          testWidgets('under ${strategy.name}, a member count out of view is '
+              '${shown ? 'brought into view' : 'left there'}', (tester) async {
+            await focusDismiss(tester);
+            FocusManager.instance.highlightStrategy = strategy;
+            addTearDown(
+              () => FocusManager.instance.highlightStrategy =
+                  FocusHighlightStrategy.automatic,
+            );
+            tester.view
+              ..devicePixelRatio = 1
+              ..physicalSize = const Size(400, 200);
+            addTearDown(tester.view.reset);
+            await tester.pumpAndSettle();
+            final page = find.byType(Scrollable).first;
+            final position = tester.state<ScrollableState>(page).position;
+            position.jumpTo(
+              position.pixels +
+                  tester.getRect(count).bottom -
+                  tester.getRect(page).top,
+            );
+            await tester.pump();
+            final before = position.pixels;
+            expect(
+              tester.getRect(count).bottom,
+              lessThanOrEqualTo(tester.getRect(page).top),
+            );
+
+            await press(tester, LogicalKeyboardKey.enter);
+            await tester.pumpAndSettle();
+
+            expectFocusOnCount(tester);
+            if (shown) {
+              expect(
+                tester.getRect(count).top,
+                greaterThanOrEqualTo(tester.getRect(page).top),
+              );
+              expect(
+                tester.getRect(count).bottom,
+                lessThanOrEqualTo(tester.getRect(page).bottom),
+              );
+            } else {
+              expect(position.pixels, before);
+            }
+          });
+        }
+
+        testWidgets('pressed by a screen reader while focus is elsewhere, it '
+            'moves nothing', (tester) async {
+          await tester.pumpWidget(withMembers());
+          await settleWith(tester, roster: [owner, zed]);
+          when(() => remote.remove(any(), any())).thenAnswer((_) async => zed);
+          await confirmFromKeyboard(tester, 'u-2', down: toRemove);
+          await tester.pumpAndSettle();
+          expect(inOutcome('Removed from the household.'), findsOneWidget);
+          // The menu is still listed, so focus is still on its button, not
+          // on Dismiss.
+          expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+
+          // A screen reader's tap moves no keyboard focus.
+          tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+          await tester.pumpAndSettle();
+
+          expect(outcome(), findsNothing);
+          expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+        });
+
+        testWidgets('pressed with focus on nothing, it hands none on', (
+          tester,
+        ) async {
+          when(() => remote.remove(any(), any())).thenAnswer((_) async => zed);
+          await tester.pumpWidget(withMembers());
+          await settleWith(tester, roster: [owner, zed]);
+          await confirmFromKeyboard(tester, 'u-2', down: toRemove);
+          await tester.pumpAndSettle();
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pump();
+          final before = FocusManager.instance.primaryFocus;
+          expect(before, isA<FocusScopeNode>());
+
+          tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+          await tester.pumpAndSettle();
+
+          expect(outcome(), findsNothing);
+          expect(FocusManager.instance.primaryFocus, same(before));
+        });
+
+        testWidgets('focus the user moves before the frame that takes the '
+            'banner away stays where they put it', (tester) async {
+          final amy = _member('u-3', displayName: 'Amy');
+          await focusDismiss(tester, alsoListed: amy);
+
+          pressDismiss(tester);
+          menuFocus(tester, 'u-3').requestFocus();
+          await tester.pumpAndSettle();
+
+          expect(outcome(), findsNothing);
+          expect(menuFocus(tester, 'u-3').hasPrimaryFocus, isTrue);
+        });
+
+        testWidgets("another member's answer that keeps the banner up keeps "
+            'focus on its Dismiss', (tester) async {
+          // Amy's removal is on its way while Zed's answers.
+          final amyReply = Completer<HouseholdMember>();
+          final amy = _member('u-3', displayName: 'Amy');
+          when(() => remote.remove(any(), 'm-u-3'))
+              .thenAnswer((_) => amyReply.future);
+          when(() => remote.remove(any(), 'm-u-2'))
+              .thenAnswer((_) async => zed);
+          await tester.pumpWidget(withMembers());
+          await settleWith(tester, roster: [owner, amy, zed]);
+          await choose(tester, 'u-3', HouseholdDetailScreen.removeKey);
+          await tester.tap(find.byKey(HouseholdDetailScreen.removeConfirmKey));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          // Amy's spinner keeps the page from settling.
+          await tester.tap(menuOf('u-2'));
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.tap(find.byKey(HouseholdDetailScreen.removeKey));
+          // A menu item's onPressed runs after the frame.
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.tap(find.byKey(HouseholdDetailScreen.removeConfirmKey));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(inOutcome('Removed from the household.'), findsOneWidget);
+          tester.widget<TextButton>(dismiss).focusNode!.requestFocus();
+          await tester.pump();
+          expectFocusOnDismiss(tester);
+
+          // Amy's answer lands in the turn of the press, so the bloc's two
+          // states reach one build: the banner stays, with Amy's outcome.
+          // It fails, so that its message isn't Zed's.
+          pressDismiss(tester);
+          amyReply.completeError(
+            const HouseholdMemberTransientException('down'),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+
+          expect(inOutcome('Removed from the household.'), findsNothing);
+          expect(
+            inOutcome("Couldn't reach the server. Try again."),
+            findsOneWidget,
+          );
+          expectFocusOnDismiss(tester);
+        });
+      });
     });
   });
 

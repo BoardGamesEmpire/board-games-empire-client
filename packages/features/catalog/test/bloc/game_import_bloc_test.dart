@@ -108,6 +108,7 @@ void main() {
       externalId: '926',
       newCorrelationId: () => 'corr-${++minted}',
       wait: wait ?? (_) async {},
+      pollInterval: const Duration(seconds: 2),
       baseDeadline: const Duration(seconds: 6),
     );
   }
@@ -1024,6 +1025,7 @@ void main() {
       externalId: '926',
       newCorrelationId: () => 'corr-1',
       wait: (_) async {},
+      pollInterval: const Duration(seconds: 2),
       baseDeadline: const Duration(seconds: 4),
     ),
     act: (bloc) => bloc.add(const GameImportRequested()),
@@ -1157,6 +1159,97 @@ void main() {
         verify: (_) => expect(remote.calls, [started, startedAgain]),
       );
     }
+  });
+
+  // The server limits each route, and a poll every 2 s sat close to it (#595).
+  test('polls every 4 seconds by default', () async {
+    queues();
+    polls([_batch(ImportJobStatus.completed, gameId: 'g_seafarers')]);
+    final waits = <Duration>[];
+    final bloc = GameImportBloc(
+      remote: remote,
+      gatewayId: 'dg_bgg',
+      externalId: '926',
+      newCorrelationId: () => 'corr-1',
+      wait: (duration) async => waits.add(duration),
+    );
+    addTearDown(bloc.close);
+
+    bloc.add(const GameImportRequested());
+    await pumpEventQueue();
+
+    expect(waits.first, const Duration(seconds: 4));
+  });
+
+  group('a batch read elsewhere', () {
+    var reads = 0;
+
+    setUp(() => reads = 0);
+
+    /// A bloc that reads its batch through [read] and sends no `fetchImport`.
+    GameImportBloc readingThrough(
+      Future<ImportBatch?> Function(String batchId) read, {
+      Duration baseDeadline = GameImportBloc.defaultBaseDeadline,
+    }) => GameImportBloc(
+      remote: remote,
+      gatewayId: 'dg_bgg',
+      externalId: '926',
+      newCorrelationId: () => 'corr-1',
+      wait: (_) async {},
+      baseDeadline: baseDeadline,
+      readBatch: read,
+    );
+
+    blocTest<GameImportBloc, GameImportState>(
+      'a null read keeps polling',
+      setUp: queues,
+      build: () {
+        final answers = Queue<ImportBatch?>.of([
+          null,
+          null,
+          _batch(ImportJobStatus.completed, gameId: 'g_seafarers'),
+        ]);
+        return readingThrough((_) async {
+          reads++;
+          return answers.removeFirst();
+        });
+      },
+      act: (bloc) => bloc.add(const GameImportRequested()),
+      expect: () => [
+        const GameImportStarting(),
+        const GameImportInProgress(running: false),
+        GameImportCompleted(
+          gameId: 'g_seafarers',
+          jobs: [_req(ImportJobStatus.completed, gameId: 'g_seafarers')],
+        ),
+      ],
+      verify: (_) => expect(reads, 3),
+    );
+
+    blocTest<GameImportBloc, GameImportState>(
+      'nulls until the deadline end as still running',
+      setUp: queues,
+      build: () => readingThrough(
+        (_) async => null,
+        baseDeadline: const Duration(seconds: 8),
+      ),
+      act: (bloc) => bloc.add(const GameImportRequested()),
+      expect: () => const [
+        GameImportStarting(),
+        GameImportInProgress(running: false),
+        GameImportStillRunning(),
+      ],
+    );
+
+    blocTest<GameImportBloc, GameImportState>(
+      'readBatch replaces fetchImport',
+      setUp: queues,
+      build: () => readingThrough(
+        (_) async => _batch(ImportJobStatus.completed, gameId: 'g_seafarers'),
+      ),
+      act: (bloc) => bloc.add(const GameImportRequested()),
+      verify: (_) => expect(remote.calls, [started]),
+    );
   });
 
   test('closing stops the polling', () async {

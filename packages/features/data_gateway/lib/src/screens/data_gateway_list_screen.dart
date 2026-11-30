@@ -56,7 +56,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// answer changes. One that goes with keyboard focus hands it to the banner's
 /// Dismiss while an outcome shows, else from a row's menu to its own row when
 /// rows open, else to the page's heading, which is no Tab stop but is always
-/// there.
+/// there. The same goes for a control that anything else takes away, and for a
+/// row and the Dismiss (#692).
 ///
 /// A refused read is the access-denied surface, with nothing to act on. A
 /// refused change is reported in the banner, which says why. Both ask the
@@ -184,102 +185,99 @@ class _DataGatewayListViewState extends State<_DataGatewayListView> {
         FocusNode(debugLabel: 'data gateway menu $id', canRequestFocus: false),
   );
 
-  static bool _offersMenus(DataGatewayListReady state) =>
-      state.mayUpdate || state.mayDelete;
-
-  /// Whether [current] takes away a control [previous] offered, because the
-  /// caller's access fell (#456): the Add button, or every row's menu.
-  static bool _takesControlAway(
-    DataGatewayListState previous,
-    DataGatewayListState current,
-  ) =>
-      previous is DataGatewayListReady &&
-      current is DataGatewayListReady &&
-      ((previous.mayCreate && !current.mayCreate) ||
-          (_offersMenus(previous) && !_offersMenus(current)));
-
-  /// When the control that goes has keyboard focus, hands it on (#456).
+  /// Hands keyboard focus on when the control that has it goes (#456, #692),
+  /// whatever takes it: the caller's access falling, a read refused or
+  /// failed, a read without the row, an action that runs in the menu's place,
+  /// or the Dismiss's own press.
   ///
   /// Left to go with the control, focus would fall back on whatever had it
-  /// before, or on the page with nothing to show for it. Access can fall at
-  /// any time, whenever the session asks again, so it goes somewhere chosen:
+  /// before, or on the page with nothing to show for it. So it goes somewhere
+  /// chosen:
   ///
   /// - the banner's Dismiss, while an outcome shows, as on the detail screen;
   /// - else from a row's menu to its own row, when rows open and the row is
   ///   still built: the stop just before the menu, on the DataGateway the
   ///   user was at;
   /// - else to the page's heading, which is always there, with rows that
-  ///   don't open and with none at all, and once a read refused or failed
-  ///   meanwhile has taken the list away. The next Tab goes on from the top
-  ///   of the page, to whatever control is left.
+  ///   don't open and with none at all, and once a read refused or failed has
+  ///   taken the list away. The next Tab goes on from the top of the page, to
+  ///   whatever control is left.
   ///
-  /// Runs before the frame that takes the control away, while it still has
+  /// Runs on every state, before its frame, while the control still has
   /// focus, and hands it on after that frame. Not if the user has moved focus
-  /// meanwhile, and not if access has given the control back by then.
-  void _onControlTakenAway(BuildContext context, DataGatewayListState state) {
-    if (state is! DataGatewayListReady) return;
-    final addGoes = !state.mayCreate && _add.hasFocus;
-    final menuGoes = _offersMenus(state)
-        ? null
-        : _menus.entries.where((entry) => entry.value.hasFocus).firstOrNull;
-    if (!addGoes && menuGoes == null) return;
+  /// meanwhile, and not if the control can still take focus then.
+  void _onState(BuildContext context, DataGatewayListState state) {
+    final onMenu = _menus.entries
+        .where((entry) => entry.value.hasFocus)
+        .firstOrNull;
+    final onAdd = _add.hasFocus;
+    if (onMenu == null &&
+        !onAdd &&
+        !_dismiss.hasFocus &&
+        !_rows.values.any((row) => row.hasFocus)) {
+      return;
+    }
 
-    final ownRowId = menuGoes != null && widget.onOpen != null
-        ? menuGoes.key
+    final ownRowId = onMenu != null && widget.onOpen != null
+        ? onMenu.key
         : null;
     final focused = FocusManager.instance.primaryFocus;
     final bloc = context.read<DataGatewayListBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(this.context, untouched: focused)) return;
-      final now = bloc.state;
-      final FocusNode target;
-      if (now is DataGatewayListReady) {
-        if (addGoes ? now.mayCreate : _offersMenus(now)) return;
+    // Shown on screen for a keyboard: the banner heads the list, which may be
+    // scrolled past it.
+    handFocusOnAfterFrame(
+      this.context,
+      untouched: focused,
+      to: () {
+        final now = bloc.state;
+        // The Add button can still take focus while it animates out, so it
+        // has stayed only if it is still offered.
+        final addGoes =
+            onAdd && !(now is DataGatewayListReady && now.mayCreate);
+        // A node keeps its context after its widget is gone.
+        final stayed =
+            focused != null &&
+            (focused.context?.mounted ?? false) &&
+            focused.canRequestFocus;
+        if (stayed && !addGoes) return null;
+        // A read refused or failed: the list offers nothing.
+        if (now is! DataGatewayListReady) return _heading;
         // The banner and the row are looked up now, as that frame built them.
-        // It may have dismissed the banner, or taken the row away, and
-        // [_forgetRowsGone] has dropped its node. Or it left the row listed
-        // but out of the built range, where its node would take focus only
-        // once the row is built again.
+        // It may have dismissed the banner, or taken the row away. Or it left
+        // the row listed but out of the built range, where its node would
+        // take focus only once the row is built again.
         final ownRow = ownRowId == null ? null : _rows[ownRowId];
-        target = now.outcome != null
+        return now.outcome != null
             ? _dismiss
             : ownRow?.parent != null
             ? ownRow!
             : _heading;
-      } else {
-        // A read refused or failed meanwhile: the list offers nothing.
-        target = _heading;
-      }
-      target.requestFocus();
-      if (FocusManager.instance.highlightMode ==
-          FocusHighlightMode.traditional) {
-        // The banner heads the list, which may be scrolled past it.
-        target.context?.findRenderObject()?.showOnScreen();
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+      },
+    );
   }
 
   /// Disposes the nodes of rows no longer listed, after the frame that takes
-  /// them down: a [Focus] holds its node until then.
+  /// them down: a [Focus] holds its node until then. A row back by the end of
+  /// that frame keeps its nodes, and focus with them (#692).
   void _forgetRowsGone(BuildContext context, DataGatewayListState state) {
-    final listed = {
-      if (state is DataGatewayListReady)
-        for (final gateway in state.gateways) gateway.id,
-    };
-    final gone = [
-      for (final id in {..._rows.keys, ..._menus.keys})
-        if (!listed.contains(id)) id,
-    ];
-    if (gone.isEmpty) return;
-    final nodes = [
-      for (final id in gone) ...[?_rows.remove(id), ?_menus.remove(id)],
-    ];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final node in nodes) {
-        node.dispose();
-      }
-    });
+    final bloc = context.read<DataGatewayListBloc>();
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        final now = bloc.state;
+        final listed = {
+          if (now is DataGatewayListReady)
+            for (final gateway in now.gateways) gateway.id,
+        };
+        for (final nodes in [_rows, _menus]) {
+          nodes.removeWhere((id, node) {
+            if (listed.contains(id)) return false;
+            node.dispose();
+            return true;
+          });
+        }
+      })
+      ..ensureVisualUpdate();
   }
 
   @override
@@ -300,8 +298,7 @@ class _DataGatewayListViewState extends State<_DataGatewayListView> {
     return MultiBlocListener(
       listeners: [
         BlocListener<DataGatewayListBloc, DataGatewayListState>(
-          listenWhen: _takesControlAway,
-          listener: _onControlTakenAway,
+          listener: _onState,
         ),
         BlocListener<DataGatewayListBloc, DataGatewayListState>(
           listener: _forgetRowsGone,

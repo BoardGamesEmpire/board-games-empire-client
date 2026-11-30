@@ -27,6 +27,7 @@ class FakeGamesRemote implements GamesRemoteDataSource {
   )?
   onStartImport;
   Future<ImportBatch> Function(String batchId)? onFetchImport;
+  Future<List<ImportBatch>> Function(int limit)? onFetchImports;
 
   /// Answers [fetchExpansions]; unscripted, it answers no expansions.
   Future<GameSearchResults> Function(GameExpansionsTarget target)?
@@ -112,6 +113,14 @@ class FakeGamesRemote implements GamesRemoteDataSource {
   Future<ImportBatch> fetchImport(String batchId) {
     calls.add('fetchImport($batchId)');
     return _run(onFetchImport, 'fetchImport')(batchId);
+  }
+
+  @override
+  Future<List<ImportBatch>> fetchImports({
+    int limit = GamesRemoteDataSource.importsPageSize,
+  }) {
+    calls.add('fetchImports($limit)');
+    return _run(onFetchImports, 'fetchImports')(limit);
   }
 
   static T _run<T>(T? handler, String name) =>

@@ -1212,6 +1212,186 @@ void main() {
     );
   });
 
+  group('games imported from the screen (#595)', () {
+    final results = GameSearchResults(
+      local: [hit('g_catan', gameId: 'g_catan')],
+      byDataGateway: {
+        'dg_bgg': [hit('926'), hit('927')],
+        // The same External ID in another DataGateway is another game.
+        'dg_igdb': [hit('926')],
+      },
+    );
+
+    GameSearchSourceHit from(String sourceId, GameSearchHit hit) =>
+        GameSearchSourceHit(
+          source: GameSearchSource(id: sourceId),
+          hit: hit,
+        );
+
+    blocTest<GameSearchBloc, GameSearchState>(
+      'GamesImported marks matching source hits as on the server',
+      setUp: () => remote.onSearch = (_, _, _) async => results,
+      build: build,
+      act: (bloc) async {
+        bloc.add(const GameSearchQueryChanged('catan'));
+        await settle();
+        bloc.add(
+          const GameSearchGamesImported({
+            (gatewayId: 'dg_bgg', externalId: '926'): 'g_seafarers',
+          }),
+        );
+      },
+      skip: 2,
+      expect: () => [
+        GameSearchReady(
+          query: 'catan',
+          onServer: [hit('g_catan', gameId: 'g_catan')],
+          fromSources: [
+            from('dg_bgg', hit('926', gameId: 'g_seafarers')),
+            from('dg_bgg', hit('927')),
+            from('dg_igdb', hit('926')),
+          ],
+        ),
+      ],
+    );
+
+    blocTest<GameSearchBloc, GameSearchState>(
+      'non-matching hits and onServer are unchanged',
+      setUp: () => remote.onSearch = (_, _, _) async => results,
+      build: build,
+      act: (bloc) async {
+        bloc.add(const GameSearchQueryChanged('catan'));
+        await settle();
+        bloc.add(
+          const GameSearchGamesImported({
+            (gatewayId: 'dg_bgg', externalId: '999'): 'g_elsewhere',
+            (gatewayId: 'dg_steam', externalId: '927'): 'g_other',
+          }),
+        );
+        await settle();
+      },
+      skip: 2,
+      // Nothing it names is shown, so there is nothing new to show.
+      expect: () => <GameSearchState>[],
+      verify: (bloc) => expect(
+        bloc.state,
+        GameSearchReady(
+          query: 'catan',
+          onServer: [hit('g_catan', gameId: 'g_catan')],
+          fromSources: [
+            from('dg_bgg', hit('926')),
+            from('dg_bgg', hit('927')),
+            from('dg_igdb', hit('926')),
+          ],
+        ),
+      ),
+    );
+
+    // The server no longer has the game the import made, but the DataGateway
+    // still has the result: it is there to import again, as a result the
+    // screen never imported is. Whichever is heard first: a page opened from
+    // the pop-up can find the game gone before the pop-up has left.
+    for (final goneFirst in [false, true]) {
+      blocTest<GameSearchBloc, GameSearchState>(
+        'an imported game found gone leaves its result not on the server'
+        '${goneFirst ? ', found gone first' : ''}',
+        setUp: () => remote.onSearch = (_, _, _) async => results,
+        build: build,
+        act: (bloc) async {
+          bloc.add(const GameSearchQueryChanged('catan'));
+          await settle();
+          const events = <GameSearchEvent>[
+            GameSearchGamesImported({
+              (gatewayId: 'dg_bgg', externalId: '926'): 'g_seafarers',
+            }),
+            GameSearchGameGone('g_seafarers'),
+          ];
+          (goneFirst ? events.reversed : events).forEach(bloc.add);
+          await settle();
+        },
+        verify: (bloc) => expect(
+          bloc.state,
+          GameSearchReady(
+            query: 'catan',
+            onServer: [hit('g_catan', gameId: 'g_catan')],
+            fromSources: [
+              from('dg_bgg', hit('926')),
+              from('dg_bgg', hit('927')),
+              from('dg_igdb', hit('926')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    blocTest<GameSearchBloc, GameSearchState>(
+      'an imported game found gone and imported again shows as the new game',
+      setUp: () => remote.onSearch = (_, _, _) async => results,
+      build: build,
+      act: (bloc) async {
+        bloc.add(const GameSearchQueryChanged('catan'));
+        await settle();
+        bloc
+          ..add(
+            const GameSearchGamesImported({
+              (gatewayId: 'dg_bgg', externalId: '926'): 'g_seafarers',
+            }),
+          )
+          ..add(const GameSearchGameGone('g_seafarers'))
+          ..add(
+            const GameSearchGamesImported({
+              (gatewayId: 'dg_bgg', externalId: '926'): 'g_again',
+            }),
+          );
+        await settle();
+      },
+      verify: (bloc) => expect(
+        (bloc.state as GameSearchReady).fromSources.first,
+        from('dg_bgg', hit('926', gameId: 'g_again')),
+      ),
+    );
+
+    blocTest<GameSearchBloc, GameSearchState>(
+      "stays marked when the DataGateways' names arrive after it",
+      setUp: () => remote.onSearch = (_, _, _) async => results,
+      build: () {
+        final names = Completer<Map<String, String>>();
+        addTearDown(() {
+          if (!names.isCompleted) names.complete({});
+        });
+        lateNames = names;
+        return build(sourceNames: () => names.future);
+      },
+      act: (bloc) async {
+        bloc.add(const GameSearchQueryChanged('catan'));
+        await settle();
+        bloc.add(
+          const GameSearchGamesImported({
+            (gatewayId: 'dg_bgg', externalId: '926'): 'g_seafarers',
+          }),
+        );
+        await settle();
+        lateNames.complete({'dg_bgg': 'BoardGameGeek'});
+        await settle();
+      },
+      skip: 3,
+      expect: () => [
+        isA<GameSearchReady>().having(
+          (s) => [
+            for (final GameSearchSourceHit(:source, :hit) in s.fromSources)
+              (source.name, hit.externalId, hit.gameId),
+          ],
+          'fromSources',
+          [
+            ('BoardGameGeek', '926', 'g_seafarers'),
+            ('BoardGameGeek', '927', null),
+            (null, '926', null),
+          ],
+        ),
+      ],
+    );
+  });
+
   group('when the server cannot be reached', () {
     late ServerDatabase db;
     late GameRepositoryImpl cache;
@@ -1550,21 +1730,34 @@ void main() {
         search.answer(both, localDone: true, done: true);
         await settle();
       },
-      // No state ever lists the DataGateway's g1.
-      expect: () => [
-        const GameSearchLoading(query: 'catan'),
-        GameSearchReady(
-          query: 'catan',
-          onServer: [hit('g1', gameId: 'g1')],
-          searching: true,
-          streamed: true,
-        ),
-        GameSearchReady(
-          query: 'catan',
-          onServer: [hit('g1', gameId: 'g1')],
-          streamed: true,
-        ),
-      ],
+      // No state ever lists the DataGateway's g1, and this server's row
+      // stands for it.
+      expect: () {
+        final merged = {
+          'g1': [
+            GameSearchSourceHit(
+              source: const GameSearchSource(id: 'dg_bgg'),
+              hit: hit('13', gameId: 'g1'),
+            ),
+          ],
+        };
+        return [
+          const GameSearchLoading(query: 'catan'),
+          GameSearchReady(
+            query: 'catan',
+            onServer: [hit('g1', gameId: 'g1')],
+            mergedSources: merged,
+            searching: true,
+            streamed: true,
+          ),
+          GameSearchReady(
+            query: 'catan',
+            onServer: [hit('g1', gameId: 'g1')],
+            mergedSources: merged,
+            streamed: true,
+          ),
+        ];
+      },
     );
 
     blocTest<GameSearchBloc, GameSearchState>(

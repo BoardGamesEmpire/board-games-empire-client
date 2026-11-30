@@ -6,6 +6,10 @@ import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
+/// How a [GameImportBloc] reads its batch: the batch [batchId] as it stands,
+/// or null when there is no news this round.
+typedef ImportBatchRead = Future<ImportBatch?> Function(String batchId);
+
 /// Imports one DataGateway result into the server, with the expansions chosen
 /// for it, and follows the import until every job in its batch has ended
 /// (#43, #896, #824).
@@ -28,10 +32,15 @@ import 'package:observability/observability.dart';
 ///
 /// ## Following
 ///
-/// Once queued, the batch is polled every [pollInterval] until its jobs have
-/// ended, or until [deadlineFor] its job count has passed, because the server
-/// sets no deadline of its own. The count is the latest poll's, and one job
-/// before the first.
+/// Once queued, the batch is polled every [pollInterval], 4 seconds, until
+/// its jobs have ended, or until [deadlineFor] its job count has passed,
+/// because the server sets no deadline of its own. The count is the latest
+/// poll's, and one job before the first.
+///
+/// The batch is read by `GamesRemoteDataSource.fetchImport`, or by the
+/// `readBatch` the bloc is given, which may answer null for no news this
+/// round: that keeps polling, and counts toward the deadline, as a poll that
+/// got no answer does. A null is not an unknown batch.
 ///
 /// The import ends when no job of the batch is pending or running (#824).
 /// Until then the batch's jobs say where it stands:
@@ -89,11 +98,13 @@ class GameImportBloc extends Bloc<GameImportEvent, GameImportState> {
     this.expansionExternalIds = const [],
     String Function()? newCorrelationId,
     Future<void> Function(Duration)? wait,
-    this.pollInterval = const Duration(seconds: 2),
+    this.pollInterval = const Duration(seconds: 4),
     this.baseDeadline = defaultBaseDeadline,
+    ImportBatchRead? readBatch,
     BgeLogger? logger,
   }) : _newCorrelationId = newCorrelationId ?? uuidV4,
        _wait = wait ?? Future<void>.delayed,
+       _readBatch = readBatch ?? _remote.fetchImport,
        _logger = logger ?? BgeLogger('bge.catalog.import'),
        super(const GameImportStarting()) {
     // One handler for both, so an event that arrives mid-import is dropped.
@@ -109,7 +120,10 @@ class GameImportBloc extends Bloc<GameImportEvent, GameImportState> {
   /// The expansions imported with the game, by their ids at [gatewayId].
   final List<String> expansionExternalIds;
 
-  /// How long each poll waits before it is sent.
+  /// How long each poll waits before it is sent: 4 seconds, 15 polls a minute
+  /// where the server allows 20 on a route. Every 2 seconds was past that, and
+  /// a long import's polls were refused (#595). The deadline counts time, so
+  /// it is the same whatever this is.
   final Duration pollInterval;
 
   /// How long the polls run for a one-job batch before the import is said to
@@ -140,6 +154,7 @@ class GameImportBloc extends Bloc<GameImportEvent, GameImportState> {
   final GamesRemoteDataSource _remote;
   final String Function() _newCorrelationId;
   final Future<void> Function(Duration) _wait;
+  final ImportBatchRead _readBatch;
   final BgeLogger _logger;
 
   /// Whether the first [GameImportRequested] has arrived.
@@ -223,10 +238,10 @@ class GameImportBloc extends Bloc<GameImportEvent, GameImportState> {
       elapsed += pollInterval;
       if (isClosed) return;
 
-      final ImportBatch batch;
+      final ImportBatch? read;
       final request = Stopwatch()..start();
       try {
-        batch = await _remote.fetchImport(batchId);
+        read = await _readBatch(batchId);
       } on GamesRemoteTransientException {
         // No answer from the API says nothing about the import.
         continue;
@@ -244,6 +259,9 @@ class GameImportBloc extends Bloc<GameImportEvent, GameImportState> {
       }
       if (isClosed) return;
 
+      // No news this round, as with no answer from the API: time passes.
+      if (read == null) continue;
+      final batch = read;
       _jobs = batch.jobs;
       _requestedJob = batch.requestedJob;
       deadline = deadlineFor(_jobs.length, base: baseDeadline);

@@ -404,11 +404,11 @@ void main() {
     expect(importButton, findsNothing);
 
     // The chosen expansions' rows are named from the checklist.
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(find.text('Wingspan expansion 1'), findsOneWidget);
     expect(find.text('Wingspan expansion 2'), findsOneWidget);
 
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(imported, ['g1']);
   });
 
@@ -598,14 +598,14 @@ void main() {
     ]);
     await openQuickLook(tester, host());
     await pressImport(tester);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(fetches(), 1);
 
     // Back, as a user leaving mid-import does. The sheet stays mounted
     // through its exit, while each pump below elapses a poll's wait first.
     expect(await tester.binding.handlePopRoute(), isTrue);
     for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
     }
 
     expect(find.byType(SearchHitQuickLook), findsNothing);
@@ -647,7 +647,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     await pressImport(tester);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(fetches(), 1);
 
     pages.value = [
@@ -658,7 +658,7 @@ void main() {
     ];
     await tester.pump();
     for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
     }
 
     expect(find.text('elsewhere'), findsOneWidget);
@@ -676,7 +676,7 @@ void main() {
     ]);
     await openQuickLook(tester, host(mayChooseExpansions: false));
     await pressImport(tester);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(fetches(), 1);
 
     // A page pushed over the quick look: once it has arrived, the quick look
@@ -697,7 +697,7 @@ void main() {
       findsNothing,
     );
     for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
     }
 
     expect(find.text('page'), findsOneWidget);
@@ -714,7 +714,7 @@ void main() {
     ]);
     await openQuickLook(tester, host(mayChooseExpansions: false));
     await pressImport(tester);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(fetches(), 1);
 
     // A dialog over the quick look leaves it in place (#707).
@@ -729,7 +729,7 @@ void main() {
     expect(find.text('cover'), findsOneWidget);
 
     // The import completes under it: nothing opens over the dialog.
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(fetches(), 2);
     await tester.pump();
     expect(imported, isEmpty);
@@ -739,7 +739,7 @@ void main() {
     await tester.pump();
     expect(imported, ['g1']);
 
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     expect(imported, ['g1']);
   });
 
@@ -760,7 +760,7 @@ void main() {
       ),
     );
     await pressImport(tester);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     await tester.pump();
 
     expect(imported, ['g1']);
@@ -1305,13 +1305,13 @@ void main() {
       expect(remote.importedExpansions, [
         ['22'],
       ]);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 1);
       expect(find.byType(GameImportProgress), findsOneWidget);
 
       // Closed, so no poll outlives the test.
       expect(await tester.binding.handlePopRoute(), isTrue);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
     });
 
@@ -1326,7 +1326,7 @@ void main() {
         host(hit: held, mayChooseExpansions: false),
       );
       await pressImport(tester);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 1);
       final panel = tester.state(find.byType(GameImportPanel));
 
@@ -1339,13 +1339,13 @@ void main() {
       expect(find.byType(GameImportProgress), findsOneWidget);
       expect(importButton, findsNothing);
       // Still polled, and never started again.
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 2);
       expect(remote.importedExpansions, [<String>[]]);
 
       // Closed, so no poll outlives the test.
       expect(await tester.binding.handlePopRoute(), isTrue);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
     });
 
@@ -1369,7 +1369,7 @@ void main() {
       // Before the read answers, the import is offered (#1040 governs the
       // answer).
       await pressImport(tester);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 1);
       expect(find.byType(GameImportProgress), findsOneWidget);
       final panel = tester.state(find.byType(GameImportPanel));
@@ -1392,11 +1392,11 @@ void main() {
       );
       // The host stays, with the import it follows, which nothing draws.
       expect(tester.state(find.byType(GameImportPanel)), same(panel));
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 2);
 
       // It ends unseen: no page opens from a game the server refuses.
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 3);
       await tester.pump();
       expect(imported, isEmpty);
@@ -1418,14 +1418,14 @@ void main() {
         host(hit: held, mayChooseExpansions: false),
       );
       await pressImport(tester);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 1);
       expect(find.byType(GameImportProgress), findsOneWidget);
 
       // The refusal and the completing poll land before the quick look has
       // rebuilt without the progress.
       read.completeError(const GamesForbiddenException('403'));
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 2);
       expect(find.byKey(GameQuickLook.unavailableKey), findsOneWidget);
       expect(find.byType(GameImportProgress), findsNothing);
@@ -1446,7 +1446,7 @@ void main() {
         host(hit: held, mayChooseExpansions: false),
       );
       await pressImport(tester);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       expect(fetches(), 1);
       read.completeError(const GamesForbiddenException('403'));
       await tester.pump();
@@ -1455,7 +1455,7 @@ void main() {
 
       expect(await tester.binding.handlePopRoute(), isTrue);
       for (var i = 0; i < 5; i++) {
-        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 4));
       }
 
       expect(find.byType(GameQuickLook), findsNothing);

@@ -16,6 +16,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/connectivity.dart';
 import '../support/fake_data_gateway_remote.dart';
+import '../support/screen_input.dart';
 
 void main() {
   late FakeDataGatewayRemote remote;
@@ -118,6 +119,37 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(item));
     await tester.pumpAndSettle();
+  }
+
+  /// Puts keyboard focus on the control [control] finds, as a click or a
+  /// Tab would: on its own node, with nothing before it in the page's
+  /// history to fall back to.
+  void focusOn(WidgetTester tester, Finder control) => Focus.of(
+    tester.element(
+      find
+          .descendant(
+            of: control,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Icon || widget is Text,
+            ),
+          )
+          .first,
+    ),
+  ).requestFocus();
+
+  /// Expects keyboard focus on the nearest node above the text [label]:
+  /// the heading, a row by its name, or a button by its label. Not on the
+  /// page's scope, which is above every text and where focus falls when
+  /// the control that had it goes.
+  void expectFocusOn(WidgetTester tester, String label) {
+    final focused = FocusManager.instance.primaryFocus;
+    expect(focused, isNot(isA<FocusScopeNode>()));
+    expect(
+      focused,
+      same(
+        Focus.of(tester.element(find.text(label)), createDependency: false),
+      ),
+    );
   }
 
   testWidgets('lists each DataGateway with its address and whether it is '
@@ -323,37 +355,6 @@ void main() {
   });
 
   group('keeping keyboard focus when access takes a control away (#456)', () {
-    /// Puts keyboard focus on the control [control] finds, as a click or a
-    /// Tab would: on its own node, with nothing before it in the page's
-    /// history to fall back to.
-    void focusOn(WidgetTester tester, Finder control) => Focus.of(
-      tester.element(
-        find
-            .descendant(
-              of: control,
-              matching: find.byWidgetPredicate(
-                (widget) => widget is Icon || widget is Text,
-              ),
-            )
-            .first,
-      ),
-    ).requestFocus();
-
-    /// Expects keyboard focus on the nearest node above the text [label]:
-    /// the heading, a row by its name, or a button by its label. Not on the
-    /// page's scope, which is above every text and where focus falls when
-    /// the control that had it goes.
-    void expectFocusOn(WidgetTester tester, String label) {
-      final focused = FocusManager.instance.primaryFocus;
-      expect(focused, isNot(isA<FocusScopeNode>()));
-      expect(
-        focused,
-        same(
-          Focus.of(tester.element(find.text(label)), createDependency: false),
-        ),
-      );
-    }
-
     /// May read DataGateways and add one, and nothing else.
     final mayOnlyAdd = FakeCallerAccessRepository.dataGateway(
       create: AccessExtent.all,
@@ -607,6 +608,296 @@ void main() {
       await tester.pumpAndSettle();
 
       expectFocusOn(tester, 'BGG');
+    });
+  });
+
+  group('keeping keyboard focus when a control goes for another reason '
+      '(#692)', () {
+    DataGatewayListBloc listBloc(WidgetTester tester) =>
+        tester.element(find.text('Data gateways')).read<DataGatewayListBloc>();
+
+    Finder row(String id) => find.byKey(DataGatewayListScreen.rowKey(id));
+    Finder menu(String id) => find.byKey(DataGatewayListScreen.rowMenuKey(id));
+    final add = find.byKey(DataGatewayListScreen.addKey);
+    final banner = find.byKey(DataGatewayListScreen.outcomeKey);
+    final dismiss = find.descendant(
+      of: banner,
+      matching: find.byType(TextButton),
+    );
+
+    /// Reads the list again, as coming back into view does, with focus where
+    /// it is.
+    Future<void> readAgain(WidgetTester tester) async {
+      listBloc(tester).add(const DataGatewayListLoadRequested());
+      await tester.pumpAndSettle();
+    }
+
+    /// The list with rows that open, and with [outcome] a banner above it.
+    Future<void> open(WidgetTester tester, {bool outcome = false}) async {
+      remote
+        ..listing([bgg, steam])
+        ..onDisconnect = (_) async => throw unreachable();
+      await pumpScreen(tester, onOpen: (_, _) {});
+      if (outcome) {
+        await choose(tester, 'dg_1', DataGatewayListScreen.disconnectKey);
+      }
+      expect(banner, outcome ? findsOneWidget : findsNothing);
+    }
+
+    /// Puts focus on [control], which must take it.
+    Future<void> focus(WidgetTester tester, Finder control) async {
+      focusOn(tester, control);
+      await tester.pump();
+      expect(focusIsIn(tester, control), isTrue);
+    }
+
+    for (final (control, target) in [
+      ('a row menu', menu('dg_2')),
+      ('a row', row('dg_2')),
+      ('the Add button', add),
+      ('the Dismiss', dismiss),
+    ]) {
+      for (final (ending, surface, error) in [
+        ('refused', DataGatewayListScreen.deniedKey, forbidden()),
+        ('failed', DataGatewayListScreen.errorKey, unreachable()),
+      ]) {
+        testWidgets('$control with focus hands it to the heading when a read '
+            'is $ending', (tester) async {
+          await open(tester, outcome: control == 'the Dismiss');
+          await focus(tester, target);
+
+          remote.onFetchPage = (_, _) async => throw error;
+          await readAgain(tester);
+
+          expect(find.byKey(surface), findsOneWidget);
+          expect(target, findsNothing);
+          expectFocusOn(tester, 'Data gateways');
+        });
+      }
+    }
+
+    testWidgets('a row with focus hands it to the heading when a read drops '
+        'its DataGateway', (tester) async {
+      await open(tester);
+      await focus(tester, row('dg_2'));
+
+      remote.listing([bgg]);
+      await readAgain(tester);
+
+      expect(row('dg_2'), findsNothing);
+      expectFocusOn(tester, 'Data gateways');
+    });
+
+    testWidgets('a row menu with focus hands it to the heading when a read '
+        'drops its DataGateway', (tester) async {
+      await open(tester);
+      await focus(tester, menu('dg_2'));
+
+      remote.listing([bgg]);
+      await readAgain(tester);
+
+      expect(menu('dg_2'), findsNothing);
+      expectFocusOn(tester, 'Data gateways');
+    });
+
+    testWidgets("a row with focus hands it to the banner's Dismiss when a "
+        'read drops its DataGateway while an outcome shows', (tester) async {
+      await open(tester, outcome: true);
+      await focus(tester, row('dg_2'));
+
+      remote.listing([bgg]);
+      await readAgain(tester);
+
+      expect(row('dg_2'), findsNothing);
+      expectFocusOn(tester, 'Dismiss');
+    });
+
+    testWidgets('the Dismiss pressed hands focus to the heading', (
+      tester,
+    ) async {
+      await open(tester, outcome: true);
+      await focus(tester, dismiss);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expectFocusOn(tester, 'Data gateways');
+    });
+
+    testWidgets('the Dismiss pressed by a screen reader with focus elsewhere '
+        'moves none', (tester) async {
+      await open(tester, outcome: true);
+      await focus(tester, row('dg_2'));
+
+      // A screen reader's tap moves no keyboard focus.
+      tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+      await tester.pumpAndSettle();
+
+      expect(banner, findsNothing);
+      expectFocusOn(tester, 'Steam');
+    });
+
+    for (final (control, target) in [
+      ('the Add button', add),
+      ('the Dismiss', dismiss),
+    ]) {
+      for (final (ending, error) in [
+        ('is refused', forbidden()),
+        ('fails', unreachable()),
+      ]) {
+        testWidgets('$control with focus keeps it when a read $ending and '
+            'the next brings the list back before a frame', (tester) async {
+          await open(tester, outcome: control == 'the Dismiss');
+          await focus(tester, target);
+
+          remote.onFetchPage = (_, _) async => throw error;
+          listBloc(tester).add(const DataGatewayListLoadRequested());
+          await tester.binding.delayed(Duration.zero);
+          expect(listBloc(tester).state, isNot(isA<DataGatewayListReady>()));
+          remote.listing([bgg, steam]);
+          listBloc(tester).add(const DataGatewayListLoadRequested());
+          await tester.binding.delayed(Duration.zero);
+          expect(listBloc(tester).state, isA<DataGatewayListReady>());
+          await tester.pumpAndSettle();
+
+          expect(target, findsOneWidget);
+          expect(focusIsIn(tester, target), isTrue);
+        });
+      }
+    }
+
+    testWidgets("an action chosen from a row's menu by key hands focus to the "
+        'row while it runs in place of the menu', (tester) async {
+      final disconnect = Completer<DataGatewayChangeResult>();
+      await open(tester);
+      remote.onDisconnect = (_) => disconnect.future;
+      await focus(tester, menu('dg_1'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      Focus.of(tester.element(find.text('Disconnect'))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(menu('dg_1'), findsNothing);
+      expectFocusOn(tester, 'BGG');
+
+      disconnect.complete(changed(bgg));
+      await tester.pumpAndSettle();
+      expect(menu('dg_1'), findsOneWidget);
+      expectFocusOn(tester, 'BGG');
+    });
+
+    for (final (control, target) in [
+      ('a row menu', menu('dg_2')),
+      ('a row', row('dg_2')),
+    ]) {
+      testWidgets('$control with focus keeps it when a read drops its '
+          'DataGateway and the next brings it back before a frame', (
+        tester,
+      ) async {
+        await open(tester);
+        await focus(tester, target);
+
+        remote.listing([bgg]);
+        listBloc(tester).add(const DataGatewayListLoadRequested());
+        await tester.binding.delayed(Duration.zero);
+        expect(
+          (listBloc(tester).state as DataGatewayListReady).gateways,
+          [bgg],
+        );
+        remote.listing([bgg, steam]);
+        listBloc(tester).add(const DataGatewayListLoadRequested());
+        await tester.binding.delayed(Duration.zero);
+        await tester.pumpAndSettle();
+
+        expect(target, findsOneWidget);
+        expect(focusIsIn(tester, target), isTrue);
+      });
+    }
+
+    testWidgets('focus the user moves before a read drops the row that had it '
+        'stays where they put it', (tester) async {
+      await open(tester);
+      await focus(tester, row('dg_2'));
+
+      // The answer reaches the screen, and the user moves on before the frame
+      // that takes the row away.
+      remote.listing([bgg]);
+      listBloc(tester).add(const DataGatewayListLoadRequested());
+      await tester.binding.delayed(Duration.zero);
+      focusOn(tester, row('dg_1'));
+      await tester.binding.delayed(Duration.zero);
+      await tester.pumpAndSettle();
+
+      expect(row('dg_2'), findsNothing);
+      expectFocusOn(tester, 'BGG');
+    });
+
+    for (final (strategy, moves) in [
+      (FocusHighlightStrategy.alwaysTraditional, true),
+      (FocusHighlightStrategy.alwaysTouch, false),
+    ]) {
+      testWidgets('a row dropped far down the list hands focus to a Dismiss '
+          'out of view, and ${moves ? 'shows it' : 'leaves the list where it '
+                    'is'}: ${strategy.name}', (tester) async {
+        FocusManager.instance.highlightStrategy = strategy;
+        addTearDown(
+          () => FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic,
+        );
+        await open(tester, outcome: true);
+        final rows = [
+          for (var i = 0; i < 40; i++) gateway('many_$i', name: 'Many $i'),
+        ];
+        remote.listing(rows);
+        await readAgain(tester);
+        await tester.scrollUntilVisible(
+          find.text('Many 20'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await focus(tester, row('many_20'));
+        final list = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        final before = list.pixels;
+        // The banner, at the head of the list, is out of view.
+        expect(before, greaterThan(list.viewportDimension));
+
+        remote.listing([
+          for (final row in rows)
+            if (row.id != 'many_20') row,
+        ]);
+        await readAgain(tester);
+
+        expect(row('many_20'), findsNothing);
+        final node = FocusManager.instance.primaryFocus!;
+        expect(node.debugLabel, 'data gateway dismiss');
+        if (moves) {
+          final view = tester.getRect(find.byType(Scrollable).first);
+          expect(node.rect.top, greaterThanOrEqualTo(view.top));
+          expect(node.rect.bottom, lessThanOrEqualTo(view.bottom));
+        } else {
+          expect(list.pixels, before);
+        }
+      });
+    }
+
+    testWidgets('a control that stays through a read keeps focus', (
+      tester,
+    ) async {
+      await open(tester);
+      await focus(tester, menu('dg_1'));
+
+      remote.listing([bgg]);
+      await readAgain(tester);
+
+      expect(focusIsIn(tester, menu('dg_1')), isTrue);
     });
   });
 

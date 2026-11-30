@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:bge_test_support/access.dart';
 import 'package:bge_test_support/widgets.dart';
@@ -9,6 +10,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_catalog/game_catalog.dart';
+import 'package:game_catalog/src/picks/import_picks_bar.dart';
+import 'package:game_catalog/src/picks/import_picks_cubit.dart';
+import 'package:game_catalog/src/picks/import_picks_popup.dart';
+import 'package:game_catalog/src/picks/import_picks_state.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -793,7 +798,7 @@ void main() {
       await tester.pump();
       // The first poll waits its interval; the progress's spinner never
       // settles.
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pump();
 
       expect(opened, ['g_seafarers']);
@@ -863,6 +868,1078 @@ void main() {
 
       expect(find.byKey(GameQuickLook.unavailableKey), findsOneWidget);
       expect(found, ['g_catan']);
+    });
+  });
+
+  group('Select mode (#595)', () {
+    final select = find.byKey(GameSearchScreen.selectKey);
+    Finder sourceRow(String externalId) =>
+        find.byKey(GameSearchScreen.pickRowKey('dg_bgg', externalId));
+
+    /// The screen's picks, read where the screen provides them.
+    ImportPicksCubit picksOf(WidgetTester tester) =>
+        tester.element(find.byType(CustomScrollView)).read<ImportPicksCubit>();
+
+    /// The one merged node of the row titled [title].
+    SemanticsData rowNode(WidgetTester tester, String title) =>
+        tester.getSemantics(find.text(title)).getSemanticsData();
+
+    /// What the picks bar counts.
+    String? barCount(WidgetTester tester) =>
+        tester.widget<Text>(find.byKey(ImportPicksBar.countKey)).data;
+
+    /// The focus node of the Select toggle.
+    FocusNode selectFocus(WidgetTester tester) => Focus.of(
+      tester.element(
+        find.descendant(of: select, matching: find.text('Select')),
+      ),
+    );
+
+    Future<void> startSelecting(WidgetTester tester) async {
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportPicksBar), findsOneWidget);
+    }
+
+    testWidgets('no Select without create on Game', (tester) async {
+      remote.onSearch = (_, _, _) async => results;
+      await show(
+        tester,
+        access: FakeCallerAccessRepository(
+          FakeCallerAccessRepository.of({ResourceType.game: AccessExtent.all}),
+        ),
+      );
+      await search(tester, 'catan');
+
+      expect(select, findsNothing);
+      expect(find.byType(ImportPicksBar), findsNothing);
+      // The row still opens its quick look.
+      await openQuickLook(tester, sourceRow('926'));
+      expect(find.byType(SearchHitQuickLook), findsOneWidget);
+    });
+
+    testWidgets('no Select with no access to ask', (tester) async {
+      remote.onSearch = (_, _, _) async => results;
+      await show(tester);
+      await search(tester, 'catan');
+
+      expect(select, findsNothing);
+    });
+
+    testWidgets('Select turns pickable rows into checkboxes', (tester) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (_, _, _) async => results;
+      readsAs(game('g_imported', title: 'Catan Junior'));
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+
+      await startSelecting(tester);
+
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.isFalse,
+      );
+      // The server holds Catan Junior: a plain row, as is this server's own.
+      expect(
+        rowNode(tester, 'Catan Junior').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+      expect(
+        rowNode(tester, 'Catan').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+      expect(
+        tester
+            .getSemantics(select)
+            .getSemanticsData()
+            .flagsCollection
+            .isSelected,
+        Tristate.isTrue,
+      );
+
+      // A held row opens its quick look, in Select mode too.
+      await openQuickLook(tester, sourceRow('1'));
+      expect(find.byType(GameQuickLook), findsOneWidget);
+      expect(picksOf(tester).state.picks, isEmpty);
+      handle.dispose();
+    });
+
+    testWidgets('tapping a pickable row picks it, and the bar counts it', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (_, _, _) async => results;
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      expect(barCount(tester), '0 of 10 picked');
+
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SearchHitQuickLook), findsNothing);
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.isTrue,
+      );
+      expect(barCount(tester), '1 of 10 picked');
+      expect(
+        tester
+            .getSemantics(find.byKey(ImportPicksBar.importKey))
+            .getSemanticsData()
+            .label,
+        'Import 1 game',
+      );
+
+      // Tapped again, it is unpicked.
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.isFalse,
+      );
+      expect(barCount(tester), '0 of 10 picked');
+      handle.dispose();
+    });
+
+    testWidgets('pick survives a new query', (tester) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (query, _, _) async => query == 'catan'
+          ? results
+          : GameSearchResults(
+              byDataGateway: {
+                'dg_bgg': [hit('230802', title: 'Azul')],
+              },
+            );
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      await search(tester, 'azul');
+      expect(sourceRow('926'), findsNothing);
+      expect(barCount(tester), '1 of 10 picked');
+      expect(
+        rowNode(tester, 'Azul').flagsCollection.isChecked,
+        CheckedState.isFalse,
+      );
+
+      // Found again, by a new search, it shows picked.
+      await search(tester, 'catan');
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.isTrue,
+      );
+      expect(barCount(tester), '1 of 10 picked');
+      handle.dispose();
+    });
+
+    testWidgets("at the limit an unpicked row's tap does nothing and the note "
+        'shows', (tester) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (_, _, _) async => results;
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      final picks = picksOf(tester);
+      for (var n = 0; n < ImportPicksCubit.maxPicks; n++) {
+        picks.toggle(
+          GameSearchSourceHit(
+            source: const GameSearchSource(id: 'dg_bgg'),
+            hit: hit('seed_$n'),
+          ),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(barCount(tester), '10 of 10 picked');
+      expect(find.byKey(ImportPicksBar.limitNoteKey), findsOneWidget);
+
+      final row = rowNode(tester, 'Catan: Seafarers');
+      expect(row.hint, 'Up to 10 games can be imported at once.');
+      // Never drawn or spoken as disabled: still the toggle (#595).
+      expect(row.flagsCollection.isEnabled, Tristate.isTrue);
+      expect(row.hasAction(SemanticsAction.tap), isTrue);
+
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.isFalse,
+      );
+      expect(barCount(tester), '10 of 10 picked');
+      expect(find.byType(SearchHitQuickLook), findsNothing);
+      handle.dispose();
+    });
+
+    testWidgets('Cancel drops the picks, ends Select mode and parks focus on '
+        'Select', (tester) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (_, _, _) async => results;
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      final cancel = Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byKey(ImportPicksBar.cancelKey),
+            matching: find.text('Cancel'),
+          ),
+        ),
+      )..requestFocus();
+      await tester.pump();
+      expect(cancel.hasPrimaryFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(picksOf(tester).state, const ImportPicksState());
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+      expect(selectFocus(tester).hasPrimaryFocus, isTrue);
+      handle.dispose();
+    });
+
+    testWidgets('pressing Select while selecting is Cancel', (tester) async {
+      remote.onSearch = (_, _, _) async => results;
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(picksOf(tester).state, const ImportPicksState());
+    });
+
+    // A screen reader's tap moves no input focus, so Cancel parks it on
+    // Select in its own press, whatever had it (#595).
+    testWidgets("Cancel pressed by a screen reader's tap parks focus on "
+        'Select', (tester) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (_, _, _) async => results;
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+      // Input focus elsewhere: the field the screen opened on.
+      final field = Focus.of(
+        tester.element(find.byKey(GameSearchScreen.fieldKey)),
+      )..requestFocus();
+      await tester.pump();
+      expect(selectFocus(tester).hasPrimaryFocus, isFalse);
+
+      tester.semantics.tap(find.semantics.byLabel('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(picksOf(tester).state, const ImportPicksState());
+      expect(selectFocus(tester).hasPrimaryFocus, isTrue);
+      expect(field.hasPrimaryFocus, isFalse);
+      handle.dispose();
+    });
+
+    testWidgets("Select pressed by a screen reader's tap while selecting "
+        'keeps focus on itself', (tester) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (_, _, _) async => results;
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      Focus.of(
+        tester.element(find.byKey(GameSearchScreen.fieldKey)),
+      ).requestFocus();
+      await tester.pump();
+
+      tester.semantics.tap(find.semantics.byLabel('Select games to import'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(selectFocus(tester).hasPrimaryFocus, isTrue);
+      handle.dispose();
+    });
+
+    // The session may lose `create` on `Game` while selecting: the next
+    // build ends Select mode, as Cancel would. Select has gone with the
+    // right, so focus held in the bar is parked on the page's scope rather
+    // than left to a request on a node no longer in the tree (#595).
+    testWidgets('losing the right to import while selecting ends Select '
+        'mode, and focus in the bar goes to the page', (tester) async {
+      final handle = tester.ensureSemantics();
+      remote.onSearch = (_, _, _) async => results;
+      final access = mayImport();
+      await show(tester, access: access, onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+      final clear = Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byKey(ImportPicksBar.clearKey),
+            matching: find.text('Clear'),
+          ),
+        ),
+      )..requestFocus();
+      await tester.pump();
+      expect(clear.hasPrimaryFocus, isTrue);
+
+      access.current = FakeCallerAccessRepository.of({
+        ResourceType.game: AccessExtent.all,
+      });
+      // Anything that builds the screen again reads the right afresh.
+      picksOf(tester).toggle(
+        GameSearchSourceHit(
+          source: const GameSearchSource(id: 'dg_bgg'),
+          hit: hit('seed'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(select, findsNothing);
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(picksOf(tester).state, const ImportPicksState());
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+      final page = FocusScope.of(
+        tester.element(find.byType(CustomScrollView)),
+      );
+      expect(FocusManager.instance.primaryFocus, same(page));
+      // The row opens its quick look again.
+      await openQuickLook(tester, sourceRow('926'));
+      expect(find.byType(SearchHitQuickLook), findsOneWidget);
+      handle.dispose();
+    });
+
+    // The pop-up lists what it opened with, and its Import answers for
+    // itself if the right has gone: Select mode ends once it has closed, not
+    // under it (#595).
+    testWidgets('losing the right to import under the open pop-up ends '
+        'Select mode once it has closed', (tester) async {
+      remote.onSearch = (_, _, _) async => results;
+      final access = mayImport();
+      await show(tester, access: access, onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ImportPicksBar.importKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportPicksPopup), findsOneWidget);
+      final picks = picksOf(tester);
+
+      access.current = FakeCallerAccessRepository.of({
+        ResourceType.game: AccessExtent.all,
+      });
+      // Anything that builds the screen again reads the right afresh.
+      picks.setFolded((gatewayId: 'dg_bgg', externalId: '926'), folded: true);
+      await tester.pumpAndSettle();
+      expect(picks.state.selecting, isTrue);
+      expect(picks.state.picks, hasLength(1));
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportPicksPopup), findsNothing);
+      expect(picks.state, const ImportPicksState());
+      expect(select, findsNothing);
+    });
+
+    // A pick holds the result as it was found, perhaps before the names had
+    // been read: the pop-up names the DataGateways as they are known when it
+    // opens (#595).
+    testWidgets("a game picked before the DataGateways' names arrived is "
+        'named in the pop-up', (tester) async {
+      remote.onSearch = (_, _, _) async => results;
+      final names = Completer<Map<String, String>>();
+      await show(
+        tester,
+        access: mayImport(),
+        onOpen: (_, _) {},
+        sourceNames: () => names.future,
+      );
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      names.complete({'dg_bgg': 'BoardGameGeek'});
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ImportPicksBar.importKey));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<ImportPicksPopup>(find.byType(ImportPicksPopup))
+            .sourceNames,
+        {'dg_bgg': 'BoardGameGeek'},
+      );
+    });
+
+    // A game picked before the server came to hold it can be unpicked, so
+    // it isn't imported again from here; once unpicked it is a held row
+    // (#595).
+    testWidgets('a pick that a later search finds held shows picked, unpicks '
+        'on a tap, and then opens its quick look', (tester) async {
+      final handle = tester.ensureSemantics();
+      var held = false;
+      remote.onSearch = (_, _, _) async => GameSearchResults(
+        byDataGateway: {
+          'dg_bgg': [
+            hit(
+              '926',
+              gameId: held ? 'g_seafarers' : null,
+              title: 'Catan: Seafarers',
+            ),
+          ],
+        },
+      );
+      readsAs(game('g_seafarers', title: 'Catan: Seafarers'));
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+      expect(barCount(tester), '1 of 10 picked');
+
+      held = true;
+      await search(tester, 'seafarers');
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.isTrue,
+      );
+
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GameQuickLook), findsNothing);
+      expect(barCount(tester), '0 of 10 picked');
+      expect(
+        rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+
+      await openQuickLook(tester, sourceRow('926'));
+      expect(find.byType(GameQuickLook), findsOneWidget);
+      expect(picksOf(tester).state.picks, isEmpty);
+      handle.dispose();
+    });
+
+    // A search that lists the game among this server's own leaves its
+    // DataGateway result out, as the same game. The pick is still unpicked
+    // alone, through the row that stands for it (#595).
+    testWidgets("a pick that a later search finds on this server's own row is "
+        'unpicked there, alone', (tester) async {
+      final handle = tester.ensureSemantics();
+      var held = false;
+      remote.onSearch = (_, _, _) async => GameSearchResults(
+        local: [
+          if (held)
+            hit('g_seafarers', gameId: 'g_seafarers', title: 'Seafarers here'),
+        ],
+        byDataGateway: {
+          'dg_bgg': [
+            hit(
+              '926',
+              gameId: held ? 'g_seafarers' : null,
+              title: 'Catan: Seafarers',
+            ),
+            hit('927', title: 'Catan: Cities & Knights'),
+          ],
+        },
+      );
+      readsAs(game('g_seafarers', title: 'Seafarers here'));
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      for (final id in ['926', '927']) {
+        await tester.tap(sourceRow(id));
+        await tester.pumpAndSettle();
+      }
+
+      held = true;
+      await search(tester, 'seafarers');
+      final row = find.byKey(GameSearchScreen.serverRowKey('g_seafarers'));
+      expect(sourceRow('926'), findsNothing);
+      expect(
+        rowNode(tester, 'Seafarers here').flagsCollection.isChecked,
+        CheckedState.isTrue,
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(GameQuickLook), findsNothing);
+      expect(barCount(tester), '1 of 10 picked');
+      expect(
+        rowNode(tester, 'Seafarers here').flagsCollection.isChecked,
+        CheckedState.none,
+      );
+
+      await openQuickLook(tester, row);
+      expect(find.byType(GameQuickLook), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('Import pressed after the right to import went opens nothing, '
+        'and ends Select mode', (tester) async {
+      remote.onSearch = (_, _, _) async => results;
+      final access = mayImport();
+      await show(tester, access: access, onOpen: (_, _) {});
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      // Nothing rebuilds the screen between the two.
+      access.current = const CallerAccess.unknown();
+      await tester.tap(find.byKey(ImportPicksBar.importKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImportPicksPopup), findsNothing);
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(picksOf(tester).state.selecting, isFalse);
+    });
+
+    testWidgets('the footer keeps one tree as the bar comes and goes', (
+      tester,
+    ) async {
+      useViewSize(tester, const Size(390, 640));
+      remote.onSearch = (_, _, _) async => GameSearchResults(
+        byDataGateway: {
+          'dg_bgg': [
+            for (var n = 0; n < 12; n++) hit('x_$n', title: 'Source game $n'),
+          ],
+        },
+      );
+      await show(tester, access: mayImport(), onOpen: (_, _) {});
+      await search(tester, 'game');
+
+      final page = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final scrollable = tester.state<ScrollableState>(page);
+      scrollable.position.jumpTo(200);
+      await tester.pumpAndSettle();
+      // A row kept focused through it all, as a keyboard user's would be.
+      final row = Focus.of(tester.element(find.text('Source game 4')))
+        ..requestFocus();
+      await tester.pump();
+
+      picksOf(tester).startSelecting();
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportPicksBar), findsOneWidget);
+      expect(tester.state<ScrollableState>(page), same(scrollable));
+      expect(scrollable.position.pixels, 200);
+      expect(row.hasPrimaryFocus, isTrue);
+
+      picksOf(tester).stopSelecting();
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportPicksBar), findsNothing);
+      expect(tester.state<ScrollableState>(page), same(scrollable));
+      expect(scrollable.position.pixels, 200);
+      expect(row.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('picking works offline: the bar is the same tree, with no '
+        'note', (tester) async {
+      final offline = ValueNotifier(true);
+      addTearDown(offline.dispose);
+      remote.onSearch = (_, _, _) async => results;
+      await show(
+        tester,
+        access: mayImport(),
+        onOpen: (_, _) {},
+        offline: offline,
+      );
+      await search(tester, 'catan');
+      await startSelecting(tester);
+      await tester.tap(sourceRow('926'));
+      await tester.pumpAndSettle();
+
+      expect(barCount(tester), '1 of 10 picked');
+      // Opening the pop-up is no write, so Import waits for nothing.
+      expect(find.text(onlineOnlyCopy), findsNothing);
+      final bar = tester.element(find.byType(ImportPicksBar));
+
+      offline.value = false;
+      await tester.pumpAndSettle();
+      expect(tester.element(find.byType(ImportPicksBar)), same(bar));
+    });
+
+    group('the import pop-up', () {
+      /// Seafarers' import as the list route answers it once it has ended.
+      const imported = ImportBatch(
+        batchId: 'b_926',
+        correlationId: 'c_926',
+        status: ImportBatchStatus.completed,
+        jobs: [
+          ImportJob(
+            jobId: 'j_926',
+            status: ImportJobStatus.completed,
+            origin: ImportJobOrigin.requested,
+            externalId: '926',
+            gameId: 'g_seafarers',
+          ),
+        ],
+      );
+
+      final popup = find.byType(ImportPicksPopup);
+      final popupImport = find.byKey(ImportPicksPopup.importKey);
+
+      /// The server queues each import as the batch `b_<externalId>`, and
+      /// the list route answers [batches].
+      void queues(List<ImportBatch> batches) => remote
+        ..onStartImport = ((_, externalId, correlationId) async =>
+            GameImportReceipt(
+              batchId: 'b_$externalId',
+              baseJobId: 'j_$externalId',
+              correlationId: correlationId,
+            ))
+        ..onFetchImports = ((_) async => batches);
+
+      /// Searches for Catan, turns Select on and picks Seafarers.
+      Future<void> pickSeafarers(
+        WidgetTester tester, {
+        void Function(BuildContext context, String gameId)? onOpen,
+        DataGatewaySearchGrant? grant,
+        ValueListenable<bool>? offline,
+      }) async {
+        remote.onSearch ??= (_, _, _) async => results;
+        await show(
+          tester,
+          access: mayImport(),
+          onOpen: onOpen ?? (_, _) {},
+          grant: grant,
+          offline: offline,
+        );
+        await search(tester, 'catan');
+        await startSelecting(tester);
+        await tester.tap(sourceRow('926'));
+        await tester.pumpAndSettle();
+      }
+
+      /// Presses the bar's Import, and waits for the pop-up to open.
+      Future<void> openPopup(WidgetTester tester) async {
+        await tester.tap(find.byKey(ImportPicksBar.importKey));
+        await tester.pumpAndSettle();
+        expect(popup, findsOneWidget);
+      }
+
+      /// Presses the pop-up's Import, and waits out the first poll. The
+      /// progress's spinners never settle.
+      Future<void> importAll(WidgetTester tester) async {
+        await tester.tap(popupImport);
+        await tester.pump();
+        await tester.pump(Duration.zero);
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pump();
+      }
+
+      /// Closes the pop-up with Back, and waits for it to have gone.
+      Future<void> closePopup(WidgetTester tester) async {
+        expect(await tester.binding.handlePopRoute(), isTrue);
+        await tester.pumpAndSettle();
+        expect(popup, findsNothing);
+      }
+
+      /// The focus node of the button [key] names.
+      FocusNode buttonFocus(WidgetTester tester, Key key) => Focus.of(
+        tester.element(
+          find.descendant(of: find.byKey(key), matching: find.byType(Text)),
+        ),
+      );
+
+      List<String> starts() => [
+        for (final call in remote.calls)
+          if (call.startsWith('startImport(')) call,
+      ];
+
+      testWidgets('Import N opens the pop-up over the picks, each with its '
+          'expansions', (tester) async {
+        remote.onFetchExpansions = (_) async => GameSearchResults(
+          byDataGateway: {
+            'dg_bgg': [
+              hit(
+                '325',
+                title: 'Catan: Seafarers 5-6 Players',
+                contentType: ContentType.expansion,
+              ),
+            ],
+          },
+        );
+        await pickSeafarers(tester);
+
+        await openPopup(tester);
+
+        expect(find.text('1 picked game'), findsOneWidget);
+        expect(
+          find.descendant(of: popup, matching: find.text('Catan: Seafarers')),
+          findsOneWidget,
+        );
+        expect(find.text('Catan: Seafarers 5-6 Players'), findsOneWidget);
+        // Read from the DataGateway the result came from, as its quick
+        // look's are.
+        expect(remote.expansionTargets, [
+          const GameExpansionsTarget.dataGateway(
+            gatewayId: 'dg_bgg',
+            externalId: '926',
+          ),
+        ]);
+        expect(
+          tester
+              .widget<Text>(
+                find.descendant(
+                  of: popupImport,
+                  matching: find.byType(Text),
+                ),
+              )
+              .data,
+          'Import 1 game',
+        );
+        // Nothing has started: the picks stand under it.
+        expect(picksOf(tester).state.picks, hasLength(1));
+        expect(starts(), isEmpty);
+      });
+
+      testWidgets('a session that may not ask the DataGateways gets the '
+          'picks alone', (tester) async {
+        final grant = DataGatewaySearchGrant();
+        await pickSeafarers(tester, grant: grant);
+        // Read as the pop-up opens, as a quick look's import reads it.
+        grant.refuse(null);
+
+        await openPopup(tester);
+
+        expect(
+          find.descendant(of: popup, matching: find.text('Catan: Seafarers')),
+          findsOneWidget,
+        );
+        expect(remote.expansionTargets, isEmpty);
+      });
+
+      testWidgets('closing the pop-up before Import keeps Select mode, the '
+          'picks and their expansions', (tester) async {
+        await pickSeafarers(tester);
+        await openPopup(tester);
+
+        await closePopup(tester);
+
+        expect(find.byType(ImportPicksBar), findsOneWidget);
+        expect(barCount(tester), '1 of 10 picked');
+        expect(starts(), isEmpty);
+
+        await openPopup(tester);
+        expect(
+          remote.calls.where((call) => call.startsWith('fetchExpansions')),
+          hasLength(1),
+        );
+      });
+
+      testWidgets("imports a pick the current results don't show", (
+        tester,
+      ) async {
+        remote.onSearch = (query, _, _) async => query == 'catan'
+            ? results
+            : GameSearchResults(
+                byDataGateway: {
+                  'dg_bgg': [hit('230802', title: 'Azul')],
+                },
+              );
+        // Neither import ends while the pop-up is open.
+        queues(const []);
+        await pickSeafarers(tester);
+        await search(tester, 'azul');
+        expect(sourceRow('926'), findsNothing);
+        await tester.tap(sourceRow('230802'));
+        await tester.pumpAndSettle();
+        expect(barCount(tester), '2 of 10 picked');
+
+        await openPopup(tester);
+
+        // Both are listed, whichever search found them.
+        expect(find.text('2 picked games'), findsOneWidget);
+        expect(
+          find.descendant(of: popup, matching: find.text('Catan: Seafarers')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: popup, matching: find.text('Azul')),
+          findsOneWidget,
+        );
+
+        await tester.tap(popupImport);
+        await tester.pump();
+        await tester.pump(Duration.zero);
+
+        // One start each, in the order picked, each with its own
+        // correlation id.
+        expect(starts(), [
+          startsWith('startImport(dg_bgg/926 '),
+          startsWith('startImport(dg_bgg/230802 '),
+        ]);
+        expect(
+          {for (final start in starts()) start.split(' ').last},
+          hasLength(2),
+        );
+        expect(remote.importedExpansions, [<String>[], <String>[]]);
+
+        // Closed, the picks are dropped, the one no search shows included.
+        await closePopup(tester);
+        await tester.pump(const Duration(seconds: 4));
+        expect(picksOf(tester).state, const ImportPicksState());
+        expect(find.byType(ImportPicksBar), findsNothing);
+      });
+
+      testWidgets('after the pop-up closes with imports, Select mode ends '
+          'and imported rows open their quick look', (tester) async {
+        final handle = tester.ensureSemantics();
+        queues(const [imported]);
+        readsAs(game('g_seafarers', title: 'Catan: Seafarers'));
+        await pickSeafarers(tester);
+        await openPopup(tester);
+
+        await importAll(tester);
+
+        expect(
+          find.descendant(
+            of: popup,
+            matching: find.text('Catan: Seafarers was imported.'),
+          ),
+          findsOneWidget,
+        );
+        // Nothing changes under the pop-up while it follows the imports.
+        expect(picksOf(tester).state.picks, hasLength(1));
+        expect(find.byType(ImportPicksBar), findsOneWidget);
+
+        await closePopup(tester);
+
+        expect(find.byType(ImportPicksBar), findsNothing);
+        expect(picksOf(tester).state, const ImportPicksState());
+        // The row is one the server holds now: it has no checkbox, in
+        // Select mode or out of it, and it opens the game's quick look.
+        expect(
+          rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+          CheckedState.none,
+        );
+        await startSelecting(tester);
+        expect(
+          rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+          CheckedState.none,
+        );
+        await openQuickLook(tester, sourceRow('926'));
+        expect(find.byType(GameQuickLook), findsOneWidget);
+        expect(find.byType(SearchHitQuickLook), findsNothing);
+        expect(remote.calls, contains('fetchGame(g_seafarers)'));
+        expect(picksOf(tester).state.picks, isEmpty);
+        handle.dispose();
+      });
+
+      testWidgets('a game that did not import stays one that can be picked', (
+        tester,
+      ) async {
+        final handle = tester.ensureSemantics();
+        queues(const [
+          ImportBatch(
+            batchId: 'b_926',
+            correlationId: 'c_926',
+            status: ImportBatchStatus.failed,
+            jobs: [
+              ImportJob(
+                jobId: 'j_926',
+                status: ImportJobStatus.failed,
+                origin: ImportJobOrigin.requested,
+                externalId: '926',
+                errorCode: ImportErrorCode.gatewayError,
+              ),
+            ],
+          ),
+        ]);
+        await pickSeafarers(tester);
+        await openPopup(tester);
+        await importAll(tester);
+        expect(find.text('Import failed'), findsOneWidget);
+
+        await closePopup(tester);
+
+        // The picks are dropped all the same: the imports started.
+        expect(picksOf(tester).state, const ImportPicksState());
+        await startSelecting(tester);
+        expect(
+          rowNode(tester, 'Catan: Seafarers').flagsCollection.isChecked,
+          CheckedState.isFalse,
+        );
+        handle.dispose();
+      });
+
+      testWidgets("closed before Import, focus goes back to the bar's "
+          'Import', (tester) async {
+        await pickSeafarers(tester);
+        final opener = buttonFocus(tester, ImportPicksBar.importKey)
+          ..requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(popup, findsOneWidget);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        expect(popup, findsNothing);
+        expect(find.byType(ImportPicksBar), findsOneWidget);
+        expect(opener.hasPrimaryFocus, isTrue);
+      });
+
+      testWidgets('closed after Import, focus that opened it from the bar '
+          'goes to Select', (tester) async {
+        queues(const [imported]);
+        await pickSeafarers(tester);
+        buttonFocus(tester, ImportPicksBar.importKey).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        buttonFocus(tester, ImportPicksPopup.importKey).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.pump(Duration.zero);
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pump();
+        expect(find.byKey(GameImportProgress.openKey), findsOneWidget);
+
+        // The route gives focus back to the bar's Import, and the bar goes
+        // in the same turn: Select takes it, not the page's focus history.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        expect(popup, findsNothing);
+        expect(find.byType(ImportPicksBar), findsNothing);
+        expect(selectFocus(tester).hasPrimaryFocus, isTrue);
+      });
+
+      testWidgets('opened by a tap, closed after Import: focus stays on the '
+          "page's own, never on a control that has gone", (tester) async {
+        queues(const [imported]);
+        await pickSeafarers(tester);
+        await openPopup(tester);
+        await importAll(tester);
+
+        await closePopup(tester);
+
+        final focus = FocusManager.instance.primaryFocus;
+        expect(focus?.context?.mounted, isTrue);
+        expect(
+          focus?.context?.findAncestorWidgetOfExactType<ImportPicksBar>(),
+          isNull,
+        );
+        expect(
+          focus?.context?.findAncestorWidgetOfExactType<GameSearchScreen>(),
+          isNotNull,
+        );
+      });
+
+      testWidgets('Open in the pop-up opens the game from the pop-up, which '
+          'goes as the page arrives, and Select mode ends', (tester) async {
+        queues(const [imported]);
+        final opened = <String>[];
+        BuildContext? openedFrom;
+        await pickSeafarers(
+          tester,
+          onOpen: (context, gameId) {
+            opened.add(gameId);
+            openedFrom = context;
+            Navigator.of(context, rootNavigator: true).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('game page')),
+              ),
+            );
+          },
+        );
+        await openPopup(tester);
+        await importAll(tester);
+        expect(opened, isEmpty, reason: 'nothing opens by itself');
+
+        await tester.tap(find.byKey(GameImportProgress.openKey));
+        await tester.pump();
+        expect(opened, ['g_seafarers']);
+        expect(openedFrom?.widget, isA<ImportPicksPopup>());
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump();
+
+        expect(find.text('game page'), findsOneWidget);
+        expect(
+          find.byType(ImportPicksPopup, skipOffstage: false),
+          findsNothing,
+        );
+
+        // Back from the page lands on the search, out of Select mode, with
+        // focus on something the page still has.
+        Navigator.of(tester.element(find.text('game page'))).pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(ImportPicksBar), findsNothing);
+        expect(picksOf(tester).state, const ImportPicksState());
+        final focus = FocusManager.instance.primaryFocus;
+        expect(focus?.context?.mounted, isTrue);
+        expect(
+          focus?.context?.findAncestorWidgetOfExactType<ImportPicksBar>(),
+          isNull,
+        );
+      });
+
+      testWidgets('taken down mid-import with the screen under it, it ends '
+          'quietly', (tester) async {
+        // Neither import ends while the pop-up is open.
+        queues(const []);
+        await pickSeafarers(tester);
+        await openPopup(tester);
+        await tester.tap(popupImport);
+        await tester.pump();
+        await tester.pump(Duration.zero);
+        expect(starts(), hasLength(1));
+
+        // The whole tree goes at once, as when the app's root is replaced:
+        // the screen's blocs close with it, and the pop-up, told the imports
+        // started, has no one left to tell.
+        await tester.pumpWidget(const SizedBox.shrink());
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(seconds: 4));
+        }
+
+        expect(tester.takeException(), isNull);
+        expect(
+          remote.calls.where((call) => call.startsWith('fetchImports(')),
+          isEmpty,
+        );
+      });
+
+      testWidgets('offline, the pop-up opens and its Import waits for the '
+          'connection', (tester) async {
+        final offline = ValueNotifier(true);
+        addTearDown(offline.dispose);
+        await pickSeafarers(tester, offline: offline);
+
+        await openPopup(tester);
+
+        expect(tester.widget<FilledButton>(popupImport).onPressed, isNull);
+        expect(find.text(onlineOnlyCopy), findsOneWidget);
+      });
     });
   });
 
@@ -1683,6 +2760,11 @@ void main() {
           reason: '"$text" is cut at its end',
         );
         expect(
+          paragraph.didExceedMaxLines,
+          isFalse,
+          reason: '"$text" is cut to its lines',
+        );
+        expect(
           paragraph.size.height,
           greaterThanOrEqualTo(
             paragraph.getMaxIntrinsicHeight(paragraph.size.width) - 0.5,
@@ -2063,9 +3145,11 @@ void main() {
       void Function(BuildContext context, String gameId)? onOpen,
       DataGatewaySearchGrant? grant,
       Stream<String>? gone,
+      CallerAccessRepository? access,
     }) async {
       await show(
         tester,
+        access: access,
         streamSource: _StreamSource(channel: channel),
         onOpen: onOpen,
         grant: grant,
@@ -2852,6 +3936,80 @@ void main() {
         handle.dispose();
       });
 
+      // Measured on review: a bar that headed the footer pushed these out of
+      // its view at 320dp and twice the text size, where Android hears
+      // nothing (#595).
+      testWidgets('in Select mode with the most picked, at 320dp and twice '
+          'the text size, what the footer says is in view', (tester) async {
+        useViewSize(tester, const Size(320, 640));
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final handle = tester.ensureSemantics();
+
+        /// Fails unless the one node saying [label] is a live region in view.
+        void expectInView(String label) {
+          final nodes = find.semantics.byPredicate((node) {
+            final data = node.getSemanticsData();
+            return data.flagsCollection.isLiveRegion && data.label == label;
+          }).evaluate();
+          expect(nodes, hasLength(1), reason: label);
+          expect(
+            nodes.single.getSemanticsData().flagsCollection.isHidden,
+            isFalse,
+            reason: label,
+          );
+        }
+
+        final search = await startSearch(tester, access: mayImport());
+        await answer(tester, search, found);
+        final picks =
+            tester
+                .element(find.byType(CustomScrollView))
+                .read<ImportPicksCubit>()
+              ..startSelecting();
+        for (var n = 0; n < ImportPicksCubit.maxPicks; n++) {
+          picks.toggle(
+            GameSearchSourceHit(
+              source: const GameSearchSource(id: 'dg_bgg'),
+              hit: hit('seed_$n'),
+            ),
+          );
+        }
+        await tester.pump();
+        await tester.pump();
+
+        // The test font draws these words at over twice the length a phone's
+        // does, which leaves the limit's note no room until the search ends.
+        expectInView(stillSearching);
+
+        await answer(tester, search, found, done: true);
+        await tester.pumpAndSettle();
+        expectInView('3 results');
+        expectInView('Up to 10 games can be imported at once.');
+        handle.dispose();
+      });
+
+      testWidgets("the bar's controls stay put as the footer's lines come "
+          'and go', (tester) async {
+        useViewSize(tester, const Size(390, 844));
+        final search = await startSearch(tester, access: mayImport());
+        tester
+            .element(find.byType(CustomScrollView))
+            .read<ImportPicksCubit>()
+            .startSelecting();
+        await tester.pump();
+        await tester.pump();
+        final import = find.byKey(ImportPicksBar.importKey);
+        final element = tester.element(import);
+        final before = tester.getRect(import);
+
+        await answer(tester, search, found);
+        expect(tester.getRect(import), before, reason: 'still searching');
+        await answer(tester, search, found, done: true);
+        expect(tester.getRect(import), before, reason: 'the count');
+        expect(tester.element(import), same(element));
+      });
+
       // Measured on review: with the announcements among the results, a
       // page of this server's games put them out of the tree, or hidden, at
       // phone sizes, and a user scrolled down missed the end.
@@ -3118,6 +4276,64 @@ void main() {
       },
     );
 
+    /// Puts the screen in Select mode with the first [count] of [many]'s
+    /// DataGateway results picked, and later ones beyond them (#595).
+    Future<void> pickMany(WidgetTester tester, int count) async {
+      await search(tester, 'game');
+      final picks =
+          tester
+              .element(find.byKey(GameSearchScreen.fieldKey))
+              .read<ImportPicksCubit>()
+            ..startSelecting();
+      for (var n = 0; n < count; n++) {
+        picks.toggle(
+          GameSearchSourceHit(
+            source: const GameSearchSource(id: 'dg_bgg'),
+            hit: hit('x_$n', title: 'Source game $n'),
+          ),
+        );
+      }
+      await tester.pumpAndSettle();
+    }
+
+    auditScreen(
+      'Select mode, three picked',
+      pump: (tester, theme) async {
+        remote.onSearch = (_, _, _) async => many;
+        await showAudited(tester, theme, sourceNames: () async => names);
+      },
+      arrange: (tester) async {
+        await pickMany(tester, 3);
+        expect(find.byType(ImportPicksBar), findsOneWidget);
+      },
+    );
+
+    // Nothing picked: Import and Clear are inert.
+    auditScreen(
+      'Select mode, none picked',
+      pump: (tester, theme) async {
+        remote.onSearch = (_, _, _) async => many;
+        await showAudited(tester, theme, sourceNames: () async => names);
+      },
+      arrange: (tester) async {
+        await pickMany(tester, 0);
+        expect(find.byType(ImportPicksBar), findsOneWidget);
+      },
+    );
+
+    // At the limit, with its note in the bar.
+    auditScreen(
+      'Select mode, at the limit',
+      pump: (tester, theme) async {
+        remote.onSearch = (_, _, _) async => many;
+        await showAudited(tester, theme, sourceNames: () async => names);
+      },
+      arrange: (tester) async {
+        await pickMany(tester, ImportPicksCubit.maxPicks);
+        expect(find.byKey(ImportPicksBar.limitNoteKey), findsOneWidget);
+      },
+    );
+
     auditScreen(
       'empty',
       pump: (tester, theme) async {
@@ -3251,13 +4467,14 @@ void main() {
     }
 
     /// The order the screen reads in, top to bottom and start to end: the
-    /// field and its clear button, the Filters button beside them, then this
-    /// server's results and the data sources'. A data source's row reads the
-    /// source's name under the title.
+    /// field and its clear button, the Filters button and the Select toggle
+    /// beside them, then this server's results and the data sources'. A data
+    /// source's row reads the source's name under the title.
     const readingOrder = [
       'Search by title',
       'Clear search',
       'Filters',
+      'Select games to import',
       'Catan',
       'Catan: Seafarers\nBoardGameGeek',
       'Catan Junior\nBoardGameGeek',
@@ -3268,6 +4485,19 @@ void main() {
       await showResults(tester);
 
       await expectTraversable(tester, expectedOrder: readingOrder);
+    });
+
+    testWidgets('in Select mode, Tab goes on from the rows to the picks bar '
+        '(#595)', (tester) async {
+      await showResults(tester);
+      await tester.tap(find.byKey(GameSearchScreen.selectKey));
+      await tester.pumpAndSettle();
+
+      // With nothing picked, Import and Clear are inert, and still stops.
+      await expectTraversable(
+        tester,
+        expectedOrder: [...readingOrder, 'Import 0 games', 'Clear', 'Cancel'],
+      );
     });
 
     testWidgets('the filter sheet, closed with Escape, gives focus back to '

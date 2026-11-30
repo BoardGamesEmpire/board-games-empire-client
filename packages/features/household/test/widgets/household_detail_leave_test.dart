@@ -112,6 +112,7 @@ void main() {
     TextScaler? textScaler,
     ThemeData? theme,
     void Function(BuildContext context, String householdId)? onNewEvent,
+    Widget Function(BuildContext context, String householdId)? eventsSection,
     HouseholdMemberRemoteDataSource? members,
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
@@ -124,6 +125,7 @@ void main() {
       hydration: status.watch(),
       onBack: onBack,
       onNewEvent: onNewEvent,
+      eventsSection: eventsSection,
       members: members,
       onMembershipChanged: onMembershipChanged,
     );
@@ -171,11 +173,13 @@ void main() {
     ThemeData? theme,
     ValueListenable<bool>? offline,
     void Function(BuildContext context, String householdId)? onNewEvent,
+    Widget Function(BuildContext context, String householdId)? eventsSection,
   }) => harness(
     onBack: (_) => backs++,
     textScaler: textScaler,
     theme: theme,
     onNewEvent: onNewEvent,
+    eventsSection: eventsSection,
     members: remote,
     onMembershipChanged: () async => refreshes++,
     offline: offline,
@@ -1365,6 +1369,316 @@ void main() {
       expect(leaveTile(tester).enabled, isFalse);
       expect(inRow(_lastOwnerCopy), findsOneWidget);
       expectFocusOnDismiss(tester);
+    });
+  });
+
+  group("focus when the failure banner's Dismiss is pressed (#742)", () {
+    Finder dismiss() => find.descendant(
+      of: failure(),
+      matching: find.widgetWithText(TextButton, 'Dismiss'),
+    );
+
+    FocusNode headingNode(WidgetTester tester, Key key) =>
+        Focus.of(tester.element(find.byKey(key)));
+
+    bool onHeading(WidgetTester tester, Key key) =>
+        FocusManager.instance.primaryFocus == headingNode(tester, key);
+
+    /// A transient failure with the connection up: the row stays enabled.
+    /// Focus goes to the member count, then to Dismiss, so that the page's
+    /// focus history doesn't point at the row.
+    Future<void> failOnlineThenFocusDismiss(
+      WidgetTester tester, {
+      double? eventsHeight,
+    }) async {
+      when(
+        () => remote.leave(any()),
+      ).thenThrow(const HouseholdMemberTransientException('down'));
+      await tester.pumpWidget(
+        withLeave(
+          eventsSection: (_, _) => SizedBox(
+            height: eventsHeight,
+            child: const Text('Events here'),
+          ),
+        ),
+      );
+      await settleWith(tester, roster: [_member('u-me'), _coOwner]);
+      await leaveFromKeyboard(tester);
+      await tester.pumpAndSettle();
+      expect(
+        inFailure("Couldn't reach the server. Try again."),
+        findsOneWidget,
+      );
+      expect(leaveTile(tester).enabled, isTrue);
+      headingNode(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      await tester.pump();
+      tester.widget<TextButton>(dismiss()).focusNode!.requestFocus();
+      await tester.pump();
+      expect(focusedIn(dismiss()), isTrue);
+    }
+
+    /// A failure that lands with the connection down: the row turns
+    /// disabled, and focus goes to Dismiss.
+    Future<void> failOfflineWithFocusOnDismiss(
+      WidgetTester tester, {
+      Widget Function(BuildContext, String)? eventsSection,
+    }) async {
+      final offline = ValueNotifier(false);
+      addTearDown(offline.dispose);
+      final reply = Completer<HouseholdMember>();
+      when(() => remote.leave(any())).thenAnswer((_) => reply.future);
+      await tester.pumpWidget(
+        withLeave(offline: offline, eventsSection: eventsSection),
+      );
+      await settleWith(tester, roster: [_member('u-me'), _coOwner]);
+      await leaveFromKeyboard(tester);
+      offline.value = true;
+      await tester.pump();
+      reply.completeError(const HouseholdMemberTransientException('down'));
+      await tester.pumpAndSettle();
+      expect(leaveTile(tester).enabled, isFalse);
+      expect(focusedIn(dismiss()), isTrue);
+    }
+
+    testWidgets('pressed from the keyboard with the row enabled, it hands '
+        'focus to the row', (tester) async {
+      await failOnlineThenFocusDismiss(tester);
+
+      await press(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(failure(), findsNothing);
+      expect(rowFocused(), isTrue);
+      expect(
+        tester.getSemantics(leaveRow()),
+        isSemantics(
+          label: _leaveCopy,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true,
+          isButton: true,
+          isFocused: true,
+        ),
+      );
+    });
+
+    testWidgets('pressed from the keyboard with the row disabled, it hands '
+        'focus to the events heading', (tester) async {
+      await failOfflineWithFocusOnDismiss(
+        tester,
+        eventsSection: (_, _) => const Text('Events here'),
+      );
+
+      await press(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(failure(), findsNothing);
+      expect(onHeading(tester, HouseholdDetailScreen.eventsHeadingKey), isTrue);
+      expect(
+        tester.getSemantics(
+          find.byKey(HouseholdDetailScreen.eventsHeadingKey),
+        ),
+        isSemantics(label: 'Events', isHeader: true, isFocused: true),
+      );
+    });
+
+    testWidgets('pressed from the keyboard with the row disabled and no '
+        'events section, it hands focus to the member count', (tester) async {
+      await failOfflineWithFocusOnDismiss(tester);
+
+      await press(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(failure(), findsNothing);
+      expect(onHeading(tester, HouseholdDetailScreen.memberCountKey), isTrue);
+    });
+
+    for (final (strategy, shown) in [
+      (FocusHighlightStrategy.alwaysTraditional, true),
+      (FocusHighlightStrategy.alwaysTouch, false),
+    ]) {
+      final does = shown ? 'is brought into view' : 'is left out of view';
+
+      /// Presses the Dismiss by key with [target] out of view, above it or,
+      /// with [below], under it, and expects focus on [target].
+      Future<void> pressWithTargetOutOfView(
+        WidgetTester tester,
+        Finder target, {
+        required bool Function() focused,
+        bool below = false,
+      }) async {
+        FocusManager.instance.highlightStrategy = strategy;
+        addTearDown(
+          () => FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic,
+        );
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(800, 300);
+        addTearDown(tester.view.reset);
+        await tester.pumpAndSettle();
+        final page = find.byType(Scrollable).first;
+        final position = tester.state<ScrollableState>(page).position;
+        final rect = tester.getRect(target);
+        final view = tester.getRect(page);
+        // Far enough under the view that it is still there once the banner
+        // above it has gone.
+        position.jumpTo(
+          position.pixels +
+              (below ? rect.top - view.bottom - 200 : rect.bottom - view.top),
+        );
+        await tester.pump();
+        final before = position.pixels;
+        expect(position.outOfRange, isFalse);
+        expect(tester.getRect(target).overlaps(view), isFalse);
+
+        await press(tester, LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(failure(), findsNothing);
+        expect(focused(), isTrue);
+        if (shown) {
+          final after = tester.getRect(target);
+          expect(after.top, greaterThanOrEqualTo(view.top));
+          expect(after.bottom, lessThanOrEqualTo(view.bottom));
+        } else {
+          expect(position.pixels, before);
+          expect(tester.getRect(target).overlaps(view), isFalse);
+        }
+      }
+
+      testWidgets('under ${strategy.name}, a row out of view $does', (
+        tester,
+      ) async {
+        await failOnlineThenFocusDismiss(tester, eventsHeight: 600);
+
+        await pressWithTargetOutOfView(
+          tester,
+          leaveRow(),
+          focused: rowFocused,
+          below: true,
+        );
+      });
+
+      testWidgets('under ${strategy.name}, an events heading out of view '
+          '$does', (tester) async {
+        await failOfflineWithFocusOnDismiss(
+          tester,
+          eventsSection: (_, _) => const SizedBox(height: 600),
+        );
+
+        await pressWithTargetOutOfView(
+          tester,
+          find.byKey(HouseholdDetailScreen.eventsHeadingKey),
+          focused: () =>
+              onHeading(tester, HouseholdDetailScreen.eventsHeadingKey),
+        );
+      });
+
+      testWidgets('under ${strategy.name}, a member count out of view $does', (
+        tester,
+      ) async {
+        await failOfflineWithFocusOnDismiss(tester);
+
+        await pressWithTargetOutOfView(
+          tester,
+          find.byKey(HouseholdDetailScreen.memberCountKey),
+          focused: () =>
+              onHeading(tester, HouseholdDetailScreen.memberCountKey),
+        );
+      });
+    }
+
+    testWidgets('the events heading can take focus but is no Tab stop', (
+      tester,
+    ) async {
+      await failOnlineThenFocusDismiss(tester);
+      final events = headingNode(
+        tester,
+        HouseholdDetailScreen.eventsHeadingKey,
+      );
+      expect(events.canRequestFocus, isTrue);
+
+      // From the member count, Tab goes past the Events heading to the
+      // Dismiss, then the row.
+      headingNode(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      await tester.pump();
+      final visited = <FocusNode?>[];
+      for (var i = 0; i < 2; i++) {
+        await press(tester, LogicalKeyboardKey.tab);
+        visited.add(FocusManager.instance.primaryFocus);
+      }
+
+      expect(visited, isNot(contains(events)));
+      expect(
+        tester.widget<TextButton>(dismiss()).focusNode,
+        same(visited.first),
+      );
+      expect(rowFocused(), isTrue);
+    });
+
+    testWidgets('pressed by a screen reader while focus is elsewhere, it '
+        'moves nothing', (tester) async {
+      await failOnlineThenFocusDismiss(tester);
+      // Focus is on the member count, not the Dismiss; a screen reader's
+      // tap moves no keyboard focus.
+      headingNode(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      await tester.pump();
+      final before = FocusManager.instance.primaryFocus;
+
+      tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+      await tester.pumpAndSettle();
+
+      expect(failure(), findsNothing);
+      expect(FocusManager.instance.primaryFocus, same(before));
+    });
+
+    testWidgets('pressed by a screen reader while focus is on nothing, it '
+        'hands none on', (tester) async {
+      await failOnlineThenFocusDismiss(tester);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      final before = FocusManager.instance.primaryFocus;
+      expect(before, isA<FocusScopeNode>());
+
+      tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+      await tester.pumpAndSettle();
+
+      expect(failure(), findsNothing);
+      expect(FocusManager.instance.primaryFocus, same(before));
+    });
+
+    testWidgets('focus the user moves before the frame that takes the '
+        'banner away stays where they put it', (tester) async {
+      await failOnlineThenFocusDismiss(tester);
+
+      tester.widget<TextButton>(dismiss()).onPressed!();
+      final count = headingNode(tester, HouseholdDetailScreen.memberCountKey)
+        ..requestFocus();
+      await tester.pumpAndSettle();
+
+      expect(failure(), findsNothing);
+      expect(count.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('a new failure that lands before the frame keeps the banner, '
+        'and focus on its Dismiss', (tester) async {
+      await failOnlineThenFocusDismiss(tester);
+
+      // The press and a second request reach one build: the banner stays,
+      // with the second failure.
+      tester.widget<TextButton>(dismiss()).onPressed!();
+      tester
+          .element(leaveRow())
+          .read<LeaveHouseholdBloc>()
+          .add(const LeaveHouseholdRequested(_id));
+      await tester.pumpAndSettle();
+
+      expect(
+        inFailure("Couldn't reach the server. Try again."),
+        findsOneWidget,
+      );
+      expect(focusedIn(dismiss()), isTrue);
     });
   });
 

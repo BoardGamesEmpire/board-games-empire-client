@@ -72,10 +72,16 @@ void main() {
   }
 
   /// The progress in a scroll view, after a control of the page's own
-  /// when [lead]: one that focus history can fall back to.
+  /// when [lead]: one that focus history can fall back to. With [above],
+  /// that much of the page comes before it, and as much after.
   Widget host({
     bool autofocus = false,
     bool lead = false,
+    bool announce = true,
+    bool openWhenImported = true,
+    bool reveal = true,
+    double above = 0,
+    bool opens = true,
     Map<String, String> titles = const {},
   }) => BlocProvider<GameImportBloc>.value(
     value: bloc,
@@ -85,12 +91,17 @@ void main() {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (lead) TextButton(onPressed: () {}, child: const Text('Lead')),
+            if (above > 0) SizedBox(height: above),
             GameImportProgress(
               requestedTitle: 'Spirit Island: Jagged Earth',
               titlesByExternalId: titles,
               autofocus: autofocus,
-              onImported: (_, gameId) => imported.add(gameId),
+              announce: announce,
+              openWhenImported: openWhenImported,
+              reveal: reveal,
+              onImported: opens ? (_, gameId) => imported.add(gameId) : null,
             ),
+            if (above > 0) SizedBox(height: above),
           ],
         ),
       ),
@@ -102,8 +113,22 @@ void main() {
     Map<String, String>? titles,
     bool autofocus = false,
     bool lead = false,
+    bool announce = true,
+    bool openWhenImported = true,
+    bool reveal = true,
+    double above = 0,
+    bool opens = true,
   }) => catalogApp(
-    host(titles: titles ?? const {}, autofocus: autofocus, lead: lead),
+    host(
+      titles: titles ?? const {},
+      autofocus: autofocus,
+      lead: lead,
+      announce: announce,
+      openWhenImported: openWhenImported,
+      reveal: reveal,
+      above: above,
+      opens: opens,
+    ),
     offline: offline,
   );
 
@@ -159,6 +184,108 @@ void main() {
     expect(find.text('Importing from the data source…'), findsOneWidget);
     expect(tester.getSemantics(status).id, id);
     expect(tester.getSemantics(status), isSemantics(isLiveRegion: true));
+    handle.dispose();
+  });
+
+  // An outcome's banner brings itself into view, unless its host holds
+  // several imports in one scroll view and says their outcomes in a summary
+  // that is always in view (#595).
+  for (final reveal in [true, false]) {
+    testWidgets(
+      "an outcome's banner out of view "
+      '${reveal ? 'scrolls itself into view' : 'moves nothing, reveal off'}',
+      (tester) async {
+        startAt(const GameImportInProgress(running: true, jobs: [_requested]));
+        await tester.pumpWidget(app(above: 2000, reveal: reveal));
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        expect(position.pixels, 0);
+
+        for (final outcome in <GameImportState>[
+          const GameImportFailed(
+            failure: GameImportFailure.server,
+            jobs: [_requested],
+          ),
+          GameImportPartlyCompleted(
+            gameId: 'g1',
+            jobs: [
+              _requested.copyWith(
+                status: ImportJobStatus.completed,
+                gameId: 'g1',
+              ),
+              _job('j2', status: ImportJobStatus.failed),
+            ],
+          ),
+        ]) {
+          position.jumpTo(0);
+          await move(tester, outcome);
+          await tester.pumpAndSettle();
+
+          expect(tester.widget<BgeInlineBanner>(banner).reveal, reveal);
+          if (reveal) {
+            expect(position.pixels, greaterThan(1000));
+          } else {
+            expect(position.pixels, 0);
+          }
+        }
+      },
+    );
+  }
+
+  // For a host that holds several imports and says how they stand in one
+  // summary of its own (#595).
+  testWidgets('announce false: the status is no live region, line or banner, '
+      'and keeps its one focus node', (tester) async {
+    final handle = tester.ensureSemantics();
+    startAt(const GameImportInProgress(running: true, jobs: [_requested]));
+    await tester.pumpWidget(app(announce: false, autofocus: true));
+    await tester.pump();
+    final node = statusNode(tester);
+    final id = tester.getSemantics(status).id;
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(
+      tester.getSemantics(status),
+      isSemantics(label: 'Importing from the data source…', isFocused: true),
+    );
+    expect(
+      tester
+          .getSemantics(status)
+          .getSemanticsData()
+          .flagsCollection
+          .isLiveRegion,
+      isFalse,
+    );
+    expect(find.semantics.byFlag(SemanticsFlag.isLiveRegion), findsNothing);
+
+    await move(
+      tester,
+      const GameImportFailed(
+        failure: GameImportFailure.server,
+        jobs: [_requested],
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.widget<BgeInlineBanner>(banner).announce, isFalse);
+    expect(FocusManager.instance.primaryFocus, same(node));
+    expect(tester.getSemantics(status).id, id);
+    expect(
+      tester.getSemantics(status),
+      isSemantics(
+        label: "Import failed\nThe server couldn't import this game.",
+        isFocused: true,
+      ),
+    );
+    expect(
+      tester
+          .getSemantics(status)
+          .getSemanticsData()
+          .flagsCollection
+          .isLiveRegion,
+      isFalse,
+    );
+    expect(find.semantics.byFlag(SemanticsFlag.isLiveRegion), findsNothing);
     handle.dispose();
   });
 
@@ -340,6 +467,26 @@ void main() {
     }
   });
 
+  testWidgets('with nothing to open a game, no end offers Open', (
+    tester,
+  ) async {
+    startAt(const GameImportStarting());
+    await tester.pumpWidget(app(openWhenImported: false, opens: false));
+
+    for (final ended in const [
+      GameImportCompleted(gameId: 'g1', jobs: []),
+      GameImportPartlyCompleted(gameId: 'g1', jobs: []),
+      GameImportStillRunning(gameId: 'g1'),
+    ]) {
+      await move(tester, ended);
+      expect(
+        find.byKey(GameImportProgress.openKey),
+        findsNothing,
+        reason: '$ended',
+      );
+    }
+  });
+
   testWidgets('completion calls onImported once', (tester) async {
     startAt(const GameImportInProgress(running: true));
     await tester.pumpWidget(app());
@@ -395,6 +542,99 @@ void main() {
     expect(find.text('Spirit Island was imported.'), findsOneWidget);
     expect(find.text('Importing from the data source…'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  // For a host that holds several imports, where no one page is the one to
+  // open (#595).
+  group('openWhenImported false', () {
+    final open = find.byKey(GameImportProgress.openKey);
+    final done = _requested.copyWith(
+      status: ImportJobStatus.completed,
+      gameTitle: 'Spirit Island',
+      gameId: 'g1',
+    );
+
+    testWidgets('completion opens nothing and offers Open', (tester) async {
+      startAt(const GameImportInProgress(running: true));
+      await tester.pumpWidget(app(openWhenImported: false));
+
+      await move(tester, GameImportCompleted(gameId: 'g1', jobs: [done]));
+      await tester.pump();
+
+      expect(imported, isEmpty);
+      expect(find.text('Spirit Island was imported.'), findsOneWidget);
+      expect(open, findsOneWidget);
+      expect(find.text('Open Spirit Island'), findsOneWidget);
+
+      await tester.tap(open);
+      await tester.pump();
+      expect(imported, ['g1']);
+
+      // Announced again, it still opens nothing by itself.
+      await move(tester, GameImportCompleted(gameId: 'g1', jobs: [done]));
+      await tester.pump();
+      expect(imported, ['g1']);
+      await tester.tap(open);
+      await tester.pump();
+      expect(imported, ['g1', 'g1']);
+    });
+
+    testWidgets('a completion before mount opens nothing', (tester) async {
+      startAt(GameImportCompleted(gameId: 'g1', jobs: [done]));
+      await tester.pumpWidget(app(openWhenImported: false));
+      await tester.pump();
+
+      expect(imported, isEmpty);
+      expect(open, findsOneWidget);
+      await tester.tap(open);
+      await tester.pump();
+      expect(imported, ['g1']);
+    });
+
+    testWidgets('a press of Check again that lands on completion hands its '
+        'focus to the status, and offers Open', (tester) async {
+      startAt(GameImportStillRunning(gameId: 'g1', jobs: [done, _job('j2')]));
+      await tester.pumpWidget(app(openWhenImported: false, lead: true));
+      final again = buttonNode(tester, checkAgain);
+      await tabTo(tester, again);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await move(
+        tester,
+        GameImportInProgress(running: true, jobs: [done, _job('j2')]),
+      );
+      expect(again.hasPrimaryFocus, isTrue);
+
+      await move(
+        tester,
+        GameImportCompleted(
+          gameId: 'g1',
+          jobs: [
+            done,
+            _job('j2', status: ImportJobStatus.completed),
+          ],
+        ),
+      );
+      await tester.pump();
+
+      expect(checkAgain, findsNothing);
+      expect(FocusManager.instance.primaryFocus, same(statusNode(tester)));
+      expect(open, findsOneWidget);
+      expect(imported, isEmpty);
+    });
+
+    testWidgets('by default, completion opens the game and offers no Open', (
+      tester,
+    ) async {
+      startAt(const GameImportInProgress(running: true));
+      await tester.pumpWidget(app());
+
+      await move(tester, GameImportCompleted(gameId: 'g1', jobs: [done]));
+      await tester.pump();
+
+      expect(imported, ['g1']);
+      expect(open, findsNothing);
+    });
   });
 
   testWidgets('running out of polls with the game imported offers Open '
@@ -972,6 +1212,30 @@ void main() {
           ),
         );
         return catalogApp(host(), theme: theme);
+      },
+    );
+    auditScreen(
+      'completed, waiting for Open, quiet',
+      build: (theme) {
+        whenListen(
+          bloc,
+          const Stream<GameImportState>.empty(),
+          initialState: GameImportCompleted(
+            gameId: 'g1',
+            jobs: [
+              _requested.copyWith(
+                status: ImportJobStatus.completed,
+                gameTitle: 'Spirit Island',
+                gameId: 'g1',
+              ),
+              _job('j2', status: ImportJobStatus.completed),
+            ],
+          ),
+        );
+        return catalogApp(
+          host(announce: false, openWhenImported: false),
+          theme: theme,
+        );
       },
     );
     auditScreen(

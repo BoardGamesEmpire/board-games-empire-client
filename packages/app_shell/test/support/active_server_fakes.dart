@@ -161,6 +161,19 @@ class FakeAuthRepository implements AuthRepository {
   }
 }
 
+/// Counts the sign-outs the shell drives through the repository.
+class SignOutCountingAuthRepository extends FakeAuthRepository {
+  SignOutCountingAuthRepository({super.initialSession});
+
+  int signOutCalls = 0;
+
+  @override
+  Future<void> signOut() {
+    signOutCalls++;
+    return super.signOut();
+  }
+}
+
 /// Minimal [ActiveServerScope] emitting one fixed active server.
 class FakeActiveServerScope implements ActiveServerScope {
   FakeActiveServerScope(this._active);
@@ -171,6 +184,36 @@ class FakeActiveServerScope implements ActiveServerScope {
 
   @override
   Stream<ActiveServer?> watchActive() => Stream.value(_active);
+}
+
+/// An [ActiveServerScope] whose active server a test can switch or clear, or
+/// whose watch it can fail.
+///
+/// The shell keys the auth bloc on `serverId`, so a switch disposes the
+/// bloc its flows hold, which still answers `state` with the session it last
+/// emitted (#176).
+class SwitchableActiveServerScope implements ActiveServerScope {
+  SwitchableActiveServerScope(this._active);
+
+  ActiveServer? _active;
+  final _changes = StreamController<ActiveServer?>.broadcast();
+
+  @override
+  ActiveServer? get active => _active;
+
+  @override
+  Stream<ActiveServer?> watchActive() => replayThenForward(
+    current: () => _active,
+    updates: () => _changes.stream,
+  );
+
+  /// Null is the last server going.
+  void switchTo(ActiveServer? next) {
+    _active = next;
+    _changes.add(next);
+  }
+
+  void fail() => _changes.addError(StateError('watch failed'));
 }
 
 /// An [ActiveServer] whose scoped container carries [repo] (and optionally

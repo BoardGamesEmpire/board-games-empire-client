@@ -108,6 +108,20 @@ void main() {
     await allowing.close();
   });
 
+  test('untickAll unticks every row of every DataGateway', () async {
+    final cubit = make();
+    await cubit.load();
+    cubit
+      ..toggle('bgg', 'e1')
+      ..toggle('igdb', 'i1')
+      ..untickAll();
+
+    expect(ready(cubit).ticked, isEmpty);
+    expect(ready(cubit).results, _results());
+    // Nothing read again.
+    expect(remote.expansionTargets, [_target]);
+  });
+
   test("tickedIn keeps the rows' order", () async {
     final cubit = make();
     await cubit.load();
@@ -151,6 +165,28 @@ void main() {
     expect(grant.mayAsk, isTrue);
     expect(grant.serverMessage, isNull);
     await cubit.close();
+  });
+
+  // The import pop-up is on the root navigator, and can outlive the search
+  // screen whose picks close its checklists: a tick, Select all or a retry
+  // made then is dropped, not an emit after close (#595).
+  test('once closed, a tick, Select all or a load does nothing', () async {
+    final cubit = make();
+    await cubit.load();
+    cubit.toggle('bgg', 'e1');
+    await cubit.close();
+    final before = cubit.state;
+
+    expect(() => cubit.toggle('bgg', 'e3'), returnsNormally);
+    expect(() => cubit.setAll('bgg', ticked: true), returnsNormally);
+    expect(() => cubit.setAll('bgg', ticked: false), returnsNormally);
+    expect(cubit.untickAll, returnsNormally);
+    await expectLater(cubit.load(), completes);
+
+    expect(cubit.state, before);
+    expect(cubit.tickedIn('bgg'), ['e1']);
+    // Nothing read again.
+    expect(remote.expansionTargets, [_target]);
   });
 
   blocTest<ExpansionChecklistCubit, ExpansionChecklistState>(

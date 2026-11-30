@@ -1339,6 +1339,119 @@ void main() {
     });
   });
 
+  // What the sign-out question counts as stuck (#459). Each case says what is
+  // held, then lets the drain send all it will: what is left is what was held.
+  group('heldByStuckAdd', () {
+    void refuse(String method) =>
+        h.collectionRemote.respond = (write) => write.method == method
+        ? throw const GameCollectionNotFoundException(
+            'Collection write returned 404',
+            statusCode: 404,
+          )
+        : serverEntry();
+
+    void accept() => h.collectionRemote.respond = (write) =>
+        write.method == 'DELETE'
+        ? serverEntry(deletedAt: DateTime.utc(2026, 10, 3))
+        : serverEntry();
+
+    Future<List<String>> unsent() async => [
+      for (final entry in await h.queue.getOutstandingEntries())
+        if (!entry.isStuck) entry.id,
+    ];
+
+    Future<Set<String>> held() async => SyncQueueDrain.heldByStuckAdd(
+      await h.queue.getOutstandingEntries(),
+      localOnly: await h.collection.getLocalOnlyIds(),
+    );
+
+    Future<void> expectLeftBehind(Iterable<String> ids) async {
+      expect(await held(), ids.toSet());
+      accept();
+      await drain.drain();
+      await drain.drain();
+      expect(await unsent(), ids);
+    }
+
+    /// Adds the fixture game, has the add refused, and returns its local id.
+    Future<String> stuckAdd() async {
+      final add = await h.queuedAdd();
+      refuse('POST');
+      await drain.drain();
+      expect((await entry(add.id)).isStuck, isTrue);
+      return add.local.id;
+    }
+
+    test('is an update and a removal behind one', () async {
+      final id = await stuckAdd();
+      await h.collection.updateCollectionEntry(id: id, quantity: 2);
+      await h.collection.removeFromCollection(id);
+      final behind = await unsent();
+      expect(behind, hasLength(2));
+
+      await expectLeftBehind(behind);
+    });
+
+    test('is a later add too, behind an update it holds', () async {
+      final id = await stuckAdd();
+      await h.collection.updateCollectionEntry(id: id, quantity: 2);
+      await h.queuedAdd();
+      final behind = await unsent();
+      expect(behind, hasLength(2));
+
+      await expectLeftBehind(behind);
+    });
+
+    test('is not a later add ahead of the update, nor the update: the add '
+        'goes out and confirms the entry', () async {
+      final id = await stuckAdd();
+      await h.queuedAdd();
+      await h.collection.updateCollectionEntry(id: id, quantity: 2);
+      expect(await unsent(), hasLength(2));
+
+      await expectLeftBehind(const []);
+    });
+
+    test('is nothing behind an add that is not stuck', () async {
+      final add = await h.queuedAdd();
+      await h.collection.updateCollectionEntry(id: add.local.id, quantity: 2);
+
+      await expectLeftBehind(const []);
+    });
+
+    test('is nothing behind a stuck add for a confirmed entry', () async {
+      await h.confirmedEntry();
+      final id = await stuckAdd();
+      await h.collection.updateCollectionEntry(id: id, quantity: 2);
+
+      await expectLeftBehind(const []);
+    });
+
+    test('is nothing behind a stuck update', () async {
+      await h.confirmedEntry();
+      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
+      refuse('PATCH');
+      await drain.drain();
+      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 3);
+      expect(await unsent(), hasLength(1));
+
+      await expectLeftBehind(const []);
+    });
+
+    test('is nothing for an op that will not decode', () {
+      expect(
+        SyncQueueDrain.heldByStuckAdd([
+          SyncQueueEntry(
+            id: 'q1',
+            payload: 'not json',
+            createdAt: DateTime.utc(2026, 11, 28),
+          ),
+        ], localOnly: const {}),
+        isEmpty,
+      );
+    });
+  });
+
   test('an op rewritten after the listing waits for a pass that reads '
       'it again', () async {
     await h.confirmedEntry();

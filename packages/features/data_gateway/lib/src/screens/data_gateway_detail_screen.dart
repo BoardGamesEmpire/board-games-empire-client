@@ -66,26 +66,34 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///   interview button pressed then does too, and changes its label at once.
 /// - Through an interview its button stays enabled and changes its label. The
 ///   switches do stop taking presses: an interview starts from the button, so
-///   focus is not on a switch, and up to a minute of presses that go nowhere
-///   would mislead.
-/// - Access falling takes the interview button away and stops the switches,
-///   whenever the session's answer changes, and a row found disabled takes the
-///   button away, whichever read or action found it. Left to go with the
-///   control, focus would land on whatever had it before. So if that control
-///   had focus, it goes to the banner's Dismiss, or with no banner to the first
-///   switch still taking presses, or else to refresh. A refusal takes nothing
-///   away by itself, so the control keeps focus through it, as through any
-///   other answer, until access answers.
+///   focus is on a switch only when a click started it, and up to a minute of
+///   presses that go nowhere would mislead.
+/// - A control can go or stop taking presses at any time, whatever takes it
+///   (#692): access falling, whenever the session's answer changes; a row found
+///   disabled, or without a switch's name, whichever read or action found it; a
+///   read that takes the row down; or the Dismiss's own press. Left to go with
+///   the control, focus would land on whatever had it before. So if that
+///   control had focus, it goes to the banner's Dismiss, or with no banner to
+///   the nearest control still taking presses, in page order and the one after
+///   it first, or else to refresh. With no row it goes to refresh, which access
+///   denied takes away too, and then to the app bar's title. A refusal of a
+///   change takes nothing away by itself, so the control keeps focus through
+///   it, as through any other answer, until access answers.
 /// - The banner takes room from the foot of the view as it arrives. A switch
 ///   with focus that it covers is brought back into view, as Tab would, for a
-///   user who can see focus.
+///   user who can see focus. So is the control that focus moves on to.
 /// - Offline the interview button and the switches are disabled, each saying
-///   why (#49). That is not a finished action, so none of the above moves
-///   focus; the control just gives it up, as any disabled control does.
+///   why (#49). That is not a finished action, so by itself it moves no focus;
+///   the control just gives it up, as any disabled control does. Only in the
+///   same frame as an answer does focus move on, as above.
 ///
 /// A control also loses focus when the tree under it is rebuilt, so what comes
 /// and goes keeps the rest in place: the bar has a slot of its own whether it
 /// shows or not, and each switch is keyed.
+///
+/// The worklist's controls and the Dismiss on its banner go the same way when
+/// the row does. While the row shows, [LanguageLinkWorklist] hands focus on
+/// from them.
 ///
 /// ## Access
 ///
@@ -202,14 +210,33 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
     skipTraversal: true,
   );
 
-  final FocusNode _interview = FocusNode(debugLabel: 'data gateway interview');
+  /// Around the worklist, for the same. It takes none itself.
+  final FocusNode _worklist = FocusNode(
+    debugLabel: 'language worklist',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+
   final FocusNode _refresh = FocusNode(debugLabel: 'data gateway refresh');
+
+  /// On the app bar's title, which takes focus only when sent there: it is no
+  /// Tab stop.
+  final FocusNode _heading = FocusNode(
+    debugLabel: 'data gateway heading',
+    skipTraversal: true,
+  );
+
+  /// On the Dismiss of the worklist's banner, so that it keeps focus when an
+  /// answer makes the banner new, and the worklist can tell when it goes.
+  final FocusNode _linksDismiss = FocusNode(debugLabel: 'language dismiss');
 
   @override
   void dispose() {
     _controls.dispose();
-    _interview.dispose();
+    _worklist.dispose();
+    _linksDismiss.dispose();
     _refresh.dispose();
+    _heading.dispose();
     super.dispose();
   }
 
@@ -230,7 +257,10 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
         final inset = BgeTokens.of(context).spaceLg;
 
         return BgePage.slivers(
-          title: Text(ready?.gateway.name ?? l10n.dataGatewayListTitle),
+          title: Focus(
+            focusNode: _heading,
+            child: Text(ready?.gateway.name ?? l10n.dataGatewayListTitle),
+          ),
           width: BgePageWidth.pane,
           // "Language name 3 of 50": only the worklist's rows are counted, and
           // only while it shows.
@@ -241,8 +271,10 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
           // On every build, in every state: see the footer's doc.
           footer: _OutcomeFooter(
             controls: _controls,
-            interview: _interview,
+            worklist: _worklist,
             refresh: _refresh,
+            heading: _heading,
+            linksDismiss: _linksDismiss,
           ),
           actions: [
             // On every surface but denied, which has nothing to act on. That
@@ -326,7 +358,6 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
                               _InterviewSection(
                                 gateway: gateway,
                                 mayUpdate: mayUpdate,
-                                focusNode: _interview,
                                 interviewing:
                                     busy == DataGatewayDetailBusy.interview ||
                                     interviewWaiting,
@@ -341,7 +372,17 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
                             ],
                           ),
                         ),
-                        LanguageLinkWorklist(remote: widget.remote),
+                        Focus(
+                          focusNode: _worklist,
+                          // As above.
+                          includeSemantics: false,
+                          child: LanguageLinkWorklist(
+                            remote: widget.remote,
+                            within: _worklist,
+                            dismiss: _linksDismiss,
+                            refresh: _refresh,
+                          ),
+                        ),
                       ],
                   },
                   const SliverToBoxAdapter(child: BgeGap.lg()),
@@ -445,7 +486,6 @@ class _InterviewSection extends StatelessWidget {
   const _InterviewSection({
     required this.gateway,
     required this.mayUpdate,
-    required this.focusNode,
     required this.interviewing,
   });
 
@@ -453,7 +493,6 @@ class _InterviewSection extends StatelessWidget {
 
   /// Whether the caller's access allows update, which the button needs.
   final bool mayUpdate;
-  final FocusNode focusNode;
   final bool interviewing;
 
   @override
@@ -491,7 +530,6 @@ class _InterviewSection extends StatelessWidget {
           BgeOnlineOnly(
             child: OutlinedButton(
               key: DataGatewayDetailScreen.interviewKey,
-              focusNode: focusNode,
               // Enabled while its own interview runs, and the bloc settles a
               // press made meanwhile: see the screen's doc. Disabled offline,
               // where the press would be a write that cannot go (#49).
@@ -712,19 +750,27 @@ class _SavingBar extends StatelessWidget {
 class _OutcomeFooter extends StatefulWidget {
   const _OutcomeFooter({
     required this.controls,
-    required this.interview,
+    required this.worklist,
     required this.refresh,
+    required this.heading,
+    required this.linksDismiss,
   });
 
   /// Has focus while the interview button or a switch does.
   final FocusNode controls;
 
-  /// The interview button's node.
-  final FocusNode interview;
+  /// Has focus while one of the worklist's own controls does.
+  final FocusNode worklist;
 
   /// The refresh control's node: what is left when no control of the
-  /// DataGateway's is.
+  /// DataGateway's is. On every surface but access denied.
   final FocusNode refresh;
+
+  /// The app bar's title's node: what is left with no refresh either.
+  final FocusNode heading;
+
+  /// The node of the Dismiss on the worklist's banner.
+  final FocusNode linksDismiss;
 
   @override
   State<_OutcomeFooter> createState() => _OutcomeFooterState();
@@ -733,10 +779,6 @@ class _OutcomeFooter extends StatefulWidget {
 class _OutcomeFooterState extends State<_OutcomeFooter> {
   /// The node of the Dismiss on the DataGateway's own banner.
   final FocusNode _dismiss = FocusNode(debugLabel: 'data gateway dismiss');
-
-  /// The node of the Dismiss on the worklist's banner, so that it keeps focus
-  /// when an answer makes the banner new.
-  final FocusNode _linksDismiss = FocusNode(debugLabel: 'language dismiss');
 
   /// How many actions on the DataGateway have answered.
   int _ownAnswers = 0;
@@ -747,7 +789,6 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   @override
   void dispose() {
     _dismiss.dispose();
-    _linksDismiss.dispose();
     super.dispose();
   }
 
@@ -780,55 +821,86 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
       !(previous is DataGatewayDetailReady &&
           previous.outcome == current.outcome);
 
-  /// Whether [current] takes away a control [previous] showed: the caller's
-  /// access no longer allows update (#456), or the row is now disabled.
-  static bool _takesControlAway(
-    DataGatewayDetailState previous,
-    DataGatewayDetailState current,
-  ) =>
-      previous is DataGatewayDetailReady &&
-      current is DataGatewayDetailReady &&
-      ((previous.mayUpdate && !current.mayUpdate) ||
-          (previous.gateway.enabled && !current.gateway.enabled));
-
-  /// Runs before the frame that takes the control away, while it still has
+  /// Hands keyboard focus on when the control that has it goes or stops
+  /// taking presses, whatever takes it (#456, #692): see the screen's doc.
+  ///
+  /// Runs on every state, before its frame, while the control still has
   /// focus, and hands it on after that frame. Not if the user has moved focus
-  /// meanwhile, and not if access has given the control back by then.
-  void _onControlTakenAway(BuildContext context, DataGatewayDetailState state) {
-    if (state is! DataGatewayDetailReady) return;
-    // Without update every control goes or stops. With it, only the button
-    // can have gone, with the row now disabled.
-    final hadFocus = state.mayUpdate
-        ? widget.interview.hasFocus
-        : widget.controls.hasFocus;
-    if (!hadFocus) return;
-    final onInterview = widget.interview.hasFocus;
+  /// meanwhile, and not if the control can still take focus then.
+  void _onState(BuildContext context, DataGatewayDetailState state) {
+    // The worklist's to hand on, while it is here.
+    final onWorklist = widget.worklist.hasFocus || widget.linksDismiss.hasFocus;
+    if (!onWorklist &&
+        !widget.controls.hasFocus &&
+        !_dismiss.hasFocus &&
+        !widget.refresh.hasFocus) {
+      return;
+    }
     final focused = FocusManager.instance.primaryFocus;
+    // The other controls, in the order to try them: those after the focused
+    // one, nearest first, then those before it. From the Dismiss, all of them.
+    final stops = _stops();
+    final at = focused == null ? -1 : stops.indexOf(focused);
+    final others = [
+      ...stops.skip(at + 1),
+      if (at > 0) ...stops.take(at).toList().reversed,
+    ];
     final bloc = context.read<DataGatewayDetailBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(this.context, untouched: focused)) return;
-      // What that frame built: the control may be offered again, and the
-      // banner may have been dismissed.
-      final now = bloc.state;
-      // A switch is back only taking presses, as [_CapabilitiesSection] has
-      // it: an interview stops it, and it gives up focus.
-      final back =
-          now is DataGatewayDetailReady &&
-          now.mayUpdate &&
-          (onInterview
-              ? now.gateway.enabled
-              : now.busy != DataGatewayDetailBusy.interview &&
-                    !now.interviewWaiting);
-      if (back) return;
-      if (now is DataGatewayDetailReady && now.outcome != null) {
-        _focusDismiss();
-      } else {
-        final next = widget.controls.traversalDescendants.firstOrNull;
-        (next ?? widget.refresh).requestFocus();
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    // Shown on screen for a keyboard: the footer's Dismiss is in view wherever
+    // the page is, and the control focus goes to may not be. [_focusDismiss]
+    // shows the Dismiss itself, later.
+    handFocusOnAfterFrame(
+      this.context,
+      untouched: focused,
+      to: () {
+        // What that frame built: the control may be offered again, and the
+        // banner may have been dismissed.
+        if (_takesFocus(focused)) return null;
+        final now = bloc.state;
+        if (now is! DataGatewayDetailReady) {
+          // Access denied has no refresh.
+          return widget.refresh.parent != null
+              ? widget.refresh
+              : widget.heading;
+        }
+        if (onWorklist) return null;
+        if (now.outcome != null) {
+          _focusDismiss();
+          return null;
+        }
+        return others.where(_takesFocus).firstOrNull ??
+            _stops().firstOrNull ??
+            widget.refresh;
+      },
+    );
   }
+
+  /// The interview button and the switches that take presses, in page order.
+  ///
+  /// Read from the widget tree. The focus tree lists a control that came
+  /// later, as the interview button does with access, after those already
+  /// there. Their rects won't do either: below the view, the sliver group
+  /// doesn't place its slivers one after another.
+  List<FocusNode> _stops() {
+    final nodes = {
+      for (final node in widget.controls.traversalDescendants)
+        if (_takesFocus(node)) node.context: node,
+    };
+    final stops = <FocusNode>[];
+    void visit(Element element) {
+      if (nodes[element] case final node?) stops.add(node);
+      element.visitChildElements(visit);
+    }
+
+    if (nodes.isNotEmpty) widget.controls.context?.visitChildElements(visit);
+    return stops;
+  }
+
+  /// Whether [node] is in the tree and able to take focus. Not asked as
+  /// `hasFocus`, which a control the last frame disabled keeps a moment
+  /// longer. A node keeps its context after its widget is gone.
+  static bool _takesFocus(FocusNode? node) =>
+      node != null && (node.context?.mounted ?? false) && node.canRequestFocus;
 
   /// Puts focus on the Dismiss of the DataGateway's own banner.
   void _focusDismiss() {
@@ -845,7 +917,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   /// focus still has it.
   void _onArrival(BuildContext context, DataGatewayDetailState state) {
     if (!widget.controls.hasFocus) return;
-    // A control access takes away is [_onControlTakenAway]'s.
+    // A control that goes or stops is [_onState]'s, as one is without update.
     if (state is DataGatewayDetailReady && !state.mayUpdate) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -858,6 +930,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
             ?.showOnScreen();
       }
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Brings the Dismiss into view within the footer, once the footer has
@@ -923,8 +996,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
           listener: _onArrival,
         ),
         BlocListener<DataGatewayDetailBloc, DataGatewayDetailState>(
-          listenWhen: _takesControlAway,
-          listener: _onControlTakenAway,
+          listener: _onState,
         ),
       ],
       child: own == null && worklist == null
@@ -952,7 +1024,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
                       key: ValueKey('links $_linkAnswers'),
                       child: LanguageLinkOutcomeBanner(
                         outcome: worklist,
-                        dismissFocus: _linksDismiss,
+                        dismissFocus: widget.linksDismiss,
                       ),
                     ),
                 ],
