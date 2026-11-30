@@ -128,7 +128,6 @@ class GameCollectionExporter implements UserDataExporter {
       'platformName': item.platformName,
       'medium': entry.medium.toWire(),
       'quantity': entry.quantity,
-      'releaseId': entry.releaseId,
       'rating': entry.rating,
       'comment': entry.comment,
       'playAgain': entry.playAgain,

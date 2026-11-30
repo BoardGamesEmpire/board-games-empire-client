@@ -37,6 +37,21 @@ const _eventCreate = StuckSyncOp(
   subject: 'Game night',
 );
 
+const _copyOps = [
+  StuckSyncOp(
+    entryId: 'q7',
+    kind: StuckSyncOpKind.addCopy,
+    subject: 'Brass',
+  ),
+  StuckSyncOp(entryId: 'q8', kind: StuckSyncOpKind.addCopy),
+  StuckSyncOp(
+    entryId: 'q9',
+    kind: StuckSyncOpKind.removeCopy,
+    subject: 'Catan',
+  ),
+  StuckSyncOp(entryId: 'q10', kind: StuckSyncOpKind.removeCopy),
+];
+
 /// The retry-or-discard screen (#190) over a mocked [SyncRecovery].
 void main() {
   late _MockRecovery recovery;
@@ -115,6 +130,22 @@ void main() {
     await show(tester, const [_eventCreate]);
 
     expect(find.text('Create the event “Game night”'), findsOneWidget);
+  });
+
+  testWidgets('describes a stuck copy op in plain words (#1134)', (
+    tester,
+  ) async {
+    await show(tester, _copyOps);
+
+    for (final text in [
+      'Add a copy of Brass',
+      'Add a copy of a game',
+      'Remove a copy of Catan',
+      'Remove a copy of a game',
+    ]) {
+      await tester.scrollUntilVisible(find.text(text), 100);
+      expect(find.text(text), findsOneWidget);
+    }
   });
 
   testWidgets('tells a screen reader how many stuck ops there are, and '
@@ -234,9 +265,9 @@ void main() {
     });
 
     const goesWithIt =
-        "It won't be sent, and it's undone on this device. Any later "
-        "changes to the same game that haven't synced are discarded with "
-        "it. This can't be reversed.";
+        "It won't be sent, and it's undone on this device. Later changes to "
+        "the same game that haven't synced may be discarded with it. This "
+        "can't be reversed.";
     const alone =
         "It won't be sent, and it's undone on this device. This can't be "
         'reversed.';
@@ -245,12 +276,17 @@ void main() {
       ('q3', goesWithIt),
       ('q2', alone),
       ('q4', alone),
+      ('q7', alone),
+      ('q9', alone),
     ]) {
       testWidgets('for $entryId, says what goes with it', (tester) async {
-        await show(tester, _ops);
+        await show(tester, [..._ops, ..._copyOps]);
 
         final discard = find.byKey(StuckSyncOpsScreen.discardKey(entryId));
         await tester.scrollUntilVisible(discard, 100);
+        // Built is not yet on screen in a list this long.
+        await tester.ensureVisible(discard);
+        await tester.pumpAndSettle();
         await tester.tap(discard);
         await tester.pumpAndSettle();
 

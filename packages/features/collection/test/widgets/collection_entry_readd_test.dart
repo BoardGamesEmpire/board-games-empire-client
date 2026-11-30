@@ -61,17 +61,23 @@ void main() {
         ],
       );
       await collection.mergeFromServer([
-        GameCollection(
-          id: 'gc-1',
-          userId: _userId,
-          platformGameId: 'pg-1',
-          medium: GameMedium.physical,
-          quantity: 2,
-          playCount: 12,
-          // Midday, so the local date is the 14th in any test time zone.
-          lastPlayed: DateTime.utc(2026, 3, 14, 12),
-          createdAt: DateTime.utc(2026),
-          updatedAt: DateTime.utc(2026),
+        CollectionEntrySnapshot(
+          entry: GameCollection(
+            id: 'gc-1',
+            userId: _userId,
+            platformGameId: 'pg-1',
+            medium: GameMedium.physical,
+            quantity: 2,
+            playCount: 12,
+            // Midday, so the local date is the 14th in any test time zone.
+            lastPlayed: DateTime.utc(2026, 3, 14, 12),
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+          copies: const [
+            CollectionCopy(id: 'copy-1'),
+            CollectionCopy(id: 'copy-2'),
+          ],
         ),
       ], removalsSince: await collection.removalMark());
     });

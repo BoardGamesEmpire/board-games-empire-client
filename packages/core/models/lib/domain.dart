@@ -104,6 +104,7 @@ export 'src/domain/server/server_config.dart';
 export 'src/domain/server/server_identity.dart';
 export 'src/domain/social/friendship.dart';
 export 'src/domain/social/friendship_status.dart';
+export 'src/domain/sync/collection_op_order.dart';
 export 'src/domain/sync/sync_operation.dart';
 export 'src/domain/sync/sync_queue_entry.dart';
 export 'src/domain/sync/sync_status.dart';

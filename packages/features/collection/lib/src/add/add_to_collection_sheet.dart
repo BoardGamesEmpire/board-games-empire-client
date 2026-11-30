@@ -207,9 +207,8 @@ class _AddToCollectionSheet extends StatefulWidget {
 }
 
 class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
-  /// The largest quantity the server's column holds, which the repository
-  /// enforces too.
-  static const int _storedMax = GameCollectionRepository.maxQuantity;
+  /// The most copies an entry can own, which the repository enforces too.
+  static const int _storedMax = GameCollectionRepository.maxCopies;
 
   static const String _platform = 'platform';
   static const String _medium = 'medium';

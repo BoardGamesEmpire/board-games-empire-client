@@ -949,26 +949,364 @@ void main() {
         expect(await f.owned(), {'s7'});
       });
 
-      test('a read that finds an entry kept for a queued add owned again '
-          'stores it with that add over it, as an acknowledgement '
-          'does', () async {
-        await f.seedConfirmed(['s1']);
-        final edit = await f.update(rating: 5);
-        final add = await f.addCopy();
-        final removal = await f.removeCopy(f.copyIdOf(add));
-        await f.ack(edit, f.removed());
-        expect((await f.row()).deletedAt, isNotNull);
+      // The row is dirty and local-only while its add is still going to be
+      // sent, as any other is, and that add's answer is newer than any read
+      // made before it. A read stored over it would show a game the user
+      // removed, and would take the add's own copy for one that was there
+      // before it.
+      group('a removed entry kept for an add that is still to be sent is '
+          'left to it, though a read finds it owned again', () {
+        /// The entry removed here and added again with a copy that was then
+        /// removed, with the first removal confirmed: kept, removed.
+        Future<SyncQueueEntry> keptForEntryAdd() async {
+          await f.seedConfirmed(['s1']);
+          final gone = await f.removeEntry();
+          await f.add();
+          final readd = (await queue.getOutstandingEntries()).last;
+          await f.removeCopy(f.copyIdOf(readd));
+          await f.ack(gone, f.removed());
+          return readd;
+        }
 
-        await f.hydrate(f.owning(['s7'], updatedAt: DateTime.utc(2026, 9)));
+        /// The entry removed on another device while a copy was added to it
+        /// and removed again here: kept, removed.
+        Future<SyncQueueEntry> keptForCopyAdd() async {
+          await f.seedConfirmed(['s1']);
+          final edit = await f.update(rating: 5);
+          final add = await f.addCopy();
+          await f.removeCopy(f.copyIdOf(add));
+          await f.ack(edit, f.removed());
+          return add;
+        }
 
-        final row = await f.row();
-        expect(row.deletedAt, isNull);
-        expect(row.isLocalOnly, isFalse);
-        expect(row.isDirty, isTrue);
-        expect(row.quantity, 1);
-        expect(await f.owned(), {'s7'});
-        expect(await f.beingRemoved(), {f.copyIdOf(add)});
-        expect(await f.outstandingIds(), [add.id, removal.id]);
+        /// Added again on another device since.
+        CollectionEntrySnapshot ownedAgain() =>
+            f.owning(['s7'], updatedAt: DateTime.utc(2026, 9));
+
+        for (final (kind, kept) in [
+          ('an entry add', keptForEntryAdd),
+          ('a copy add', keptForCopyAdd),
+        ]) {
+          test('$kind, waiting its turn', () async {
+            final add = await kept();
+            final row = await f.row();
+            final copies = await f.copyRows();
+            expect(row.deletedAt, isNotNull);
+            expect(row.isLocalOnly, isTrue);
+
+            await f.hydrate(ownedAgain());
+
+            expect(await f.row(), row);
+            expect(await f.copyRows(), copies);
+
+            // Its answer settles the row, and the removal of its copy.
+            await f.ackAdd(add, f.owning(['s7', 's8']), made: 's8');
+
+            final settled = await f.row();
+            expect(settled.deletedAt, isNull);
+            expect(settled.isLocalOnly, isFalse);
+            expect(await f.owned(), {'s7'});
+            expect(await f.beingRemoved(), {'s8'});
+          });
+
+          test('$kind, being sent', () async {
+            final add = await kept();
+            expect(await queue.claim(add.id), isTrue);
+            final row = await f.row();
+
+            await f.hydrate(ownedAgain());
+
+            expect(await f.row(), row);
+          });
+
+          test('$kind, failed with retries left', () async {
+            final add = await kept();
+            await queue.markFailed(add.id, error: 'timeout');
+            final row = await f.row();
+
+            await f.hydrate(ownedAgain());
+
+            expect(await f.row(), row);
+          });
+
+          test('$kind, until it is parked: the next read stores the '
+              'entry', () async {
+            final add = await kept();
+            await f.hydrate(ownedAgain());
+            expect((await f.row()).deletedAt, isNotNull);
+
+            await f.park(add);
+            await f.hydrate(ownedAgain());
+
+            final row = await f.row();
+            expect(row.deletedAt, isNull);
+            expect(row.isLocalOnly, isFalse);
+            expect(row.isDirty, isTrue);
+            expect(await f.owned(), {'s7'});
+            expect(await repo.getCollection(), hasLength(1));
+          });
+
+          test('$kind, until its retries run out', () async {
+            final add = await kept();
+
+            await f.exhaust(add);
+            await f.hydrate(ownedAgain());
+
+            expect((await f.row()).deletedAt, isNull);
+            expect(await f.owned(), {'s7'});
+          });
+
+          test('$kind, and again once it is retried before a read', () async {
+            final add = await kept();
+            await f.park(add);
+            expect(await queue.retry(add.id), isTrue);
+            final row = await f.row();
+
+            await f.hydrate(ownedAgain());
+
+            expect(await f.row(), row);
+          });
+        }
+
+        test('a copy add that goes out past a stuck one counts', () async {
+          await f.seedConfirmed(['s1']);
+          await f.park(await f.addCopy());
+          final edit = await f.update(rating: 5);
+          final second = await f.addCopy();
+          await f.removeCopy(f.copyIdOf(second));
+          await f.ack(edit, f.removed());
+          final row = await f.row();
+          expect(row.deletedAt, isNotNull);
+
+          await f.hydrate(ownedAgain());
+
+          expect(await f.row(), row);
+        });
+
+        test("and past the removal of that one's copy, which waits for "
+            'it', () async {
+          await f.seedConfirmed(['s1']);
+          final stuck = await f.park(await f.addCopy());
+          await f.removeCopy(f.copyIdOf(stuck));
+          final edit = await f.update(rating: 5);
+          final second = await f.addCopy();
+          await f.removeCopy(f.copyIdOf(second));
+          await f.ack(edit, f.removed());
+          final row = await f.row();
+          expect(row.deletedAt, isNotNull);
+
+          await f.hydrate(ownedAgain());
+
+          expect(await f.row(), row);
+        });
+
+        test('an entry add behind any other removal counts', () async {
+          await f.seedConfirmed(['s1', 's2']);
+          await f.park(await f.addCopy());
+          final first = await f.removeCopy('s1');
+          await f.removeCopy('s2');
+          await f.ack(first, f.owning(['s2']));
+          await f.add();
+          final readd = (await queue.getOutstandingEntries()).last;
+          await f.removeCopy(f.copyIdOf(readd));
+          final row = await f.row();
+          expect(row.deletedAt, isNotNull);
+          expect(row.isLocalOnly, isTrue);
+
+          await f.hydrate(
+            f.owning(['s2', 's7'], updatedAt: DateTime.utc(2026, 9)),
+          );
+
+          expect(await f.row(), row);
+        });
+
+        test('a copy add that waits behind a stuck entry add does '
+            'not', () async {
+          await f.seedConfirmed(['s1']);
+          final gone = await f.removeEntry();
+          await f.add(quantity: 2);
+          final [_, readd, copyAdd] = await queue.getOutstandingEntries();
+          await f.removeCopy(f.copyIdOf(readd));
+          await f.removeCopy(f.copyIdOf(copyAdd));
+          await f.ack(gone, f.removed());
+          await f.park(readd);
+          expect((await f.row()).deletedAt, isNotNull);
+
+          await f.hydrate(ownedAgain());
+
+          final row = await f.row();
+          expect(row.deletedAt, isNull);
+          expect(await f.owned(), {'s7'});
+          expect(await f.beingRemoved(), {f.copyIdOf(copyAdd)});
+        });
+
+        test('an entry add that waits behind the removal of a stuck '
+            "add's copy does not", () async {
+          await f.seedConfirmed(['s1']);
+          final stuck = await f.park(await f.addCopy());
+          await f.removeCopy(f.copyIdOf(stuck));
+          final gone = await f.removeCopy('s1');
+          await f.add();
+          final readd = (await queue.getOutstandingEntries()).last;
+          await f.removeCopy(f.copyIdOf(readd));
+          await f.ack(gone, f.removed());
+          expect((await f.row()).deletedAt, isNotNull);
+
+          await f.hydrate(ownedAgain());
+
+          expect((await f.row()).deletedAt, isNull);
+          expect(await f.owned(), {'s7'});
+        });
+
+        test('an entry add right behind a stuck one goes out, and counts: '
+            'it names the game, not the entry', () async {
+          await f.seedConfirmed(['s1']);
+          final gone = await f.removeCopy('s1');
+          await f.add();
+          final first = (await queue.getOutstandingEntries()).last;
+          // Added again on another device before the removal landed, so the
+          // entry is confirmed, and a removal of it goes out past the add.
+          await f.ack(gone, f.owning(['s9']));
+          await f.park(first);
+          final goneAgain = await f.removeEntry();
+          await f.ack(goneAgain, f.removed());
+          await f.add();
+          final second = (await queue.getOutstandingEntries()).last;
+          await f.removeCopy(f.copyIdOf(second));
+          final row = await f.row();
+          expect(row.deletedAt, isNotNull);
+          expect(row.isLocalOnly, isTrue);
+
+          // The second landed, its answer lost: the copy read is its own.
+          await f.hydrate(
+            f.owning(['s10'], updatedAt: DateTime.utc(2026, 9)),
+          );
+
+          expect(await f.row(), row);
+          expect(await repo.getCollection(), isEmpty);
+        });
+
+        test('a copy add behind an entry add that waits does not, and the '
+            'mark moves for a read left to it before', () async {
+          await f.seedConfirmed(['s1']);
+          final stuck = await f.addCopy();
+          await f.removeCopy(f.copyIdOf(stuck));
+          final gone = await f.removeCopy('s1');
+          await f.add(quantity: 2);
+          final [readd, copyAdd] = (await queue.getOutstandingEntries())
+              .skip(3)
+              .toList();
+          await f.removeCopy(f.copyIdOf(readd));
+          await f.removeCopy(f.copyIdOf(copyAdd));
+          await f.ack(gone, f.removed());
+          final row = await f.row();
+          expect(row.deletedAt, isNotNull);
+          await f.hydrate(ownedAgain());
+          expect(await f.row(), row, reason: 'the first add is to be sent');
+          final mark = await repo.removalMark();
+
+          await f.park(stuck);
+
+          expect(await repo.removalMark(), greaterThan(mark));
+          await f.hydrate(ownedAgain());
+          expect((await f.row()).deletedAt, isNull);
+          expect(await f.owned(), {'s7'});
+        });
+
+        group('and the read is not lost', () {
+          test('the mark moves once the add is stuck, so the next read is of '
+              'everything, and moves no further', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            final mark = await repo.removalMark();
+            expect(await repo.removalMark(), mark, reason: 'still to be sent');
+
+            await f.park(add);
+
+            final moved = await repo.removalMark();
+            expect(moved, greaterThan(mark));
+            expect(await repo.removalMark(), moved);
+          });
+
+          test('nor once the add is answered', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            final mark = await repo.removalMark();
+            await f.ackAdd(add, f.owning(['s7', 's8']), made: 's8');
+
+            expect(await repo.removalMark(), mark);
+          });
+
+          test('the mark moves when another tab discards the add, and the row '
+              'with it', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            final mark = await repo.removalMark();
+            await f.park(add);
+
+            expect(await f.otherTab().discardQueuedOp(add.id), isTrue);
+
+            expect(await f.rows(), isEmpty);
+            expect(await repo.removalMark(), greaterThan(mark));
+          });
+
+          test('nor is it when the game is added again in between, and that '
+              'copy removed too', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            await f.add();
+            final again = (await queue.getOutstandingEntries()).last;
+            expect((await f.row()).deletedAt, isNull);
+            final mark = await repo.removalMark();
+            await f.removeCopy(f.copyIdOf(again));
+            expect(await repo.removalMark(), mark, reason: 'still to be sent');
+
+            await f.park(add);
+
+            expect(await repo.removalMark(), greaterThan(mark));
+          });
+
+          test('nor is it when that happens with the add stuck '
+              'already', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            await f.add();
+            final again = (await queue.getOutstandingEntries()).last;
+            await f.park(add);
+            // Live, the entry hides nothing yet.
+            final mark = await repo.removalMark();
+
+            await f.removeCopy(f.copyIdOf(again));
+
+            expect(await repo.removalMark(), greaterThan(mark));
+          });
+
+          test('a removed entry no read found owned moves no mark when its '
+              'add gets stuck', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(f.removed());
+            final mark = await repo.removalMark();
+
+            await f.park(add);
+
+            expect(await repo.removalMark(), mark);
+          });
+
+          test('one kept out twice moves the mark each time its add gets '
+              'stuck', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            await f.park(add);
+            final first = await repo.removalMark();
+            await queue.retry(add.id);
+            await f.hydrate(ownedAgain());
+            expect((await f.row()).deletedAt, isNotNull);
+
+            await f.park(add);
+
+            expect(await repo.removalMark(), greaterThan(first));
+          });
+        });
       });
 
       test('a read leaves an entry kept live for a queued add as it is, '

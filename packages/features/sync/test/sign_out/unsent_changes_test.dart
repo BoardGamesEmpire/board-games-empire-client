@@ -50,7 +50,6 @@ SyncQueueEntry _add(String id, {bool stuck = false}) => _op(
     localId: 'gc-1',
     platformGameId: 'pg-1',
     medium: 'Physical',
-    quantity: 1,
   ),
   stuck: stuck,
 );

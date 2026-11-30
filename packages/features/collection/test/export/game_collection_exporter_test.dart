@@ -21,7 +21,6 @@ const _lockedKeys = {
   'platformName',
   'medium',
   'quantity',
-  'releaseId',
   'rating',
   'comment',
   'playAgain',
@@ -116,7 +115,6 @@ void main() {
           entry: base.entry.copyWith(
             createdAt: created,
             comment: 'Great',
-            releaseId: 'r-1',
             playAgain: true,
             playCount: 4,
           ),
@@ -135,7 +133,6 @@ void main() {
         'platformName': 'Board game',
         'medium': 'Physical',
         'quantity': 2,
-        'releaseId': 'r-1',
         'rating': 9,
         'comment': 'Great',
         'playAgain': true,

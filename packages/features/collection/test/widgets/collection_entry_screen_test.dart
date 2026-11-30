@@ -29,7 +29,10 @@ typedef _Updated = ({
   UpdateCollectionOperation operation,
 });
 
-const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', quantity: 3);
+const _updateOp = UpdateCollectionOperation(
+  collectionId: 'gc_1',
+  comment: 'better',
+);
 const _removeOp = RemoveFromCollectionOperation(collectionId: 'gc_1');
 
 const _openKey = Key('test.open_entry');
@@ -74,7 +77,6 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
@@ -99,7 +101,6 @@ void main() {
 
   Future<_Updated> callUpdate() => repository.updateCollectionEntry(
     id: any(named: 'id'),
-    quantity: any(named: 'quantity'),
     rating: any(named: 'rating'),
     playAgain: any(named: 'playAgain'),
     favorite: any(named: 'favorite'),
@@ -520,11 +521,12 @@ void main() {
       await show(tester);
       await openSheet(tester);
 
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
 
-      verify(() => repository.updateCollectionEntry(id: 'gc_1', quantity: 3))
-          .called(1);
+      verify(
+        () => repository.updateCollectionEntry(id: 'gc_1', comment: 'better'),
+      ).called(1);
       expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
       expect(snackBarText(_savedCopy), findsOneWidget);
       expect(blocOf(tester).state.action, CollectionEntryAction.idle);

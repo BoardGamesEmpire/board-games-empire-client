@@ -69,7 +69,7 @@ Future<void> showEditCollectionEntrySheet(
 /// ## Copies
 ///
 /// As on the add sheet: a whole number from 1, typed or stepped, whose upper
-/// bound is storage, [GameCollectionRepository.maxQuantity].
+/// bound is [GameCollectionRepository.maxCopies].
 ///
 /// ## A failed save
 ///
@@ -117,7 +117,7 @@ class _EditCollectionEntrySheet extends StatefulWidget {
 }
 
 class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
-  static const int _storedMax = GameCollectionRepository.maxQuantity;
+  static const int _storedMax = GameCollectionRepository.maxCopies;
 
   static const String _quantity = 'quantity';
   static const String _rating = 'rating';

@@ -17,7 +17,8 @@ One rule for every write (#45):
   caller sends them. Nothing is queued and left for the drain to find: nothing
   wakes the drain on an enqueue. There is no connectivity check first. A send
   that can't reach the server leaves the op queued, and the drain retries it.
-  The household create, the event create and the collection add work this way.
+  The household create, the event create, the collection add, edit and removal,
+  and the add and removal of a copy (#1134) work this way.
 - **A change whose outcome is the server's to decide, or that reaches other
   people**, goes to the server directly and is never queued: invites, a
   member's approval, an RSVP or poll vote, admin settings, a game import. It
@@ -25,12 +26,15 @@ One rule for every write (#45):
 
 An immediate send of an op for a collection entry waits where the drain would
 hold it back: behind an earlier op for the same entry that isn't exhausted,
-or, for an update or removal, behind an add for an entry the server hasn't
-confirmed, or while another op of the entry, earlier or later, holds a live
+or, for an op that names the entry by id, behind an entry add for an entry the
+server hasn't confirmed, or, for a copy's removal, behind the op that makes the
+copy (#1134), or while another op of the entry, earlier or later, holds a live
 claim (#677). It is left queued and uncounted, and the drain sends the entry's
-ops in order (see below). The claim enforces the claim rule, so both senders
-get it. The send reads the op back as the queue holds it, since an
-earlier add's acknowledgement may have moved it to the server's id.
+ops in order (see below). `CollectionOpOrder` in `models` has the rules about
+adds, which both senders read, and the collection repository's merge with them.
+The claim enforces the claim rule, so both senders get it.
+The send reads the op back as the queue holds it, since an earlier add's
+acknowledgement may have moved it to the server's id.
 
 ## The sender
 
@@ -43,7 +47,14 @@ remote that owns it, and records what happened:
   owns the row, and the entry is completed in the same transaction. A household
   create goes out keyed by its `localId`, so a retry after a lost response
   returns the first household (#131). A removal the server reports as already
-  done is settled locally, tombstone and entry together.
+  done is settled locally, tombstone and entry together. A copy add or removal
+  (#1134) is answered with the copy alone, so the entry is read again and that
+  read is reconciled; the two requests are one attempt. A copy add goes out
+  keyed too, so a retry after a lost response or a failed re-read adds no second
+  copy. A removal of a copy the server no longer holds, and either op on an
+  entry that is gone by its re-read, are settled the same way. An entry add's
+  answer doesn't say which copy it made. It is taken to be the only one listed,
+  unless the entry already showed that one or a copy add made it.
 - **Refused as it stands** (a permanent or not-found answer that isn't a
   success): the entry is **parked**. It is kept with its error, its rows stay
   dirty, and nothing sends it again until someone retries or discards it by
@@ -64,9 +75,12 @@ counts and whether a drain stops on it.
 - It stops a pass on any failure that isn't about the op itself, so a server
   that is down costs one request per pass. A 401 also asks the auth layer
   whether the session still stands.
-- One collection entry's ops go out in order. An update or removal waits behind
-  an add that isn't acknowledged yet, since it still names the entry by a local
-  id the server has never seen. An op is also held, left queued and
+- One collection entry's ops go out in order. An op that names its entry by id
+  waits behind an entry add that isn't acknowledged yet, since that is a local
+  id the server has never seen. A copy's removal waits behind the op that makes
+  the copy for the same reason, a stuck one included; behind a copy add it waits
+  alone, and the entry's other ops go on, all but a re-add of the game (#1134).
+  An op is also held, left queued and
   uncounted, while another op of its entry, earlier or later, holds a live
   claim (#677); the claim enforces that, as it does for an immediate send.
 - A counted failure waits out a cooldown that grows with the retry count: one
@@ -95,7 +109,9 @@ sends it, and nothing drops it (#190). `SyncRecovery` is the way out:
   checks that the op is still stuck in the statement that deletes it, so an op
   another tab retried meanwhile is left alone. A discarded add
   for an entry the server never saw deletes the entry, along with the ops
-  queued behind it. A discarded household create deletes the household.
+  queued behind it. A discarded copy add deletes its copy, along with a removal
+  queued for it, and a discarded copy removal brings its copy back (#1134). A
+  discarded household create deletes the household.
 
 `StuckSyncOpsScreen` lists them in plain words, never with the error the queue
 recorded, and asks before a discard. `StuckSyncOpsNotice` leads to it from the
@@ -117,8 +133,8 @@ home screen while anything is stuck.
   that mode, and a second tab fails bootstrap with the in-use screen (#686).
   Without Web Locks, with two tabs open, an op can be delivered twice, one
   entry's ops can reach the server out of order, and a row can be left marked
-  clean that disagrees with the server. The creates carry
-  `clientRequestId` and a collection add is an idempotent upsert, which
+  clean that disagrees with the server. The creates carry `clientRequestId`,
+  as a copy add does, and a collection add is an idempotent upsert, which
   covers the double delivery only. A browser without Web Locks (a plain-http
   origin) drains without the lock and logs one warning, and a pass whose
   lock request fails before it is granted runs without it and warns (#447).

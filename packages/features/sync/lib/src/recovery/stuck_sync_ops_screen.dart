@@ -222,6 +222,14 @@ class _StuckRow extends StatelessWidget {
         subject == null
             ? l10n.syncStuckRemoveFromCollectionUnnamed
             : l10n.syncStuckRemoveFromCollection(subject),
+      StuckSyncOpKind.addCopy =>
+        subject == null
+            ? l10n.syncStuckAddCopyUnnamed
+            : l10n.syncStuckAddCopy(subject),
+      StuckSyncOpKind.removeCopy =>
+        subject == null
+            ? l10n.syncStuckRemoveCopyUnnamed
+            : l10n.syncStuckRemoveCopy(subject),
       // A household's name is required, so a create always carries one.
       StuckSyncOpKind.createHousehold => l10n.syncStuckCreateHousehold(
         subject ?? '',
@@ -237,12 +245,15 @@ class _StuckRow extends StatelessWidget {
     StuckSyncOpKind kind,
   ) async {
     final l10n = SyncLocalizations.of(context);
-    // An add or a removal goes with the changes to the game queued after it
-    // ([GameCollectionRepository.discardQueuedOp]).
+    // An add or a removal of a game can take the changes to it queued since
+    // ([GameCollectionRepository.discardQueuedOp]). A copy's takes nothing
+    // else the user can see.
     final body = switch (kind) {
       StuckSyncOpKind.addToCollection || StuckSyncOpKind.removeFromCollection =>
         l10n.syncStuckDiscardBodyWithLater,
       StuckSyncOpKind.updateCollection ||
+      StuckSyncOpKind.addCopy ||
+      StuckSyncOpKind.removeCopy ||
       StuckSyncOpKind.createHousehold ||
       StuckSyncOpKind.createEvent ||
       StuckSyncOpKind.unreadable => l10n.syncStuckDiscardBody,

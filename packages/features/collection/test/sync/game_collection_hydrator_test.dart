@@ -13,23 +13,31 @@ import '../support/fake_collection_remote.dart';
 
 const _kUserId = 'user-abc';
 
-/// Server row [n]: entry `gc-n` on platform game `pg-n` of game `g-n`.
+/// Server row [n]: entry `gc-n` on platform game `pg-n` of game `g-n`, owning
+/// [copies].
 GameCollectionWithSummary _row(
   int n, {
   DateTime? updatedAt,
   DateTime? deletedAt,
-  int quantity = 1,
+  List<CollectionCopy> copies = const [CollectionCopy(id: 'copy-1')],
   String userId = _kUserId,
 }) => (
-  entry: GameCollection(
-    id: 'gc-$n',
-    userId: userId,
-    platformGameId: 'pg-$n',
-    medium: GameMedium.physical,
-    quantity: quantity,
-    deletedAt: deletedAt,
-    createdAt: DateTime.utc(2026),
-    updatedAt: updatedAt ?? DateTime.utc(2026),
+  snapshot: CollectionEntrySnapshot(
+    entry: GameCollection(
+      id: 'gc-$n',
+      userId: userId,
+      platformGameId: 'pg-$n',
+      medium: GameMedium.physical,
+      quantity: deletedAt == null ? copies.length : 0,
+      deletedAt: deletedAt,
+      createdAt: DateTime.utc(2026),
+      updatedAt: updatedAt ?? DateTime.utc(2026),
+    ),
+    // Each entry's copies have ids of their own.
+    copies: [
+      if (deletedAt == null)
+        for (final copy in copies) copy.copyWith(id: 'gc-$n-${copy.id}'),
+    ],
   ),
   summary: PlatformGameSummary(
     id: 'pg-$n',
@@ -135,6 +143,83 @@ void main() {
 
       expect(await build(remote).hydrate(), CollectionHydrateOutcome.complete);
       expect(await listedTitles(), isEmpty);
+    });
+  });
+
+  group('the copies a page holds (#1134)', () {
+    Future<List<CollectionCopy>> copiesOf(String id) =>
+        collection.watchCopies(id).first;
+
+    test("are stored with their entries, the owner's own fields "
+        'included', () async {
+      final bought = CollectionCopy(
+        id: 'bought',
+        acquiredOn: PartialDate.month(2019, 3),
+        acquiredFrom: 'A shop in Essen',
+        pricePaid: const Money(amount: 4999, currency: 'EUR'),
+        note: 'First printing',
+        createdAt: DateTime.utc(2026),
+      );
+      final remote = FakeCollectionRemote(
+        (_) => _page([
+          _row(
+            1,
+            copies: [
+              bought,
+              const CollectionCopy(id: 'given'),
+            ],
+          ),
+          _row(2),
+        ]),
+      );
+
+      await build(remote).hydrate();
+
+      final items = await collection.watchCollectionListItems().first;
+      expect(
+        {for (final item in items) item.entry.id: item.entry.quantity},
+        {'gc-1': 2, 'gc-2': 1},
+      );
+      final first = await copiesOf('gc-1');
+      expect(
+        first.map((copy) => copy.id),
+        unorderedEquals(['gc-1-bought', 'gc-1-given']),
+      );
+      expect(
+        first.firstWhere((copy) => copy.id == 'gc-1-bought'),
+        bought.copyWith(id: 'gc-1-bought'),
+      );
+      expect((await copiesOf('gc-2')).single.id, 'gc-2-copy-1');
+    });
+
+    test('take the place of the ones an earlier read stored', () async {
+      await build(
+        FakeCollectionRemote(
+          (_) => _page([
+            _row(1, copies: const [CollectionCopy(id: 'sold')]),
+          ]),
+        ),
+      ).hydrate();
+
+      await build(
+        FakeCollectionRemote(
+          (_) => _page([
+            _row(
+              1,
+              updatedAt: DateTime.utc(2026, 2),
+              copies: const [
+                CollectionCopy(id: 'a'),
+                CollectionCopy(id: 'b'),
+              ],
+            ),
+          ]),
+        ),
+      ).hydrate();
+
+      expect(
+        [for (final copy in await copiesOf('gc-1')) copy.id],
+        unorderedEquals(['gc-1-a', 'gc-1-b']),
+      );
     });
   });
 
@@ -395,7 +480,8 @@ void main() {
       final since = request.updatedSince;
       return _page([
         for (final row in rows)
-          if (since == null || !row.entry.updatedAt.isBefore(since)) row,
+          if (since == null || !row.snapshot.entry.updatedAt.isBefore(since))
+            row,
       ]);
     }
 
@@ -663,7 +749,7 @@ void main() {
       final remote = FakeCollectionRemote((r) => serverPage(rows, r));
       final hydrator = build(remote);
       await hydrator.hydrate();
-      await collection.updateCollectionEntry(id: 'gc-1', quantity: 4);
+      await collection.updateCollectionEntry(id: 'gc-1', rating: 4);
       final update = (await queue.getOutstandingEntries()).single;
       await queue.park(update.id, error: 'rejected: 400');
       expect(await collection.discardQueuedOp(update.id), isTrue);
@@ -672,7 +758,10 @@ void main() {
 
       expect(second.requests.single.updatedSince, isNull);
       final items = await collection.watchCollectionListItems().first;
-      expect(items.firstWhere((i) => i.entry.id == 'gc-1').entry.quantity, 1);
+      expect(
+        items.firstWhere((i) => i.entry.id == 'gc-1').entry.rating,
+        isNull,
+      );
 
       final third = await nextPass(hydrator, remote);
 
@@ -692,7 +781,7 @@ void main() {
       final hydrator = build(remote);
       await hydrator.hydrate();
       final otherTab = openCollection();
-      await otherTab.updateCollectionEntry(id: 'gc-1', quantity: 4);
+      await otherTab.updateCollectionEntry(id: 'gc-1', rating: 4);
       final update = (await queue.getOutstandingEntries()).single;
       await queue.park(update.id, error: 'rejected: 400');
       expect(await otherTab.discardQueuedOp(update.id), isTrue);
@@ -702,11 +791,66 @@ void main() {
 
       expect(second.requests.single.updatedSince, isNull);
       final items = await collection.watchCollectionListItems().first;
-      expect(items.firstWhere((i) => i.entry.id == 'gc-1').entry.quantity, 1);
+      expect(
+        items.firstWhere((i) => i.entry.id == 'gc-1').entry.rating,
+        isNull,
+      );
 
       final third = await nextPass(hydrator, remote);
 
       expect(third.requests.single.updatedSince, markAtT);
+    });
+
+    // A removed entry kept for an add still to be sent is left to it (#1134).
+    // The server's copy did not change when that add got stuck, so a delta
+    // would never bring the game the user owns on another device.
+    test('after an add that an entry was left to gets stuck, the next is a '
+        'full drain that stores it, and the one after a delta', () async {
+      // Older than the mark, so only a full drain reads it again.
+      var rows = [
+        _row(1, updatedAt: t.subtract(const Duration(hours: 1))),
+        _row(2, updatedAt: t),
+      ];
+      final remote = FakeCollectionRemote((r) => serverPage(rows, r));
+      final hydrator = build(remote);
+      await hydrator.hydrate();
+      // Removed, added again, and that copy removed, with the first removal
+      // confirmed: the row is kept, removed, for the add.
+      final gone = await collection.removeFromCollection('gc-1');
+      final added = await collection.addToCollection(
+        platformGameId: 'pg-1',
+        medium: GameMedium.physical,
+      );
+      final add = added.queued.single;
+      await collection.removeCopy(
+        collectionId: 'gc-1',
+        copyId: (add.operation as AddToCollectionOperation).copyId!,
+        removedOn: PartialDate.year(2026),
+      );
+      await collection.reconcileFromServer(
+        _row(1, deletedAt: t).snapshot,
+        completedSyncQueueId: gone!.syncQueueId,
+      );
+      // Added on another device since.
+      rows = [
+        _row(1, updatedAt: t.subtract(const Duration(minutes: 30))),
+        _row(2, updatedAt: t),
+      ];
+
+      final left = await nextPass(hydrator, remote);
+      expect(left.requests.single.updatedSince, isNull);
+      expect(await listedTitles(), ['Game 2']);
+      final delta = await nextPass(hydrator, remote);
+      expect(delta.requests.single.updatedSince, markAtT);
+      expect(await listedTitles(), ['Game 2']);
+
+      await queue.park(add.syncQueueId, error: 'rejected: 400');
+      final stored = await nextPass(hydrator, remote);
+
+      expect(stored.requests.single.updatedSince, isNull);
+      expect(await listedTitles(), ['Game 1', 'Game 2']);
+      final after = await nextPass(hydrator, remote);
+      expect(after.requests.single.updatedSince, markAtT);
     });
 
     // The pass records the removal mark it read before its first request,
@@ -750,13 +894,28 @@ void main() {
   group('dirty entries', () {
     test('a dirty entry keeps its edit through a hydrate', () async {
       await build(FakeCollectionRemote((_) => _page([_row(1)]))).hydrate();
-      await collection.updateCollectionEntry(id: 'gc-1', quantity: 4);
+      await collection.updateCollectionEntry(id: 'gc-1', rating: 4);
 
       await build(FakeCollectionRemote((_) => _page([_row(1)]))).hydrate();
 
       final item = (await collection.watchCollectionListItems().first).single;
-      expect(item.entry.quantity, 4);
+      expect(item.entry.rating, 4);
       expect(item.entry.isDirty, isTrue);
+    });
+
+    test('a copy added offline stays through a hydrate (#1134)', () async {
+      await build(FakeCollectionRemote((_) => _page([_row(1)]))).hydrate();
+      final added = await collection.addCopy(collectionId: 'gc-1');
+      final copyId = (added.operation as AddCopyOperation).copyId;
+
+      await build(FakeCollectionRemote((_) => _page([_row(1)]))).hydrate();
+
+      final item = (await collection.watchCollectionListItems().first).single;
+      expect(item.entry.quantity, 2);
+      expect(
+        [for (final c in await collection.watchCopies('gc-1').first) c.id],
+        unorderedEquals(['gc-1-copy-1', copyId]),
+      );
     });
   });
 

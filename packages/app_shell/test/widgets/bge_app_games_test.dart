@@ -197,13 +197,16 @@ _MockGameCollectionRepository _collection({
     owned?.add([entry]);
     return (
       entry: entry,
-      syncQueueId: 'sq_1',
-      operation: AddToCollectionOperation(
-        localId: 'gc_1',
-        platformGameId: 'pg_1',
-        medium: medium.toWire(),
-        quantity: 1,
-      ),
+      queued: [
+        (
+          syncQueueId: 'sq_1',
+          operation: AddToCollectionOperation(
+            localId: 'gc_1',
+            platformGameId: 'pg_1',
+            medium: medium.toWire(),
+          ),
+        ),
+      ],
     );
   });
   return repository;
@@ -477,7 +480,6 @@ void main() {
         localId: 'gc_fallback',
         platformGameId: 'pg_fallback',
         medium: 'Physical',
-        quantity: 1,
       ),
     );
   });

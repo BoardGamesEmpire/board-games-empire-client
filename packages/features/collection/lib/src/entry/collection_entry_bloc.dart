@@ -378,13 +378,12 @@ class CollectionEntryBloc
     try {
       updated = await _repository.updateCollectionEntry(
         id: _entryId,
-        quantity: quantity,
         rating: rating,
         playAgain: playAgain,
         favorite: favorite,
         comment: comment,
       );
-    } on CollectionQuantityLimitExceeded catch (error) {
+    } on CollectionCopyLimitExceeded catch (error) {
       _logger.info(
         'The edit passes the most copies an entry holds',
         error: error,

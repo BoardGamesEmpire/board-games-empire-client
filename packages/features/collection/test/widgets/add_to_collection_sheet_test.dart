@@ -22,8 +22,12 @@ const _queuedOp = AddToCollectionOperation(
   localId: 'gc_1',
   platformGameId: 'pg_1',
   medium: 'Physical',
-  quantity: 1,
 );
+
+/// What the repository queued for an add of one copy.
+const List<QueuedCollectionOp> _queued = [
+  (syncQueueId: 'sq_1', operation: _queuedOp),
+];
 
 const _openKey = Key('test.open_sheet');
 const _homeKey = Key('test.home');
@@ -35,8 +39,8 @@ const _quantityInvalid = 'Enter a whole number, 1 or more.';
 const _quantityTooMany = "That's more copies than can be stored.";
 const _failedTitle = "Couldn't add the game";
 
-/// The largest quantity the server's `Int` column holds.
-const _storedMax = 2147483647;
+/// The most copies an entry can own.
+const _storedMax = 100;
 
 void main() {
   late _MockGameCollectionRepository repository;
@@ -130,7 +134,7 @@ void main() {
         comment: any(named: 'comment'),
       ),
     ).thenAnswer(
-      (_) async => (entry: entry(), syncQueueId: 'sq_1', operation: _queuedOp),
+      (_) async => (entry: entry(), queued: _queued),
     );
   });
 
@@ -855,13 +859,7 @@ void main() {
   testWidgets('a sheet dismissed while its add is written says so when the '
       'write fails', (tester) async {
     final write =
-        Completer<
-          ({
-            GameCollection entry,
-            String syncQueueId,
-            AddToCollectionOperation operation,
-          })
-        >();
+        Completer<({GameCollection entry, List<QueuedCollectionOp> queued})>();
     when(
       () => repository.addToCollection(
         platformGameId: any(named: 'platformGameId'),
@@ -939,7 +937,7 @@ void main() {
     ('abc', false),
     ('', false),
     (' 2 ', true),
-    ('2147483648', false),
+    ('101', false),
   ]) {
     testWidgets('copies "$typed" ${ok ? 'adds' : 'is refused'}', (
       tester,
@@ -962,7 +960,7 @@ void main() {
         verifyNoAdd();
         expect(
           find.text(
-            typed == '2147483648' ? _quantityTooMany : _quantityInvalid,
+            typed == '101' ? _quantityTooMany : _quantityInvalid,
           ),
           findsOneWidget,
         );
@@ -1302,12 +1300,12 @@ void main() {
       ).thenAnswer((invocation) async {
         if (!refused) {
           refused = true;
-          throw const CollectionQuantityLimitExceeded(
-            quantity: 10,
+          throw const CollectionCopyLimitExceeded(
+            requested: 10,
             held: _storedMax - 7,
           );
         }
-        return (entry: entry(), syncQueueId: 'sq_1', operation: _queuedOp);
+        return (entry: entry(), queued: _queued);
       });
     }
 

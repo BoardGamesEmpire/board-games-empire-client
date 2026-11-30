@@ -141,12 +141,7 @@ class AddToCollectionBloc
     if (state.status == AddToCollectionStatus.submitting) return;
     emit(state.withStatus(AddToCollectionStatus.submitting));
 
-    final ({
-      GameCollection entry,
-      String syncQueueId,
-      AddToCollectionOperation operation,
-    })
-    added;
+    final ({GameCollection entry, List<QueuedCollectionOp> queued}) added;
     try {
       added = await _repository.addToCollection(
         platformGameId: event.platformGameId,
@@ -155,7 +150,7 @@ class AddToCollectionBloc
         rating: event.rating,
         comment: event.comment,
       );
-    } on CollectionQuantityLimitExceeded catch (error) {
+    } on CollectionCopyLimitExceeded catch (error) {
       // Not a failure: the copies field says so, and the add can be sent
       // again once they are changed (#676).
       _logger.info(
@@ -178,15 +173,20 @@ class AddToCollectionBloc
 
     // From here the entry is written and queued, so every outcome is an add;
     // only `sync` varies.
-    final delivery = await _sender.sendNow(
-      added.syncQueueId,
-      added.operation,
-      onClaimFailed: (error, stackTrace) => _logger.error(
-        'Could not claim the queued add; left queued',
-        error: error,
-        stackTrace: stackTrace,
-      ),
-    );
+    // Sent in the order they were queued. The outcome shown is the last's,
+    // which for one copy of a game not owned yet is the only one.
+    SyncDelivery delivery = const SyncNotClaimed();
+    for (final (:syncQueueId, :operation) in added.queued) {
+      delivery = await _sender.sendNow(
+        syncQueueId,
+        operation,
+        onClaimFailed: (error, stackTrace) => _logger.error(
+          'Could not claim the queued add; left queued',
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+    }
     emit(
       state.withStatus(
         AddToCollectionStatus.added,

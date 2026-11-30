@@ -24,6 +24,12 @@ import 'package:models/domain.dart';
 /// A removal the server reports as already done is a delivery: the entry's
 /// tombstone is purged and the op completed together
 /// (`GameCollectionRepository.confirmRemoved`).
+///
+/// A copy add or removal takes two requests (#1134): the op, and a read of
+/// its entry, which its answer doesn't carry. They are one attempt. A read
+/// that fails is judged as above, and the op is sent again on the next
+/// attempt, which the server answers without doing it twice. An update that
+/// says nothing, as one queued before copies can, is the read alone.
 abstract interface class SyncOperationSender {
   /// Claims [entryId], sends [operation], and records the outcome on the
   /// queue entry.
@@ -36,16 +42,18 @@ abstract interface class SyncOperationSender {
   /// an earlier add's acknowledgement may have moved to the server's id
   /// (#429), and only where the drain would send it (#45). An earlier op
   /// for the same entry holds it back unless that op is exhausted, and an
-  /// exhausted add still holds back an update or a removal while the entry
-  /// is local-only. Any other op of the entry, earlier or later, also holds
-  /// it back while that op's claim is live: the server can apply two of an
-  /// entry's ops in flight together in one order and answer them in the
-  /// other (#677). The claim checks that in the same transaction that takes
-  /// it (`SyncQueueRepository.claim`), so it binds every sender. A held op
-  /// is neither claimed nor counted and comes back [SyncNotClaimed]: it
-  /// stays queued, and the drain sends the entry's ops in order. This is the
-  /// path for a write's immediate send; the drain sends through
-  /// [deliverEntry] and keeps the order itself.
+  /// exhausted entry add still holds back an op that names the entry by id
+  /// while the entry is local-only. An op that makes a copy holds back a
+  /// removal of that copy whatever became of it, and a removal held so by a
+  /// copy add holds back only an entry add itself (#1134). Any other op of
+  /// the entry, earlier or later, also holds it back while that op's claim is
+  /// live: the server can apply two of an entry's ops in flight together in
+  /// one order and answer them in the other (#677). The claim checks that in
+  /// the same transaction that takes it (`SyncQueueRepository.claim`), so it
+  /// binds every sender. A held op is neither claimed nor counted and comes
+  /// back [SyncNotClaimed]: it stays queued, and the drain sends the entry's
+  /// ops in order. This is the path for a write's immediate send; the drain
+  /// sends through [deliverEntry] and keeps the order itself.
   ///
   /// Never throws for anything the send or its acknowledgement does: those
   /// all come back as a [SyncDelivery]. A queue write that records the
@@ -93,8 +101,8 @@ abstract interface class SyncOperationSender {
 /// people, goes to the server directly instead and is never queued: an
 /// invite, a member's approval, an RSVP, an admin setting.
 ///
-/// The household create, the event create and the collection add, edit and
-/// removal send this way.
+/// The household create, the event create, the collection add, edit and
+/// removal, and the add and removal of a copy (#1134) send this way.
 extension SendQueuedOpNow on SyncOperationSender {
   /// Sends the op a write just queued under [entryId], as
   /// [SyncOperationSender.deliver] does.

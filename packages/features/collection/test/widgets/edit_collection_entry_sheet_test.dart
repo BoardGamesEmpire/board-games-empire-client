@@ -23,7 +23,10 @@ class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
 class _MockLogger extends Mock implements BgeLogger {}
 
-const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', quantity: 3);
+const _updateOp = UpdateCollectionOperation(
+  collectionId: 'gc_1',
+  comment: 'better',
+);
 
 const _openKey = Key('test.open_sheet');
 const _quantityInvalid = 'Enter a whole number, 1 or more.';
@@ -31,8 +34,8 @@ const _quantityTooMany = "That's more copies than can be stored.";
 const _cantClear = "A comment can't be removed yet. Change it instead.";
 const _failedTitle = "Couldn't save your changes";
 
-/// The largest quantity the server's `Int` column holds.
-const _storedMax = 2147483647;
+/// The most copies an entry can own.
+const _storedMax = 100;
 
 void main() {
   late _MockGameCollectionRepository repository;
@@ -57,7 +60,6 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
@@ -104,7 +106,6 @@ void main() {
   void verifyNoUpdate() => verifyNever(
     () => repository.updateCollectionEntry(
       id: any(named: 'id'),
-      quantity: any(named: 'quantity'),
       rating: any(named: 'rating'),
       playAgain: any(named: 'playAgain'),
       favorite: any(named: 'favorite'),
@@ -304,7 +305,7 @@ void main() {
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
   });
 
-  testWidgets('the quantity stops at maxQuantity', (tester) async {
+  testWidgets('the copies stop at the most an entry can own', (tester) async {
     await open(tester);
 
     await type(
@@ -325,9 +326,6 @@ void main() {
     await submit(tester);
     expect(find.text(_quantityTooMany), findsNothing);
     expect(find.text(_quantityInvalid), findsNothing);
-    verify(
-      () => repository.updateCollectionEntry(id: 'gc_1', quantity: _storedMax),
-    ).called(1);
   });
 
   testWidgets('save submits the whole form and closes on saved', (
@@ -335,11 +333,12 @@ void main() {
   ) async {
     await open(tester);
 
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
 
-    verify(() => repository.updateCollectionEntry(id: 'gc_1', quantity: 3))
-        .called(1);
+    verify(
+      () => repository.updateCollectionEntry(id: 'gc_1', comment: 'better'),
+    ).called(1);
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
   });
 
@@ -357,11 +356,12 @@ void main() {
     );
     expect(Navigator.of(sheet), isNot(same(Navigator.of(opener))));
 
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
 
-    verify(() => repository.updateCollectionEntry(id: 'gc_1', quantity: 3))
-        .called(1);
+    verify(
+      () => repository.updateCollectionEntry(id: 'gc_1', comment: 'better'),
+    ).called(1);
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
     expect(find.byKey(_openKey), findsOneWidget);
   });
@@ -382,7 +382,6 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
@@ -411,7 +410,6 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
@@ -442,13 +440,12 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
       ),
-    ).thenThrow(const CollectionQuantityLimitExceeded(quantity: 3));
+    ).thenThrow(const CollectionCopyLimitExceeded(requested: 3));
     await open(tester);
     await type(tester, EditCollectionEntrySheet.quantityKey, '3');
 
@@ -483,13 +480,12 @@ void main() {
     verify(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: 4,
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
       ),
-    ).called(1);
+    ).called(2);
   });
 
   testWidgets('one save carries a changed rating, favorite and play again', (
@@ -531,7 +527,6 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),

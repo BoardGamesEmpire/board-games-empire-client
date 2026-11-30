@@ -8,9 +8,9 @@ typedef QueuedCollectionOp = ({String syncQueueId, SyncOperation operation});
 /// What the server made of a copy an acknowledged add made here (#1134): the
 /// copy's local id, and the id the server gave it.
 ///
-/// A null `serverId` says the server made no such copy. An entry add for a
-/// game the user already owns there adds none, so the local copy stands for
-/// nothing.
+/// A null `serverId` says the server made no such copy, or that its answer
+/// doesn't tell which it made. An entry add for a game the user already owns
+/// there adds none, so the local copy stands for nothing.
 typedef CopyMove = ({String localId, String? serverId});
 
 /// Read-write repository for the current user's [GameCollection] entries.
@@ -366,8 +366,9 @@ abstract class GameCollectionRepository {
   /// - **With a server id**, every removal still queued against the local copy
   ///   is rewritten to name the server's, so none reaches the server under an
   ///   id it doesn't know, and [reconciledCopyId] answers the move.
-  /// - **With none**, the server made no such copy, so there is nothing for
-  ///   those removals to remove: they are completed without being sent.
+  /// - **With none**, the server made no such copy, or none that can be told
+  ///   from the ones the entry owned already, so there is nothing for those
+  ///   removals to remove: they are completed without being sent.
   ///
   /// Either way the local copy is gone afterwards. The server's copy, if it
   /// made one, is in [snapshot].
@@ -737,9 +738,10 @@ abstract class GameCollectionRepository {
   Future<String?> titleOf(String collectionId);
 
   /// A mark to pass to [mergeFromServer] (#121): it moves each time this
-  /// repository confirms a removal, and each time a [discardQueuedOp] leaves
-  /// a row for a merge to rebuild (#190) or deletes an entry the server may
-  /// hold all the same (#1134).
+  /// repository confirms a removal, each time a [discardQueuedOp] leaves a
+  /// row for a merge to rebuild (#190) or deletes an entry the server may
+  /// hold all the same (#1134), and each time an add gets stuck that a merge
+  /// left an entry to ([mergeFromServer], #1134).
   ///
   /// A confirmation is the server's answer, to an op this device sent,
   /// that the entry is removed: [reconcileFromServer] with a tombstone,
@@ -797,7 +799,7 @@ abstract class GameCollectionRepository {
   /// A server tombstone over such a row is skipped by the same rule.
   ///
   /// Two rows are not left to the queue alone: the one a discard left, and
-  /// the removed one kept for a queued add. Both are below.
+  /// the removed one kept for a stuck add. Both are below.
   ///
   /// This is the rule #298 set for households' `cacheHousehold`.
   ///
@@ -847,7 +849,7 @@ abstract class GameCollectionRepository {
   /// the read. A row those rules keep waits for the next live entry, as the
   /// server brings back a removed entry under the same id.
   ///
-  /// ### A removed row kept for a queued add is rebuilt
+  /// ### A removed row kept for a stuck add is rebuilt
   ///
   /// [reconcileFromServer] keeps a row the server confirmed removed while an
   /// add is still queued for it: removed, dirty and local-only, under the
@@ -862,9 +864,17 @@ abstract class GameCollectionRepository {
   /// remain. A read made before the removal was confirmed is passed over, by
   /// [removalsSince], as above.
   ///
+  /// While an add queued for the entry is still going to be sent, waiting its
+  /// turn, out for delivery or failed with retries left, the row is the
+  /// queue's alone, as any local-only row is, and the read writes nothing.
+  /// The add's answer settles it. One that is stuck, or that waits behind one
+  /// that is, is not going to be sent by itself. If the add gets stuck after
+  /// such a read, [removalMark] moves, so that the next read is of everything
+  /// and brings the entry, unchanged on the server or not.
+  ///
   /// A row removed here, added again and removed again before any of that
-  /// was sent matches too. The same replay over the server's entry leaves
-  /// it as it is.
+  /// was sent matches too, once that add is stuck. The same replay over the
+  /// server's entry leaves it as it is.
   ///
   /// ### Otherwise it is the reconcile without the queue step
   ///

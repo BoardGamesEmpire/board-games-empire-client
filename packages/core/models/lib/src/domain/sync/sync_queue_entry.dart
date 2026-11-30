@@ -43,13 +43,14 @@ abstract class SyncQueueEntry with _$SyncQueueEntry {
   /// lease is what frees it.
   ///
   /// Requests time out at 10s to connect plus 10s to receive, and the
-  /// payloads are small JSON, so a live send finishes well inside this. A
-  /// send that outlives it can be delivered twice. For every operation
-  /// type the second delivery adds no data: household create is keyed
-  /// (#131), adding to a collection is an upsert, an update writes
-  /// absolute values, and a second remove reports already-removed. The
-  /// one cost accepted is ordering: a late update can land after a newer
-  /// one.
+  /// payloads are small JSON, so a live send finishes well inside this: one
+  /// request, or for a copy op two in turn, the op and the entry's re-read
+  /// (#1134). A send that outlives it can be delivered twice. For every
+  /// operation type the second delivery adds no data: household and event
+  /// creates and a copy add are keyed (#131, #499, #1134), adding to a
+  /// collection is an upsert, an update writes absolute values, and a second
+  /// remove reports already-removed. The one cost accepted is ordering: a
+  /// late update can land after a newer one.
   static const Duration claimLease = Duration(minutes: 2);
 
   /// Deserializes the stored payload into a typed [SyncOperation].

@@ -352,7 +352,8 @@ class GameCollectionRepositoryImpl
   /// [reconcileFromServer] and [confirmRemoved] confirm through this
   /// instance, on each discard through it that leaves a row to rebuild
   /// (#190), and on [removalMark]'s read of a row another instance's discard
-  /// left.
+  /// left, or of one whose add got stuck after a read was left to it
+  /// ([_leftToAdd]).
   int _mark = 0;
 
   /// The rows stamped [_olderThanAnyServerCopy] that the last [removalMark]
@@ -374,6 +375,14 @@ class GameCollectionRepositoryImpl
   /// an entry another op keeps dirty, a read asked for before that
   /// acknowledgement rebuilds over it, until that op settles.
   final Map<String, int> _rebuildFromServer = {};
+
+  /// Entries a read found owned on the server while a removed row kept for an
+  /// add still to be sent stood in their place ([_rebuild]), so nothing was
+  /// stored (#1134). If that add gets stuck, no answer brings the entry, and
+  /// a read of what changed since may not: [removalMark] moves the mark then,
+  /// for the next read to be of everything. In memory, as the mark is: the
+  /// first read of a session is of everything anyway.
+  final Set<String> _leftToAdd = {};
 
   @override
   String get disposedRepositoryName => 'GameCollectionRepository';
@@ -1672,6 +1681,11 @@ class GameCollectionRepositoryImpl
   /// after the mark moves reads everything, so it sees the copy of every
   /// row the server holds and rewrites it. A row stamped again after that
   /// is a later discard, and moves the mark again.
+  ///
+  /// And moves it for an entry a read found owned and left to an add
+  /// ([_leftToAdd]), once that add can no longer be sent by itself, or is gone
+  /// with the row it held, as by another tab's discard. The queue and the row
+  /// show both, whichever tab they happened in. Once for each such read.
   @override
   Future<int> removalMark() async {
     checkNotDisposed();
@@ -1689,6 +1703,17 @@ class GameCollectionRepositoryImpl
     final awaiting = {for (final row in rows) row.read(t.id)!};
     if (!_counted.containsAll(awaiting)) _mark++;
     _counted = awaiting;
+    for (final id in _leftToAdd.toList()) {
+      final row = await _anyRow(id);
+      if (row != null && row.isLocalOnly) {
+        // Live again, the game was added once more here: it hides nothing,
+        // until that copy is removed too.
+        if (row.deletedAt == null || await _anAddGoesOut(id)) continue;
+      }
+      _leftToAdd.remove(id);
+      // Confirmed, the add's answer brought the entry.
+      if (row == null || row.isLocalOnly) _mark++;
+    }
     return _mark;
   }
 
@@ -1780,18 +1805,25 @@ class GameCollectionRepositoryImpl
   ///   server never had. Not when anything else would keep it: the row being
   ///   local-only, another row for the triplet that is dirty or local-only,
   ///   or a clean row the server stamped later than [snapshot].
-  /// - **A removed row kept for a queued add** (#1134): the server confirmed
+  /// - **A removed row kept for a stuck add** (#1134): the server confirmed
   ///   the entry removed, and [_settleRemoved] kept the row, local-only, for
   ///   an add still queued. A read that finds the entry live was made after
   ///   that (a read made before is skipped as one for a removal confirmed
   ///   since), so the entry was acquired again, on another device or by one
   ///   of this one's adds. Left alone, the row would hide a game the user
-  ///   owns until that add is sent or discarded. Only when it is the
+  ///   owns until that add is retried or discarded. Only when it is the
   ///   triplet's one row.
   ///
+  ///   While an add for it is still to be sent ([_anAddGoesOut]), the row is
+  ///   left to it, as any local-only row is: that add's answer is newer than
+  ///   the read, and says which copy it made. Stored before it, the read would
+  ///   show a game the user removed, and the copy of an add that landed with
+  ///   its answer lost would pass for one that was there before it. The entry
+  ///   is noted in [_leftToAdd], for the read not to be lost.
+  ///
   ///   A row removed here, then added and removed again before any of it
-  ///   was sent, is removed and local-only as well. The same replay over the
-  ///   same entry leaves it as it is.
+  ///   was sent, is removed and local-only as well. With that add stuck, the
+  ///   same replay over the same entry leaves it as it is.
   ///
   /// The ops are placed against the one delivered last, as its
   /// acknowledgement placed them, so a stuck op queued before it stays out
@@ -1830,6 +1862,10 @@ class GameCollectionRepositoryImpl
               row.isLocalOnly,
         );
     if (!ownsIt && !keptForAnAdd) return false;
+    if (keptForAnAdd && await _anAddGoesOut(serverEntry.id)) {
+      _leftToAdd.add(serverEntry.id);
+      return false;
+    }
     final local = await _moveQueueToServerId(serverEntry);
     final lastDelivered = await _syncQueue.lastDeliveredOpFor(serverEntry.id);
     await _storeLive(
@@ -1842,6 +1878,19 @@ class GameCollectionRepositoryImpl
     );
     return true;
   }
+
+  /// Whether an add that would acquire the local-only entry [collectionId]
+  /// ([_acquires]) is still going to be sent without anyone retrying or
+  /// discarding a change by hand.
+  ///
+  /// One that is stuck is not, and neither is one that waits behind a stuck
+  /// one, by the order the sender and the drain keep ([CollectionOpOrder]).
+  Future<bool> _anAddGoesOut(String collectionId) async =>
+      CollectionOpOrder.anyGoesOut(
+        await _syncQueue.getOutstandingOpsFor(collectionId),
+        localOnly: true,
+        wanted: _acquires,
+      );
 
   /// Counts a confirmed removal of the triplet, for [mergeFromServer]'s
   /// `removalsSince`.

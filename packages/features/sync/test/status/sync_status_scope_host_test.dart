@@ -17,7 +17,6 @@ final SyncQueueEntry _stuckAdd = SyncQueueEntry(
     localId: 'local-1',
     platformGameId: 'p1',
     medium: 'physical',
-    quantity: 1,
   ).serialized,
   createdAt: DateTime(2026),
 );

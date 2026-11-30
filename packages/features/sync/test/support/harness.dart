@@ -2,6 +2,7 @@ import 'package:di/di.dart' show LocalClockService;
 import 'package:drift_storage/drift_storage.dart';
 import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
+import 'package:interfaces/repositories.dart' show QueuedCollectionOp;
 import 'package:models/domain.dart';
 import 'package:sync_queue/sync_queue.dart';
 
@@ -12,6 +13,9 @@ const kUserId = 'user-abc';
 /// The platform game every collection fixture names. Seeded by [Harness.open],
 /// because a collection row has an enforced foreign key onto it.
 const kPlatformGameId = 'pg-1';
+
+/// The day every copy removal of the harness is dated.
+final PartialDate kRemovedOn = PartialDate.tryParse('2026-10-11')!;
 
 /// What a server answers for a household create.
 Household serverHousehold({
@@ -26,10 +30,11 @@ Household serverHousehold({
   updatedAt: DateTime.utc(2026, 10),
 );
 
-/// What a server answers for a collection write on the fixture platform game.
+/// The fixture platform game's entry as a server has it.
 GameCollection serverEntry({
   String id = 'gc-server',
   int quantity = 1,
+  int? rating,
   DateTime? deletedAt,
   DateTime? updatedAt,
 }) => GameCollection(
@@ -38,10 +43,39 @@ GameCollection serverEntry({
   platformGameId: kPlatformGameId,
   medium: GameMedium.physical,
   quantity: quantity,
+  rating: rating,
   deletedAt: deletedAt,
   createdAt: DateTime.utc(2026, 10),
   updatedAt: updatedAt ?? DateTime.utc(2026, 10, 2),
 );
+
+/// What a server answers for a collection write on the fixture platform game:
+/// [serverEntry] with the copies its owner has (#1134).
+///
+/// The entry's quantity is their count. [copies] names them by id, oldest
+/// first, and is one by default. An entry removed on the server owns none.
+CollectionEntrySnapshot serverSnapshot({
+  String id = 'gc-server',
+  List<String> copies = const ['copy-first'],
+  int? rating,
+  DateTime? deletedAt,
+  DateTime? updatedAt,
+}) {
+  final owned = deletedAt == null ? copies : const <String>[];
+  return CollectionEntrySnapshot(
+    entry: serverEntry(
+      id: id,
+      quantity: owned.length,
+      rating: rating,
+      deletedAt: deletedAt,
+      updatedAt: updatedAt,
+    ),
+    copies: [
+      for (final copy in owned)
+        CollectionCopy(id: copy, createdAt: DateTime.utc(2026, 10)),
+    ],
+  );
+}
 
 /// What a person asks for when creating an event offline (#499): a Fixed
 /// event on one date, in no household.
@@ -165,7 +199,7 @@ class Harness {
     (_) => serverHousehold(),
   );
   final FakeCollectionRemote collectionRemote = FakeCollectionRemote(
-    (_) => serverEntry(),
+    (_) => serverSnapshot(),
   );
   final FakeEventRemote eventRemote = FakeEventRemote(
     (_) => (snapshot: serverEvent(), deletedAt: null),
@@ -186,13 +220,14 @@ class Harness {
   static Future<Harness> open() async {
     final db = inMemoryServerDatabase();
     final harness = Harness._(db, _DeviceClock(DateTime.utc(2026, 10, 12, 9)));
-    await harness._cacheSummary();
+    await harness.cacheSummary();
     return harness;
   }
 
   /// Caches the fixture platform game's summary, which records it as read
-  /// by the user's collection, as a hydrate page does before its entries.
-  Future<void> _cacheSummary() =>
+  /// by the user's collection, as a hydrate page does before its entries. A
+  /// confirmed removal of the last entry may have pruned it (#469).
+  Future<void> cacheSummary() =>
       GameRepositoryImpl(db, userId: kUserId).cachePlatformGameSummaries(const [
         PlatformGameSummary(
           id: kPlatformGameId,
@@ -220,31 +255,97 @@ class Harness {
     );
   }
 
-  /// Adds the fixture game offline: the local-only row and its queued add.
-  Future<({GameCollection local, AddToCollectionOperation op, String id})>
+  /// Adds the fixture game offline, with [quantity] copies: the local-only
+  /// row and its queued entry add, with the copy adds queued behind it when
+  /// more than one copy is asked for (#1134).
+  Future<
+    ({
+      GameCollection local,
+      AddToCollectionOperation op,
+      String id,
+      List<QueuedCollectionOp> copyAdds,
+    })
+  >
   queuedAdd({int quantity = 1}) async {
-    final local = (await collection.addToCollection(
+    final added = await collection.addToCollection(
       platformGameId: kPlatformGameId,
       medium: GameMedium.physical,
       quantity: quantity,
-    )).entry;
-    final entry = (await queue.getAllEntries()).last;
+    );
+    final [first, ...copyAdds] = added.queued;
     return (
-      local: local,
-      op: entry.operation as AddToCollectionOperation,
-      id: entry.id,
+      local: added.entry,
+      op: first.operation as AddToCollectionOperation,
+      id: first.syncQueueId,
+      copyAdds: copyAdds,
     );
   }
 
-  /// A server-confirmed entry for the fixture game: added, then acknowledged
-  /// under [serverId].
-  Future<void> confirmedEntry({String serverId = 'gc-server'}) async {
-    final add = await queuedAdd();
-    await collection.reconcileFromServer(
-      serverEntry(id: serverId),
-      completedSyncQueueId: add.id,
+  /// Adds a copy to [collectionId] offline (#1134): the local-only copy and
+  /// its queued add.
+  Future<({AddCopyOperation op, String id})> queuedCopyAdd({
+    String collectionId = 'gc-server',
+    CopyDraft draft = CopyDraft.empty,
+  }) async {
+    final queued = await collection.addCopy(
+      collectionId: collectionId,
+      draft: draft,
+    );
+    return (op: queued.operation as AddCopyOperation, id: queued.syncQueueId);
+  }
+
+  /// Removes [copyId] from [collectionId] offline (#1134).
+  Future<({RemoveCopyOperation op, String id})> queuedCopyRemoval(
+    String copyId, {
+    String collectionId = 'gc-server',
+    GameRemovalReason? reason,
+  }) async {
+    final queued = await collection.removeCopy(
+      collectionId: collectionId,
+      copyId: copyId,
+      removedOn: kRemovedOn,
+      reason: reason,
+    );
+    return (
+      op: queued!.operation as RemoveCopyOperation,
+      id: queued.syncQueueId,
     );
   }
+
+  /// A rating of the entry [id] changed offline, and its queued update.
+  Future<({UpdateCollectionOperation op, String id})> queuedRating(
+    int rating, {
+    String id = 'gc-server',
+  }) async {
+    final updated = await collection.updateCollectionEntry(
+      id: id,
+      rating: rating,
+    );
+    return (op: updated.operation, id: updated.syncQueueId);
+  }
+
+  /// A server-confirmed entry for the fixture game, owning [copies]: added,
+  /// then acknowledged under [serverId]. The fake server holds it too.
+  Future<void> confirmedEntry({
+    String serverId = 'gc-server',
+    List<String> copies = const ['copy-first'],
+  }) async {
+    final add = await queuedAdd();
+    await collection.reconcileFromServer(
+      collectionRemote.entries[serverId] = serverSnapshot(
+        id: serverId,
+        copies: copies,
+      ),
+      completedSyncQueueId: add.id,
+      copyMove: (localId: add.op.copyId!, serverId: copies.first),
+    );
+  }
+
+  /// The ids of the copies [collectionId] shows as owned.
+  Future<List<String>> copiesOf([String collectionId = 'gc-server']) async => [
+    for (final copy in await collection.watchCopies(collectionId).first)
+      copy.id,
+  ];
 
   /// The one live entry the collection holds.
   Future<GameCollection> onlyEntry() async =>
@@ -258,10 +359,14 @@ class Harness {
   Future<bool> hydrateCanWriteFixtureGame() async {
     // A hydrate writes the page's summaries before it merges, and a
     // confirmed removal of the last entry may have pruned the rows (#469).
-    await _cacheSummary();
+    await cacheSummary();
     final mark = await collection.removalMark();
     await collection.mergeFromServer([
-      serverEntry(id: 'gc-hydrated', quantity: 9, updatedAt: DateTime(2027)),
+      serverSnapshot(
+        id: 'gc-hydrated',
+        copies: [for (var i = 0; i < 9; i++) 'hydrated-$i'],
+        updatedAt: DateTime(2027),
+      ),
     ], removalsSince: mark);
     final live = await collection.getCollection();
     return live.length == 1 && live.single.quantity == 9;

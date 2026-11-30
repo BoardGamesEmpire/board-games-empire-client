@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interfaces/repositories.dart' show CopyMove;
 import 'package:models/domain.dart';
@@ -13,9 +14,10 @@ import '../support/platform_game_fixture.dart';
 /// one acknowledgement at a time.
 ///
 /// [_Server] does what the backend's collection routes do, and [_Device]
-/// sends as the sender is to: in queue order for each entry, an op naming an
+/// sends as the sender does: in queue order for each entry, an op naming an
 /// entry by id held behind that entry's add, a copy's removal held behind the
-/// op that makes the copy.
+/// op that makes the copy, and by a stuck copy add alone, with the entry's
+/// later ops but an entry add going on past it.
 ///
 /// The user's only record on the game is the one their entries give them, as
 /// for a game a hydrate brought. So the game is pruned from the cache when
@@ -483,6 +485,10 @@ class _Device {
   /// own until a discard brings it back or the server's answer purges it.
   final Map<String, int> _mayCountUnlisted = {};
 
+  /// The server's copies this device's copy adds were answered with, since
+  /// the app last started. None is one an entry add made.
+  final Set<String> _madeByCopyAdds = {};
+
   /// Which entry each op is for, by its game's medium: the walk holds one
   /// entry of each. An op is noted while its row is stored, and keeps its
   /// entry through every id the entry moves to.
@@ -610,6 +616,7 @@ class _Device {
   /// everything.
   Future<void> restart() async {
     _late.clear();
+    _madeByCopyAdds.clear();
     _reading = false;
     f.repo = f.otherTab();
     _lastMark = null;
@@ -622,9 +629,33 @@ class _Device {
   }
 
   /// The ops a sender may take now, by the order rules it keeps.
-  Future<List<SyncQueueEntry>> sendable() async {
-    final outstanding = await f.queue.getOutstandingEntries();
+  Future<List<SyncQueueEntry>> sendable() async => _sendableOf(
+    await f.queue.getOutstandingEntries(),
+    localOnly: await f.repo.getLocalOnlyIds(),
+  );
+
+  /// The entries whose queued ops, sent in turn with nothing retried or
+  /// discarded, include an add that acquires the entry.
+  Future<Set<String>> _awaitingAnAdd() async {
     final localOnly = await f.repo.getLocalOnlyIds();
+    final awaiting = <String>{};
+    var left = await f.queue.getOutstandingEntries();
+    while (true) {
+      final next = _sendableOf(left, localOnly: localOnly).firstOrNull;
+      if (next == null) return awaiting;
+      if (_acquires(next.operation)) awaiting.add(_targetOf(next.operation));
+      left = [
+        for (final queued in left)
+          if (queued.id != next.id) queued,
+      ];
+    }
+  }
+
+  /// The ops of [outstanding] a sender may take.
+  static List<SyncQueueEntry> _sendableOf(
+    List<SyncQueueEntry> outstanding, {
+    required Set<String> localOnly,
+  }) {
     final ready = <SyncQueueEntry>[];
     for (final (index, queued) in outstanding.indexed) {
       if (queued.isExhausted) continue;
@@ -633,12 +664,21 @@ class _Device {
         for (final other in outstanding.take(index))
           if (_targetOf(other.operation) == _targetOf(op)) other,
       ];
-      if (earlier.any((other) => !other.isExhausted)) continue;
-      if (op is! AddToCollectionOperation &&
+      bool behindEntryAdd(SyncOperation op, Iterable<SyncQueueEntry> earlier) =>
+          op is! AddToCollectionOperation &&
           localOnly.contains(_targetOf(op)) &&
-          earlier.any((other) => other.operation is AddToCollectionOperation)) {
+          earlier.any((other) => other.operation is AddToCollectionOperation);
+      bool heldAlone(SyncQueueEntry other) {
+        final before = earlier.takeWhile((first) => first.id != other.id);
+        return !behindEntryAdd(other.operation, before) &&
+            _behindCopyAdd(other.operation, before);
+      }
+
+      if (earlier.any((other) => !other.isExhausted && !heldAlone(other))) {
         continue;
       }
+      if (behindEntryAdd(op, earlier)) continue;
+      if (op is AddToCollectionOperation && earlier.any(heldAlone)) continue;
       if (op is RemoveCopyOperation &&
           earlier.any((other) => _copyMadeBy(other.operation) == op.copyId)) {
         continue;
@@ -647,6 +687,17 @@ class _Device {
     }
     return ready;
   }
+
+  /// Whether [op] removes a copy that a copy add in [earlier] makes.
+  static bool _behindCopyAdd(
+    SyncOperation op,
+    Iterable<SyncQueueEntry> earlier,
+  ) =>
+      op is RemoveCopyOperation &&
+      earlier.any((other) {
+        final add = other.operation;
+        return add is AddCopyOperation && add.copyId == op.copyId;
+      });
 
   /// Sends the first op a sender may take, if there is one.
   Future<bool> send(_Outcome outcome, [Random? random]) async {
@@ -728,22 +779,36 @@ class _Device {
     try {
       switch (op) {
         case AddToCollectionOperation(:final copyId):
+          // What the sender goes by to tell the copy an add made from one
+          // the entry had already: the copies shown before the request, and
+          // where the entry moved to while it was out, and the copies of
+          // this device's copy adds.
+          final shown = await _shown(op.localId);
           final answer = server.addEntry(
             GameMedium.fromWire(op.medium),
             rating: op.rating,
             comment: op.comment,
           );
-          return reconcile(
-            answer,
-            copyId == null
-                ? null
-                : (
-                    localId: copyId,
-                    serverId: answer.copies.length == 1
-                        ? answer.copies.single.id
-                        : null,
-                  ),
-          );
+          return () async {
+            final movedTo = f.repo.reconciledCollectionEntryId(op.localId);
+            final others = {
+              ..._madeByCopyAdds,
+              ...shown,
+              if (movedTo != null) ...await _shown(movedTo),
+            };
+            final made = answer.copies.length == 1
+                ? answer.copies.single.id
+                : null;
+            await reconcile(
+              answer,
+              copyId == null
+                  ? null
+                  : (
+                      localId: copyId,
+                      serverId: others.contains(made) ? null : made,
+                    ),
+            )();
+          };
         case UpdateCollectionOperation(:final collectionId):
           return reconcile(
             op.isEmpty
@@ -761,6 +826,7 @@ class _Device {
           }
         case AddCopyOperation(:final collectionId, :final clientRequestId):
           final copy = server.addCopy(collectionId, clientRequestId);
+          _madeByCopyAdds.add(copy.id);
           return reconcile(server.fetch(collectionId), (
             localId: clientRequestId,
             serverId: copy.id,
@@ -818,11 +884,65 @@ class _Device {
     };
   }
 
+  /// The ids of the copies [entryId] shows as owned.
+  Future<Set<String>> _shown(String entryId) async => {
+    for (final copy in await f.repo.watchCopies(entryId).first) copy.id,
+  };
+
   /// Merges what the server holds, as a read asked for just now. One read
   /// runs at a time: while one has yet to be merged, this does nothing.
+  ///
+  /// Checks what becomes of an entry that stands here removed and local-only,
+  /// kept for an add. It is left as it was while an add for it is still to be
+  /// sent. Otherwise it is stored when the server owns it, whether the read
+  /// was of everything or of what changed: no owned game stays hidden behind
+  /// an add that only the user can free, unless a removal of theirs still
+  /// queued hides it.
   Future<void> hydrate() async {
     if (_reading) return;
+    List<GameCollectionsTableData> kept(List<GameCollectionsTableData> rows) =>
+        [
+          for (final row in rows)
+            if (row.deletedAt != null && row.isLocalOnly) row,
+        ];
+    final before = kept(await f.rows());
+    final awaiting = await _awaitingAnAdd();
+
     await (await _read())();
+
+    final after = kept(await f.rows());
+    for (final row in before) {
+      if (!awaiting.contains(row.id)) continue;
+      expect(
+        after,
+        contains(row),
+        reason: 'a read wrote over an entry an add is still to settle',
+      );
+    }
+    final ops = await f.ops();
+    for (final entry in server.entries) {
+      if (entry.removedAt != null || awaiting.contains(entry.id)) continue;
+      final removedHere = ops.any(
+        (op) =>
+            op is RemoveFromCollectionOperation && op.collectionId == entry.id,
+      );
+      final removing = {
+        for (final op in ops)
+          if (op is RemoveCopyOperation && op.collectionId == entry.id)
+            op.copyId,
+      };
+      if (removedHere ||
+          entry.copies.every(
+            (copy) => !copy.owned || removing.contains(copy.id),
+          )) {
+        continue;
+      }
+      expect(
+        after.map((row) => row.id),
+        isNot(contains(entry.id)),
+        reason: 'an owned entry hidden behind a stuck add',
+      );
+    }
   }
 
   /// Starts with both entries as an earlier version cached them: counted,

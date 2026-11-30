@@ -78,6 +78,23 @@ class CountingQueue implements SyncQueueRepository {
   );
 
   @override
+  Future<int> remapCopyId({
+    required String collectionId,
+    required String localId,
+    required String serverId,
+  }) => _inner.remapCopyId(
+    collectionId: collectionId,
+    localId: localId,
+    serverId: serverId,
+  );
+
+  @override
+  Future<int> completeCopyRemovals({
+    required String collectionId,
+    required String copyId,
+  }) => _inner.completeCopyRemovals(collectionId: collectionId, copyId: copyId);
+
+  @override
   Future<int> getPendingCount() => _inner.getPendingCount();
 
   @override

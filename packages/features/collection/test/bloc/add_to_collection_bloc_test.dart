@@ -18,7 +18,6 @@ const _queuedOp = AddToCollectionOperation(
   localId: 'gc_1',
   platformGameId: 'pg_1',
   medium: 'Physical',
-  quantity: 3,
 );
 
 void main() {
@@ -92,8 +91,10 @@ void main() {
           comment: any(named: 'comment'),
         ),
       ).thenAnswer(
-        (_) async =>
-            (entry: await answer(), syncQueueId: 'sq_1', operation: _queuedOp),
+        (_) async => (
+          entry: await answer(),
+          queued: [(syncQueueId: 'sq_1', operation: _queuedOp)],
+        ),
       );
 
   void answerSend(Future<SyncDelivery> Function() answer) =>
@@ -554,9 +555,9 @@ void main() {
   blocTest<AddToCollectionBloc, AddToCollectionState>(
     'an add refused at the limit ends quantityTooMany',
     setUp: () => answerAdd(
-      () async => throw const CollectionQuantityLimitExceeded(
-        quantity: 2,
-        held: GameCollectionRepository.maxQuantity - 1,
+      () async => throw const CollectionCopyLimitExceeded(
+        requested: 2,
+        held: GameCollectionRepository.maxCopies - 1,
       ),
     ),
     build: build,
@@ -583,13 +584,13 @@ void main() {
       answerLookup(
         GameMedium.physical,
         () async => entry(
-          quantity: ++lookups == 1 ? 5 : GameCollectionRepository.maxQuantity,
+          quantity: ++lookups == 1 ? 5 : GameCollectionRepository.maxCopies,
         ),
       );
       answerAdd(
-        () async => throw const CollectionQuantityLimitExceeded(
-          quantity: 2,
-          held: GameCollectionRepository.maxQuantity,
+        () async => throw const CollectionCopyLimitExceeded(
+          requested: 2,
+          held: GameCollectionRepository.maxCopies,
         ),
       );
     },
@@ -616,7 +617,7 @@ void main() {
       AddToCollectionState(
         platformGameId: 'pg_1',
         medium: GameMedium.physical,
-        existing: entry(quantity: GameCollectionRepository.maxQuantity),
+        existing: entry(quantity: GameCollectionRepository.maxCopies),
         status: AddToCollectionStatus.quantityTooMany,
       ),
     ],
@@ -633,9 +634,9 @@ void main() {
         () async => ++lookups == 1 ? entry(quantity: 5) : null,
       );
       answerAdd(
-        () async => throw const CollectionQuantityLimitExceeded(
-          quantity: 2,
-          held: GameCollectionRepository.maxQuantity,
+        () async => throw const CollectionCopyLimitExceeded(
+          requested: 2,
+          held: GameCollectionRepository.maxCopies,
         ),
       );
     },
@@ -671,7 +672,7 @@ void main() {
   blocTest<AddToCollectionBloc, AddToCollectionState>(
     'a form change clears quantityTooMany',
     setUp: () => answerAdd(
-      () async => throw const CollectionQuantityLimitExceeded(quantity: 2),
+      () async => throw const CollectionCopyLimitExceeded(requested: 2),
     ),
     build: build,
     act: (bloc) async {

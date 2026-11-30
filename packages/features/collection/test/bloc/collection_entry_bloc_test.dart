@@ -18,14 +18,14 @@ class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
 class _MockLogger extends Mock implements BgeLogger {}
 
-const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', quantity: 3);
+const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', rating: 9);
 const _removeOp = RemoveFromCollectionOperation(collectionId: 'gc_1');
 
 /// What the repository queues for an edit or a removal sent on 'gc_1' after
 /// its add's reconcile moved it to 'gc_server' (#693).
 const _updateServerOp = UpdateCollectionOperation(
   collectionId: 'gc_server',
-  quantity: 3,
+  rating: 9,
 );
 const _removeServerOp = RemoveFromCollectionOperation(
   collectionId: 'gc_server',
@@ -92,7 +92,6 @@ void main() {
       when(
         () => repository.updateCollectionEntry(
           id: any(named: 'id'),
-          quantity: any(named: 'quantity'),
           rating: any(named: 'rating'),
           playAgain: any(named: 'playAgain'),
           favorite: any(named: 'favorite'),
@@ -112,7 +111,6 @@ void main() {
   >
   callUpdate() => repository.updateCollectionEntry(
     id: any(named: 'id'),
-    quantity: any(named: 'quantity'),
     rating: any(named: 'rating'),
     playAgain: any(named: 'playAgain'),
     favorite: any(named: 'favorite'),
@@ -237,7 +235,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 1,
       expect: () => [
@@ -252,7 +250,7 @@ void main() {
         verify(
           () => repository.updateCollectionEntry(
             id: 'gc_1',
-            quantity: 3,
+            rating: 9,
           ),
         ).called(1);
         verify(() => sender.deliver('sq_1', _updateOp)).called(1);
@@ -337,7 +335,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [
@@ -359,7 +357,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [
@@ -380,7 +378,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [
@@ -405,7 +403,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [ready(row(), action: CollectionEntryAction.saveFailed)],
@@ -416,12 +414,12 @@ void main() {
       'an edit refused at the limit ends saveQuantityTooMany, sends nothing '
       'and is no failure',
       setUp: () => when(callUpdate).thenThrow(
-        const CollectionQuantityLimitExceeded(quantity: 3),
+        const CollectionCopyLimitExceeded(requested: 3),
       ),
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [
@@ -464,7 +462,7 @@ void main() {
       'needs no row: one with a base and no row yet still writes',
       setUp: answerUpdate,
       build: build,
-      act: (bloc) => bloc.add(edit(quantity: 3)),
+      act: (bloc) => bloc.add(edit(rating: 9)),
       expect: () => [
         const CollectionEntryState(action: CollectionEntryAction.saving),
         const CollectionEntryState(
@@ -473,7 +471,7 @@ void main() {
         ),
       ],
       verify: (_) => verify(
-        () => repository.updateCollectionEntry(id: 'gc_1', quantity: 3),
+        () => repository.updateCollectionEntry(id: 'gc_1', rating: 9),
       ).called(1),
     );
 
@@ -496,8 +494,8 @@ void main() {
       act: (bloc) async {
         await show(bloc, row());
         bloc
-          ..add(edit(quantity: 3))
-          ..add(edit(quantity: 4));
+          ..add(edit(rating: 9))
+          ..add(edit(rating: 10));
         await pumpEventQueue();
         _gate.complete();
       },
@@ -528,7 +526,7 @@ void main() {
         await show(bloc, row());
         bloc.add(const CollectionEntryRemoveConfirmed());
         await pumpEventQueue();
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         _gate.complete();
       },
@@ -544,7 +542,7 @@ void main() {
         await show(bloc, row());
         bloc.add(const CollectionEntryRemoveConfirmed());
         await pumpEventQueue();
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       verify: (_) => verifyNoUpdate(),
     );
@@ -633,7 +631,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         bloc.add(const CollectionEntryRemoveConfirmed());
         await pumpEventQueue();
@@ -735,12 +733,12 @@ void main() {
     blocTest<CollectionEntryBloc, CollectionEntryState>(
       'saveQuantityTooMany goes idle',
       setUp: () => when(callUpdate).thenThrow(
-        const CollectionQuantityLimitExceeded(quantity: 3),
+        const CollectionCopyLimitExceeded(requested: 3),
       ),
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         bloc.add(const CollectionEntryActionCleared());
       },
@@ -764,7 +762,7 @@ void main() {
           await show(bloc, row());
           bloc.add(
             failed == CollectionEntryAction.saveFailed
-                ? edit(quantity: 3)
+                ? edit(rating: 9)
                 : const CollectionEntryRemoveConfirmed(),
           );
           await pumpEventQueue();
@@ -814,7 +812,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         bloc.add(const CollectionEntryActionCleared());
         await pumpEventQueue();
@@ -893,7 +891,7 @@ void main() {
     act: (bloc) async {
       await show(bloc, row());
       await show(bloc, null);
-      bloc.add(edit(quantity: 3));
+      bloc.add(edit(rating: 9));
     },
     skip: 2,
     expect: () => [
@@ -1488,7 +1486,7 @@ void main() {
         await reconcile(bloc);
         serverWatch.add(serverRow());
         await pumpEventQueue();
-        bloc.add(edit(quantity: 3, base: sheetOpenedOn));
+        bloc.add(edit(rating: 9, base: sheetOpenedOn));
         await pumpEventQueue();
       },
       skip: 2,
@@ -1504,8 +1502,7 @@ void main() {
         verify(
           () => repository.updateCollectionEntry(
             id: 'gc_server',
-            quantity: 3,
-            rating: any(named: 'rating'),
+            rating: 9,
             playAgain: any(named: 'playAgain'),
             favorite: any(named: 'favorite'),
             comment: any(named: 'comment'),
@@ -1668,8 +1665,7 @@ void main() {
         when(
           () => repository.updateCollectionEntry(
             id: 'gc_1',
-            quantity: 3,
-            rating: any(named: 'rating'),
+            rating: 9,
             playAgain: any(named: 'playAgain'),
             favorite: any(named: 'favorite'),
             comment: any(named: 'comment'),
@@ -1677,7 +1673,7 @@ void main() {
         ).thenAnswer((_) async {
           await _gate.future;
           return (
-            entry: serverRow().entry.copyWith(quantity: 3),
+            entry: serverRow().entry.copyWith(rating: 9),
             syncQueueId: 'sq_1',
             operation: _updateServerOp,
           );
@@ -1686,7 +1682,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         await reconcile(bloc);
         serverWatch.add(serverRow());
