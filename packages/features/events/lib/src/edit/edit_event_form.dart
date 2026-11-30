@@ -185,6 +185,7 @@ class _EditEventFormState extends State<EditEventForm> {
             failure: _failure(l10n),
             // Its reason shows under it only while offline.
             action: BgeOnlineOnly(
+              enabled: !busy,
               child: BgeSubmitButton(
                 key: EditEventScreen.saveKey,
                 label: l10n.eventEditSave,

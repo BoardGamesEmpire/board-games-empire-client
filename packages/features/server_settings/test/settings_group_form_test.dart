@@ -1,5 +1,7 @@
+import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
 import 'package:reactive_forms/reactive_forms.dart';
@@ -69,7 +71,11 @@ void main() {
   /// it was asked of.
   late List<(SchedulerPhase, Object?)> lastFieldAsked;
 
+  /// Between the switch and the field.
+  late double room;
+
   setUp(() {
+    room = 0;
     saves = [];
     edits = 0;
     readOnlyBuilt = [];
@@ -124,6 +130,7 @@ void main() {
                 readOnly: readOnly,
                 switchKey: _openKey,
               ),
+              SizedBox(height: room),
               BgeTextField(
                 key: _nameKey,
                 formControlName: _name,
@@ -231,6 +238,115 @@ void main() {
       expect(readOnlyBuilt.last, isTrue);
       expect(nameField(tester).readOnly, isTrue);
       expect(find.text('Saving…'), findsOneWidget);
+    });
+  });
+
+  group('the saved notice, which goes above Save,', () {
+    /// Saves from the keyboard, and answers how far the page is scrolled
+    /// while the save is out, and once it has landed. The page is long
+    /// enough that Save is at the view's foot.
+    Future<(double, double)> scrollsAsSaved(
+      WidgetTester tester, {
+      bool moveOn = false,
+      bool handedOn = false,
+    }) async {
+      useViewSize(tester, const Size(800, 600));
+      double offset() => tester
+          .state<ScrollableState>(
+            find
+                .ancestor(
+                  of: find.byType(SettingsGroupForm),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .pixels;
+
+      room = 900;
+      await pumpGroup(tester);
+      await enterName(tester, 'New');
+      await tester.ensureVisible(find.byKey(_saveKey));
+      await tester.pumpAndSettle();
+      Focus.of(tester.element(find.text(_saveCopy))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(saves, hasLength(1));
+      await pumpGroup(tester, saving: true, settle: false);
+      if (moveOn) {
+        // Out of view, so that bringing it in would show.
+        expect(
+          tester.getRect(find.byKey(_openKey)).bottom,
+          lessThan(kToolbarHeight),
+        );
+        tester
+            .widget<SwitchListTile>(find.byKey(_openKey))
+            .focusNode!
+            .requestFocus();
+        await tester.pump();
+      }
+      final before = offset();
+      if (handedOn) {
+        // Set off before the frame the notice arrives in.
+        handFocusOnAfterFrame(
+          tester.element(find.byType(SettingsGroupForm)),
+          untouched: FocusManager.instance.primaryFocus,
+          // In view, above the notice.
+          to: () => nameField(tester).focusNode,
+        );
+      }
+      await pumpGroup(
+        tester,
+        settings: settingsFixture(name: 'New'),
+        revision: 2,
+        saved: true,
+      );
+      return (before, offset());
+    }
+
+    testWidgets('leaves Save in view for a keyboard user who is on it', (
+      tester,
+    ) async {
+      await scrollsAsSaved(tester);
+
+      expect(
+        Focus.of(tester.element(find.text(_saveCopy))).hasPrimaryFocus,
+        isTrue,
+      );
+      const view = Rect.fromLTWH(0, 0, 800, 600);
+      expect(
+        view.expandToInclude(tester.getRect(find.byKey(_saveKey))),
+        view,
+      );
+    });
+
+    testWidgets('scrolls nothing for a touch', (tester) async {
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTouch;
+      addTearDown(
+        () => FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.automatic,
+      );
+
+      final (before, after) = await scrollsAsSaved(tester);
+
+      expect(after, before);
+    });
+
+    testWidgets('leaves focus, and the view, to a hand-off set off before '
+        'it (#741)', (tester) async {
+      final (before, after) = await scrollsAsSaved(tester, handedOn: true);
+
+      expect(nameField(tester).focusNode.hasPrimaryFocus, isTrue);
+      expect(after, before);
+    });
+
+    testWidgets('scrolls nothing for a user who has gone on from Save', (
+      tester,
+    ) async {
+      final (before, after) = await scrollsAsSaved(tester, moveOn: true);
+
+      expect(after, before);
     });
   });
 

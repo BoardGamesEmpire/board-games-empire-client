@@ -117,6 +117,16 @@ void main() {
 
   FocusNode switchFocus(WidgetTester tester) => switchTile(tester).focusNode!;
 
+  /// Where the switch's focus is held while it is disabled (#741).
+  FocusNode switchPark(WidgetTester tester) => Focus.of(
+    tester.element(
+      find.ancestor(
+        of: enabledSwitch(),
+        matching: find.byType(BgeRowFocusRing),
+      ),
+    ),
+  );
+
   Finder deleteButton() => find.byKey(ApiKeyDetailScreen.deleteKey);
 
   FocusNode deleteFocus(WidgetTester tester) =>
@@ -296,7 +306,7 @@ void main() {
       }
       expect(switchTile(tester).value, isTrue);
       expect(
-        tester.getSemantics(enabledSwitch()).label,
+        tester.getSemantics(enabledSwitch()).getSemanticsData().label,
         allOf(contains('Enabled'), contains('Programs can use this key.')),
       );
       verify(() => remote.fetch('k_1')).called(1);
@@ -569,7 +579,7 @@ void main() {
       ).called(1);
       expect(switchTile(tester).value, isFalse);
       expect(
-        tester.getSemantics(enabledSwitch()).label,
+        tester.getSemantics(enabledSwitch()).getSemanticsData().label,
         contains(
           'Programs using this key are refused until you enable it again.',
         ),
@@ -677,7 +687,7 @@ void main() {
 
       expect(switchTile(tester).onChanged, isNull);
       expect(
-        tester.getSemantics(enabledSwitch()).label,
+        tester.getSemantics(enabledSwitch()).getSemanticsData().label,
         contains(onlineOnlyCopy),
       );
       expect(tester.widget<TextButton>(deleteButton()).onPressed, isNull);
@@ -695,6 +705,37 @@ void main() {
       expect(find.text(onlineOnlyCopy), findsNWidgets(3));
       // The form is no direct write: it can be filled in, to save later.
       expect(nameInput(tester).readOnly, isFalse);
+      semantics.dispose();
+    });
+
+    testWidgets('a connection that drops and comes back leaves the focused '
+        'switch its place, and its focus (#741)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester);
+      final node = tester.getSemantics(enabledSwitch()).id;
+      switchFocus(tester).requestFocus();
+      await tester.pump();
+
+      await tester.pumpWidget(screen(offline: true));
+      expect(switchTile(tester).onChanged, isNull);
+      expect(switchPark(tester).hasPrimaryFocus, isTrue);
+      await tester.pump();
+      expect(
+        tester.getSemantics(enabledSwitch()),
+        isSemantics(isEnabled: false, isFocused: true, hasTapAction: false),
+      );
+      expect(tester.getSemantics(enabledSwitch()).id, node);
+
+      // Enter does nothing.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      verifyNever(() => remote.update(any(), any()));
+
+      await tester.pumpWidget(screen());
+      await tester.pump();
+      expect(switchTile(tester).onChanged, isNotNull);
+      expect(switchFocus(tester).hasPrimaryFocus, isTrue);
+      expect(tester.getSemantics(enabledSwitch()).id, node);
       semantics.dispose();
     });
   });
@@ -1932,6 +1973,76 @@ void main() {
         expect(nameInput(tester).readOnly, isFalse);
       });
 
+      for (final (name, button, focus) in [
+        ('Save', saveButton, saveFocus),
+        ('Delete', deleteButton, deleteFocus),
+      ]) {
+        testWidgets('while a toggle is on its way $name, disabled, holds its '
+            'place, and has focus again after it (#741)', (tester) async {
+          final answer = Completer<ApiKey>();
+          when(
+            () => remote.update('k_1', any()),
+          ).thenAnswer((_) => answer.future);
+          final semantics = tester.ensureSemantics();
+          await show(tester);
+          focus(tester).requestFocus();
+          await tester.pump();
+
+          await tapSwitch(tester);
+          await pumpEvent(tester);
+
+          expect(focus(tester).canRequestFocus, isFalse);
+          expect(
+            Focus.of(
+              tester.element(
+                find.ancestor(
+                  of: button(),
+                  matching: find.byType(BgeInertButton),
+                ),
+              ),
+            ).hasPrimaryFocus,
+            isTrue,
+          );
+          await tester.pump();
+          expect(
+            tester.getSemantics(button()),
+            isSemantics(isEnabled: false, isFocused: true, hasTapAction: false),
+          );
+
+          answer.complete(key.copyWith(enabled: false));
+          await tester.pumpAndSettle();
+
+          expect(focus(tester).hasPrimaryFocus, isTrue);
+          semantics.dispose();
+        });
+      }
+
+      testWidgets('while a save is on its way the switch, disabled, holds its '
+          'place, and has focus again after it (#741)', (tester) async {
+        final answer = Completer<ApiKey>();
+        when(
+          () => remote.update('k_1', any()),
+        ).thenAnswer((_) => answer.future);
+        await show(tester);
+        await rename(tester, 'Renamed');
+        switchFocus(tester).requestFocus();
+        await tester.pump();
+
+        // A click focuses nothing.
+        await tester.ensureVisible(saveButton());
+        await tester.pumpAndSettle();
+        await tester.tap(saveButton());
+        await pumpEvent(tester);
+        expect(patchesSent(), hasLength(1));
+        expect(switchTile(tester).onChanged, isNull);
+        expect(switchPark(tester).hasPrimaryFocus, isTrue);
+
+        answer.complete(key.copyWith(name: 'Renamed'));
+        await tester.pumpAndSettle();
+
+        expect(switchFocus(tester).hasPrimaryFocus, isTrue);
+      });
+
       testWidgets('while a toggle is on its way Save waits, disabled, and the '
           'fields are read-only', (tester) async {
         final answer = Completer<ApiKey>();
@@ -2330,6 +2441,24 @@ void main() {
         await tester.pumpAndSettle();
         await whole(tester);
         expect(find.text(notEditable), findsOneWidget);
+      },
+    );
+
+    auditScreen(
+      'turning it off, whole, with Save and Delete waiting',
+      build: screenWith(
+        () => when(
+          () => remote.update('k_1', any()),
+        ).thenAnswer((_) => Completer<ApiKey>().future),
+      ),
+      settle: false,
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        await whole(tester);
+        await tester.tap(enabledSwitch());
+        await pumpEvent(tester);
+        expect(tester.widget<FilledButton>(saveButton()).onPressed, isNull);
+        expect(tester.widget<TextButton>(deleteButton()).onPressed, isNull);
       },
     );
 

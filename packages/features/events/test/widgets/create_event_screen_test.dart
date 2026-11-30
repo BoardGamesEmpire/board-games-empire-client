@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
@@ -886,6 +887,51 @@ void main() {
       // Nor once it is done, with the form about to close.
       expect(textField(tester, CreateEventScreen.titleKey).readOnly, isTrue);
       expect(find.text('Creating…'), findsOneWidget);
+    });
+
+    testWidgets('a mode with focus keeps its place while a create is on its '
+        'way, and has focus again once it has failed (#741)', (tester) async {
+      final handle = tester.ensureSemantics();
+      final delivery = Completer<SyncDelivery>();
+      when(() => sender.deliver(any(), any()))
+          .thenAnswer((_) => delivery.future);
+      await open(tester);
+      await fill(tester);
+      final mode = find.byKey(EventCreateDatesSection.modeKey);
+      await reveal(tester, mode);
+      final segment = Focus.of(
+        tester.element(
+          find.descendant(of: mode, matching: find.text('Several days')),
+        ),
+      )..requestFocus();
+      await tester.pump();
+      expect(segment.hasPrimaryFocus, isTrue);
+
+      // A mouse, which leaves focus where it is.
+      final button = find.byKey(CreateEventScreen.submitKey);
+      await reveal(tester, button);
+      await tester.tap(button, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.pump();
+
+      final park = Focus.of(tester.element(mode));
+      expect(segment.canRequestFocus, isFalse);
+      expect(park.hasPrimaryFocus, isTrue);
+      await tester.pump();
+      expect(
+        find.semantics.byPredicate(
+          (node) =>
+              node.label == 'When' &&
+              node.flagsCollection.isFocused == Tristate.isTrue &&
+              node.flagsCollection.isEnabled == Tristate.isFalse,
+        ),
+        findsOne,
+      );
+
+      delivery.complete(_refusedQuietly);
+      await tester.pumpAndSettle();
+      expect(segment.hasPrimaryFocus, isTrue);
+      handle.dispose();
     });
 
     testWidgets('a refusal is about the household it was sent in, though the '

@@ -12,7 +12,9 @@ import 'package:flutter/widgets.dart';
 /// the page being open, then what the press sent and whatever that starts,
 /// as the State says through [heldActionOver]. A button made unavailable by
 /// anything else, another control's write, a read it didn't cause, no
-/// connection, is disabled, as any control is.
+/// connection, is disabled, as any control is, and the `BgeOnlineOnly` round
+/// it holds the place of a user who was on it until it is available again
+/// (#1136).
 ///
 /// - **Held.** From the press ([holdPress]). A second press meanwhile does
 ///   nothing; the page it opened covers the button meanwhile.

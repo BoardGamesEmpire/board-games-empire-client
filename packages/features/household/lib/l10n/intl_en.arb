@@ -391,6 +391,10 @@
   "@inviteSendByPerson": {
     "description": "Choice on the invite form: invite someone who already has an account, found by search."
   },
+  "inviteSendModeParked": "How to invite",
+  "@inviteSendModeParked": {
+    "description": "Read by a screen reader in place of a choice on the invite form (by email address, or someone found by search), while the choice that had focus can't be used because the invite is being sent. It names the two choices as a group, as unavailable. Never shown."
+  },
   "inviteSendEmailLabel": "Email address",
   "@inviteSendEmailLabel": {
     "description": "Label of the invite form's email address field."

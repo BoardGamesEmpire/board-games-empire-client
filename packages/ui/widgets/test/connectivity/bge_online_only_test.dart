@@ -2,6 +2,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
@@ -217,6 +218,235 @@ void main() {
       final theme = BgeTheme.light();
       expect(style.color, theme.colorScheme.onSurfaceVariant);
       expect(style.fontSize, theme.textTheme.bodySmall!.fontSize);
+    });
+
+    // #1123: a control disabled online has no reason to give, but its
+    // dimmed label is exempt all the same.
+    group('with enabled: false, online,', () {
+      const off = FilledButton(onPressed: null, child: Text('Delete'));
+
+      testWidgets("the merged node's own flags say disabled, and the dimmed "
+          'label passes the contrast check', (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(
+          _host(const BgeOnlineOnly(child: off), offline: false),
+        );
+        expect(
+          (await textContrastGuideline.evaluate(tester)).passed,
+          isFalse,
+          reason: 'the check would hold the dimmed label to 4.5:1',
+        );
+
+        await tester.pumpWidget(
+          _host(
+            const BgeOnlineOnly(enabled: false, child: off),
+            offline: false,
+          ),
+        );
+        expect(
+          tester.getSemantics(find.text('Delete')).flagsCollection.isEnabled,
+          Tristate.isFalse,
+        );
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        handle.dispose();
+      });
+
+      testWidgets('reads as the disabled control, with no hint and no note', (
+        tester,
+      ) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(
+          _host(
+            const BgeOnlineOnly(enabled: false, child: off),
+            offline: false,
+          ),
+        );
+
+        expect(find.text(_reason), findsNothing);
+        expect(
+          tester.getSemantics(find.byType(FilledButton)),
+          matchesSemantics(
+            label: 'Delete',
+            isButton: true,
+            hasEnabledState: true,
+          ),
+        );
+        handle.dispose();
+      });
+
+      testWidgets('the flag goes with the control back on, on the same node', (
+        tester,
+      ) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(
+          _host(
+            const BgeOnlineOnly(enabled: false, child: off),
+            offline: false,
+          ),
+        );
+        final state = tester.state(find.byType(FilledButton));
+        final node = tester.getSemantics(find.byType(FilledButton)).id;
+
+        await tester.pumpWidget(
+          _host(
+            BgeOnlineOnly(
+              child: FilledButton(
+                onPressed: () {},
+                child: const Text('Delete'),
+              ),
+            ),
+            offline: false,
+          ),
+        );
+        // Its focus action is a frame behind.
+        await tester.pump();
+        expect(tester.state(find.byType(FilledButton)), same(state));
+        expect(
+          tester.getSemantics(find.byType(FilledButton)),
+          matchesSemantics(
+            label: 'Delete',
+            isButton: true,
+            isFocusable: true,
+            hasEnabledState: true,
+            isEnabled: true,
+            hasTapAction: true,
+            hasFocusAction: true,
+          ),
+        );
+        expect(tester.getSemantics(find.byType(FilledButton)).id, node);
+        handle.dispose();
+      });
+    });
+
+    // #741. The park's own tests hold what a parked stop does.
+    group('keeps the focus of a control that is made unavailable', () {
+      late int presses;
+
+      setUp(() => presses = 0);
+
+      Widget page({bool offline = false, bool enabled = true}) => _host(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(onPressed: () {}, child: const Text('Before')),
+            BgeOnlineOnly(
+              enabled: enabled,
+              child: FilledButton(
+                onPressed: offline || !enabled ? null : () => presses++,
+                child: const Text('Delete'),
+              ),
+            ),
+            TextButton(onPressed: () {}, child: const Text('After')),
+          ],
+        ),
+        offline: offline,
+      );
+
+      FocusNode stop(WidgetTester tester, String text) =>
+          Focus.of(tester.element(find.text(text)));
+
+      FocusNode park(WidgetTester tester) => Focus.of(
+        tester.element(
+          find
+              .descendant(
+                of: find.byType(BgeFocusPark),
+                matching: find.byType(FilledButton),
+              )
+              .first,
+        ),
+      );
+
+      Future<void> focusDelete(WidgetTester tester) async {
+        await tester.pumpWidget(page());
+        stop(tester, 'Before').requestFocus();
+        await tester.pump();
+        stop(tester, 'Delete').requestFocus();
+        await tester.pump();
+        expect(stop(tester, 'Delete').hasPrimaryFocus, isTrue);
+      }
+
+      Future<void> expectParked(
+        WidgetTester tester, {
+        required String hint,
+      }) async {
+        await tester.pump();
+        expect(park(tester).hasPrimaryFocus, isTrue);
+        await tester.pump();
+        expect(
+          tester.getSemantics(find.byType(FilledButton)),
+          matchesSemantics(
+            label: 'Delete',
+            hint: hint,
+            isButton: true,
+            hasEnabledState: true,
+            isFocusable: true,
+            isFocused: true,
+          ),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        expect(presses, 0);
+      }
+
+      Future<void> expectBack(WidgetTester tester) async {
+        await tester.pump();
+        expect(stop(tester, 'Delete').hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        expect(presses, 1);
+      }
+
+      testWidgets('by a dropped connection', (tester) async {
+        final handle = tester.ensureSemantics();
+        await focusDelete(tester);
+
+        await tester.pumpWidget(page(offline: true));
+        await expectParked(tester, hint: _reason);
+
+        await tester.pumpWidget(page());
+        await expectBack(tester);
+        handle.dispose();
+      });
+
+      testWidgets('online', (tester) async {
+        final handle = tester.ensureSemantics();
+        await focusDelete(tester);
+
+        await tester.pumpWidget(page(enabled: false));
+        await expectParked(tester, hint: '');
+
+        await tester.pumpWidget(page());
+        await expectBack(tester);
+        handle.dispose();
+      });
+
+      testWidgets('by both, until neither holds', (tester) async {
+        final handle = tester.ensureSemantics();
+        await focusDelete(tester);
+
+        await tester.pumpWidget(page(offline: true));
+        await tester.pumpWidget(page(offline: true, enabled: false));
+        await expectParked(tester, hint: _reason);
+
+        await tester.pumpWidget(page(enabled: false));
+        await expectParked(tester, hint: '');
+
+        await tester.pumpWidget(page());
+        await expectBack(tester);
+        handle.dispose();
+      });
+
+      testWidgets('but not of a user who has gone on from it', (tester) async {
+        await focusDelete(tester);
+        await tester.pumpWidget(page(offline: true));
+        await tester.pump();
+        expect(park(tester).hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        expect(stop(tester, 'After').hasPrimaryFocus, isTrue);
+
+        await tester.pumpWidget(page());
+        await tester.pump();
+        expect(stop(tester, 'After').hasPrimaryFocus, isTrue);
+      });
     });
   });
 

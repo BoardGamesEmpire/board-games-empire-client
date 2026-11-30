@@ -10,6 +10,7 @@ import 'package:household/src/invites/invite_refusal_message.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:household/src/widgets/household_invite_tile.dart';
 import 'package:household/src/widgets/invite_filter_menu.dart';
+import 'package:household/src/widgets/invite_outcome_focus.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -94,20 +95,47 @@ class HouseholdInviteListScreen extends StatelessWidget {
   );
 }
 
-class _HouseholdInviteListView extends StatelessWidget {
+class _HouseholdInviteListView extends StatefulWidget {
   const _HouseholdInviteListView({this.onInvite});
 
   final void Function(BuildContext context)? onInvite;
 
   @override
+  State<_HouseholdInviteListView> createState() =>
+      _HouseholdInviteListViewState();
+}
+
+class _HouseholdInviteListViewState extends State<_HouseholdInviteListView>
+    with InviteOutcomeFocus {
+  @override
+  String get focusLabel => 'HouseholdInviteListScreen';
+
+  void _onState(BuildContext context, HouseholdInviteListState state) {
+    if (state is HouseholdInviteListReady && state.outcome != null) {
+      handRowFocusOn<HouseholdInviteTile>();
+    }
+  }
+
+  void _dismissOutcome(HouseholdInviteListBloc bloc) {
+    handDismissFocusOn(
+      shows: () => switch (bloc.state) {
+        HouseholdInviteListReady(:final outcome) => outcome != null,
+        _ => false,
+      },
+    );
+    bloc.add(const HouseholdInviteListOutcomeDismissed());
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = HouseholdLocalizations.of(context);
 
-    return BlocBuilder<HouseholdInviteListBloc, HouseholdInviteListState>(
+    return BlocConsumer<HouseholdInviteListBloc, HouseholdInviteListState>(
+      listener: _onState,
       builder: (context, state) {
         final bloc = context.read<HouseholdInviteListBloc>();
         final ready = state is HouseholdInviteListReady ? state : null;
-        final invite = onInvite;
+        final invite = widget.onInvite;
         final showInvite =
             invite != null &&
             ready != null &&
@@ -116,7 +144,10 @@ class _HouseholdInviteListView extends StatelessWidget {
         final tokens = BgeTokens.of(context);
 
         return BgePage.slivers(
-          title: Text(l10n.householdInvitesTitle),
+          title: Focus(
+            focusNode: headingFocus,
+            child: Text(l10n.householdInvitesTitle),
+          ),
           width: BgePageWidth.pane,
           semanticChildCount: ready == null || ready.invites.isEmpty
               ? null
@@ -141,7 +172,11 @@ class _HouseholdInviteListView extends StatelessWidget {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.only(bottom: tokens.spaceMd),
-                  child: _OutcomeBanner(outcome: outcome),
+                  child: _OutcomeBanner(
+                    outcome: outcome,
+                    dismissFocus: dismissFocus,
+                    onDismiss: () => _dismissOutcome(bloc),
+                  ),
                 ),
               ),
             switch (state) {
@@ -311,9 +346,15 @@ class _FilterMenu extends StatelessWidget {
 }
 
 class _OutcomeBanner extends StatelessWidget {
-  const _OutcomeBanner({required this.outcome});
+  const _OutcomeBanner({
+    required this.outcome,
+    required this.dismissFocus,
+    required this.onDismiss,
+  });
 
   final HouseholdInviteListOutcome outcome;
+  final FocusNode dismissFocus;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -348,9 +389,8 @@ class _OutcomeBanner extends StatelessWidget {
       tone: tone,
       message: message,
       action: TextButton(
-        onPressed: () => context.read<HouseholdInviteListBloc>().add(
-          const HouseholdInviteListOutcomeDismissed(),
-        ),
+        focusNode: dismissFocus,
+        onPressed: onDismiss,
         child: Text(l10n.householdInvitesDismiss),
       ),
     );

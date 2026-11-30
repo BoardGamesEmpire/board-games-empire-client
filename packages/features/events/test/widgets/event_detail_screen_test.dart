@@ -22,6 +22,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/event_list_items.dart';
 import '../support/fake_event_remote.dart';
+import '../support/held_through_read.dart';
 
 class _MockEventRepository extends Mock implements EventRepository {}
 
@@ -229,6 +230,10 @@ void main() {
   /// The session the screen was opened in (#694).
   late FakeSessionLease lease;
 
+  /// Holds the detail reads of a test that answers them from it, while it
+  /// sets it.
+  Completer<EventSnapshot>? heldRead;
+
   setUpAll(() {
     registerFallbackValue(_detail().snapshot);
     registerFallbackValue(EventAccessSource.read);
@@ -238,6 +243,7 @@ void main() {
     repository = _MockEventRepository();
     cache = StreamController<EventDetail?>.broadcast();
     lease = FakeSessionLease();
+    heldRead = null;
     when(() => repository.watchEvent(any())).thenAnswer((_) => cache.stream);
     when(() => repository.cacheEvent(any(), source: any(named: 'source')))
         .thenAnswer((_) async => true);
@@ -438,6 +444,19 @@ void main() {
           .first,
     ),
   );
+
+  /// Starts a detail read, which answers from [heldRead] once [endRead] ends
+  /// it, where the test's reads do.
+  void startRead(WidgetTester tester) {
+    heldRead = Completer<EventSnapshot>();
+    blocOf(tester).add(const EventDetailRetryRequested());
+  }
+
+  /// Ends the detail read, which answers with [detail].
+  void endRead(EventDetail detail) {
+    heldRead!.complete(detail.snapshot);
+    heldRead = null;
+  }
 
   testWidgets('shows a spinner until the cache answers', (tester) async {
     await tester.pumpWidget(harness());
@@ -5574,6 +5593,99 @@ void main() {
       expect(toneOf(tester), BgeBannerTone.success);
     });
 
+    testWidgets('Add a date keeps its place, focused, while a detail read '
+        'runs, and adds once after it (#1136)', (tester) async {
+      final shown = hosted([date('o-1')]);
+      final remote = FakeEventRemote.detail(
+        (_) => heldRead?.future ?? shown.snapshot,
+        dateWritten: (request) => date('o-9'),
+      );
+      await show(tester, shown, remote: remote, onBack: back);
+
+      await expectHeldThroughRead(
+        tester,
+        control: find.byKey(EventDetailScreen.addDateKey),
+        start: () => startRead(tester),
+        end: () => endRead(shown),
+        done: () => find.byType(AlertDialog).evaluate().length,
+      );
+      expect(remote.dateRequests, isEmpty);
+      await tester.tap(find.byKey(EventDateDialogKeys.start));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await submit(tester);
+      expect(remote.dateRequests.map((r) => r.call), ['add']);
+    });
+
+    for (final reading in [false, true]) {
+      testWidgets('Add a date taken away while it has focus'
+          '${reading ? ', its place held through a detail read,' : ''} leaves '
+          'focus on what the page focused before it (#1136)', (tester) async {
+        final shown = hosted([date('o-1')]);
+        final gone = hosted([date('o-1')], role: EventRole.guest);
+        await show(
+          tester,
+          shown,
+          remote: FakeEventRemote.detail(
+            (_) => heldRead?.future ?? shown.snapshot,
+          ),
+          onBack: back,
+        );
+        final add = find.byKey(EventDetailScreen.addDateKey);
+        final before = focusOfControl(
+          tester,
+          find.byKey(EventDetailScreen.tabKey(EventDetailTab.details)),
+        )..requestFocus();
+        await tester.pump();
+        await tester.ensureVisible(add);
+        focusOfControl(tester, add).requestFocus();
+        await tester.pump();
+        if (reading) {
+          startRead(tester);
+          await settle(tester);
+          expect(before.hasPrimaryFocus, isFalse);
+        }
+
+        cache.add(gone);
+        await settle(tester);
+
+        expect(add, findsNothing);
+        expect(before.hasPrimaryFocus, isTrue);
+        if (reading) endRead(gone);
+        await animate(tester);
+        expect(before.hasPrimaryFocus, isTrue);
+      });
+    }
+
+    testWidgets("a date's menu, and the screen's, stay enabled and keep focus "
+        'while a detail read runs (#1136)', (tester) async {
+      final shown = hosted([date('o-1')]);
+      await show(
+        tester,
+        shown,
+        remote: FakeEventRemote.detail(
+          (_) => heldRead?.future ?? shown.snapshot,
+        ),
+        onBack: back,
+      );
+      for (final menu in [
+        menuOf('o-1'),
+        find.byKey(EventDetailScreen.moreActionsKey),
+      ]) {
+        final focus = focusOfControl(tester, menu)..requestFocus();
+        await tester.pump();
+        startRead(tester);
+        await settle(tester);
+        expect(focus.hasPrimaryFocus, isTrue, reason: '$menu');
+        endRead(shown);
+        await settle(tester);
+        expect(focus.hasPrimaryFocus, isTrue, reason: '$menu');
+      }
+    });
+
     testWidgets('removing a confirmed date asks once and cancels then '
         'removes', (tester) async {
       final remote = answering();
@@ -6968,6 +7080,151 @@ void main() {
       expect(focused?.hasPrimaryFocus, isTrue);
     });
 
+    testWidgets('a chip waits for no detail read, so it keeps its own focus, '
+        'and Enter answers while one runs (#1136)', (tester) async {
+      final handle = tester.ensureSemantics();
+      final shown = poll([date('o-1')]);
+      final remote = serving(read: (_) => heldRead?.future ?? shown.snapshot);
+      await show(tester, shown, remote: remote, onBack: back);
+      final chip = answer('o-1', available);
+      await reveal(tester, chip);
+      final focus = focusOfControl(tester, chip)..requestFocus();
+      await tester.pump();
+
+      startRead(tester);
+      await settle(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(
+        tester.getSemantics(chip),
+        isSemantics(isEnabled: true, isFocused: true),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await animate(tester);
+      expect(remote.voteRequests, hasLength(1));
+
+      endRead(shown);
+      await animate(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(remote.voteRequests, hasLength(1));
+      handle.dispose();
+    });
+
+    testWidgets('a chip keeps its place, focused, while a date write is out, '
+        'and through the read it ends with (#1136)', (tester) async {
+      final handle = tester.ensureSemantics();
+      final shown = poll([
+        date('o-1'),
+        date('o-2', day: 13, sortOrder: 1),
+      ], viewer: me(role: EventRole.host));
+      final written = Completer<EventOccurrence?>();
+      final remote = serving(
+        read: (_) => heldRead?.future ?? shown.snapshot,
+        written: (_) => written.future,
+      );
+      await show(tester, shown, remote: remote, onBack: back);
+      final chip = answer('o-1', available);
+      await reveal(tester, chip);
+      final focus = focusOfControl(tester, chip)..requestFocus();
+      await tester.pump();
+
+      BlocProvider.of<EventActionsBloc>(
+        tester.element(find.byKey(EventDetailScreen.datesKey)),
+      ).add(const EventDateDeclineRequested('e-1', 'o-2'));
+      await settle(tester);
+      expect(remote.dateRequests, hasLength(1));
+      expect(focus.canRequestFocus, isFalse);
+      await tester.pump();
+      final held = tester.getSemantics(chip);
+      expect(
+        held,
+        isSemantics(hasEnabledState: true, isEnabled: false, isFocused: true),
+      );
+      // Its own node says it, which the text-contrast check reads (#1123).
+      expect(held.flagsCollection.isEnabled, Tristate.isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(remote.voteRequests, isEmpty);
+
+      heldRead = Completer<EventSnapshot>();
+      written.complete(
+        date('o-2', day: 13, status: OccurrenceStatus.declined),
+      );
+      await animate(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+      endRead(shown);
+      await animate(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await animate(tester);
+      expect(remote.voteRequests, hasLength(1));
+      handle.dispose();
+    });
+
+    testWidgets('Confirm this date keeps its place, focused, while a detail '
+        'read runs, and confirms once after it (#1136)', (tester) async {
+      final shown = poll([
+        date('o-1'),
+        date('o-2', day: 13, sortOrder: 1),
+      ], viewer: me(role: EventRole.host));
+      final remote = serving(
+        read: (_) => heldRead?.future ?? shown.snapshot,
+        summary: (_) => summaryOf([
+          tally('o-1', [voter('att-me', available)]),
+        ]),
+      );
+      await show(tester, shown, remote: remote, onBack: back);
+      await settle(tester);
+
+      await expectHeldThroughRead(
+        tester,
+        control: find.byKey(EventDetailScreen.confirmLeaderKey('o-1')),
+        start: () => startRead(tester),
+        end: () => endRead(shown),
+        done: () => find.byType(AlertDialog).evaluate().length,
+      );
+      expect(remote.dateRequests, isEmpty);
+      await tester.tap(find.byKey(EventDateDialogKeys.submit));
+      await animate(tester);
+      expect(remote.dateRequests.map((r) => r.call), ['confirm']);
+    });
+
+    testWidgets('Confirm this date held through the read that takes its date: '
+        "its focus doesn't go to the next leader's, and Enter confirms nothing "
+        '(#741)', (tester) async {
+      EventDetail shown(List<EventOccurrence> dates) =>
+          poll(dates, viewer: me(role: EventRole.host));
+      final next = date('o-2', day: 13, sortOrder: 1);
+      final before = shown([date('o-1'), next]);
+      final remote = serving(
+        read: (_) => heldRead?.future ?? before.snapshot,
+        summary: (_) => summaryOf([
+          tally('o-1', [voter('att-me', available), voter('att-2', available)]),
+          tally('o-2', [voter('att-me', available)]),
+        ]),
+      );
+      await show(tester, before, remote: remote, onBack: back);
+      await settle(tester);
+      final confirm = find.byKey(EventDetailScreen.confirmLeaderKey('o-1'));
+      await reveal(tester, confirm);
+      final focus = focusOfControl(tester, confirm)..requestFocus();
+      await tester.pump();
+
+      startRead(tester);
+      await settle(tester);
+      expect(focus.canRequestFocus, isFalse, reason: 'precondition');
+      cache.add(shown([next]));
+      endRead(shown([next]));
+      await animate(tester);
+
+      final moved = find.byKey(EventDetailScreen.confirmLeaderKey('o-2'));
+      expect(confirm, findsNothing);
+      expect(moved, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await animate(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(focusOfControl(tester, moved).hasFocus, isFalse);
+    });
+
     testWidgets('a poll read that finds the event gone reads the event, once', (
       tester,
     ) async {
@@ -8337,6 +8594,54 @@ void main() {
       expect(noteOf(tester).onPressed, isNotNull);
     });
 
+    for (final status in answers) {
+      testWidgets('the ${status.name} chip keeps its place, focused, while a '
+          'detail read runs, and answers once after it (#1136)', (
+        tester,
+      ) async {
+        final shown = viewed(me());
+        final remote = answering(
+          read: (_) => heldRead?.future ?? cached.snapshot,
+        );
+        await showRsvp(tester, shown, remote);
+
+        await expectHeldThroughRead(
+          tester,
+          control: chip(status),
+          start: () => startRead(tester),
+          end: () => endRead(shown),
+          // Not going asks first.
+          done: () => status == notGoing
+              ? find.byType(AlertDialog).evaluate().length
+              : remote.rsvps.length,
+        );
+        expect(
+          remote.rsvps.map((request) => request.status),
+          status == notGoing ? isEmpty : [status],
+        );
+      });
+    }
+
+    testWidgets('the note button keeps its place, focused, while a detail '
+        'read runs, and opens the note once after it (#1136)', (tester) async {
+      final shown = viewed(me(status: going));
+      final remote = answering(
+        read: (_) => heldRead?.future ?? cached.snapshot,
+      );
+      await showRsvp(tester, shown, remote);
+
+      await expectHeldThroughRead(
+        tester,
+        control: note(),
+        start: () => startRead(tester),
+        end: () => endRead(shown),
+        done: () => find.byType(AlertDialog).evaluate().length,
+      );
+      expect(remote.rsvps, isEmpty);
+      await saveNote(tester, 'Running late');
+      expect(remote.rsvps, hasLength(1));
+    });
+
     testWidgets('the answered chip keeps focus through the write and the '
         'read it starts', (tester) async {
       final reads = <Completer<EventSnapshot>>[];
@@ -8673,6 +8978,27 @@ void main() {
 
     Color errorColour(WidgetTester tester) =>
         Theme.of(tester.element(find.byType(AlertDialog))).colorScheme.error;
+
+    testWidgets("a row's menu stays enabled and keeps focus while a detail "
+        'read runs (#1136)', (tester) async {
+      final shown = viewed();
+      await showRoster(
+        tester,
+        shown,
+        answering(read: (_) => heldRead?.future ?? cached.snapshot),
+      );
+      await tester.ensureVisible(menuOf('att-2'));
+      await tester.pump();
+      final focus = focusOfControl(tester, menuOf('att-2'))..requestFocus();
+      await tester.pump();
+
+      startRead(tester);
+      await settle(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+      endRead(shown);
+      await settle(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+    });
 
     testWidgets('Remove asks, then sends the remove', (tester) async {
       final remote = answering();
@@ -9606,6 +9932,29 @@ void main() {
           expect(addPeople(), findsNothing, reason: name);
           await leave(tester);
         }
+      });
+
+      testWidgets('Add people keeps its place, focused, while a detail read '
+          'runs, and opens its page once after it (#1136)', (tester) async {
+        var opened = 0;
+        final shown = viewed();
+        await showRoster(
+          tester,
+          shown,
+          adding(read: (_) => heldRead?.future ?? cached.snapshot),
+          onAddAttendee: (_, _) async {
+            opened++;
+            return null;
+          },
+        );
+
+        await expectHeldThroughRead(
+          tester,
+          control: addPeople(),
+          start: () => startRead(tester),
+          end: () => endRead(shown),
+          done: () => opened,
+        );
       });
 
       testWidgets('Add people waits for a running read and for another '
@@ -11285,12 +11634,6 @@ void main() {
         remote: () => serving(rsvp: (_) => Completer<EventAttendee>().future),
       ),
       settle: false,
-      // Add a date, Going, Not going and Add a note are disabled while it is
-      // out, and a disabled control's dimmed label is exempt (WCAG 1.4.3).
-      // Each sits in `BgeOnlineOnly`'s merge, whose own node says disabled
-      // only while offline, and that is what the guideline reads, so online
-      // it measures them all the same (#50).
-      textContrast: false,
       arrange: (tester) async {
         await showing(tester, host);
         await useWholePage(tester);

@@ -434,16 +434,11 @@ void main() {
       },
     );
 
-    // Save is on screen, disabled until something changes and dimmed by
-    // design: WCAG 1.4.3 exempts inactive controls. Online, its
-    // `BgeOnlineOnly` merge has no disabled state of its own, which is what
-    // the guideline reads, so it measures the label. The page's other text,
-    // and Save enabled, are measured in 'edited, whole page'.
+    // Save is on screen, disabled until something changes.
     auditScreen(
       'loaded, whole page',
       pump: loaded(),
       arrange: wholePage,
-      textContrast: false,
     );
 
     auditScreen(

@@ -22,6 +22,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/event_list_items.dart';
 import '../support/fake_event_remote.dart';
+import '../support/held_through_read.dart';
 import '../support/kept_nominations.dart';
 
 class _MockEventRepository extends Mock implements EventRepository {}
@@ -480,6 +481,19 @@ void main() {
               .first,
         ),
       );
+
+  /// Starts a detail read, which runs until [endRead].
+  void startRead(WidgetTester tester) {
+    heldRead = Completer<EventSnapshot>();
+    blocOf<EventDetailBloc>(tester).add(const EventDetailRetryRequested());
+  }
+
+  /// Ends the detail read, which answers with [detail] (the viewer's, by
+  /// default).
+  void endRead([EventDetail? detail]) {
+    heldRead!.complete((detail ?? detailOf()).snapshot);
+    heldRead = null;
+  }
 
   // Rows below the view are built all the same, a viewport past its edge,
   // and a finder that skips what isn't on screen would pass them over.
@@ -1449,6 +1463,25 @@ void main() {
       );
     });
 
+    testWidgets('Withdraw keeps its place, focused, while a detail read runs, '
+        'and withdraws once after it (#1136)', (tester) async {
+      nominationsAnswer = (_) => [mine()];
+      await showGames(tester);
+      await openQuickLook(tester, 'n-1');
+
+      await expectHeldThroughRead(
+        tester,
+        control: withdrawIn,
+        start: () => startRead(tester),
+        end: endRead,
+        done: () => confirmWithdraw().evaluate().length,
+      );
+      expect(remote.withdrawals, isEmpty);
+      await tester.tap(confirmWithdraw());
+      await animate(tester);
+      expect(remote.withdrawals, hasLength(1));
+    });
+
     // From the keyboard: the quick look's own suite, below.
     group('after a withdrawal, focus stays in the quick look', () {
       testWidgets("from a screen reader's activation, with focus on nothing", (
@@ -1612,6 +1645,83 @@ void main() {
       );
       await closeQuickLook(tester);
     }
+
+    for (final (name, button, status, sent) in [
+      (
+        'Approve',
+        approveIn,
+        NominationStatus.awaitingApproval,
+        () => remote.approvals,
+      ),
+      (
+        'Reject',
+        rejectIn,
+        NominationStatus.awaitingApproval,
+        () => remote.rejections,
+      ),
+      (
+        'Close vote',
+        closeVoteIn,
+        NominationStatus.open,
+        () => remote.resolutions,
+      ),
+    ]) {
+      testWidgets('$name keeps its place, focused, while a detail read runs, '
+          'and decides once after it (#1136)', (tester) async {
+        nominationsAnswer = (_) => [catan(status: status)];
+        await showGames(tester, detail: as(host));
+        await openQuickLook(tester, 'n-1');
+
+        await expectHeldThroughRead(
+          tester,
+          control: button,
+          start: () => startRead(tester),
+          end: () => endRead(as(host)),
+          done: () => confirmDecision().evaluate().length,
+        );
+        expect(sent(), isEmpty);
+        await tester.tap(confirmDecision());
+        await animate(tester);
+        expect(sent(), hasLength(1));
+      });
+    }
+
+    testWidgets('a read of the nominations that takes Reject away, holding its '
+        'place through a detail read, leaves focus in the quick look, and the '
+        'close hands it to the row (#1136)', (tester) async {
+      nominationsAnswer = (_) => [catan()];
+      await showGames(tester, detail: as(host));
+      await openQuickLook(tester, 'n-1');
+      focusOf(tester, rejectIn).requestFocus();
+      await tester.pump();
+      startRead(tester);
+      await settle(tester);
+      expect(pressOf(tester, rejectIn), isNull);
+      final held = FocusManager.instance.primaryFocus!;
+      expect(held, isNot(isA<FocusScopeNode>()));
+      expect(
+        held.descendants,
+        contains(focusOf(tester, rejectIn)),
+        reason: 'held round Reject',
+      );
+
+      // Decided elsewhere.
+      nominationsAnswer = (_) => [catan(status: NominationStatus.rejected)];
+      blocOf<EventNominationsBloc>(
+        tester,
+      ).add(const EventNominationsRequested('e-1'));
+      await animate(tester);
+
+      expect(rejectIn, findsNothing);
+      expect(
+        ModalRoute.of(FocusManager.instance.primaryFocus!.context!),
+        ModalRoute.of(tester.element(quickLook)),
+      );
+      endRead(as(host));
+      await animate(tester);
+      await closeQuickLook(tester);
+      expect(headFocus(tester, 'n-1').hasPrimaryFocus, isTrue);
+    });
 
     testWidgets('an approve outcome names the subtitle (#920)', (tester) async {
       nominationsAnswer = (_) => [
@@ -3092,6 +3202,96 @@ void main() {
           expect(choiceOf(tester, 'n-3', type).hasPrimaryFocus, isTrue);
         });
       }
+
+      for (final popup in const [false, true]) {
+        testWidgets("a vote's choice holding its place hands focus to the same "
+            'choice on the next row, as a read takes its row away'
+            '${popup ? ', a pop-up opened and closed meanwhile' : ''} (#741)', (
+          tester,
+        ) async {
+          useViewSize(tester, const Size(800, 3200));
+          final root = _nomination('n-3', title: 'Root');
+          final offline = ValueNotifier(false);
+          addTearDown(offline.dispose);
+          nominationsAnswer = (_) => [catan, root];
+          await showGames(tester, offline: offline);
+          choiceOf(tester, 'n-2', VoteType.against).requestFocus();
+          await tester.pump();
+          offline.value = true;
+          await tester.pump();
+          expect(
+            choiceOf(tester, 'n-2', VoteType.against).canRequestFocus,
+            isFalse,
+          );
+
+          if (popup) {
+            final held = FocusManager.instance.primaryFocus;
+            final context = tester.element(row('n-2'));
+            showDialog<void>(
+              context: context,
+              builder: (context) => TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Over'),
+              ),
+            ).ignore();
+            await animate(tester);
+            expect(
+              FocusManager.instance.primaryFocus,
+              isNot(held),
+              reason: 'precondition',
+            );
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await animate(tester);
+            expect(
+              FocusManager.instance.primaryFocus,
+              held,
+              reason: 'precondition',
+            );
+          }
+
+          // Back online as the read lands, in one frame.
+          offline.value = false;
+          nominationsAnswer = (_) => [root];
+          blocOf<EventNominationsBloc>(
+            tester,
+          ).add(const EventNominationsRequested('e-1'));
+          await animate(tester);
+
+          expect(row('n-2'), findsNothing);
+          expect(
+            choiceOf(tester, 'n-3', VoteType.against).hasPrimaryFocus,
+            isTrue,
+          );
+        });
+      }
+
+      testWidgets("a vote's choice that held its place through a detail read "
+          'whose follow-up read takes its row away hands focus to the same '
+          'choice on the next row (#1136)', (tester) async {
+        useViewSize(tester, const Size(800, 3200));
+        final root = _nomination('n-3', title: 'Root');
+        nominationsAnswer = (_) => [catan, root];
+        await showGames(tester);
+        choiceOf(tester, 'n-2', VoteType.against).requestFocus();
+        await tester.pump();
+        startRead(tester);
+        await settle(tester);
+        expect(
+          choiceOf(tester, 'n-2', VoteType.against).canRequestFocus,
+          isFalse,
+        );
+
+        nominationsAnswer = (_) => [root];
+        endRead();
+        await animate(tester);
+
+        expect(row('n-2'), findsNothing);
+        expect(
+          choiceOf(tester, 'n-3', VoteType.against).hasPrimaryFocus,
+          isTrue,
+        );
+      });
 
       testWidgets("a vote by a screen reader's activation under Not voted "
           "yet hands focus on where the row's own read fails", (tester) async {

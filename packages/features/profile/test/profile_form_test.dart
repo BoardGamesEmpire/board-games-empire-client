@@ -1,3 +1,4 @@
+import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -609,8 +610,9 @@ void main() {
       expect(saveButton(tester).onPressed, isNotNull);
     });
 
-    testWidgets('Save pressed from the keyboard leaves focus in the form, on '
-        'the control before it, once the save lands', (tester) async {
+    testWidgets('Save pressed from the keyboard keeps its place once the save '
+        'lands, which leaves it disabled (#741)', (tester) async {
+      final handle = tester.ensureSemantics();
       await pumpForm(tester);
       await enter(tester, ProfileControls.location, 'York');
       final searchable = find.descendant(
@@ -644,15 +646,154 @@ void main() {
       );
 
       expect(saveButton(tester).onPressed, isNull);
-      final focused = FocusManager.instance.primaryFocus?.context;
-      expect(focused, isNotNull);
       expect(
-        find.ancestor(
-          of: find.byElementPredicate((e) => identical(e, focused)),
-          matching: find.byKey(_key(ProfileControls.isSearchable)),
-        ),
-        findsOneWidget,
+        Focus.of(
+          tester.element(find.byKey(ProfileForm.saveKey)),
+        ).hasPrimaryFocus,
+        isTrue,
       );
+      expect(
+        tester.getSemantics(find.text(_saveCopy)),
+        matchesSemantics(
+          label: _saveCopy,
+          isButton: true,
+          hasEnabledState: true,
+          isFocusable: true,
+          isFocused: true,
+        ),
+      );
+      handle.dispose();
+    });
+
+    group('the saved notice, which goes above Save,', () {
+      /// Saves from [press], and answers how far the page is scrolled while
+      /// the save is out, and once it has landed.
+      Future<(double, double)> scrollsAsSaved(
+        WidgetTester tester,
+        Future<void> Function() press, {
+        Future<void> Function()? meanwhile,
+      }) async {
+        double offset() => tester
+            .state<ScrollableState>(
+              find
+                  .ancestor(
+                    of: find.byType(ProfileForm),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .position
+            .pixels;
+
+        await pumpForm(tester);
+        await enter(tester, ProfileControls.location, 'York');
+        await tester.ensureVisible(find.byKey(ProfileForm.saveKey));
+        await tester.pumpAndSettle();
+        await press();
+        expect(saves, hasLength(1));
+        await pumpForm(tester, saving: true, settle: false);
+        await meanwhile?.call();
+        final before = offset();
+        await pumpForm(
+          tester,
+          initial: profileFixture(
+            bio: 'Board games and tea.',
+            pronouns: 'she/her',
+            location: 'York',
+            preferredPlayerCount: 4,
+          ),
+          saved: true,
+        );
+        return (before, offset());
+      }
+
+      Future<void> pressByKey(WidgetTester tester) async {
+        Focus.of(tester.element(find.text(_saveCopy))).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      }
+
+      for (final size in const [
+        Size(800, 600),
+        Size(1280, 900),
+        Size(390, 844),
+      ]) {
+        testWidgets('leaves Save in view at $size for a keyboard user who is '
+            'on it', (tester) async {
+          useViewSize(tester, size);
+
+          await scrollsAsSaved(tester, () => pressByKey(tester));
+
+          final button = tester.getRect(find.byKey(ProfileForm.saveKey));
+          expect(
+            (Offset.zero & size).expandToInclude(button),
+            Offset.zero & size,
+          );
+          expect(find.text(_savedCopy), findsOneWidget);
+        });
+      }
+
+      testWidgets('scrolls nothing for a touch', (tester) async {
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.alwaysTouch;
+        addTearDown(
+          () => FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic,
+        );
+
+        final (before, after) = await scrollsAsSaved(
+          tester,
+          () => pressByKey(tester),
+        );
+
+        expect(after, before);
+      });
+
+      testWidgets('leaves focus, and the view, to a hand-off set off before '
+          'it (#741)', (tester) async {
+        // In view, above the notice.
+        final searchable = find.descendant(
+          of: find.byKey(_key(ProfileControls.isSearchable)),
+          matching: find.byType(SwitchListTile),
+        );
+        FocusNode focus() =>
+            tester.widget<SwitchListTile>(searchable).focusNode!;
+
+        final (before, after) = await scrollsAsSaved(
+          tester,
+          () => pressByKey(tester),
+          meanwhile: () async => handFocusOnAfterFrame(
+            tester.element(find.byType(ProfileForm)),
+            untouched: FocusManager.instance.primaryFocus,
+            to: focus,
+          ),
+        );
+
+        expect(focus().hasPrimaryFocus, isTrue);
+        expect(after, before);
+      });
+
+      testWidgets('scrolls nothing for a user who has gone on from Save', (
+        tester,
+      ) async {
+        // Out of view, so that bringing it in would show.
+        final teaches = find.descendant(
+          of: find.byKey(_key(ProfileControls.willingToTeach)),
+          matching: find.byType(SwitchListTile),
+        );
+
+        final (before, after) = await scrollsAsSaved(
+          tester,
+          () => pressByKey(tester),
+          meanwhile: () async {
+            expect(tester.getRect(teaches).bottom, lessThan(0));
+            tester.widget<SwitchListTile>(teaches).focusNode!.requestFocus();
+            await tester.pump();
+          },
+        );
+
+        expect(after, before);
+      });
     });
   });
 

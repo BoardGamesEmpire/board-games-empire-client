@@ -11,6 +11,7 @@ import 'package:household/src/invites/invite_expiry_line.dart';
 import 'package:household/src/invites/invite_refusal_message.dart';
 import 'package:household/src/widgets/household_invite_busy_indicator.dart';
 import 'package:household/src/widgets/household_role_label.dart';
+import 'package:household/src/widgets/invite_outcome_focus.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -82,7 +83,7 @@ class InviteInboxScreen extends StatelessWidget {
   );
 }
 
-class _InviteInboxView extends StatelessWidget {
+class _InviteInboxView extends StatefulWidget {
   const _InviteInboxView({this.onOpenHousehold, this.onOpenSent});
 
   final void Function(BuildContext context, String householdId)?
@@ -90,18 +91,47 @@ class _InviteInboxView extends StatelessWidget {
   final void Function(BuildContext context)? onOpenSent;
 
   @override
+  State<_InviteInboxView> createState() => _InviteInboxViewState();
+}
+
+class _InviteInboxViewState extends State<_InviteInboxView>
+    with InviteOutcomeFocus {
+  @override
+  String get focusLabel => 'InviteInboxScreen';
+
+  void _onState(BuildContext context, InviteInboxState state) {
+    if (state is InviteInboxReady && state.outcome != null) {
+      handRowFocusOn<_InboxRow>();
+    }
+  }
+
+  void _dismissOutcome(InviteInboxBloc bloc) {
+    handDismissFocusOn(
+      shows: () => switch (bloc.state) {
+        InviteInboxReady(:final outcome) => outcome != null,
+        _ => false,
+      },
+    );
+    bloc.add(const InviteInboxOutcomeDismissed());
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = HouseholdLocalizations.of(context);
 
-    return BlocBuilder<InviteInboxBloc, InviteInboxState>(
+    return BlocConsumer<InviteInboxBloc, InviteInboxState>(
+      listener: _onState,
       builder: (context, state) {
         final bloc = context.read<InviteInboxBloc>();
         final ready = state is InviteInboxReady ? state : null;
         final tokens = BgeTokens.of(context);
-        final openSent = onOpenSent;
+        final openSent = widget.onOpenSent;
 
         return BgePage.slivers(
-          title: Text(l10n.inviteInboxTitle),
+          title: Focus(
+            focusNode: headingFocus,
+            child: Text(l10n.inviteInboxTitle),
+          ),
           width: BgePageWidth.pane,
           semanticChildCount: ready == null || ready.invites.isEmpty
               ? null
@@ -122,7 +152,9 @@ class _InviteInboxView extends StatelessWidget {
                   padding: EdgeInsets.only(bottom: tokens.spaceMd),
                   child: _OutcomeBanner(
                     outcome: outcome,
-                    onOpenHousehold: onOpenHousehold,
+                    onOpenHousehold: widget.onOpenHousehold,
+                    dismissFocus: dismissFocus,
+                    onDismiss: () => _dismissOutcome(bloc),
                   ),
                 ),
               ),
@@ -286,6 +318,7 @@ class _InboxRow extends StatelessWidget {
                     // Both are direct writes, so they wait for a connection
                     // (#49). Each carries the reason; the pair shows it once.
                     BgeOnlineOnly(
+                      enabled: !busy,
                       showNote: false,
                       child: FilledButton(
                         key: InviteInboxScreen.acceptKey(invite.id),
@@ -301,6 +334,7 @@ class _InboxRow extends StatelessWidget {
                       ),
                     ),
                     BgeOnlineOnly(
+                      enabled: !busy,
                       showNote: false,
                       child: TextButton(
                         key: InviteInboxScreen.declineKey(invite.id),
@@ -324,9 +358,16 @@ class _InboxRow extends StatelessWidget {
 }
 
 class _OutcomeBanner extends StatelessWidget {
-  const _OutcomeBanner({required this.outcome, this.onOpenHousehold});
+  const _OutcomeBanner({
+    required this.outcome,
+    required this.dismissFocus,
+    required this.onDismiss,
+    this.onOpenHousehold,
+  });
 
   final InviteInboxOutcome outcome;
+  final FocusNode dismissFocus;
+  final VoidCallback onDismiss;
   final void Function(BuildContext context, String householdId)?
   onOpenHousehold;
 
@@ -372,9 +413,8 @@ class _OutcomeBanner extends StatelessWidget {
               child: Text(l10n.inviteInboxOpenHousehold),
             ),
           TextButton(
-            onPressed: () => context.read<InviteInboxBloc>().add(
-              const InviteInboxOutcomeDismissed(),
-            ),
+            focusNode: dismissFocus,
+            onPressed: onDismiss,
             child: Text(l10n.householdInvitesDismiss),
           ),
         ],

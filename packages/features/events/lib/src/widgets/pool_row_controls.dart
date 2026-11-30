@@ -783,6 +783,7 @@ class NominateButtonState extends State<NominateButton>
       includeSemantics: false,
       onFocusChange: _focusChanged,
       child: BgeOnlineOnly(
+        enabled: available || inert,
         showNote: false,
         child: Semantics(
           hint: reason,
@@ -963,6 +964,7 @@ class TakeBackButtonState extends State<TakeBackButton>
       includeSemantics: false,
       onFocusChange: _focusChanged,
       child: BgeOnlineOnly(
+        enabled: available || inert,
         showNote: false,
         child: Semantics(
           // One reason: offline [BgeOnlineOnly] gives its own.

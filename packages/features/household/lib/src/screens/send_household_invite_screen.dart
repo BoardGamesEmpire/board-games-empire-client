@@ -575,24 +575,29 @@ class _SendFormState extends State<_SendForm> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              SegmentedButton<_Mode>(
-                key: SendHouseholdInviteScreen.modeKey,
-                segments: [
-                  ButtonSegment(
-                    value: _Mode.email,
-                    label: Text(l10n.inviteSendByEmail),
-                    icon: const Icon(Icons.alternate_email),
-                  ),
-                  ButtonSegment(
-                    value: _Mode.person,
-                    label: Text(l10n.inviteSendByPerson),
-                    icon: const Icon(Icons.person_search_outlined),
-                  ),
-                ],
-                selected: {_mode},
-                onSelectionChanged: submitting
-                    ? null
-                    : (selected) => _setMode(selected.single),
+              // The send disables it, and a focused segment keeps its place
+              // (#741).
+              BgeFocusPark(
+                parkedLabel: l10n.inviteSendModeParked,
+                child: SegmentedButton<_Mode>(
+                  key: SendHouseholdInviteScreen.modeKey,
+                  segments: [
+                    ButtonSegment(
+                      value: _Mode.email,
+                      label: Text(l10n.inviteSendByEmail),
+                      icon: const Icon(Icons.alternate_email),
+                    ),
+                    ButtonSegment(
+                      value: _Mode.person,
+                      label: Text(l10n.inviteSendByPerson),
+                      icon: const Icon(Icons.person_search_outlined),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: submitting
+                      ? null
+                      : (selected) => _setMode(selected.single),
+                ),
               ),
               const BgeGap.lg(),
               if (_mode == _Mode.email)
@@ -705,6 +710,7 @@ class _SendFormState extends State<_SendForm> {
                       )
                     : null,
                 action: BgeOnlineOnly(
+                  enabled: !submitting,
                   child: BgeSubmitButton(
                     key: SendHouseholdInviteScreen.submitKey,
                     label: l10n.inviteSendSubmit,

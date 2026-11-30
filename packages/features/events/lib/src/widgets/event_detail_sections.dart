@@ -227,6 +227,7 @@ class EventDatesSection extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: BgeOnlineOnly(
+              enabled: enabled,
               child: TextButton.icon(
                 key: EventDetailScreen.addDateKey,
                 onPressed: enabled && !BgeConnectivityScope.offlineOf(context)
@@ -247,6 +248,9 @@ class EventDatesSection extends StatelessWidget {
     final poll = this.poll;
 
     return _OccurrenceEntry(
+      // Dates come and go: unkeyed, one that goes would leave its place, and
+      // the focus in it, to the next (#741).
+      key: ValueKey(occurrence.id),
       occurrence: occurrence,
       now: now,
       menu: onAction == null || actions.isEmpty
@@ -427,6 +431,7 @@ class _OccurrenceEntry extends StatelessWidget {
     required this.now,
     this.menu,
     this.poll,
+    super.key,
   });
 
   final EventOccurrence occurrence;

@@ -226,6 +226,7 @@ class _AnswerChip extends StatelessWidget {
     // Each chip carries the offline reason; the group is not wrapped, which
     // would merge its chips into one node, and shows it once below.
     return BgeOnlineOnly(
+      enabled: onPressed != null,
       showNote: false,
       child: BgeInertButton(
         inert: inert,
@@ -285,6 +286,7 @@ class _NoteButton extends StatelessWidget {
     };
 
     return BgeOnlineOnly(
+      enabled: onPressed != null,
       showNote: false,
       child: BgeInertButton(
         inert: inert,

@@ -446,6 +446,7 @@ class AddToLineupButtonState extends State<AddToLineupButton>
     final game = widget.game;
 
     return BgeOnlineOnly(
+      enabled: available || held,
       showNote: false,
       child: Semantics(
         hint: reason,
@@ -642,6 +643,7 @@ class RemoveFromLineupButtonState extends State<RemoveFromLineupButton>
         (widget.inert && !offline && !started);
 
     return BgeOnlineOnly(
+      enabled: available || inert,
       showNote: false,
       child: Semantics(
         // One reason: offline [BgeOnlineOnly] gives its own.

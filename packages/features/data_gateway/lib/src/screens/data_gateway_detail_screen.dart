@@ -56,9 +56,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// ## Keeping keyboard focus
 ///
-/// A disabled control gives up keyboard focus (#607), so a control stays
+/// A disabled control can't hold keyboard focus (#607), so a control stays
 /// enabled through its own action and says it is busy some other way, and the
-/// bloc settles a press made meanwhile:
+/// bloc settles a press made meanwhile. One disabled by anything else keeps
+/// its place, and has focus again once it is back (#741):
 ///
 /// - Through a capability write every switch stays enabled, and a bar at the
 ///   head of the capabilities is the busy cue. A switch pressed then goes when
@@ -67,25 +68,31 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// - Through an interview its button stays enabled and changes its label. The
 ///   switches do stop taking presses: an interview starts from the button, so
 ///   focus is on a switch only when a click started it, and up to a minute of
-///   presses that go nowhere would mislead.
-/// - A control can go or stop taking presses at any time, whatever takes it
-///   (#692): access falling, whenever the session's answer changes; a row found
-///   disabled, or without a switch's name, whichever read or action found it; a
-///   read that takes the row down; or the Dismiss's own press. Left to go with
-///   the control, focus would land on whatever had it before. So if that
-///   control had focus, it goes to the banner's Dismiss, or with no banner to
-///   the nearest control still taking presses, in page order and the one after
-///   it first, or else to refresh. With no row it goes to refresh, which access
-///   denied takes away too, and then to the app bar's title. A refusal of a
-///   change takes nothing away by itself, so the control keeps focus through
-///   it, as through any other answer, until access answers.
+///   presses that go nowhere would mislead. Focus there keeps its place.
+/// - A control can leave the page at any time, whatever takes it (#692).
+///   Access falling, whenever the session's answer changes, takes the
+///   interview button. So does a row found disabled, and one found without a
+///   switch's name takes the switch, whichever read or action found it. A
+///   read can take the row down, and the Dismiss goes with its own press.
+///   Left to go with the control, focus would land on whatever had it before.
+///   So if that control had focus, it goes to the banner's Dismiss, or with
+///   no banner to the nearest control still taking presses, in page order and
+///   the one after it first, or else to refresh. With no row it goes to
+///   refresh, which access denied takes away too, and then to the app bar's
+///   title. A refusal of a change takes nothing away by itself, so the control
+///   keeps focus through it, as through any other answer, until access
+///   answers.
+/// - A switch that access falling disables is still there, so focus keeps its
+///   place (#741), except while the banner shows. The banner is then most
+///   often the refusal that asked access again, and focus goes to its Dismiss
+///   (#456).
 /// - The banner takes room from the foot of the view as it arrives. A switch
 ///   with focus that it covers is brought back into view, as Tab would, for a
 ///   user who can see focus. So is the control that focus moves on to.
 /// - Offline the interview button and the switches are disabled, each saying
-///   why (#49). That is not a finished action, so by itself it moves no focus;
-///   the control just gives it up, as any disabled control does. Only in the
-///   same frame as an answer does focus move on, as above.
+///   why (#49). That is not a finished action, so it moves no focus, in the
+///   same frame as an answer either: it is held in its place until the control
+///   is back (#741).
 ///
 /// A control also loses focus when the tree under it is rebuilt, so what comes
 /// and goes keeps the rest in place: the bar has a slot of its own whether it
@@ -675,31 +682,41 @@ class _CapabilitiesSection extends StatelessWidget {
         _SavingBar(saving: busy == DataGatewayDetailBusy.capabilities),
         if (names.isEmpty) Text(l10n.dataGatewayCapabilitiesNone),
         for (final name in names)
-          BgeRowFocusRing(
-            outsideSides: true,
+          MergeSemantics(
             // The ring keeps the row's focus, so it follows the row when one
-            // above it leaves, as the tile's own key did.
+            // above it leaves, as the tile's own key did. The park keeps the
+            // row's place while the switch is disabled (#741).
             key: ValueKey('ring.$name'),
-            builder: (context, tile) => SwitchListTile(
-              key: DataGatewayDetailScreen.capabilityKey(name),
-              focusNode: tile.focusNode,
-              onFocusChange: tile.onFocusChange,
-              contentPadding: EdgeInsets.zero,
-              // Offline the reason is a second line of the title, so the tile's
-              // one node carries it (#49).
-              // Only where being online is what is missing: a refusal or an
-              // interview in flight has its own reason.
-              title: mayAsk
-                  ? BgeOnlineOnlyLabel(_capabilityLabel(l10n, name))
-                  : Text(_capabilityLabel(l10n, name)),
-              // What the server last answered, not what was last pressed: the
-              // bar says a write is on its way.
-              value: !gateway.disabledCapabilities.contains(name),
-              onChanged: maySwitch
-                  ? (on) => context.read<DataGatewayDetailBloc>().add(
-                      DataGatewayDetailCapabilitySwitched(name, on: on),
-                    )
-                  : null,
+            child: Semantics(
+              // The merged node's own flag: the text-contrast check passes a
+              // disabled control's dimmed label by that alone.
+              enabled: maySwitch ? null : false,
+              child: BgeFocusPark(
+                child: BgeRowFocusRing(
+                  outsideSides: true,
+                  builder: (context, tile) => SwitchListTile(
+                    key: DataGatewayDetailScreen.capabilityKey(name),
+                    focusNode: tile.focusNode,
+                    onFocusChange: tile.onFocusChange,
+                    contentPadding: EdgeInsets.zero,
+                    // Offline the reason is a second line of the title, so the
+                    // tile's one node carries it (#49).
+                    // Only where being online is what is missing: a refusal or
+                    // an interview in flight has its own reason.
+                    title: mayAsk
+                        ? BgeOnlineOnlyLabel(_capabilityLabel(l10n, name))
+                        : Text(_capabilityLabel(l10n, name)),
+                    // What the server last answered, not what was last pressed:
+                    // the bar says a write is on its way.
+                    value: !gateway.disabledCapabilities.contains(name),
+                    onChanged: maySwitch
+                        ? (on) => context.read<DataGatewayDetailBloc>().add(
+                            DataGatewayDetailCapabilitySwitched(name, on: on),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
             ),
           ),
       ],
@@ -821,12 +838,13 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
       !(previous is DataGatewayDetailReady &&
           previous.outcome == current.outcome);
 
-  /// Hands keyboard focus on when the control that has it goes or stops
-  /// taking presses, whatever takes it (#456, #692): see the screen's doc.
+  /// Hands keyboard focus on when the control that has it leaves the page,
+  /// whatever takes it, or is stopped by access while the banner shows (#456,
+  /// #692): see the screen's doc.
   ///
   /// Runs on every state, before its frame, while the control still has
   /// focus, and hands it on after that frame. Not if the user has moved focus
-  /// meanwhile, and not if the control can still take focus then.
+  /// meanwhile, and not if the control keeps its focus ([_keepsFocus]).
   void _onState(BuildContext context, DataGatewayDetailState state) {
     // The worklist's to hand on, while it is here.
     final onWorklist = widget.worklist.hasFocus || widget.linksDismiss.hasFocus;
@@ -839,8 +857,11 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
     final focused = FocusManager.instance.primaryFocus;
     // The other controls, in the order to try them: those after the focused
     // one, nearest first, then those before it. From the Dismiss, all of them.
+    // Focus held in a disabled control's place is on a node round it.
     final stops = _stops();
-    final at = focused == null ? -1 : stops.indexOf(focused);
+    final at = stops.indexWhere(
+      (stop) => stop == focused || focused!.descendants.contains(stop),
+    );
     final others = [
       ...stops.skip(at + 1),
       if (at > 0) ...stops.take(at).toList().reversed,
@@ -855,7 +876,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
       to: () {
         // What that frame built: the control may be offered again, and the
         // banner may have been dismissed.
-        if (_takesFocus(focused)) return null;
+        if (_keepsFocus(focused)) return null;
         final now = bloc.state;
         if (now is! DataGatewayDetailReady) {
           // Access denied has no refresh.
@@ -869,13 +890,14 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
           return null;
         }
         return others.where(_takesFocus).firstOrNull ??
-            _stops().firstOrNull ??
+            _stops().where(_takesFocus).firstOrNull ??
             widget.refresh;
       },
     );
   }
 
-  /// The interview button and the switches that take presses, in page order.
+  /// The interview button and the switches, in page order, those disabled
+  /// for now too, so that focus held in one's place has a place among them.
   ///
   /// Read from the widget tree. The focus tree lists a control that came
   /// later, as the interview button does with access, after those already
@@ -883,8 +905,8 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   /// doesn't place its slivers one after another.
   List<FocusNode> _stops() {
     final nodes = {
-      for (final node in widget.controls.traversalDescendants)
-        if (_takesFocus(node)) node.context: node,
+      for (final node in widget.controls.descendants)
+        if (!node.skipTraversal) ?node.context: node,
     };
     final stops = <FocusNode>[];
     void visit(Element element) {
@@ -902,6 +924,19 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   static bool _takesFocus(FocusNode? node) =>
       node != null && (node.context?.mounted ?? false) && node.canRequestFocus;
 
+  /// Whether focus on [node] stays through the frame just drawn. A control
+  /// that frame only disabled has its place held (#741), for the connection
+  /// or an interview, or with no banner for access falling too. One whose
+  /// place was held already stays held, also where access then falls with
+  /// the banner showing: the park's node, which has the focus, can keep it.
+  bool _keepsFocus(FocusNode? node) {
+    if (_takesFocus(node)) return true;
+    final now = context.read<DataGatewayDetailBloc>().state;
+    return (node?.context?.mounted ?? false) &&
+        now is DataGatewayDetailReady &&
+        (now.mayUpdate || now.outcome == null);
+  }
+
   /// Puts focus on the Dismiss of the DataGateway's own banner.
   void _focusDismiss() {
     _dismiss.requestFocus();
@@ -917,17 +952,16 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   /// focus still has it.
   void _onArrival(BuildContext context, DataGatewayDetailState state) {
     if (!widget.controls.hasFocus) return;
-    // A control that goes or stops is [_onState]'s, as one is without update.
-    if (state is DataGatewayDetailReady && !state.mayUpdate) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final focused = FocusManager.instance.primaryFocus;
+      // Focus that doesn't stay is [_onState]'s.
       if (widget.controls.hasFocus &&
+          _keepsFocus(focused) &&
           FocusManager.instance.highlightMode ==
               FocusHighlightMode.traditional) {
         // The banner took the foot of the view, which may cover it.
-        FocusManager.instance.primaryFocus?.context
-            ?.findRenderObject()
-            ?.showOnScreen();
+        focused?.context?.findRenderObject()?.showOnScreen();
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();

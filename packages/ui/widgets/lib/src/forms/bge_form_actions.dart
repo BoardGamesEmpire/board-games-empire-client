@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:ui/src/banners/bge_inline_banner.dart';
+import 'package:ui/src/focus/keep_focus_shown.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// A form's failed submit, shown by [BgeFormActions].
@@ -97,6 +98,12 @@ class BgeFormFailure {
 ///   false)`, is widened too: a form's primary action spans its column, as
 ///   `BgeSubmitButton.expand` already assumes.
 /// - **The title rule**, through [BgeFormFailure.title].
+/// - **A focused action stays in view.** A failure pushes the action down as
+///   it arrives, maybe out of view, and a failure that can be read where it
+///   stands scrolls nothing itself. With focus still on the action after the
+///   frame, as a submit in a `BgeOnlineOnly` keeps it, it is brought back
+///   into view, as Tab would, for a user who can see focus (#741). Where the
+///   two don't fit the view together, the failure's reveal wins.
 ///
 /// ## What it does not own
 ///
@@ -107,7 +114,7 @@ class BgeFormFailure {
 /// **Where the action sits.** A form places this where its submit already
 /// was. A page that pins its action (`BgePage.footer`) may pass this as the
 /// footer instead, when the screen holds the state that drives it.
-class BgeFormActions extends StatelessWidget {
+class BgeFormActions extends StatefulWidget {
   /// Creates the action area.
   const BgeFormActions({required this.action, this.failure, super.key});
 
@@ -121,8 +128,39 @@ class BgeFormActions extends StatelessWidget {
   final BgeFormFailure? failure;
 
   @override
+  State<BgeFormActions> createState() => _BgeFormActionsState();
+}
+
+class _BgeFormActionsState extends State<BgeFormActions> {
+  /// Around the action. It takes no focus itself.
+  final FocusNode _actionArea = FocusNode(
+    debugLabel: 'BgeFormActions action',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+
+  @override
+  void didUpdateWidget(BgeFormActions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final failure = widget.failure;
+    final old = oldWidget.failure;
+    final arrives =
+        failure != null &&
+        (old == null ||
+            old.message != failure.message ||
+            old.title != failure.title);
+    if (arrives) keepFocusShownAfterFrame(_actionArea);
+  }
+
+  @override
+  void dispose() {
+    _actionArea.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final failure = this.failure;
+    final failure = widget.failure;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -136,7 +174,11 @@ class BgeFormActions extends StatelessWidget {
           ),
           const BgeGap.md(),
         ],
-        action,
+        Focus(
+          focusNode: _actionArea,
+          includeSemantics: false,
+          child: widget.action,
+        ),
       ],
     );
   }

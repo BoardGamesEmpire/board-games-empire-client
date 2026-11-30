@@ -717,13 +717,38 @@ class EventGamesTabController extends ChangeNotifier {
     return controls;
   }
 
-  /// Where among the controls of the row [area] holds the primary focus is,
-  /// as an index: 0, its head, where it is on none of them.
-  static int _placeOfFocus(FocusNode area) {
+  /// The control of the sub-tab shown that had the focus last, for
+  /// [_placeOfFocus].
+  FocusNode? _lastControl;
+
+  /// Notes the control that has the focus, for the scope, which hears every
+  /// move of it. Only one in [sectionArea], so a pop-up's, over a row whose
+  /// place is held, doesn't take the place of that row's. A `BgeFocusPark`'s
+  /// node, round a control that lost it, is none: keyboard navigation passes
+  /// it by.
+  void _noteFocused() {
     final focus = FocusManager.instance.primaryFocus;
-    if (focus == null) return 0;
+    if (focus != null &&
+        !focus.skipTraversal &&
+        sectionArea.descendants.contains(focus)) {
+      _lastControl = focus;
+    }
+  }
+
+  /// Where among the controls of the row [area] holds the primary focus is,
+  /// as an index: 0, its head, where it is on none of them. A `BgeFocusPark`
+  /// holds a disabled control's focus on a node around it, and counts as that
+  /// control (#741): round a vote's choices, as the one that had the focus.
+  int _placeOfFocus(FocusNode area) {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return 0;
+    final last = _lastControl;
+    final focus = primary.descendants.contains(last) ? last! : primary;
     final index = _controlsOf(area).indexWhere(
-      (control) => control == focus || focus.ancestors.contains(control),
+      (control) =>
+          control == focus ||
+          focus.ancestors.contains(control) ||
+          focus.descendants.contains(control),
     );
     return index < 0 ? 0 : index;
   }
@@ -1556,6 +1581,7 @@ class _EventGamesTabScopeState extends State<EventGamesTabScope>
   void initState() {
     super.initState();
     _useScreen();
+    FocusManager.instance.addListener(_controller._noteFocused);
     _controller
       ..takeDate(widget.initialDate, now: widget.now())
       // A date chosen, or taken from the location, can change the sub-tabs
@@ -1901,6 +1927,7 @@ class _EventGamesTabScopeState extends State<EventGamesTabScope>
     _tabs
       ?..removeListener(_firstShowing)
       ..removeListener(_tabChanged);
+    FocusManager.instance.removeListener(_controller._noteFocused);
     _controller
       ..removeListener(_syncSections)
       ..removeListener(_viewChanged);

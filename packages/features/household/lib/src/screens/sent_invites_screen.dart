@@ -13,6 +13,7 @@ import 'package:household/src/widgets/household_invite_awaiting_badge.dart';
 import 'package:household/src/widgets/household_invite_busy_indicator.dart';
 import 'package:household/src/widgets/household_role_label.dart';
 import 'package:household/src/widgets/invite_filter_menu.dart';
+import 'package:household/src/widgets/invite_outcome_focus.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -64,21 +65,50 @@ class SentInvitesScreen extends StatelessWidget {
   );
 }
 
-class _SentInvitesView extends StatelessWidget {
+class _SentInvitesView extends StatefulWidget {
   const _SentInvitesView();
+
+  @override
+  State<_SentInvitesView> createState() => _SentInvitesViewState();
+}
+
+class _SentInvitesViewState extends State<_SentInvitesView>
+    with InviteOutcomeFocus {
+  @override
+  String get focusLabel => 'SentInvitesScreen';
+
+  void _onState(BuildContext context, SentInvitesState state) {
+    if (state is SentInvitesReady && state.outcome != null) {
+      handRowFocusOn<_SentRow>();
+    }
+  }
+
+  void _dismissOutcome(SentInvitesBloc bloc) {
+    handDismissFocusOn(
+      shows: () => switch (bloc.state) {
+        SentInvitesReady(:final outcome) => outcome != null,
+        _ => false,
+      },
+    );
+    bloc.add(const SentInvitesOutcomeDismissed());
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = HouseholdLocalizations.of(context);
 
-    return BlocBuilder<SentInvitesBloc, SentInvitesState>(
+    return BlocConsumer<SentInvitesBloc, SentInvitesState>(
+      listener: _onState,
       builder: (context, state) {
         final bloc = context.read<SentInvitesBloc>();
         final ready = state is SentInvitesReady ? state : null;
         final tokens = BgeTokens.of(context);
 
         return BgePage.slivers(
-          title: Text(l10n.sentInvitesTitle),
+          title: Focus(
+            focusNode: headingFocus,
+            child: Text(l10n.sentInvitesTitle),
+          ),
           width: BgePageWidth.pane,
           semanticChildCount: ready == null || ready.invites.isEmpty
               ? null
@@ -97,7 +127,11 @@ class _SentInvitesView extends StatelessWidget {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.only(bottom: tokens.spaceMd),
-                  child: _OutcomeBanner(outcome: outcome),
+                  child: _OutcomeBanner(
+                    outcome: outcome,
+                    dismissFocus: dismissFocus,
+                    onDismiss: () => _dismissOutcome(bloc),
+                  ),
                 ),
               ),
             switch (state) {
@@ -258,6 +292,7 @@ class _SentRow extends StatelessWidget {
               ),
               // A direct write, so it waits for a connection (#49).
               child: BgeOnlineOnly(
+                enabled: !busy,
                 child: OutlinedButton(
                   key: SentInvitesScreen.withdrawKey(invite.id),
                   onPressed: busy || BgeConnectivityScope.offlineOf(context)
@@ -276,9 +311,15 @@ class _SentRow extends StatelessWidget {
 }
 
 class _OutcomeBanner extends StatelessWidget {
-  const _OutcomeBanner({required this.outcome});
+  const _OutcomeBanner({
+    required this.outcome,
+    required this.dismissFocus,
+    required this.onDismiss,
+  });
 
   final HouseholdInviteListOutcome outcome;
+  final FocusNode dismissFocus;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -312,9 +353,8 @@ class _OutcomeBanner extends StatelessWidget {
       tone: tone,
       message: message,
       action: TextButton(
-        onPressed: () => context.read<SentInvitesBloc>().add(
-          const SentInvitesOutcomeDismissed(),
-        ),
+        focusNode: dismissFocus,
+        onPressed: onDismiss,
         child: Text(l10n.householdInvitesDismiss),
       ),
     );

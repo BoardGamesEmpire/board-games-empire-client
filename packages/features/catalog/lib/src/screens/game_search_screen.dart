@@ -517,9 +517,13 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   /// session has lost the right to import, the page's scope. A node keeps
   /// its context once its widget has gone, so whether the toggle is there
   /// is asked of that context.
+  ///
+  /// The toggle is at the head of the results, and the bar is pinned under
+  /// them wherever they are scrolled to, so a keyboard user's view goes to
+  /// the toggle with their focus.
   void _parkFocusOnSelect() {
     if (_selectFocus.context?.mounted ?? false) {
-      _selectFocus.requestFocus();
+      focusAndShow(_selectFocus);
     } else {
       FocusScope.of(context, createDependency: false).requestScopeFocus();
     }

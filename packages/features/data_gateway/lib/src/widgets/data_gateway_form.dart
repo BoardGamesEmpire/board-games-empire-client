@@ -260,6 +260,7 @@ class _DataGatewayFormState extends State<DataGatewayForm> {
               child: BgeFormActions(
                 failure: widget.failure,
                 action: BgeOnlineOnly(
+                  enabled: !widget.submitting,
                   child: BgeSubmitButton(
                     key: DataGatewayForm.submitKey,
                     label: widget.submitLabel,

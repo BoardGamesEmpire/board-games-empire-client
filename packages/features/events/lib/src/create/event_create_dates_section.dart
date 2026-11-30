@@ -31,7 +31,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///   the focus when a submit is refused for it.
 ///
 /// [readOnly] locks it while a create is on its way, as the household forms
-/// lock theirs: nothing here responds, but no control is disabled, since
+/// lock theirs: nothing here responds, but no form control is disabled, since
 /// enabling one again would emit a value change.
 ///
 /// Named for the create form: the event's own page has an `EventDatesSection`
@@ -126,17 +126,22 @@ class _When extends StatelessWidget {
       children: [
         EventCreateHeading(l10n.eventCreateWhenTitle),
         const BgeGap.sm(),
-        SegmentedButton<EventSchedulingMode>(
-          key: EventCreateDatesSection.modeKey,
-          direction: Axis.vertical,
-          segments: [
-            for (final MapEntry(key: value, value: label) in modes.entries)
-              ButtonSegment(value: value, label: Text(label)),
-          ],
-          selected: {current},
-          onSelectionChanged: readOnly
-              ? null
-              : (selected) => mode.value = selected.single,
+        // The submit disables it, and a focused segment keeps its place
+        // (#741).
+        BgeFocusPark(
+          parkedLabel: l10n.eventCreateWhenTitle,
+          child: SegmentedButton<EventSchedulingMode>(
+            key: EventCreateDatesSection.modeKey,
+            direction: Axis.vertical,
+            segments: [
+              for (final MapEntry(key: value, value: label) in modes.entries)
+                ButtonSegment(value: value, label: Text(label)),
+            ],
+            selected: {current},
+            onSelectionChanged: readOnly
+                ? null
+                : (selected) => mode.value = selected.single,
+          ),
         ),
         if (current == EventSchedulingMode.poll) ...[
           const BgeGap.sm(),

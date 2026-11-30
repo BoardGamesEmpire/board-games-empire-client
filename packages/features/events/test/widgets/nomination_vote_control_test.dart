@@ -19,6 +19,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/event_list_items.dart';
 import '../support/fake_event_remote.dart';
+import '../support/held_through_read.dart';
 import '../support/kept_nominations.dart';
 
 class _MockEventRepository extends Mock implements EventRepository {}
@@ -311,6 +312,31 @@ void main() {
         find.ancestor(of: vote(id, type), matching: find.byType(TextButton)),
       );
 
+  /// Where a disabled choice's focus is held, round the choices (#741).
+  FocusNode votePark(WidgetTester tester, String id) =>
+      Focus.of(tester.element(control(id)));
+
+  /// The widget that names the choices' group while its focus is held.
+  Semantics groupNode(WidgetTester tester, String id) => tester
+      .widgetList<Semantics>(
+        find.ancestor(of: control(id), matching: find.byType(Semantics)),
+      )
+      .firstWhere((semantics) => semantics.container);
+
+  /// Puts focus on a choice of [id]'s vote.
+  Future<FocusNode> focusChoice(
+    WidgetTester tester,
+    String id,
+    VoteType type,
+  ) async {
+    await tester.ensureVisible(control(id));
+    await tester.pump();
+    final focus = Focus.of(tester.element(vote(id, type)))..requestFocus();
+    await tester.pump();
+    expect(focus.hasPrimaryFocus, isTrue);
+    return focus;
+  }
+
   /// The votes the control shows as chosen.
   Set<VoteType> chosen(WidgetTester tester, String id) =>
       tester.widget<SegmentedButton<VoteType>>(control(id)).selected;
@@ -574,6 +600,107 @@ void main() {
       expect(segment(tester, 'n-1', VoteType.forGame).onPressed, isNotNull);
     });
 
+    testWidgets('a connection that drops and comes back leaves a focused '
+        'choice its place, and its focus (#741)', (tester) async {
+      final handle = tester.ensureSemantics();
+      final offline = ValueNotifier(false);
+      addTearDown(offline.dispose);
+      await showGames(tester, offline: offline);
+      final group = groupNode(tester, 'n-1');
+      expect(tester.getSemantics(find.byWidget(group)).label, isEmpty);
+      final against = await focusChoice(tester, 'n-1', VoteType.against);
+
+      offline.value = true;
+      await tester.pump();
+      expect(segment(tester, 'n-1', VoteType.against).onPressed, isNull);
+      expect(votePark(tester, 'n-1').hasPrimaryFocus, isTrue);
+      await tester.pump();
+      expect(
+        tester.getSemantics(find.byWidget(groupNode(tester, 'n-1'))),
+        isSemantics(
+          label: 'Your vote on Catan\n$_onlineOnlyCopy',
+          hasEnabledState: true,
+          isEnabled: false,
+          isFocused: true,
+        ),
+      );
+      // The choices are still nodes of their own, inside it.
+      expect(
+        find.semantics.descendant(
+          of: find.semantics.byLabel('Your vote on Catan\n$_onlineOnlyCopy'),
+          matching: find.semantics.byLabel('Against Catan'),
+        ),
+        findsOne,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(remote.votes, isEmpty);
+
+      offline.value = false;
+      await animate(tester);
+      expect(against.hasPrimaryFocus, isTrue);
+      expect(
+        find.semantics.byLabel(RegExp('Your vote on Catan')),
+        findsNothing,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a detail read leaves a focused choice its place, and its '
+        'focus (#741)', (tester) async {
+      await showGames(tester);
+      final interested = await focusChoice(tester, 'n-1', VoteType.interested);
+      heldRead = Completer<EventSnapshot>();
+
+      blocOf<EventDetailBloc>(tester).add(const EventDetailRetryRequested());
+      await settle(tester);
+      expect(segment(tester, 'n-1', VoteType.interested).onPressed, isNull);
+      expect(votePark(tester, 'n-1').hasPrimaryFocus, isTrue);
+
+      heldRead!.complete(detailOf().snapshot);
+      heldRead = null;
+      await animate(tester);
+
+      expect(interested.hasPrimaryFocus, isTrue);
+    });
+
+    for (final type in [
+      VoteType.forGame,
+      VoteType.against,
+      VoteType.interested,
+    ]) {
+      testWidgets('${type.name} keeps its place, focused, while a detail read '
+          'runs, and votes once after it (#1136)', (tester) async {
+        await showGames(tester);
+
+        await expectHeldThroughRead(
+          tester,
+          control: vote('n-1', type),
+          node: find
+              .ancestor(
+                of: control('n-1'),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Semantics && widget.container,
+                ),
+              )
+              .first,
+          start: () {
+            heldRead = Completer<EventSnapshot>();
+            blocOf<EventDetailBloc>(
+              tester,
+            ).add(const EventDetailRetryRequested());
+          },
+          end: () {
+            heldRead!.complete(detailOf().snapshot);
+            heldRead = null;
+          },
+          done: () => remote.votes.length,
+        );
+        expect(remote.votes.single.voteType, type);
+      });
+    }
+
     testWidgets('a vote dropped by the re-check says so in the footer', (
       tester,
     ) async {
@@ -619,6 +746,31 @@ void main() {
   });
 
   group('the note', () {
+    testWidgets('its button keeps its place, focused, while a detail read '
+        'runs, and opens the note once after it (#1136)', (tester) async {
+      nominationsAnswer = (_) => [
+        _nomination('n-1', votes: [_vote('att-me', VoteType.against)]),
+      ];
+      await showGames(tester);
+
+      await expectHeldThroughRead(
+        tester,
+        control: note('n-1'),
+        start: () {
+          heldRead = Completer<EventSnapshot>();
+          blocOf<EventDetailBloc>(
+            tester,
+          ).add(const EventDetailRetryRequested());
+        },
+        end: () {
+          heldRead!.complete(detailOf().snapshot);
+          heldRead = null;
+        },
+        done: () => find.byType(AlertDialog).evaluate().length,
+      );
+      expect(remote.votes, isEmpty);
+    });
+
     testWidgets('a note is sent with the current vote', (tester) async {
       nominationsAnswer = (_) => [
         _nomination('n-1', votes: [_vote('att-me', VoteType.against)]),

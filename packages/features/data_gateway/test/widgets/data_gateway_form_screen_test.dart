@@ -1374,17 +1374,12 @@ void main() {
       },
     );
 
-    // The add never answers, so the button keeps spinning. The failing node
-    // is the button, disabled while the add is in flight and dimmed by
-    // design: WCAG 1.4.3 exempts inactive controls. Online, its
-    // `BgeOnlineOnly` merge has no disabled state of its own, which is what
-    // the guideline reads, so it measures the label (#50).
+    // The add never answers, so the button keeps spinning.
     auditScreen(
       'submitting',
       pump: form(seed: holdAdd),
       settle: false,
       arrange: startAdd,
-      textContrast: false,
     );
 
     auditScreen(
@@ -1426,8 +1421,6 @@ void main() {
         await startAdd(tester);
         expectWholePage(tester);
       },
-      // The same disabled button as in 'submitting'.
-      textContrast: false,
     );
 
     auditScreen(

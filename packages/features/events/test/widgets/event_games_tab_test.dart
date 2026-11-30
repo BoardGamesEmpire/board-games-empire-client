@@ -22,6 +22,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/event_list_items.dart';
 import '../support/fake_event_remote.dart';
+import '../support/held_through_read.dart';
 import '../support/kept_nominations.dart';
 
 class _MockEventRepository extends Mock implements EventRepository {}
@@ -645,6 +646,24 @@ void main() {
   FocusNode takeBackFocus(WidgetTester tester, String id) =>
       tester.widget<ButtonStyleButton>(takeBack(id)).focusNode!;
 
+  /// Where a disabled Take back's focus is held (#741).
+  FocusNode takeBackPark(WidgetTester tester, String id) => Focus.of(
+    tester.element(
+      find
+          .ancestor(of: takeBack(id), matching: find.byType(BgeInertButton))
+          .first,
+    ),
+  );
+
+  /// Where a disabled Nominate's focus is held (#741).
+  FocusNode nominatePark(WidgetTester tester, String id) => Focus.of(
+    tester.element(
+      find
+          .ancestor(of: nominateOn(id), matching: find.byType(BgeInertButton))
+          .first,
+    ),
+  );
+
   FocusNode nominateFocus(WidgetTester tester, String id) =>
       tester.widget<ButtonStyleButton>(nominateOn(id)).focusNode!;
 
@@ -655,6 +674,19 @@ void main() {
     );
     await animate(tester);
     await animate(tester);
+  }
+
+  /// Starts a detail read, which runs until [endRead].
+  void startRead(WidgetTester tester) {
+    heldRead = Completer<EventSnapshot>();
+    blocOf<EventDetailBloc>(tester).add(const EventDetailRetryRequested());
+  }
+
+  /// Ends the detail read, which answers with [detail] (the viewer's, by
+  /// default).
+  void endRead([EventDetail? detail]) {
+    heldRead!.complete((detail ?? detailOf()).snapshot);
+    heldRead = null;
   }
 
   FocusNode peopleFocus(WidgetTester tester) =>
@@ -3402,6 +3434,19 @@ void main() {
       );
     });
 
+    testWidgets('keeps its place, focused, while a detail read runs, and '
+        'takes back once after it (#1136)', (tester) async {
+      await showGames(tester);
+
+      await expectHeldThroughRead(
+        tester,
+        control: takeBack(catanMine.id),
+        start: () => startRead(tester),
+        end: endRead,
+        done: () => remote.takeBacks.length,
+      );
+    });
+
     group('after a take back, focus goes', () {
       Future<void> takeBackByKeyboard(WidgetTester tester, String id) async {
         takeBackFocus(tester, id).requestFocus();
@@ -3706,9 +3751,80 @@ void main() {
         expect(takeBackFocus(tester, wingspanMine.id).hasPrimaryFocus, isTrue);
       });
 
+      testWidgets('on, from a Take back holding its place offline as a read '
+          "takes its row away, to the next row's Take back (#741)", (
+        tester,
+      ) async {
+        final offline = ValueNotifier(false);
+        addTearDown(offline.dispose);
+        served = [catanMine, wingspanMine, azul];
+        await showGames(tester, offline: offline);
+        takeBackFocus(tester, catanMine.id).requestFocus();
+        await tester.pump();
+        offline.value = true;
+        await tester.pump();
+        expect(takeBackPark(tester, catanMine.id).hasPrimaryFocus, isTrue);
+
+        // Back online as the read lands, in one frame.
+        offline.value = false;
+        served = [wingspanMine, azul];
+        blocOf<EventGamesBloc>(tester).add(
+          const EventGamesRequested('e-1', ['att-me', 'att-ada', 'att-bo']),
+        );
+        await animate(tester);
+
+        expect(row(catanMine.id), findsNothing);
+        expect(takeBackFocus(tester, wingspanMine.id).hasPrimaryFocus, isTrue);
+      });
+
+      testWidgets('on, from a Take back holding its place through a detail '
+          "read as a read of the pool takes its row away, to the next row's "
+          'head while its Take back waits too (#1136)', (tester) async {
+        served = [catanMine, wingspanMine, azul];
+        await showGames(tester);
+        takeBackFocus(tester, catanMine.id).requestFocus();
+        await tester.pump();
+        startRead(tester);
+        await settle(tester);
+        expect(takeBackPark(tester, catanMine.id).hasPrimaryFocus, isTrue);
+
+        served = [wingspanMine, azul];
+        blocOf<EventGamesBloc>(tester).add(
+          const EventGamesRequested('e-1', ['att-me', 'att-ada', 'att-bo']),
+        );
+        await animate(tester);
+
+        expect(row(catanMine.id), findsNothing);
+        expect(headFocus(tester, wingspanMine.id).hasPrimaryFocus, isTrue);
+
+        // The read over, focus stays where it was handed.
+        endRead();
+        await animate(tester);
+        expect(headFocus(tester, wingspanMine.id).hasPrimaryFocus, isTrue);
+      });
+
+      testWidgets('on, from a Take back that held its place through a detail '
+          'read whose follow-up read of the pool takes its row away, to the '
+          "next row's Take back (#1136)", (tester) async {
+        served = [catanMine, wingspanMine, azul];
+        await showGames(tester);
+        takeBackFocus(tester, catanMine.id).requestFocus();
+        await tester.pump();
+        startRead(tester);
+        await settle(tester);
+        expect(takeBackPark(tester, catanMine.id).hasPrimaryFocus, isTrue);
+
+        served = [wingspanMine, azul];
+        endRead();
+        await animate(tester);
+
+        expect(row(catanMine.id), findsNothing);
+        expect(takeBackFocus(tester, wingspanMine.id).hasPrimaryFocus, isTrue);
+      });
+
       testWidgets("by pointer on one row while keyboard focus is on another's "
-          'Take back: that one is disabled for the write, drops focus, and '
-          'takes it back once the pressed row has gone', (tester) async {
+          'Take back: that one is disabled for the write, keeps its place, '
+          'and has focus again once the write is over (#741)', (tester) async {
         served = [azul, catanMine, wingspanMine];
         await showGames(tester);
         final held = Completer<void>();
@@ -3722,19 +3838,18 @@ void main() {
         await settle(tester);
 
         // One write at a time: Catan's Take back is disabled while
-        // Wingspan's is out, and a disabled button holds no focus.
+        // Wingspan's is out, and a disabled button holds no focus, so its
+        // place is held for it.
         expect(remote.takeBacks, hasLength(1));
         expect(
           tester.widget<ButtonStyleButton>(takeBack(catanMine.id)).onPressed,
           isNull,
         );
         expect(catan.hasFocus, isFalse);
-        expect(
-          FocusManager.instance.primaryFocus,
-          anyOf(isNull, isA<FocusScopeNode>()),
-        );
+        expect(takeBackPark(tester, catanMine.id).hasPrimaryFocus, isTrue);
 
-        // Wingspan's row goes, and focus, free, goes to the one before it.
+        // Wingspan's row goes, and Catan's Take back, on again, has the focus
+        // it held.
         served = [azul, catanMine];
         held.complete();
         await animate(tester);
@@ -5053,6 +5168,19 @@ void main() {
       );
     });
 
+    testWidgets('keeps its place, focused, while a detail read runs, and '
+        'opens its page once after it (#1136)', (tester) async {
+      await showGames(tester);
+
+      await expectHeldThroughRead(
+        tester,
+        control: offerGames(),
+        start: () => startRead(tester),
+        end: endRead,
+        done: () => offerArgs.length,
+      );
+    });
+
     testWidgets("Offer games opens the page with the viewer's offered ids", (
       tester,
     ) async {
@@ -5485,6 +5613,45 @@ void main() {
         tester.widget<ButtonStyleButton>(offerGames()).onPressed,
         isNotNull,
       );
+    });
+
+    testWidgets('Offer games, its press let go while a detail read runs, goes '
+        'from inert to disabled and keeps its place, focused (#1136)', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final last = Completer<void>();
+      offerAnswer = (request) async {
+        await last.future;
+        return _offeredAll(request);
+      };
+      pageAnswer = (_) async => picks;
+      await showGames(tester);
+      final focus = focusOfControl(tester, offerGames())..requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await animate(tester);
+      expect(remote.offerBatches, hasLength(1));
+
+      // Inert through its own run, the read beside it or not: the button
+      // itself has the focus.
+      startRead(tester);
+      await settle(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+
+      last.complete();
+      await animate(tester);
+      expect(focus.canRequestFocus, isFalse);
+      expect(
+        tester.getSemantics(offerGames()),
+        isSemantics(label: 'Offer games', isEnabled: false, isFocused: true),
+      );
+
+      endRead();
+      await animate(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(remote.offerBatches, hasLength(1));
+      handle.dispose();
     });
 
     testWidgets('Offer games is available through the read of the pool after '
@@ -6677,6 +6844,71 @@ void main() {
       held.complete(nominationOf('n-1', azul));
       await animate(tester);
       expect(onPressed(tester, root.id), isNotNull);
+    });
+
+    testWidgets('keeps its place, focused, while a detail read runs, and '
+        'nominates once after it (#1136)', (tester) async {
+      await showGames(tester);
+
+      await expectHeldThroughRead(
+        tester,
+        control: nominate(azul.id),
+        start: () => startRead(tester),
+        end: endRead,
+        done: () => remote.nominates.length,
+      );
+    });
+
+    testWidgets('kept focused after its own nomination, keeps its place '
+        'through a detail read too, and is inert again after it (#1136)', (
+      tester,
+    ) async {
+      await showGames(tester);
+      await tester.ensureVisible(nominate(azul.id));
+      await tester.pump();
+      final focus =
+          tester.widget<ButtonStyleButton>(nominate(azul.id)).focusNode!
+            ..requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await animate(tester);
+      expect(remote.nominates, hasLength(1));
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(onPressed(tester, azul.id), isNotNull);
+
+      startRead(tester);
+      await settle(tester);
+      expect(onPressed(tester, azul.id), isNull);
+      expect(nominatePark(tester, azul.id).hasPrimaryFocus, isTrue);
+
+      endRead();
+      await animate(tester);
+      expect(focus.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await animate(tester);
+      expect(remote.nominates, hasLength(1));
+    });
+
+    testWidgets('a row taken away while its Nominate holds its place through '
+        "a detail read hands focus to the next row's head, as its Nominate "
+        'waits too (#1136)', (tester) async {
+      await showGames(tester);
+      await tester.ensureVisible(nominate(azul.id));
+      await tester.pump();
+      nominateFocus(tester, azul.id).requestFocus();
+      await tester.pump();
+      startRead(tester);
+      await settle(tester);
+      expect(nominatePark(tester, azul.id).hasPrimaryFocus, isTrue);
+
+      served = [catanMine, catanAdas, root];
+      blocOf<EventGamesBloc>(tester).add(
+        const EventGamesRequested('e-1', ['att-me', 'att-ada', 'att-bo']),
+      );
+      await animate(tester);
+
+      expect(row(azul.id), findsNothing);
+      expect(headFocus(tester, catanAdas.id).hasPrimaryFocus, isTrue);
     });
 
     testWidgets('keeps focus through its nominate, and after it while it '
@@ -8286,6 +8518,63 @@ void main() {
       DateTime(2026, 11, 7, 19),
       sortOrder: 1,
     ).copyWith(eventId: 'e-1');
+
+    testWidgets('keeps its place, focused, while a detail read runs, and adds '
+        'once after it (#1136)', (tester) async {
+      lineupAnswer = (_) => const [];
+      final shown = detailOf(
+        viewer: host,
+        policy: policyOf(GameAdditionMode.hostOnly),
+      );
+      await showGames(tester, detail: shown);
+
+      await expectHeldThroughRead(
+        tester,
+        control: addOn(azul.id),
+        start: () => startRead(tester),
+        end: () => endRead(shown),
+        done: () => find.byType(AlertDialog).evaluate().length,
+      );
+      expect(remote.directAdds, isEmpty);
+      await press(tester, confirm);
+      await animate(tester);
+      expect(remote.directAdds, hasLength(1));
+    });
+
+    testWidgets("a quick look's three writes each keep their place, focused, "
+        'while a detail read runs (#1136)', (tester) async {
+      lineupAnswer = (_) => const [];
+      final shown = detailOf(
+        viewer: host,
+        policy: policyOf(GameAdditionMode.direct),
+      );
+      await showGames(tester, detail: shown);
+      for (final button in [
+        find.byKey(EventDetailScreen.quickLookNominateKey),
+        addInQuickLook,
+        takeBackIn,
+      ]) {
+        await openQuickLook(tester, azul.id);
+        final focus = focusOfControl(tester, button)..requestFocus();
+        await tester.pump();
+
+        startRead(tester);
+        await settle(tester);
+        expect(tester.widget<ButtonStyleButton>(button).onPressed, isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        endRead(shown);
+        await animate(tester);
+
+        expect(focus.hasPrimaryFocus, isTrue, reason: '$button');
+        expect(find.byType(AlertDialog), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await animate(tester);
+      }
+      expect(remote.nominates, isEmpty);
+      expect(remote.directAdds, isEmpty);
+      expect(remote.takeBacks, isEmpty);
+    });
 
     testWidgets('a host under HostOnly sees Add to lineup on every pool row', (
       tester,
