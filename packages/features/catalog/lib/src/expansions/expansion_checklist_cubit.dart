@@ -11,7 +11,8 @@ import 'package:observability/observability.dart';
 /// The owner calls [load] when the checklist is shown, and again for a retry.
 /// A 403 makes the checklist [ExpansionChecklistRefused]. For a DataGateway
 /// result it means this user may not ask the DataGateways, so it is recorded
-/// on the grant and nothing asks again this session. For a game on this
+/// on the grant and nothing asks again this session: [load] is refused
+/// without a request where the grant already is. For a game on this
 /// server it may instead mean the user may not read that game, so the grant
 /// is left as it is.
 ///
@@ -44,6 +45,10 @@ class ExpansionChecklistCubit extends Cubit<ExpansionChecklistState> {
   /// Reads the expansions, with nothing ticked.
   Future<void> load() async {
     if (isClosed) return;
+    if (_target is DataGatewayExpansionsTarget && _grant?.mayAsk == false) {
+      emit(const ExpansionChecklistRefused());
+      return;
+    }
     if (state is! ExpansionChecklistLoading) {
       emit(const ExpansionChecklistLoading());
     }

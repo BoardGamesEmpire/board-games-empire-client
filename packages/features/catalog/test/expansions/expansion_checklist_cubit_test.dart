@@ -148,6 +148,33 @@ void main() {
     await cubit.close();
   });
 
+  test(
+    'with the grant refused, a DataGateway result is Refused, unasked',
+    () async {
+      final grant = DataGatewaySearchGrant()..refuse('Not for you');
+      final cubit = make(grant: grant);
+
+      await cubit.load();
+
+      expect(cubit.state, isA<ExpansionChecklistRefused>());
+      expect(remote.expansionTargets, isEmpty);
+      await cubit.close();
+    },
+  );
+
+  test("with the grant refused, a game's expansions are still read", () async {
+    final grant = DataGatewaySearchGrant()..refuse(null);
+    final cubit = make(
+      grant: grant,
+      target: const GameExpansionsTarget.game('g-1'),
+    );
+
+    await cubit.load();
+
+    expect(cubit.state, isA<ExpansionChecklistReady>());
+    await cubit.close();
+  });
+
   // For a game on this server, the server answers 403 for a game the user
   // may not read too, which says nothing about the DataGateways.
   test("a game's 403 emits Refused and leaves the grant", () async {

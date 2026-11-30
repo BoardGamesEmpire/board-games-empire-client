@@ -49,6 +49,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// again, stays live through its poll: that game is on the server whatever
 /// the poll finds.
 ///
+/// A host that takes this down and puts it back while the import runs, as a
+/// section the user folds does, keeps the press for it ([press]), so the
+/// button and the Open are there again (#595).
+///
 /// ## Ending
 ///
 /// [onImported] runs once, when the requested game is on the server and every
@@ -71,8 +75,14 @@ class GameImportProgress extends StatefulWidget {
     this.announce = true,
     this.openWhenImported = true,
     this.reveal = true,
+    this.press,
     super.key,
   });
+
+  /// The press last taken, kept by a host that takes this down and puts it
+  /// back over the same import: see "Its buttons". Null keeps it here, for
+  /// as long as this is in place.
+  final GameImportPress? press;
 
   /// Whether the status is a live region, so a screen reader hears each
   /// change to it.
@@ -150,6 +160,21 @@ class GameImportProgress extends StatefulWidget {
   State<GameImportProgress> createState() => _GameImportProgressState();
 }
 
+/// The press of Check again or Try again that a [GameImportProgress] last
+/// took, and whose answer is still to come.
+///
+/// A host makes one for each import and only hands it on
+/// ([GameImportProgress.press]).
+class GameImportPress {
+  /// The button whose press started what runs now. It stays, inert, until
+  /// the import lands.
+  _Retry? _retry;
+
+  /// The game Open offered when Check again was pressed, which it goes on
+  /// offering while that poll runs.
+  String? _openedBeforeCheck;
+}
+
 /// A button whose press starts something the import then answers.
 enum _Retry {
   /// Check again: polls the same import.
@@ -182,13 +207,12 @@ class _GameImportProgressState extends State<GameImportProgress> {
       ),
   };
 
-  /// The button whose press started what runs now. It stays, inert, until
-  /// the import lands.
-  _Retry? _pressed;
+  /// The press, where the host keeps none.
+  final GameImportPress _ownPress = GameImportPress();
 
-  /// The game Open offered when Check again was pressed, which it goes on
-  /// offering while that poll runs.
-  String? _openedBeforeCheck;
+  GameImportPress get _press => widget.press ?? _ownPress;
+
+  _Retry? get _pressed => _press._retry;
 
   /// Whether the connection is lost, which disables Try again unless its
   /// own start runs.
@@ -197,6 +221,9 @@ class _GameImportProgressState extends State<GameImportProgress> {
   @override
   void initState() {
     super.initState();
+    // What a press kept by the host started can have landed while this was
+    // down, and the button then means a press of its own again.
+    if (!_runs(context.read<GameImportBloc>().state)) _press._retry = null;
     // The listener hears only what the bloc emits after this mounts. An
     // import that completed before then, as one can while the app sits in
     // the background with no frame drawn, is handed over once this frame is
@@ -252,10 +279,11 @@ class _GameImportProgressState extends State<GameImportProgress> {
     super.dispose();
   }
 
-  void _press(GameImportBloc bloc, _Retry retry) {
+  void _onPressed(GameImportBloc bloc, _Retry retry) {
     setState(() {
-      _pressed = retry;
-      _openedBeforeCheck = _openable(bloc.state);
+      _press
+        .._retry = retry
+        .._openedBeforeCheck = _openable(bloc.state);
     });
     bloc.add(switch (retry) {
       _Retry.checkAgain => const GameImportCheckAgainRequested(),
@@ -272,7 +300,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
       final keeps =
           _offers(state, pressed) && !(pressed == _Retry.tryAgain && _offline);
       if (!keeps && _areas[pressed]!.hasFocus) _statusFocus.requestFocus();
-      setState(() => _pressed = null);
+      setState(() => _press._retry = null);
     }
     if (state is GameImportCompleted && widget.openWhenImported && !_imported) {
       _imported = true;
@@ -345,7 +373,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
                   inert: pressed == _Retry.checkAgain,
                   label: l10n.catalogImportCheckAgain,
                   // A poll only reads: offline too.
-                  onPressed: () => _press(bloc, _Retry.checkAgain),
+                  onPressed: () => _onPressed(bloc, _Retry.checkAgain),
                   builder: (context, focusNode, onPressed) => TextButton(
                     key: GameImportProgress.checkAgainKey,
                     focusNode: focusNode,
@@ -368,7 +396,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
                     // that keeps it, and its focus, until the start lands.
                     onPressed: offline && pressed != _Retry.tryAgain
                         ? null
-                        : () => _press(bloc, _Retry.tryAgain),
+                        : () => _onPressed(bloc, _Retry.tryAgain),
                     builder: (context, focusNode, onPressed) => TextButton(
                       key: GameImportProgress.tryAgainKey,
                       focusNode: focusNode,
@@ -413,7 +441,7 @@ class _GameImportProgressState extends State<GameImportProgress> {
   String? _opens(GameImportState state) =>
       _openable(state) ??
       (_pressed == _Retry.checkAgain && _runs(state)
-          ? _openedBeforeCheck
+          ? _press._openedBeforeCheck
           : null);
 
   /// [button], keyed by [retry] and inside its area.

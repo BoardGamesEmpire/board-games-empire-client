@@ -47,8 +47,10 @@ enum ImportPickOutcome {
 ///
 /// - **At most [maxReads] run at once,** in the order asked for. A checklist
 ///   waiting its turn shows as loading, and one whose pick leaves before its
-///   turn is closed, never read. A retry on a checklist is the user's own,
-///   and doesn't wait.
+///   turn is closed, never read, as is every one still waiting when the
+///   imports start ([dropWaitingReads]). One whose turn comes after the
+///   server has refused the DataGateways is refused without a request. A
+///   retry on a checklist is the user's own, and doesn't wait.
 /// - **A game picked again isn't read again.** When a pick leaves, what was
 ///   read for it is kept, as is a read still out, and its ticks go when the
 ///   game is next picked and its checklist asked for. A read that failed, or
@@ -176,6 +178,16 @@ class ImportPicksCubit extends Cubit<ImportPicksState> {
           _readNext();
         }),
       );
+    }
+  }
+
+  /// Drops the reads waiting their turn: the imports are starting, and
+  /// nothing reads their answers. Their checklists are closed, never read. A
+  /// read already out is left to end.
+  void dropWaitingReads() {
+    final waiting = {..._waiting};
+    for (final MapEntry(:key, :value) in _checklists.entries.toList()) {
+      if (waiting.contains(value)) _closeChecklist(key);
     }
   }
 
