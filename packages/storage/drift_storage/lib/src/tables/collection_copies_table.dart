@@ -8,7 +8,9 @@ import 'package:drift_storage/src/tables/game_collection_table.dart';
 /// **It holds owned copies only.** A copy the server has removed or taken back
 /// is not cached; its history is read when it is opened. A copy the user has
 /// removed on this device stays, with [removedAt] set, until the server
-/// confirms that, so a removal that is refused can be undone.
+/// confirms that, so a removal that is refused can be undone. The copies of
+/// an entry removed whole stay too, as they are: the removed entry hides
+/// them.
 ///
 /// - **[entryId] references `game_collections`, `ON DELETE CASCADE`.** A copy
 ///   means nothing without its entry, and an entry is deleted in several
@@ -59,9 +61,13 @@ class CollectionCopiesTable extends Table {
   TextColumn get currentValueCurrency => text().nullable()();
   TextColumn get note => text().nullable()();
 
-  /// When the user removed the copy on this device, set only while that
-  /// removal is queued. The copy is out of the collection, and out of its
-  /// entry's `quantity`, from then on.
+  /// When the user removed the copy on this device, set only while a removal
+  /// of this copy is queued. The copy is out of the collection, and out of
+  /// its entry's `quantity`, from then on.
+  ///
+  /// The removal of its whole entry does not set it. The tombstone hides the
+  /// entry's copies, and keeps them and the quantity that counts them, for a
+  /// discard of the removal to bring back.
   DateTimeColumn get removedAt => dateTime().nullable()();
 
   /// True while the copy's add has yet to be confirmed by the server.

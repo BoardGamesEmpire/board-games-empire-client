@@ -353,16 +353,17 @@ final class AddCopyOperation extends SyncOperation {
 /// :copyId`, #1134).
 ///
 /// [removedOn] is the date the copy left, as exactly as the person knows it.
-/// [emptied] says the removal took the entry's last owned copy, so the
-/// entry goes with it; the server works that out itself, and it is never
-/// sent.
+///
+/// Whether the removal took the entry's last owned copy is not recorded: the
+/// server works that out itself, and this device reads it off the entry as
+/// it stands. A payload an earlier build queued may carry an `emptied` key
+/// saying so. It is ignored, and not written again.
 final class RemoveCopyOperation extends SyncOperation {
   const RemoveCopyOperation({
     required this.collectionId,
     required this.copyId,
     required this.removedOn,
     this.reason,
-    this.emptied = false,
   });
 
   factory RemoveCopyOperation.fromJson(Map<String, dynamic> json) =>
@@ -371,7 +372,6 @@ final class RemoveCopyOperation extends SyncOperation {
         copyId: json['copy_id'] as String,
         reason: GameRemovalReason.fromWireOrNull(json['reason'] as String?),
         removedOn: _requiredDate(json['removed_on']),
-        emptied: json['emptied'] as bool? ?? false,
       );
 
   static const String type = 'remove_collection_copy';
@@ -390,10 +390,6 @@ final class RemoveCopyOperation extends SyncOperation {
   final GameRemovalReason? reason;
   final PartialDate removedOn;
 
-  /// True when this removal took the entry's last owned copy. Client-internal:
-  /// a discard reads it to put the entry back, and it is never sent.
-  final bool emptied;
-
   @override
   String get recordId => collectionId;
 
@@ -404,7 +400,6 @@ final class RemoveCopyOperation extends SyncOperation {
     'copy_id': copyId,
     'reason': ?reason?.toWire(),
     'removed_on': removedOn.toWire(),
-    if (emptied) 'emptied': true,
   };
 }
 

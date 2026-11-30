@@ -7,6 +7,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 
+import '../support/collection_snapshots.dart';
 import '../support/platform_game_fixture.dart';
 import '../support/system_clock.dart';
 
@@ -216,7 +217,7 @@ void main() {
       await repoA.onDispose();
 
       await expectLater(
-        repoA.reconcileFromServer(entry.copyWith(isDirty: false)),
+        repoA.reconcileFromServer(entry.copyWith(isDirty: false).snapshot),
         throwsStateError,
       );
     });

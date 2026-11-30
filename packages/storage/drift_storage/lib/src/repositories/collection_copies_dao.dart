@@ -51,34 +51,123 @@ final class CollectionCopiesDao {
         ),
       );
 
+  /// Every copy stored for [entryId], one being removed included, by id.
+  Future<List<CollectionCopy>> ofEntry(String entryId) async {
+    final rows =
+        await (_db.select(_db.collectionCopiesTable)
+              ..where((t) => t.entryId.equals(entryId))
+              ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+            .get();
+    return [for (final row in rows) fromRow(row)];
+  }
+
+  /// Every copy stored for each of [entryIds], one being removed included, in
+  /// one read. An entry with none stored has no key.
+  Future<Map<String, List<CollectionCopy>>> ofEntries(
+    Iterable<String> entryIds,
+  ) async {
+    final ids = entryIds.toSet();
+    if (ids.isEmpty) return {};
+    final rows = await (_db.select(
+      _db.collectionCopiesTable,
+    )..where((t) => t.entryId.isIn(ids))).get();
+    final byEntry = <String, List<CollectionCopy>>{};
+    for (final row in rows) {
+      byEntry.putIfAbsent(row.entryId, () => []).add(fromRow(row));
+    }
+    return byEntry;
+  }
+
   /// Puts [copies] in place of every copy stored for [entryId], one being
   /// removed included. Only the owned ones are stored: the table holds no
   /// other. A copy stored under another entry moves to this one.
-  Future<void> replaceAll(String entryId, List<CollectionCopy> copies) async {
+  ///
+  /// [stored], when given, is every copy stored for [entryId] now. If those
+  /// are the owned ones of [copies] already, nothing is written, so a read
+  /// that brings an entry's copies back unchanged wakes no watcher.
+  Future<void> replaceAll(
+    String entryId,
+    List<CollectionCopy> copies, {
+    List<CollectionCopy>? stored,
+  }) async {
+    final owned = [
+      for (final copy in copies)
+        if (copy.isOwned) copy,
+    ];
+    if (stored != null && _holdsExactly(stored, owned)) return;
+    await _replace(entryId, owned);
+  }
+
+  /// Puts [copies] in place of every copy stored for [entryId], as a replay
+  /// of the entry's queued ops leaves them: a copy being removed here is
+  /// stored with its mark, and one added here as local-only.
+  ///
+  /// [copies] holds no copy the server has removed or taken back: a replay
+  /// starts from the owned ones, so a `removedAt` in it is this device's own
+  /// mark.
+  Future<void> replaceAllReplayed(
+    String entryId,
+    List<CollectionCopy> copies,
+  ) => _replace(entryId, copies);
+
+  Future<void> _replace(String entryId, List<CollectionCopy> copies) async {
     await (_db.delete(
       _db.collectionCopiesTable,
     )..where((t) => t.entryId.equals(entryId))).go();
-    final owned = [
-      for (final copy in copies)
-        if (copy.isOwned) _toCompanion(entryId, copy),
-    ];
-    if (owned.isEmpty) return;
+    if (copies.isEmpty) return;
     await _db.batch(
-      (batch) =>
-          batch.insertAllOnConflictUpdate(_db.collectionCopiesTable, owned),
+      (batch) => batch.insertAllOnConflictUpdate(_db.collectionCopiesTable, [
+        for (final copy in copies) _toCompanion(entryId, copy),
+      ]),
     );
   }
+
+  /// Whether [stored] is exactly [owned], in any order.
+  static bool _holdsExactly(
+    List<CollectionCopy> stored,
+    List<CollectionCopy> owned,
+  ) {
+    if (stored.length != owned.length) return false;
+    final byId = {for (final copy in stored) copy.id: copy};
+    return owned.every((copy) => byId[copy.id] == copy);
+  }
+
+  /// Deletes the copy [copyId] of [entryId], if it is stored.
+  Future<void> delete({required String entryId, required String copyId}) =>
+      (_db.delete(
+        _db.collectionCopiesTable,
+      )..where((t) => t.id.equals(copyId) & t.entryId.equals(entryId))).go();
+
+  /// Deletes the copies of [entryId] added here that [keep] does not name:
+  /// the ones whose adds are no longer queued.
+  Future<void> deleteLocalExcept(String entryId, Set<String> keep) =>
+      (_db.delete(_db.collectionCopiesTable)..where(
+            (t) =>
+                t.entryId.equals(entryId) &
+                t.isLocalOnly.equals(true) &
+                t.id.isNotIn(keep),
+          ))
+          .go();
+
+  /// Takes the mark off every copy of [entryId] being removed that [keep]
+  /// does not name, so it is owned again.
+  Future<void> unmarkAllExcept(String entryId, Set<String> keep) =>
+      (_db.update(_db.collectionCopiesTable)..where(
+            (t) =>
+                t.entryId.equals(entryId) &
+                t.removedAt.isNotNull() &
+                t.id.isNotIn(keep),
+          ))
+          .write(const CollectionCopiesTableCompanion(removedAt: Value(null)));
+
+  /// Takes the mark off [copyId], so it is owned again.
+  Future<void> unmark(String copyId) =>
+      (_db.update(_db.collectionCopiesTable)..where((t) => t.id.equals(copyId)))
+          .write(const CollectionCopiesTableCompanion(removedAt: Value(null)));
 
   /// Marks [copyId] as being removed, at [at].
   Future<void> markRemoved(String copyId, {required DateTime at}) =>
       (_db.update(_db.collectionCopiesTable)..where((t) => t.id.equals(copyId)))
-          .write(CollectionCopiesTableCompanion(removedAt: Value(at)));
-
-  /// Marks every copy of [entryId] as being removed, at [at]. One already
-  /// marked keeps its own mark.
-  Future<void> markAllRemoved(String entryId, {required DateTime at}) =>
-      (_db.update(_db.collectionCopiesTable)
-            ..where((t) => t.entryId.equals(entryId) & t.removedAt.isNull()))
           .write(CollectionCopiesTableCompanion(removedAt: Value(at)));
 
   /// Puts the copies of the entry [from] under the entry [to], for an entry

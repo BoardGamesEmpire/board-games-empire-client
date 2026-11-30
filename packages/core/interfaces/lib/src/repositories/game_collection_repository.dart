@@ -5,6 +5,14 @@ import 'package:models/domain.dart';
 /// nothing wakes the drain on an enqueue.
 typedef QueuedCollectionOp = ({String syncQueueId, SyncOperation operation});
 
+/// What the server made of a copy an acknowledged add made here (#1134): the
+/// copy's local id, and the id the server gave it.
+///
+/// A null `serverId` says the server made no such copy. An entry add for a
+/// game the user already owns there adds none, so the local copy stands for
+/// nothing.
+typedef CopyMove = ({String localId, String? serverId});
+
 /// Read-write repository for the current user's [GameCollection] entries.
 ///
 /// All writes are applied locally first (optimistic) and a [SyncQueueEntry]
@@ -43,6 +51,11 @@ typedef QueuedCollectionOp = ({String syncQueueId, SyncOperation operation});
 /// for, such as a hydrate: it gives way to any row the sync queue still
 /// owns. Choose by where the entry came from, not by what it looks
 /// like.
+///
+/// Both take the entry with its copies, as one [CollectionEntrySnapshot], and
+/// store them together: the server's copies take the place of every copy
+/// cached for the entry. The snapshot holds every copy the user owns of it, so
+/// an entry written from one has all its copies cached.
 abstract class GameCollectionRepository {
   /// The most copies one entry can own at a time. The server counts owned
   /// copies only, so a removed one makes room (#1134).
@@ -171,21 +184,23 @@ abstract class GameCollectionRepository {
   /// The copy is marked as being removed, not deleted, until the server
   /// confirms it. It leaves [watchCopies] at once, and the entry's quantity
   /// falls by one. Removing the last copy the entry owns removes the entry as
-  /// [removeFromCollection] does, in the same transaction, and the queued
-  /// [RemoveCopyOperation] says so (`emptied`).
+  /// [removeFromCollection] does, in the same transaction. The queued
+  /// [RemoveCopyOperation] does not say which it was: the server works that
+  /// out, and a replay or a discard reads it off the entry as it then stands.
   ///
   /// Returns null, with nothing written or queued, when the copy is already
-  /// removed: it is marked, or its entry is.
+  /// removed: it is marked, or its entry is removed, whether or not the copy
+  /// is cached under it.
   ///
   /// A [collectionId] whose entry has moved ([reconciledCollectionEntryId],
   /// #693) removes the copy from the entry where it went.
   ///
   /// Throws [StateError], as [removeFromCollection] and
   /// [updateCollectionEntry] do for an entry, when the current user has no
-  /// entry under [collectionId] and it has not moved, and when that entry has
-  /// no copy under [copyId] here. That is a copy never cached, one of another
-  /// entry, or one whose removal the server has confirmed: like an entry's,
-  /// its row is gone by then.
+  /// entry under [collectionId] and it has not moved, and when that entry is
+  /// live and has no copy under [copyId] here. That is a copy never cached,
+  /// one of another entry, or one whose removal the server has confirmed: like
+  /// an entry's, its row is gone by then.
   Future<QueuedCollectionOp?> removeCopy({
     required String collectionId,
     required String copyId,
@@ -255,9 +270,10 @@ abstract class GameCollectionRepository {
   /// remains in the local cache until the server confirms the
   /// removal.
   ///
-  /// Every copy it holds is marked as being removed, as [removeCopy] marks one
-  /// (#1134). The tombstone keeps its quantity, for a discard of the removal
-  /// to bring back.
+  /// Its copies are left as they are (#1134). A removed entry shows none
+  /// ([watchCopies]), and a copy is marked as being removed only by a removal
+  /// of its own ([removeCopy]). The tombstone keeps its copies and its
+  /// quantity, for a discard of the removal to bring back.
   ///
   /// [reason] and [removedOn] say why and when every copy left. A null
   /// [removedOn] records [today], as [removeCopy]'s callers pass for one
@@ -280,8 +296,8 @@ abstract class GameCollectionRepository {
   /// ### Physical purge
   ///
   /// The tombstone is physically deleted when the server confirms the
-  /// removal: by [reconcileFromServer] when it replies with a
-  /// `serverEntry` whose `deletedAt` is non-null, or by [confirmRemoved]
+  /// removal: by [reconcileFromServer] when it replies with an entry
+  /// whose `deletedAt` is non-null, or by [confirmRemoved]
   /// when it reports the removal already done. See [reconcileFromServer]
   /// for the full flow, including the resurrection-race carve-out.
   /// There is intentionally no `purge` method for callers: tombstone
@@ -316,11 +332,13 @@ abstract class GameCollectionRepository {
     PartialDate? removedOn,
   });
 
-  /// Reconciles a confirmed server response after a sync.
+  /// Reconciles a confirmed server response after a sync: [snapshot] is the
+  /// entry as the server has it once it has applied the acknowledged op, with
+  /// every copy the user owns of it (#1134).
   ///
   /// ### Current-user boundary
   ///
-  /// Implementations MUST verify `serverEntry.userId` matches the
+  /// Implementations MUST verify the entry's `userId` matches the
   /// repository's scoped user and throw [StateError] otherwise. A
   /// wrong/stale server response or a misrouted caller cannot
   /// silently inject another user's row into this user's cache.
@@ -332,21 +350,36 @@ abstract class GameCollectionRepository {
   ///
   /// If a local row exists for the same
   /// `(userId, platformGameId, medium)` triplet under a different
-  /// id than `serverEntry.id` (the server reassigned during sync),
+  /// id than the server's (the server reassigned during sync),
   /// implementations MUST rewrite every pending sync-queue entry
   /// that references the old id to use the new id, BEFORE dropping
-  /// the stale local row. Otherwise queued Update/Remove ops would
-  /// later be sent to the server with an id the server doesn't
-  /// know. The Drift implementation does this via
-  /// `SyncQueueRepository.remapCollectionId`.
+  /// the stale local row. Otherwise queued ops would later be sent to the
+  /// server with an id the server doesn't know. The Drift implementation
+  /// does this via `SyncQueueRepository.remapCollectionId`.
+  ///
+  /// ### The copy an add made
+  ///
+  /// [copyMove] is given with the acknowledgement of an add that made a copy
+  /// here: an entry add, or a copy add. It names that local copy and the id
+  /// the server gave it.
+  ///
+  /// - **With a server id**, every removal still queued against the local copy
+  ///   is rewritten to name the server's, so none reaches the server under an
+  ///   id it doesn't know, and [reconciledCopyId] answers the move.
+  /// - **With none**, the server made no such copy, so there is nothing for
+  ///   those removals to remove: they are completed without being sent.
+  ///
+  /// Either way the local copy is gone afterwards. The server's copy, if it
+  /// made one, is in [snapshot].
   ///
   /// ### Tombstone confirmation (surgical physical purge)
   ///
-  /// When `serverEntry.deletedAt` is non-null, the server is
+  /// When the entry's `deletedAt` is non-null, the server is
   /// confirming a removal. Implementations MUST physically delete
   /// every tombstone and every server-confirmed live row for the
-  /// matching triplet — the row whose id matches `serverEntry.id`,
-  /// plus any older tombstones that may have accumulated.
+  /// matching triplet — the row whose id matches the server's,
+  /// plus any older tombstones that may have accumulated. Their copies go
+  /// with them.
   ///
   /// Implementations MUST NOT delete a local-only live row
   /// (`deletedAt == null && isLocalOnly == true`) even when the
@@ -374,17 +407,70 @@ abstract class GameCollectionRepository {
   /// its pending AddOp continues through the queue under its
   /// (remapped, if necessary) id.
   ///
-  /// No upsert of `serverEntry` happens in the tombstone branch —
+  /// No upsert of the server's entry happens in the tombstone branch —
   /// the rows the predicate matches are gone, the exclusion clause
   /// keeps the resurrection alive, and the row identity is owned
   /// by the queue from here on.
   ///
+  /// ### An add still queued keeps the entry
+  ///
+  /// The server acquires a removed entry again when a copy is added to it,
+  /// and an entry add acquires one too. So an add still queued for the entry
+  /// (a copy add, or an entry add that creates) stands whoever removed it:
+  /// another device, or this one before the game was added again (#1134).
+  /// The entry is then not purged. The ops queued after the acknowledged one
+  /// are replayed over the removed entry as below, and:
+  ///
+  /// - **when they leave it owned**, it is left live and `isLocalOnly`, under
+  ///   the server's id, holding only the copies those ops make;
+  /// - **when they leave it removed** (each added copy is removed again, or
+  ///   the add is stuck before the acknowledged op), it is left removed,
+  ///   dirty and `isLocalOnly`, with the copies being removed marked. The
+  ///   entry is hidden, as any removed one, and its row waits for the add.
+  ///
+  /// Purging it instead would end the user's record on the game, and with it
+  /// the cached game the add's answer is stored under, and would leave the
+  /// add no title to be listed by.
+  ///
+  /// Such an entry may have no entry add queued. It ends with its adds: the
+  /// acknowledgement of one stores it as the server has it, or purges it if
+  /// the entry is removed again by then and no other add is queued; a
+  /// discard of the last deletes it ([discardQueuedOp]). With no add queued
+  /// at all, the entry is purged as above, whatever else is queued for it.
+  ///
+  /// A re-add the purge spares is stored the same way: as the removed entry
+  /// with the ops queued after the acknowledged one over it. One standing
+  /// under an id of its own (the game added again after an earlier purge)
+  /// moves to the server's id with that, since its ops name that id by then
+  /// ([reconciledCollectionEntryId] answers the move).
+  ///
+  /// When the op acknowledged is itself an add, and no other add is queued,
+  /// a live row that add held is deleted too: the add landed, and the entry
+  /// was removed again before it was read back.
+  ///
+  /// ### An answer for an entry purged since
+  ///
+  /// An answer can arrive after its entry was removed and purged, and the
+  /// game pruned from the cache with the user's last record on it. An answer
+  /// that would store an entry with no cached game to store it under stores
+  /// nothing, and still completes the op. That is:
+  ///
+  /// - **a second answer** to an op answered twice, arriving after the
+  ///   purge;
+  /// - **the first answer** to an op that outlived the purge because it
+  ///   acquires nothing: an edit stuck before the removal and retried after
+  ///   another device added the game again, or an add an earlier version
+  ///   queued to raise a quantity.
+  ///
+  /// Where the server holds the entry, the next read brings it with its
+  /// game: it changed there after the last read.
+  ///
   /// ### Live-entry upsert, then replay
   ///
-  /// When `serverEntry.deletedAt` is null, implementations upsert
-  /// the server entry with `isDirty: false, isLocalOnly: false`.
-  /// If a local row had a different id, that stale row is dropped
-  /// first (after the remap step above).
+  /// When the entry's `deletedAt` is null, implementations upsert
+  /// it with `isDirty: false, isLocalOnly: false`, and put the snapshot's
+  /// copies in place of every copy cached for it. If a local row had a
+  /// different id, that stale row is dropped (after the remap step above).
   ///
   /// The server's answer covers the acknowledged mutation, not the ones
   /// still queued for the entry (#429). So implementations then re-apply
@@ -401,18 +487,34 @@ abstract class GameCollectionRepository {
   /// back a value the newer change replaced. The cost is that the older
   /// op's edit stops showing even in fields the newer change didn't carry,
   /// though the row stays dirty. That is what the row shows for a stuck op
-  /// (#190): the server's value, never the stuck edit re-applied. A retry
-  /// that lands restores the edit through its own acknowledgement, and a
-  /// discard drops it. When [completedSyncQueueId] is omitted, the
-  /// acknowledged op's place is unknown and every outstanding op is
-  /// replayed.
+  /// (#190): the server's value, never the stuck edit re-applied. So the
+  /// copy of a stuck copy add is not in the entry, and a copy whose removal
+  /// is stuck is. A retry that lands restores the change through its own
+  /// acknowledgement, and a discard drops it. When [completedSyncQueueId] is
+  /// omitted, the acknowledged op's place is unknown and every outstanding
+  /// op is replayed.
   ///
-  /// Replay repeats what the local write did: an update sets only the
-  /// fields it carries, an add revives the entry, a copy add or removal
-  /// moves its quantity by one, a remove tombstones it. An add that revives
-  /// an entry the replay tombstoned is a re-add the server hasn't seen, so
-  /// the row is left `isLocalOnly`, which keeps the tombstone purge above
-  /// from deleting it when the removal is acknowledged.
+  /// Replay repeats what the local write did:
+  ///
+  /// - **An update** sets the fields it carries, then clears the ones it
+  ///   names.
+  /// - **An entry add** over a removed entry revives it with one copy, under
+  ///   the id the op holds for it, in place of any the removed entry held.
+  ///   Over a live entry it sets only the rating and comment it carries: the
+  ///   server makes no copy for an entry add of a game the user owns.
+  /// - **A copy add** puts its copy in the entry, under the op's key, unless
+  ///   the entry holds one under it already. Over a removed entry it revives
+  ///   the entry with that copy alone, as the server does.
+  /// - **A copy removal** marks its copy as being removed, and removes the
+  ///   entry when that leaves it no owned copy. One naming a copy the entry
+  ///   doesn't hold, or doesn't own any more, changes nothing.
+  /// - **An entry removal** tombstones the entry, and leaves its copies and
+  ///   its quantity as they are.
+  ///
+  /// The quantity is then the copies the entry owns. An add that revives an
+  /// entry the replay tombstoned is one the server hasn't seen, so the row is
+  /// left `isLocalOnly`, which keeps the tombstone purge above from deleting
+  /// it when the removal is acknowledged.
   ///
   /// A server-driven pull must not come here; it goes through
   /// [mergeFromServer] (#259), which leaves a dirty or local-only row
@@ -430,11 +532,13 @@ abstract class GameCollectionRepository {
   /// originate from a local mutation, such as a full re-pull, uses
   /// [mergeFromServer] instead.
   Future<void> reconcileFromServer(
-    GameCollection serverEntry, {
+    CollectionEntrySnapshot snapshot, {
     String? completedSyncQueueId,
+    CopyMove? copyMove,
   });
 
-  /// Settles a removal the server reports as already done (#121).
+  /// Settles a removal the server reports as already done (#121), or an entry
+  /// it reports as gone (#1134).
   ///
   /// A re-sent removal of an entry the server has already tombstoned gets a
   /// 404, and that answer carries no entry for [reconcileFromServer]. So this
@@ -443,6 +547,19 @@ abstract class GameCollectionRepository {
   /// tombstone and every server-confirmed live row for that row's triplet,
   /// and keeps a local-only live row for the reason given there. That row
   /// is a re-add the queue has yet to send.
+  ///
+  /// A copy removal, and the entry's re-read after a copy op, answer the same
+  /// 404 only for an entry that is gone altogether: its owner can still read
+  /// one that is merely removed.
+  ///
+  /// An add still queued for the entry keeps it, as it does under a removed
+  /// entry [reconcileFromServer] is given: the entry is left `isLocalOnly`,
+  /// live with the copies the ops queued after [completedSyncQueueId] make
+  /// when they leave it any, and removed otherwise. Where the entry was only
+  /// removed, that add acquires it again. Where it is gone, the add is
+  /// refused in its turn and waits to be discarded. Keeping the entry until
+  /// then leaves that add a game to be listed under, and discarding it
+  /// deletes the entry ([discardQueuedOp]).
   ///
   /// [completedSyncQueueId] is marked completed in the same transaction, so
   /// the purge and the completion land together or not at all. Completing
@@ -464,28 +581,114 @@ abstract class GameCollectionRepository {
   /// so either both land or neither does, and an op that isn't stuck by
   /// then, such as one another tab retried, changes nothing.
   ///
+  /// What goes with the op, and what the entry is left as, is read off the
+  /// stored row and the queue (#1134). No op records what it found when it
+  /// was queued: the server may have held other copies by the time an
+  /// acknowledgement replayed a removal, and the edits, removals and adds
+  /// the user made after that must not go with it.
+  ///
+  /// The queue is read as the row shows it. An acknowledgement moves past an
+  /// op queued before the one it answers ([reconcileFromServer]): the row
+  /// then shows nothing of that op, though it is still queued. So the ops for
+  /// the entry are placed against the one delivered last, as a rebuild places
+  /// them ([mergeFromServer]), and **the row shows** the ones queued after
+  /// it. A copy is marked as being removed only by a removal of its own that
+  /// the row shows.
+  ///
+  /// **An op the row does not show goes alone, whatever its kind**: nothing
+  /// queued since assumed it. The case that matters is a removal the server
+  /// refused, with the game added again since and that add acknowledged. The
+  /// entry is back in the collection, the refused removal is still listed,
+  /// and discarding it must leave what the user did to the entry since: a
+  /// copy removed, a rating, a copy added, even a new removal of the entry.
+  /// An entry add that was refused, with the entry removed and added again
+  /// since, goes alone the same way. The rules below that take later ops are
+  /// for an op the row shows. With no row left there is nothing to go by,
+  /// and they apply as they stand.
+  ///
   /// **An update** is dropped alone. The row stays dirty while any other op
   /// for it is outstanding.
   ///
-  /// **An add or a removal** goes with every op queued for the entry after
-  /// it, which all assumed it, and the entry goes back to how it was before
-  /// it. Dropping it alone would need to know what the server holds now,
-  /// which this device doesn't record:
+  /// **A copy add** goes with its local copy and with any removal queued
+  /// against that copy, which has nothing left to remove. Nothing else goes.
+  /// The quantity falls by one while the copy is still counted. It is not
+  /// when a removal queued against it had taken it off already, or when the
+  /// add was stuck behind an acknowledged op, whose replay left the copy out
+  /// of the entry. An entry left owning nothing is left removed, as the
+  /// removals still queued for its other copies will leave it.
   ///
-  /// - **A removal**: the entry comes back.
-  /// - **An add that raised the quantity**: the entry stays. So does any add
-  ///   queued after an add still queued that created the entry, since the
-  ///   entry was there for it; an add from before raises were recorded
-  ///   doesn't say which it was.
-  /// - **An add that created the entry, or revived it from a removal the
-  ///   server has confirmed**: the row is deleted. If an add after it has
-  ///   reached the server meanwhile (the row isn't
-  ///   [GameCollection.isLocalOnly]), the server has the entry, so it stays.
-  /// - **A re-add over a removal still queued**: the row goes back to that
-  ///   removal's tombstone.
+  /// **A copy removal** is always dropped alone. A game added again after one
+  /// that took the last copy stands by its own add, whose answer stores
+  /// whatever the server then holds. What the discard leaves:
   ///
-  /// The row is local-only afterwards only while an add before the op, one
-  /// that creates or revives the entry, is still queued.
+  /// - **The copy is marked**, and the row shows no other removal of it still
+  ///   queued: the copy is owned again, and counted again. If the entry has
+  ///   been emptied since by the removal of its other copies, it comes back
+  ///   with this one. If an entry removal is queued after it, the entry stays
+  ///   removed, and counts the copy for that removal's discard to bring back.
+  /// - **The copy is marked by another removal of it** the row shows: the
+  ///   mark stays, and nothing changes.
+  /// - **The copy is owned** (the removal was moved past): nothing changes.
+  /// - **The copy is no longer stored**, the entry is removed, and the server
+  ///   holds it. If the row shows no other removal still queued, the entry
+  ///   comes back counting one copy: its copies went with a re-add discarded
+  ///   since, and the next read brings them. Otherwise nothing changes:
+  ///   that other removal keeps the entry removed.
+  ///
+  /// **An entry removal** the row shows goes with every op queued for the
+  /// entry after it, which all assumed it, and the entry goes back to how it
+  /// was before it: it comes back with the copies and the count it kept, less
+  /// any copy a removal still queued marks.
+  ///
+  /// One the row shows has left the entry removed, and a removed entry takes
+  /// no op but an entry add. So the op queued right after it is an entry add,
+  /// or nothing is queued after it and the entry is removed. A removal
+  /// followed by anything else, or by nothing with its entry in the
+  /// collection, goes alone, whatever the queue still remembers of what was
+  /// delivered. It was moved past, with one exception. The answer to an op
+  /// queued before a moved-past removal, arriving after the ops queued since,
+  /// replays the removal over them: the entry is removed again, with those
+  /// ops queued right after the removal. They were made on the entry while
+  /// it was in the collection, so they stand without the removal, and it
+  /// goes alone here too. The entry then stays removed until the next read
+  /// rebuilds it: nothing stored says what it is without the removal.
+  ///
+  /// **An entry add** the row shows depends on whether the server has seen
+  /// its entry:
+  ///
+  /// - **It has** (the row isn't [GameCollection.isLocalOnly]: an op queued
+  ///   after the add was acknowledged first, and found the entry live). The
+  ///   add would change nothing there but a rating or comment, so it is
+  ///   dropped alone, and the ops after it stand.
+  /// - **It has not.** The add goes with every op queued after it, which name
+  ///   an entry only it would create:
+  ///   - **over a removal still queued that the row shows**, of the entry or
+  ///     of a copy: the row goes back to that removal's tombstone;
+  ///   - **over an entry add still queued that creates the entry** (the
+  ///     discarded one was queued by an earlier version, to raise a
+  ///     quantity): the entry stays that add's;
+  ///   - **otherwise** it created the entry, or revived it from a removal the
+  ///     server has confirmed: the row is deleted, unless a copy add queued
+  ///     before it still holds the entry, which is then left removed.
+  /// - **An add an earlier version queued over a live entry**, saying so: the
+  ///   entry stays, and the ops after it go, as that version had it.
+  ///
+  /// The copies the ops discarded with it made here go with them, and come
+  /// off the quantity. Copies a re-add replaced are not brought back: until
+  /// the server's copy is read again the entry lists none of them, and
+  /// counts one, since a live entry never counts none.
+  ///
+  /// **An entry the server has yet to see is held by the adds queued for
+  /// it.** When a discard leaves one with no add queued (a copy add or an
+  /// entry add that creates), the row is deleted: nothing queued would make
+  /// the server own it. An edit or a removal still queued for it stays
+  /// queued, and settles without it. [removalMark] moves, so the next read is
+  /// a full one: the server may hold the entry all the same, added on
+  /// another device.
+  ///
+  /// The row is local-only afterwards if it was, unless an entry add
+  /// discarded with it is what made it so and no entry add is left to create
+  /// the entry.
   ///
   /// When nothing is left queued for the row, it is left clean and older
   /// than any copy the server holds. Its values are still the discarded
@@ -499,12 +702,29 @@ abstract class GameCollectionRepository {
   /// has yet to see keeps the discarded op's values until the add that
   /// creates it is acknowledged, which rebuilds it the same way.
   ///
+  /// Once the queue has pruned the op delivered last, every op still queued
+  /// counts as shown, a moved-past one included. The entry removal's rule
+  /// above reads no history, so it mostly holds all the same: a moved-past
+  /// removal goes alone when the entry was edited, added to or removed again
+  /// since. Two shapes are left in which a moved-past op takes the ops after
+  /// it once more: an entry removal with an entry add still queued right
+  /// after it (the game added again after the server confirmed a later
+  /// removal), and a moved-past entry add. A row the server has is rebuilt
+  /// by the next read whatever the discard left of it.
+  ///
+  /// The op delivered last is the completed one claimed last
+  /// (`SyncQueueRepository.lastDeliveredOpFor`), which is the one answered
+  /// last unless an answer arrived after its claim's lease ran out and
+  /// another op of the entry was claimed and answered meanwhile. The row is
+  /// then as that late answer left it, and an op it moved past still counts
+  /// as shown.
+  ///
   /// A completed or unknown entry changes nothing, and so does a payload
   /// that won't decode, beyond deleting the entry. Returns whether the entry
   /// was deleted. Throws [ArgumentError] for a household or event op, and
-  /// [StateError] for an add or a removal while a later op for the entry is
-  /// being sent, both before any write. That send's acknowledgement would
-  /// bring back what the discard undoes, so it waits for the send to settle.
+  /// [StateError] while an op the discard would delete with it is being sent,
+  /// both before any write. That send's acknowledgement would bring back what
+  /// the discard undoes, so it waits for the send to settle.
   Future<bool> discardQueuedOp(String syncQueueId);
 
   /// The title of the game the entry [collectionId] names, or null for an
@@ -518,7 +738,8 @@ abstract class GameCollectionRepository {
 
   /// A mark to pass to [mergeFromServer] (#121): it moves each time this
   /// repository confirms a removal, and each time a [discardQueuedOp] leaves
-  /// a row for a merge to rebuild (#190).
+  /// a row for a merge to rebuild (#190) or deletes an entry the server may
+  /// hold all the same (#1134).
   ///
   /// A confirmation is the server's answer, to an op this device sent,
   /// that the entry is removed: [reconcileFromServer] with a tombstone,
@@ -550,22 +771,23 @@ abstract class GameCollectionRepository {
   /// Merges server state that no local mutation asked for, such as a
   /// hydrate's page (#259).
   ///
-  /// Each of [serverEntries] is merged by the rules below. The whole list
-  /// lands in one transaction, so a watcher re-runs once for it rather
-  /// than once per entry. An empty list writes nothing.
+  /// Each of [snapshots] is merged by the rules below, the entry and its
+  /// copies together (#1134). The whole list lands in one transaction, so a
+  /// watcher re-runs once for it rather than once per entry. An empty list
+  /// writes nothing.
   ///
   /// ### The queue owns a dirty or local-only row
   ///
   /// When a local row for an entry's `(userId, platformGameId, medium)`
   /// triplet, or with its id, is `isDirty` or `isLocalOnly`, that entry
-  /// **writes nothing**: neither values nor flags. That row
+  /// **writes nothing**: neither values, flags nor copies. That row
   /// holds an edit, a removal or an add the sync queue has yet to
   /// send, and the server's copy predates it. The queued operation
   /// settles the row when the drain acknowledges it through
   /// [reconcileFromServer], or through [confirmRemoved] for a removal
   /// the server had already made. That covers three cases:
   ///
-  /// - a dirty entry keeps its values and stays dirty;
+  /// - a dirty entry keeps its values and its copies, and stays dirty;
   /// - a local tombstone stays in place, rather than the entry coming
   ///   back from the server's still-live copy;
   /// - a local-only entry stays under its local id, even when the
@@ -573,6 +795,9 @@ abstract class GameCollectionRepository {
   ///   remap happens here; the drain's acknowledgement does that.
   ///
   /// A server tombstone over such a row is skipped by the same rule.
+  ///
+  /// Two rows are not left to the queue alone: the one a discard left, and
+  /// the removed one kept for a queued add. Both are below.
   ///
   /// This is the rule #298 set for households' `cacheHousehold`.
   ///
@@ -583,7 +808,8 @@ abstract class GameCollectionRepository {
   /// nothing: it is the older read. A hydrate page fetched before the
   /// drain acknowledged an edit is the case this covers. A clean row's
   /// stamp is the server's, so the two compare on one clock. An equal
-  /// stamp still writes.
+  /// stamp still writes, the copies included: that is how an entry cached
+  /// before copies were gets its own.
   ///
   /// ### A removal confirmed after the read is kept
   ///
@@ -621,17 +847,37 @@ abstract class GameCollectionRepository {
   /// the read. A row those rules keep waits for the next live entry, as the
   /// server brings back a removed entry under the same id.
   ///
+  /// ### A removed row kept for a queued add is rebuilt
+  ///
+  /// [reconcileFromServer] keeps a row the server confirmed removed while an
+  /// add is still queued for it: removed, dirty and local-only, under the
+  /// server's id (#1134). When that add is stuck, the row would hide the
+  /// game for as long, though the entry may be owned again, added on
+  /// another device.
+  ///
+  /// So a live entry whose triplet's only row is removed, local-only and
+  /// under its id is written the same way: as [reconcileFromServer] writes
+  /// one, with the ops still queued for it replayed as the acknowledgement
+  /// of the one delivered last replayed them. The row stays dirty while any
+  /// remain. A read made before the removal was confirmed is passed over, by
+  /// [removalsSince], as above.
+  ///
+  /// A row removed here, added again and removed again before any of that
+  /// was sent matches too. The same replay over the server's entry leaves
+  /// it as it is.
+  ///
   /// ### Otherwise it is the reconcile without the queue step
   ///
-  /// With no such row, a live entry is upserted clean and a
-  /// tombstone purges the triplet's rows, exactly as
-  /// [reconcileFromServer] does. That includes the remap when a clean
-  /// local row sits under a different id. No queue entry is closed.
+  /// With no such row, a live entry is upserted clean with its copies in
+  /// place of the cached ones, and a tombstone purges the triplet's rows,
+  /// exactly as [reconcileFromServer] does. That includes the remap when a
+  /// clean local row sits under a different id. No queue entry is closed, and
+  /// no queued op is replayed.
   ///
   /// Throws [StateError] if any entry's `userId` is not this
   /// repository's user, before any write.
   Future<void> mergeFromServer(
-    List<GameCollection> serverEntries, {
+    List<CollectionEntrySnapshot> snapshots, {
     required int removalsSince,
   });
 
@@ -702,6 +948,22 @@ abstract class GameCollectionRepository {
   ///
   /// Never throws, including after disposal.
   String? reconciledCollectionEntryId(String localId);
+
+  /// The id the server gave the copy this device added as [localId], or null
+  /// if no acknowledgement through this repository has said (#1134).
+  ///
+  /// A copy added here is listed under the id its queued add holds until that
+  /// add is acknowledged ([reconcileFromServer]'s `copyMove`). The server's
+  /// copy then takes its place in [watchCopies] under its own id, and a screen
+  /// holding the copy by its local id finds it again with this.
+  ///
+  /// Unlike an entry's move, a copy's is not stored: this answers only for
+  /// the acknowledgements this repository has made since it was built, so
+  /// another tab's, or one before a reload, reads null. A screen that finds
+  /// null for a copy that left [watchCopies] treats the copy as gone.
+  ///
+  /// Never throws, including after disposal.
+  String? reconciledCopyId(String localId);
 
   /// Watches a single entry. Emits null when removed.
   Stream<GameCollection?> watchEntry(String id);

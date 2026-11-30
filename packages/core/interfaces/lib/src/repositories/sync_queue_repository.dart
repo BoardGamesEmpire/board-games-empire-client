@@ -208,6 +208,47 @@ abstract class SyncQueueRepository {
     required String newCollectionId,
   });
 
+  /// Rewrites every [RemoveCopyOperation] not yet completed that removes the
+  /// copy [localId] of the collection entry [collectionId], to name
+  /// [serverId] instead (#1134). Returns how many it rewrote.
+  ///
+  /// Used by `GameCollectionRepository.reconcileFromServer` when an add's
+  /// acknowledgement says which copy the server made for a copy added here:
+  /// a removal queued against the local copy would otherwise be sent with an
+  /// id the server doesn't know.
+  ///
+  /// Only the copy id changes: the day the copy left, the reason and every
+  /// other field stay as they were queued. No other op is touched. An
+  /// [AddCopyOperation] keeps its key, which is how the server recognises a
+  /// retry, and an [AddToCollectionOperation] its `copyId`.
+  ///
+  /// Every removal not yet completed is rewritten, whatever its status or
+  /// retry count, as [remapCollectionId] rewrites every op, and for the same
+  /// reason. [collectionId] is the id the ops name now, so after an entry
+  /// moves this is called with the id it moved to. `0` is normal: no removal
+  /// was queued against the copy.
+  Future<int> remapCopyId({
+    required String collectionId,
+    required String localId,
+    required String serverId,
+  });
+
+  /// Completes, without sending them, every [RemoveCopyOperation] not yet
+  /// completed that removes the copy [copyId] of the collection entry
+  /// [collectionId] (#1134). Returns how many it completed.
+  ///
+  /// For removals queued against a copy added here that the server turned
+  /// out not to make: there is nothing for them to remove, and the id they
+  /// name is one the server never had.
+  ///
+  /// Each is left [SyncStatus.completed] with no attempt time, since none
+  /// delivered it. [lastDeliveredOpFor] therefore ranks it behind every op
+  /// that was sent, and [purgeCompleted] counts it as old.
+  Future<int> completeCopyRemovals({
+    required String collectionId,
+    required String copyId,
+  });
+
   /// Returns every queue entry not yet completed whose operation targets
   /// the collection entry [collectionId], in queue order (#429).
   ///

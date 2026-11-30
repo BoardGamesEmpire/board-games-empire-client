@@ -311,7 +311,7 @@ void main() {
       final added = await add();
 
       final [removal, entryAdd] = await ops();
-      expect((removal as RemoveCopyOperation).emptied, isTrue);
+      expect(removal, isA<RemoveCopyOperation>());
       final copyId = (entryAdd as AddToCollectionOperation).copyId;
       expect(added.entry.id, _kEntryId);
       expect(added.entry.quantity, 1);
@@ -512,7 +512,6 @@ void main() {
       expect(op.copyId, 'copy-1');
       expect(op.reason, GameRemovalReason.sold);
       expect(op.removedOn, removedOn);
-      expect(op.emptied, isFalse);
       final [entry] = await queue.getAllEntries();
       expect(queued.syncQueueId, entry.id);
       expect(entry.payload, op.serialized);
@@ -529,17 +528,14 @@ void main() {
       );
     });
 
-    test('removing the last tombstones it and says it emptied it', () async {
+    test('removing the last tombstones it', () async {
       await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
 
       await remove('copy-1');
       final last = await remove('copy-2');
 
-      expect((last!.operation as RemoveCopyOperation).emptied, isTrue);
-      expect(
-        (await ops()).map((op) => (op as RemoveCopyOperation).emptied),
-        [false, true],
-      );
+      expect(last!.operation, isA<RemoveCopyOperation>());
+      expect(await ops(), hasLength(2));
       final entryRow = await row();
       expect(entryRow.quantity, 0);
       expect(entryRow.deletedAt, _kNow);
@@ -574,6 +570,15 @@ void main() {
       await seedEntry(copyIds: ['copy-1'], deletedAt: _kNow);
 
       expect(await remove('copy-1'), isNull);
+
+      expect(await ops(), isEmpty);
+    });
+
+    test('and so is one of a removed entry that was never cached', () async {
+      // An entry cached before copies were, and removed since.
+      await seedEntry(quantity: 2, deletedAt: _kNow);
+
+      expect(await remove('copy-never-cached'), isNull);
 
       expect(await ops(), isEmpty);
     });
@@ -687,10 +692,7 @@ void main() {
       final entryRow = await row();
       expect(entryRow.quantity, 2);
       expect(entryRow.deletedAt, isNull);
-      expect(
-        (await ops()).whereType<RemoveCopyOperation>().map((op) => op.emptied),
-        [false, false],
-      );
+      expect((await ops()).whereType<RemoveCopyOperation>(), hasLength(2));
     });
 
     test('keeps them when the only cached copy goes', () async {
@@ -704,7 +706,8 @@ void main() {
   });
 
   group('removing the entry', () {
-    test('marks every copy, and leaves an earlier mark as it was', () async {
+    test('marks no copy, leaves an earlier mark as it was, and hides them '
+        'all', () async {
       await seedEntry(quantity: 3, copyIds: ['copy-1', 'copy-2', 'copy-3']);
       await repo.removeCopy(
         collectionId: _kEntryId,
@@ -716,11 +719,15 @@ void main() {
 
       await repo.removeFromCollection(_kEntryId);
 
+      // A copy is marked only by a removal of its own (#1134).
       expect(
         {for (final copy in await copyRows()) copy.id: copy.removedAt},
-        {'copy-1': _kNow, 'copy-2': later, 'copy-3': later},
+        {'copy-1': _kNow, 'copy-2': null, 'copy-3': null},
       );
-      expect((await row()).deletedAt, later);
+      final removed = await row();
+      expect(removed.deletedAt, later);
+      expect(removed.quantity, 2);
+      expect(await repo.watchCopies(_kEntryId).first, isEmpty);
     });
 
     test("leaves another entry's copies alone", () async {

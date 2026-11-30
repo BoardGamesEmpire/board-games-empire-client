@@ -1029,7 +1029,6 @@ void main() {
             copyId: 'copy-2',
             reason: GameRemovalReason.sold,
             removedOn: removedOn,
-            emptied: true,
           ),
         ];
         for (final op in opsOn('local-1')) {
@@ -1251,6 +1250,221 @@ void main() {
     });
 
     // ── getOutstandingOpsFor ─────────────────────────────────────────────────
+
+    group('copy removals of a copy added here (#1134)', () {
+      final removedOn = PartialDate.month(2026, 11);
+
+      RemoveCopyOperation removalOf(
+        String copyId, {
+        String entry = 'gc-1',
+        GameRemovalReason reason = GameRemovalReason.sold,
+      }) => RemoveCopyOperation(
+        collectionId: entry,
+        copyId: copyId,
+        reason: reason,
+        removedOn: removedOn,
+      );
+
+      Future<SyncQueueEntry> read(String id) async =>
+          (await repo.getAllEntries()).singleWhere((e) => e.id == id);
+
+      test('remapCopyId() names the server copy in every removal of the '
+          'local one, and keeps the rest of each field for field', () async {
+        final first = await repo.enqueue(removalOf('copy-local'));
+        final second = await repo.enqueue(
+          removalOf('copy-local', reason: GameRemovalReason.gifted),
+        );
+
+        final remapped = await repo.remapCopyId(
+          collectionId: 'gc-1',
+          localId: 'copy-local',
+          serverId: 'copy-server',
+        );
+
+        expect(remapped, 2);
+        expect(
+          (await read(first.id)).payload,
+          removalOf('copy-server').serialized,
+        );
+        expect(
+          (await read(second.id)).payload,
+          removalOf(
+            'copy-server',
+            reason: GameRemovalReason.gifted,
+          ).serialized,
+        );
+      });
+
+      test("remapCopyId() leaves another copy's removal, another entry's, "
+          'and every other op as they were', () async {
+        final ops = <SyncOperation>[
+          removalOf('copy-other'),
+          removalOf('copy-local', entry: 'gc-2'),
+          const AddCopyOperation(
+            collectionId: 'gc-1',
+            clientRequestId: 'copy-local',
+            draft: CopyDraft.empty,
+          ),
+          const AddToCollectionOperation(
+            localId: 'gc-1',
+            platformGameId: 'pg-1',
+            medium: 'Physical',
+            copyId: 'copy-local',
+          ),
+        ];
+        for (final op in ops) {
+          await repo.enqueue(op);
+        }
+
+        final remapped = await repo.remapCopyId(
+          collectionId: 'gc-1',
+          localId: 'copy-local',
+          serverId: 'copy-server',
+        );
+
+        expect(remapped, 0);
+        expect(
+          (await repo.getAllEntries()).map((entry) => entry.payload),
+          ops.map((op) => op.serialized),
+        );
+      });
+
+      test('remapCopyId() rewrites a removal that is claimed or exhausted, '
+          'and leaves a completed one', () async {
+        final claimed = await repo.enqueue(removalOf('copy-local'));
+        final exhausted = await repo.enqueue(removalOf('copy-local'));
+        final completed = await repo.enqueue(removalOf('copy-local'));
+        expect(await repo.claim(claimed.id), isTrue);
+        await repo.park(exhausted.id, error: 'rejected: 400');
+        await repo.markCompleted(completed.id);
+
+        final remapped = await repo.remapCopyId(
+          collectionId: 'gc-1',
+          localId: 'copy-local',
+          serverId: 'copy-server',
+        );
+
+        expect(remapped, 2);
+        expect((await read(claimed.id)).status, SyncStatus.inProgress);
+        expect(
+          ((await read(claimed.id)).operation as RemoveCopyOperation).copyId,
+          'copy-server',
+        );
+        expect(
+          ((await read(exhausted.id)).operation as RemoveCopyOperation).copyId,
+          'copy-server',
+        );
+        expect(
+          ((await read(completed.id)).operation as RemoveCopyOperation).copyId,
+          'copy-local',
+        );
+      });
+
+      test("remapCopyId() leaves another user's removal alone", () async {
+        final other = SyncQueueRepositoryImpl(
+          db,
+          const SystemClockService(),
+          userId: 'user-2',
+        );
+        final theirs = await other.enqueue(removalOf('copy-local'));
+
+        final remapped = await repo.remapCopyId(
+          collectionId: 'gc-1',
+          localId: 'copy-local',
+          serverId: 'copy-server',
+        );
+
+        expect(remapped, 0);
+        expect(
+          ((await other.getEntry(theirs.id))!.operation as RemoveCopyOperation)
+              .copyId,
+          'copy-local',
+        );
+      });
+
+      test('completeCopyRemovals() completes every removal of the copy '
+          'unsent, and nothing else', () async {
+        final removal = await repo.enqueue(removalOf('copy-local'));
+        final parked = await repo.enqueue(removalOf('copy-local'));
+        await repo.park(parked.id, error: 'rejected: 400');
+        final otherCopy = await repo.enqueue(removalOf('copy-other'));
+        final otherEntry = await repo.enqueue(
+          removalOf('copy-local', entry: 'gc-2'),
+        );
+        final add = await repo.enqueue(
+          const AddCopyOperation(
+            collectionId: 'gc-1',
+            clientRequestId: 'copy-local',
+            draft: CopyDraft.empty,
+          ),
+        );
+
+        final completed = await repo.completeCopyRemovals(
+          collectionId: 'gc-1',
+          copyId: 'copy-local',
+        );
+
+        expect(completed, 2);
+        expect((await read(removal.id)).status, SyncStatus.completed);
+        expect((await read(parked.id)).status, SyncStatus.completed);
+        expect((await read(parked.id)).lastAttemptAt, isNull);
+        expect((await read(otherCopy.id)).status, SyncStatus.pending);
+        expect((await read(otherEntry.id)).status, SyncStatus.pending);
+        expect((await read(add.id)).status, SyncStatus.pending);
+        expect(
+          (await repo.getOutstandingOpsFor('gc-1')).map((e) => e.id),
+          [otherCopy.id, add.id],
+        );
+        expect(await repo.watchStuckEntries().first, isEmpty);
+      });
+
+      test('a removal completed unsent is never the op delivered last while '
+          'one that was sent is kept', () async {
+        final sent = await repo.enqueue(
+          const AddCopyOperation(
+            collectionId: 'gc-1',
+            clientRequestId: 'copy-local',
+            draft: CopyDraft.empty,
+          ),
+        );
+        await repo.enqueue(removalOf('copy-local'));
+        expect(await repo.claim(sent.id), isTrue);
+        await repo.markCompleted(sent.id);
+
+        await repo.completeCopyRemovals(
+          collectionId: 'gc-1',
+          copyId: 'copy-local',
+        );
+
+        expect((await repo.lastDeliveredOpFor('gc-1'))?.id, sent.id);
+      });
+
+      test('a copy op that is stuck is listed, retried and discarded as any '
+          'other, and names its entry', () async {
+        final add = await repo.enqueue(
+          const AddCopyOperation(
+            collectionId: 'gc-1',
+            clientRequestId: 'copy-local',
+            draft: CopyDraft.empty,
+          ),
+        );
+        final removal = await repo.enqueue(removalOf('copy-1'));
+        await repo.park(add.id, error: 'rejected: 409');
+        await repo.park(removal.id, error: 'rejected: 400');
+
+        final stuck = await repo.watchStuckEntries().first;
+
+        expect(stuck.map((e) => e.id), [add.id, removal.id]);
+        expect(stuck.map((e) => e.operation.recordId), ['gc-1', 'gc-1']);
+        expect(stuck.map((e) => SyncOperation.recordIdOf(e.payload)), [
+          'gc-1',
+          'gc-1',
+        ]);
+        expect(await repo.retry(add.id), isTrue);
+        expect(await repo.discardStuck(removal.id), isTrue);
+        expect((await repo.getPendingEntries()).map((e) => e.id), [add.id]);
+      });
+    });
 
     group('getOutstandingEntries() (#121)', () {
       test('returns every entry not completed, in queue order, whatever its '

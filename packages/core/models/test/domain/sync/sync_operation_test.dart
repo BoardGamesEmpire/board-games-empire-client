@@ -585,7 +585,6 @@ void main() {
       copyId: 'copy_1',
       reason: GameRemovalReason.traded,
       removedOn: PartialDate.day(2024, 6, 1),
-      emptied: true,
     );
 
     test('round-trips', () {
@@ -597,7 +596,6 @@ void main() {
       expect(typed.copyId, 'copy_1');
       expect(typed.reason, GameRemovalReason.traded);
       expect(typed.removedOn, PartialDate.day(2024, 6, 1));
-      expect(typed.emptied, isTrue);
       expect(typed.serialized, op.serialized);
     });
 
@@ -608,11 +606,10 @@ void main() {
         'copy_id': 'copy_1',
         'reason': 'Traded',
         'removed_on': '2024-06-01',
-        'emptied': true,
       });
     });
 
-    test('a removal with no reason that emptied nothing writes neither', () {
+    test('a removal with no reason writes none', () {
       final plain = RemoveCopyOperation(
         collectionId: 'col_1',
         copyId: 'copy_1',
@@ -620,12 +617,35 @@ void main() {
       );
 
       expect(plain.toJson().containsKey('reason'), isFalse);
-      expect(plain.toJson().containsKey('emptied'), isFalse);
 
       final round =
           SyncOperation.deserialize(plain.serialized) as RemoveCopyOperation;
       expect(round.reason, isNull);
-      expect(round.emptied, isFalse);
+    });
+
+    test('a payload an earlier build queued, saying it took the last copy, '
+        'still decodes, and is written again without saying so', () {
+      // Earlier builds recorded `emptied`. Nothing reads it any more
+      // (#1134): what a removal took is read off the entry when it matters.
+      final queuedEarlier = {
+        'type': 'remove_collection_copy',
+        'collection_id': 'col_1',
+        'copy_id': 'copy_1',
+        'removed_on': '2024-06-01',
+        'emptied': true,
+      };
+
+      final round = SyncOperation.fromJson(queuedEarlier);
+
+      expect(round, isA<RemoveCopyOperation>());
+      expect((round as RemoveCopyOperation).copyId, 'copy_1');
+      expect(round.removedOn, PartialDate.day(2024, 6, 1));
+      expect(round.toJson(), {
+        'type': 'remove_collection_copy',
+        'collection_id': 'col_1',
+        'copy_id': 'copy_1',
+        'removed_on': '2024-06-01',
+      });
     });
 
     test('a date it cannot read fails the decode without quoting it', () {

@@ -7,6 +7,7 @@ import 'package:drift_storage/src/tables/game_access_table.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
 
+import '../support/collection_snapshots.dart';
 import '../support/fixed_clock.dart';
 import '../support/platform_game_fixture.dart';
 
@@ -67,7 +68,7 @@ void main() {
   /// An entry an earlier hydrate wrote: clean and server-confirmed.
   Future<void> hydratedEntry() async {
     final mark = await repo.removalMark();
-    await repo.mergeFromServer([_server()], removalsSince: mark);
+    await repo.mergeFromServer([_server().snapshot], removalsSince: mark);
   }
 
   /// A hydrated entry the user then removed: a dirty tombstone, with its
@@ -84,11 +85,11 @@ void main() {
       final removal = await removedEntry();
       final mark = await repo.removalMark();
       await repo.reconcileFromServer(
-        _tombstone(),
+        _tombstone().snapshot,
         completedSyncQueueId: removal,
       );
 
-      await repo.mergeFromServer([_server()], removalsSince: mark);
+      await repo.mergeFromServer([_server().snapshot], removalsSince: mark);
 
       expect(await rows(), isEmpty);
     });
@@ -99,7 +100,7 @@ void main() {
       final mark = await repo.removalMark();
       await repo.confirmRemoved(_kServerId, completedSyncQueueId: removal);
 
-      await repo.mergeFromServer([_server()], removalsSince: mark);
+      await repo.mergeFromServer([_server().snapshot], removalsSince: mark);
 
       expect(await rows(), isEmpty);
     });
@@ -113,8 +114,8 @@ void main() {
       // confirmation pruned the rows.
       await seedPlatformGame(db, readableBy: _kUserId);
       await repo.mergeFromServer([
-        _server(),
-        _server(id: 'gc-digital', medium: GameMedium.digital),
+        _server().snapshot,
+        _server(id: 'gc-digital', medium: GameMedium.digital).snapshot,
       ], removalsSince: mark);
 
       expect((await rows()).single.id, 'gc-digital');
@@ -132,7 +133,7 @@ void main() {
       // A hydrate writes the page's summaries before it merges, and the
       // confirmation pruned the rows.
       await seedPlatformGame(db, readableBy: _kUserId);
-      await repo.mergeFromServer([_server()], removalsSince: mark);
+      await repo.mergeFromServer([_server().snapshot], removalsSince: mark);
 
       expect(await platformGameRecords(db, _kUserId), isEmpty);
       expect(await gameRecords(db, _kUserId), isEmpty);
@@ -152,7 +153,7 @@ void main() {
     // confirmation pruned the rows.
     await seedPlatformGame(db, readableBy: _kUserId);
     await repo.mergeFromServer([
-      _server(quantity: 3, updatedAt: DateTime.utc(2026, 11)),
+      _server(quantity: 3, updatedAt: DateTime.utc(2026, 11)).snapshot,
     ], removalsSince: mark);
 
     final row = (await rows()).single;
@@ -166,12 +167,12 @@ void main() {
     await hydratedEntry();
     final mark = await repo.removalMark();
 
-    await repo.mergeFromServer([_tombstone()], removalsSince: mark);
+    await repo.mergeFromServer([_tombstone().snapshot], removalsSince: mark);
     // A hydrate writes the page's summaries before it merges, and the
     // tombstone's merge pruned the rows.
     await seedPlatformGame(db, readableBy: _kUserId);
     await repo.mergeFromServer([
-      _server(quantity: 2, updatedAt: DateTime.utc(2026, 4)),
+      _server(quantity: 2, updatedAt: DateTime.utc(2026, 4)).snapshot,
     ], removalsSince: mark);
 
     final row = (await rows()).single;

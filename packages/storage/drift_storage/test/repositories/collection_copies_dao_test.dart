@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show Value, Variable;
 import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
 import 'package:drift_storage/src/databases/server_database.dart';
@@ -220,6 +220,187 @@ void main() {
     });
   });
 
+  group('reading what is stored', () {
+    test('ofEntry() reads every copy of the entry, one being removed '
+        'included, by id', () async {
+      await dao.replaceAll(_kEntryId, [
+        const CollectionCopy(id: 'copy-2'),
+        _fullCopy,
+        const CollectionCopy(id: 'copy-1'),
+      ]);
+      await dao.replaceAll(_kOtherEntryId, const [
+        CollectionCopy(id: 'copy-other'),
+      ]);
+      await dao.markRemoved('copy-2', at: _kAt);
+
+      expect(await dao.ofEntry(_kEntryId), [
+        const CollectionCopy(id: 'copy-1'),
+        CollectionCopy(id: 'copy-2', removedAt: _kAt),
+        _fullCopy,
+      ]);
+      expect(await dao.ofEntry('gc-unknown'), isEmpty);
+    });
+
+    test("ofEntries() reads several entries' copies at once, and has no key "
+        'for an entry with none', () async {
+      await dao.replaceAll(_kEntryId, [
+        const CollectionCopy(id: 'copy-1'),
+        _fullCopy,
+      ]);
+      await dao.replaceAll(_kOtherEntryId, const [
+        CollectionCopy(id: 'copy-other'),
+      ]);
+
+      final stored = await dao.ofEntries([
+        _kEntryId,
+        _kOtherEntryId,
+        'gc-none',
+      ]);
+
+      expect(stored.keys.toSet(), {_kEntryId, _kOtherEntryId});
+      expect(stored[_kEntryId]!.toSet(), {
+        const CollectionCopy(id: 'copy-1'),
+        _fullCopy,
+      });
+      expect(stored[_kOtherEntryId], const [CollectionCopy(id: 'copy-other')]);
+      expect(await dao.ofEntries(const []), isEmpty);
+    });
+  });
+
+  group('replaceAll() told what is stored', () {
+    /// The row ids SQLite gave the entry's copies: a row written again gets a
+    /// new one.
+    Future<List<int>> rowIds() async {
+      final found = await db
+          .customSelect(
+            'SELECT rowid FROM collection_copies WHERE entry_id = ? '
+            'ORDER BY id',
+            variables: [Variable.withString(_kEntryId)],
+          )
+          .get();
+      return [for (final row in found) row.read<int>('rowid')];
+    }
+
+    test('writes nothing when the owned copies given are the ones '
+        'stored', () async {
+      final copies = [_fullCopy, const CollectionCopy(id: 'copy-1')];
+      await dao.replaceAll(_kEntryId, copies);
+      final before = await rowIds();
+
+      await dao.replaceAll(_kEntryId, [
+        // In another order, and with one the table would not keep anyway.
+        ...copies.reversed,
+        CollectionCopy(id: 'copy-removed', removedAt: _kAt),
+      ], stored: await dao.ofEntry(_kEntryId));
+
+      expect(await rowIds(), before);
+    });
+
+    test('writes them when one differs, is missing, is extra, is being '
+        'removed here or was added here', () async {
+      const kept = CollectionCopy(id: 'copy-1');
+      for (final (stored, wanted) in [
+        ([kept], [kept.copyWith(note: 'Edited')]),
+        ([kept], [kept, const CollectionCopy(id: 'copy-2')]),
+        ([kept, const CollectionCopy(id: 'copy-2')], [kept]),
+        ([kept.copyWith(removedAt: _kAt)], [kept]),
+        ([kept.copyWith(isLocalOnly: true)], [kept]),
+        ([kept], <CollectionCopy>[]),
+      ]) {
+        await dao.replaceAllReplayed(_kEntryId, stored);
+
+        await dao.replaceAll(
+          _kEntryId,
+          wanted,
+          stored: await dao.ofEntry(_kEntryId),
+        );
+
+        expect(await dao.ofEntry(_kEntryId), wanted);
+      }
+    });
+  });
+
+  group('replaceAllReplayed()', () {
+    test('stores a copy being removed here with its mark, and one added '
+        'here as local-only, in place of what was stored', () async {
+      await dao.replaceAll(_kEntryId, const [CollectionCopy(id: 'copy-old')]);
+      final replayed = [
+        _fullCopy,
+        CollectionCopy(id: 'copy-going', removedAt: _kAt),
+        CollectionCopy(id: 'copy-new', createdAt: _kAt, isLocalOnly: true),
+      ];
+
+      await dao.replaceAllReplayed(_kEntryId, replayed);
+
+      expect((await dao.ofEntry(_kEntryId)).toSet(), replayed.toSet());
+    });
+  });
+
+  group('undoing a discarded op', () {
+    setUp(() async {
+      await dao.replaceAllReplayed(_kEntryId, [
+        const CollectionCopy(id: 'server-1'),
+        CollectionCopy(id: 'server-going', removedAt: _kAt),
+        const CollectionCopy(id: 'local-1', isLocalOnly: true),
+        const CollectionCopy(id: 'local-2', isLocalOnly: true),
+        CollectionCopy(id: 'local-going', removedAt: _kAt, isLocalOnly: true),
+      ]);
+      await dao.replaceAllReplayed(_kOtherEntryId, [
+        CollectionCopy(id: 'other-going', removedAt: _kAt, isLocalOnly: true),
+      ]);
+    });
+
+    Future<Set<String>> marked(String entryId) async => {
+      for (final copy in await dao.ofEntry(entryId))
+        if (copy.removedAt != null) copy.id,
+    };
+
+    test('delete() takes one copy of the entry, and none of another', () async {
+      await dao.delete(entryId: _kEntryId, copyId: 'local-1');
+      await dao.delete(entryId: _kEntryId, copyId: 'other-going');
+
+      expect(await ids(_kEntryId), {
+        'server-1',
+        'server-going',
+        'local-2',
+        'local-going',
+      });
+      expect(await ids(_kOtherEntryId), {'other-going'});
+    });
+
+    test("deleteLocalExcept() takes the entry's copies added here that are "
+        'not named, and no copy of the server', () async {
+      await dao.deleteLocalExcept(_kEntryId, {'local-2'});
+
+      expect(await ids(_kEntryId), {'server-1', 'server-going', 'local-2'});
+      expect(await ids(_kOtherEntryId), {'other-going'});
+    });
+
+    test('deleteLocalExcept() with none named takes them all', () async {
+      await dao.deleteLocalExcept(_kEntryId, const {});
+
+      expect(await ids(_kEntryId), {'server-1', 'server-going'});
+    });
+
+    test('unmark() makes one copy owned again', () async {
+      await dao.unmark('server-going');
+
+      expect(await marked(_kEntryId), {'local-going'});
+    });
+
+    test("unmarkAllExcept() makes the entry's copies owned again, but for "
+        'the ones named', () async {
+      await dao.unmarkAllExcept(_kEntryId, {'local-going'});
+
+      expect(await marked(_kEntryId), {'local-going'});
+      expect(await marked(_kOtherEntryId), {'other-going'});
+
+      await dao.unmarkAllExcept(_kEntryId, const {});
+
+      expect(await marked(_kEntryId), isEmpty);
+    });
+  });
+
   group('find()', () {
     test('finds a copy of the entry, one being removed included, and no other '
         "entry's", () async {
@@ -264,20 +445,6 @@ void main() {
       final row = (await rows(_kEntryId)).singleWhere((r) => r.id == 'copy-1');
       expect(row.note, 'Kept');
       expect(CollectionCopiesDao.fromRow(row).isOwned, isFalse);
-    });
-
-    test('markAllRemoved() marks the copies of one entry that are not marked '
-        'yet', () async {
-      await dao.markRemoved('copy-1', at: _kAt);
-      final later = _kAt.add(const Duration(hours: 1));
-
-      await dao.markAllRemoved(_kEntryId, at: later);
-
-      expect(await marks(), {
-        'copy-1': _kAt,
-        'copy-2': later,
-        'copy-other': null,
-      });
     });
   });
 

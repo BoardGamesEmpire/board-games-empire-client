@@ -386,6 +386,85 @@ class SyncQueueRepositoryImpl
   }
 
   @override
+  Future<int> remapCopyId({
+    required String collectionId,
+    required String localId,
+    required String serverId,
+  }) async {
+    checkNotDisposed();
+    if (localId == serverId) return 0;
+
+    return _db.transaction(() async {
+      final removals = await _outstandingRemovalsOf(collectionId, localId);
+      for (final (:id, :removal) in removals) {
+        // Scoped to the user on the write too, as [remapCollectionId] is.
+        await (_db.update(
+          _db.syncQueueTable,
+        )..where((t) => t.id.equals(id) & t.userId.equals(_userId))).write(
+          SyncQueueTableCompanion(
+            payload: Value(
+              _removalOf(
+                removal,
+                collectionId: removal.collectionId,
+                copyId: serverId,
+              ).serialized,
+            ),
+          ),
+        );
+      }
+      return removals.length;
+    });
+  }
+
+  @override
+  Future<int> completeCopyRemovals({
+    required String collectionId,
+    required String copyId,
+  }) async {
+    checkNotDisposed();
+    return _db.transaction(() async {
+      final removals = await _outstandingRemovalsOf(collectionId, copyId);
+      for (final (:id, removal: _) in removals) {
+        // No attempt delivered it, so it keeps no attempt time: the op
+        // delivered last is then never this one while a sent one is kept.
+        await (_db.update(
+          _db.syncQueueTable,
+        )..where((t) => t.id.equals(id) & t.userId.equals(_userId))).write(
+          const SyncQueueTableCompanion(
+            status: Value('completed'),
+            lastAttemptAt: Value(null),
+          ),
+        );
+      }
+      return removals.length;
+    });
+  }
+
+  /// The removals of the copy [copyId] of the entry [collectionId] that are
+  /// not yet completed, each with its queue entry's id.
+  Future<List<({String id, RemoveCopyOperation removal})>>
+  _outstandingRemovalsOf(String collectionId, String copyId) async => [
+    for (final entry in await getOutstandingOpsFor(collectionId))
+      if (entry.operation case final RemoveCopyOperation removal
+          when removal.copyId == copyId)
+        (id: entry.id, removal: removal),
+  ];
+
+  /// [op] naming [collectionId] and [copyId], with every other field as it
+  /// was queued. The one place a removal is rebuilt, so a field added to it
+  /// is carried by the entry's remap and the copy's alike.
+  static RemoveCopyOperation _removalOf(
+    RemoveCopyOperation op, {
+    required String collectionId,
+    required String copyId,
+  }) => RemoveCopyOperation(
+    collectionId: collectionId,
+    copyId: copyId,
+    reason: op.reason,
+    removedOn: op.removedOn,
+  );
+
+  @override
   Future<List<SyncQueueEntry>> getOutstandingOpsFor(
     String collectionId, {
     String? including,
@@ -594,12 +673,10 @@ class SyncQueueRepositoryImpl
         clientRequestId: op.clientRequestId,
         draft: op.draft,
       ),
-      RemoveCopyOperation() => RemoveCopyOperation(
+      RemoveCopyOperation() => _removalOf(
+        op,
         collectionId: newId,
         copyId: op.copyId,
-        reason: op.reason,
-        removedOn: op.removedOn,
-        emptied: op.emptied,
       ),
       CreateHouseholdOperation() => null,
       CreateEventOperation() => null,

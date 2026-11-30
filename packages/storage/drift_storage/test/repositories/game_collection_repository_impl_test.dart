@@ -8,6 +8,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 
+import '../support/collection_snapshots.dart';
 import '../support/fixed_clock.dart';
 import '../support/platform_game_fixture.dart';
 import '../support/system_clock.dart';
@@ -450,14 +451,16 @@ void main() {
         // production: on a server copy of the entry.
         final lastPlayedTimestamp = DateTime.utc(2025, 6);
         await repo.reconcileFromServer(
-          first.copyWith(
-            playCount: 5,
-            playAgain: true,
-            favorite: true,
-            lastPlayed: lastPlayedTimestamp,
-            isDirty: false,
-            isLocalOnly: false,
-          ),
+          first
+              .copyWith(
+                playCount: 5,
+                playAgain: true,
+                favorite: true,
+                lastPlayed: lastPlayedTimestamp,
+                isDirty: false,
+                isLocalOnly: false,
+              )
+              .snapshot,
         );
 
         // Tombstone, then re-add WITHOUT supplying any optional
@@ -741,7 +744,7 @@ void main() {
             medium: _kMedium,
           )).entry;
           await repo.reconcileFromServer(
-            local.copyWith(isDirty: false, isLocalOnly: false),
+            local.copyWith(isDirty: false, isLocalOnly: false).snapshot,
           );
           reset(mockSync);
           _stubMockSyncDefaults(mockSync);
@@ -966,7 +969,7 @@ void main() {
           isLocalOnly: false,
         );
 
-        await repo.reconcileFromServer(serverEntry);
+        await repo.reconcileFromServer(serverEntry.snapshot);
 
         final result = await repo.getCollectionEntry(
           platformGameId: kFixturePlatformGameId,
@@ -998,7 +1001,7 @@ void main() {
           isLocalOnly: false,
         );
         await repo.reconcileFromServer(
-          serverEntry,
+          serverEntry.snapshot,
           completedSyncQueueId: 'sq-add-1',
         );
 
@@ -1021,7 +1024,7 @@ void main() {
             isDirty: false,
             isLocalOnly: false,
           );
-          await repo.reconcileFromServer(serverEntry);
+          await repo.reconcileFromServer(serverEntry.snapshot);
 
           verifyNever(() => mockSync.markCompleted(any()));
         },
@@ -1074,7 +1077,7 @@ void main() {
             updatedAt: now,
           );
 
-          await repo.reconcileFromServer(serverEntry);
+          await repo.reconcileFromServer(serverEntry.snapshot);
 
           final live = await repo.getCollectionEntry(
             platformGameId: kFixturePlatformGameId,
@@ -1102,7 +1105,7 @@ void main() {
           );
 
           await expectLater(
-            () => repo.reconcileFromServer(foreign),
+            () => repo.reconcileFromServer(foreign.snapshot),
             throwsStateError,
           );
         });
@@ -1122,7 +1125,7 @@ void main() {
 
             await expectLater(
               () => repo.reconcileFromServer(
-                foreign,
+                foreign.snapshot,
                 completedSyncQueueId: 'sq-misrouted',
               ),
               throwsStateError,
@@ -1174,7 +1177,7 @@ void main() {
             );
 
             await repo.reconcileFromServer(
-              serverTombstone,
+              serverTombstone.snapshot,
               completedSyncQueueId: 'sq-remove-1',
             );
 
@@ -1254,7 +1257,7 @@ void main() {
               updatedAt: now,
             );
 
-            await repo.reconcileFromServer(serverTombstone);
+            await repo.reconcileFromServer(serverTombstone.snapshot);
 
             // Both tombstones gone.
             expect(await db.select(db.gameCollectionsTable).get(), isEmpty);
@@ -1281,7 +1284,7 @@ void main() {
               updatedAt: now,
             );
 
-            await repo.reconcileFromServer(serverTombstone);
+            await repo.reconcileFromServer(serverTombstone.snapshot);
 
             expect(await db.select(db.gameCollectionsTable).get(), isEmpty);
           },
@@ -1354,7 +1357,7 @@ void main() {
             updatedAt: t0,
           );
           await repo.reconcileFromServer(
-            staleTombstone,
+            staleTombstone.snapshot,
             completedSyncQueueId: 'sq-stale-remove',
           );
 
@@ -1404,7 +1407,7 @@ void main() {
               isDirty: false,
               isLocalOnly: false,
             );
-            await repo.reconcileFromServer(serverEntry);
+            await repo.reconcileFromServer(serverEntry.snapshot);
 
             verify(
               () => mockSync.remapCollectionId(
@@ -1431,7 +1434,7 @@ void main() {
             isDirty: false,
             isLocalOnly: false,
           );
-          await repo.reconcileFromServer(serverEntry);
+          await repo.reconcileFromServer(serverEntry.snapshot);
 
           verifyNever(
             () => mockSync.remapCollectionId(
@@ -1457,7 +1460,7 @@ void main() {
               updatedAt: now,
             );
 
-            await repo.reconcileFromServer(serverEntry);
+            await repo.reconcileFromServer(serverEntry.snapshot);
 
             verifyNever(
               () => mockSync.remapCollectionId(
@@ -1497,7 +1500,7 @@ void main() {
             deletedAt: now,
             updatedAt: now,
           );
-          await repo.reconcileFromServer(serverTombstone);
+          await repo.reconcileFromServer(serverTombstone.snapshot);
 
           verify(
             () => mockSync.remapCollectionId(
@@ -1563,11 +1566,13 @@ void main() {
           medium: _kMedium,
         )).entry;
         await repo.reconcileFromServer(
-          confirmed.copyWith(
-            id: 'server-confirmed-id',
-            isDirty: false,
-            isLocalOnly: false,
-          ),
+          confirmed
+              .copyWith(
+                id: 'server-confirmed-id',
+                isDirty: false,
+                isLocalOnly: false,
+              )
+              .snapshot,
         );
 
         await seedPlatformGame(db, id: 'pg-other');

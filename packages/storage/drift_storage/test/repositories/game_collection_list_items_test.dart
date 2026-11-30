@@ -8,6 +8,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 
+import '../support/collection_snapshots.dart';
 import '../support/system_clock.dart';
 
 class _MockSyncQueue extends Mock implements SyncQueueRepository {}
@@ -101,7 +102,7 @@ void main() {
   ) async {
     final mark = await collection.removalMark();
     await games.cachePlatformGameSummaries([summary]);
-    await collection.mergeFromServer([entry], removalsSince: mark);
+    await collection.mergeFromServer([entry.snapshot], removalsSince: mark);
   }
 
   group('watchCollectionListItems (#259)', () {
