@@ -66,18 +66,21 @@ header, which BoardGameGeek's does not.
 game to the collection (#45). The shell opens it from a game's detail, handing
 over the session's repository and sync sender, the game and the platform game.
 Its `AddToCollectionBloc` writes through
-`GameCollectionRepository.addToCollection`, which queues the add for the server,
-then sends the queued op at once with `sendNow`, as every write that queues one
-does (see the sync queue's README). A send that doesn't get through leaves the
-add queued, and the SnackBar after the sheet closes says whether the server has
-it, hasn't got it yet, or refused it. The sheet can be dismissed while the send
+`GameCollectionRepository.addToCollection`, which queues the add for the server
+as one change for each copy, and one more for a rating or comment on a game
+already owned (#1134). It then sends the queued ops at once, in order, with
+`sendNow`, as every write that queues one does (see the sync queue's README). A
+send that doesn't get through leaves its op queued, and the SnackBar after the
+sheet closes says the worst of their outcomes: refused, then not at the server
+yet, then added. The sheet can be dismissed while the send
 runs: the add goes on, and its SnackBar shows once it settles. If the add
 fails to save after the sheet is gone, a SnackBar says it wasn't added. The
-bloc also looks up the live entry already on the medium chosen, so the sheet
+bloc also watches the live entry already on the medium chosen, so the sheet
 can say what the add makes.
 
 Copies are typed or stepped with the minus and plus buttons beside the field,
-from 1 up to what the server can store.
+from 1 up to what the entry has room for: it owns at most 100. A full entry's
+sheet says so as it opens, with the field read-only, and refuses its submit.
 
 The platform game must already be cached: the entry has an enforced foreign key
 onto its row, which the catalog's detail writes when it shows the game.

@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/migration_policy.dart';
+import 'package:drift_storage/src/tables/collection_copies_table.dart';
 import 'package:drift_storage/src/tables/collection_moves_table.dart';
 import 'package:drift_storage/src/tables/collection_refresh_markers_table.dart';
 import 'package:drift_storage/src/tables/event_access_table.dart';
@@ -49,7 +50,7 @@ part 'server_database.g.dart';
 /// game_access, platform_game_access, events, event_occurrences,
 /// event_attendees, event_policies, event_access, event_generation,
 /// event_moves, list_layouts, event_occurrence_policies, collection_moves,
-/// collection_refresh_markers.
+/// collection_refresh_markers, collection_copies.
 ///
 /// `game_collections` enforces uniqueness on
 /// `(user_id, platform_game_id, medium) WHERE deleted_at IS NULL` via
@@ -59,7 +60,7 @@ part 'server_database.g.dart';
 ///
 /// ## Migrations
 ///
-/// `schemaVersion` is **20**.
+/// `schemaVersion` is **21**.
 ///
 /// - **v1 → v2 (#39):** adds `households.is_dirty` and
 ///   `households.is_local_only`, the optimistic-write flags the household
@@ -186,6 +187,13 @@ part 'server_database.g.dart';
 ///   created empty by one `createTable`, so no table is rebuilt. Nothing
 ///   earlier recorded either, so nothing is backfilled: a cold start reads
 ///   no marker as a collection not yet confirmed.
+/// - **v20 → v21 (#1134):** adds `collection_copies`, the copies each entry
+///   holds, indexed on its entry, and drops `game_collections.release_id`:
+///   each copy has its own edition. One `createTable`, one `createIndex` and
+///   one `dropColumn`. The new table's foreign key points at the existing
+///   `game_collections`, and `ALTER TABLE … DROP COLUMN` works in place, so no
+///   table is rebuilt. Nothing is backfilled: an entry keeps its quantity, and
+///   its copies arrive with the session's first full read.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
@@ -202,7 +210,7 @@ part 'server_database.g.dart';
 /// closure below for the generated `stepByStep(...)` dispatcher. Either
 /// way, the committed schema snapshot must be refreshed:
 /// `melos run schema:dump` writes
-/// `drift_schemas/server/drift_schema_v20.json`, and
+/// `drift_schemas/server/drift_schema_v21.json`, and
 /// `melos run schema:migrations` regenerates `server_database.steps.dart`
 /// plus the `test/drift/` scaffold; the CI schema freshness job
 /// byte-compares the snapshot against a fresh dump.
@@ -229,6 +237,7 @@ part 'server_database.g.dart';
     EventOccurrencePoliciesTable,
     CollectionMovesTable,
     CollectionRefreshMarkersTable,
+    CollectionCopiesTable,
   ],
 )
 class ServerDatabase extends _$ServerDatabase {
@@ -252,7 +261,7 @@ class ServerDatabase extends _$ServerDatabase {
   // `web_storage` (#288).
 
   @override
-  int get schemaVersion => 20;
+  int get schemaVersion => 21;
 
   @override
   MigrationStrategy get migration => bgeMigrationStrategy(
@@ -526,6 +535,21 @@ class ServerDatabase extends _$ServerDatabase {
         // deferred).
         await m.createTable(collectionMovesTable);
         await m.createTable(collectionRefreshMarkersTable);
+      }
+      if (from < 21 && to >= 21) {
+        // v20 → v21 (#1134): the copies each entry holds, and the entry's own
+        // release, which each copy has for itself now. The new table starts
+        // empty and its foreign key points at the existing
+        // `game_collections`, and ALTER TABLE drops the column in place, so no
+        // table is rebuilt and no FK-off wrapper is needed (#54 stays
+        // deferred). DROP COLUMN refuses a column in an index, a foreign key,
+        // a CHECK or a trigger, and `release_id` is in none. Nothing is
+        // backfilled: an entry keeps its quantity with no copies cached, which
+        // is a valid row, and the session's first full read brings them.
+        await m.createTable(collectionCopiesTable);
+        // createTable does not create a table's indexes.
+        await m.createIndex(collectionCopiesEntryIdIdx);
+        await m.dropColumn(gameCollectionsTable, 'release_id');
       }
     },
   );

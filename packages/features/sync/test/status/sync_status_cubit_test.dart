@@ -14,12 +14,11 @@ final SyncQueueEntry _add = _entry(
     localId: 'local-1',
     platformGameId: 'p1',
     medium: 'physical',
-    quantity: 1,
   ).serialized,
 );
 final SyncQueueEntry _update = _entry(
   'q2',
-  const UpdateCollectionOperation(collectionId: 'c-2', quantity: 2).serialized,
+  const UpdateCollectionOperation(collectionId: 'c-2', rating: 2).serialized,
 );
 final SyncQueueEntry _undecodable = _entry(
   'q3',

@@ -23,16 +23,13 @@ class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
 class _MockLogger extends Mock implements BgeLogger {}
 
-const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', quantity: 3);
+const _updateOp = UpdateCollectionOperation(
+  collectionId: 'gc_1',
+  comment: 'better',
+);
 
 const _openKey = Key('test.open_sheet');
-const _quantityInvalid = 'Enter a whole number, 1 or more.';
-const _quantityTooMany = "That's more copies than can be stored.";
-const _cantClear = "A comment can't be removed yet. Change it instead.";
 const _failedTitle = "Couldn't save your changes";
-
-/// The largest quantity the server's `Int` column holds.
-const _storedMax = 2147483647;
 
 void main() {
   late _MockGameCollectionRepository repository;
@@ -42,6 +39,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
+    registerFallbackValue(<ClearableEntryField>{});
     registerFallbackValue(StackTrace.empty);
   });
 
@@ -57,11 +55,11 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenAnswer(
       (_) async => (
@@ -72,21 +70,20 @@ void main() {
     );
   });
 
-  /// The entry the sheet starts from: quantity 2, rating 7, comment 'ok',
-  /// favorite off, play again on. [rating] and [comment] can be unset.
+  /// The entry the sheet starts from: rating 7, comment 'ok', favorite off,
+  /// play again on. [rating] and [comment] can be unset.
   GameCollectionListItem row({
     int? rating = 7,
     String? comment = 'ok',
-    int quantity = 2,
   }) {
-    final base = listItem('gc_1', quantity: quantity);
+    final base = listItem('gc_1');
     return GameCollectionListItem(
       entry: GameCollection(
         id: base.entry.id,
         userId: base.entry.userId,
         platformGameId: base.entry.platformGameId,
         medium: base.entry.medium,
-        quantity: quantity,
+        quantity: base.entry.quantity,
         rating: rating,
         comment: comment,
         playAgain: true,
@@ -104,11 +101,11 @@ void main() {
   void verifyNoUpdate() => verifyNever(
     () => repository.updateCollectionEntry(
       id: any(named: 'id'),
-      quantity: any(named: 'quantity'),
       rating: any(named: 'rating'),
       playAgain: any(named: 'playAgain'),
       favorite: any(named: 'favorite'),
       comment: any(named: 'comment'),
+      clear: any(named: 'clear'),
     ),
   );
 
@@ -216,10 +213,6 @@ void main() {
 
     expect(find.text('Edit Wingspan'), findsOneWidget);
     expect(
-      within(EditCollectionEntrySheet.quantityKey, find.text('2')),
-      findsOneWidget,
-    );
-    expect(
       within(EditCollectionEntrySheet.ratingKey, find.text('7 out of 10')),
       findsOneWidget,
     );
@@ -241,25 +234,74 @@ void main() {
     );
   });
 
-  testWidgets('a rated entry offers no "No rating"', (tester) async {
+  testWidgets('"No rating" on a rated entry clears it', (tester) async {
     await open(tester);
 
+    await pick(tester, EditCollectionEntrySheet.ratingKey, 'No rating');
+    expect(
+      within(EditCollectionEntrySheet.ratingKey, find.text('No rating')),
+      findsOneWidget,
+    );
+    await submit(tester);
+
+    verify(
+      () => repository.updateCollectionEntry(
+        id: 'gc_1',
+        clear: {ClearableEntryField.rating},
+      ),
+    ).called(1);
+    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
+  });
+
+  testWidgets('a rating is cleared from the keyboard alone', (tester) async {
+    await open(tester, item: row(rating: 1));
+    Focus.of(
+      tester.element(
+        within(EditCollectionEntrySheet.ratingKey, find.byType(InkWell)),
+      ),
+    ).requestFocus();
+    await tester.pumpAndSettle();
+
+    // The menu opens on the rating held; "No rating" is the choice above 1.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await submit(tester);
+
+    verify(
+      () => repository.updateCollectionEntry(
+        id: 'gc_1',
+        clear: {ClearableEntryField.rating},
+      ),
+    ).called(1);
+  });
+
+  testWidgets('a screen reader is offered "No rating" on a rated entry, '
+      'unchosen', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
     await tapInView(tester, find.byKey(EditCollectionEntrySheet.ratingKey));
 
     expect(
-      find.descendant(
-        of: find.byType(MenuItemButton),
-        matching: find.text('No rating'),
-      ),
-      findsNothing,
+      nodeFor('No rating'),
+      isSemantics(hasTapAction: true, isSelected: false),
     );
-    expect(
-      find.descendant(
-        of: find.byType(MenuItemButton),
-        matching: find.text('1 out of 10'),
-      ),
-      findsOneWidget,
-    );
+    expect(nodeFor('7 out of 10'), isSemantics(isSelected: true));
+    semantics.dispose();
+  });
+
+  testWidgets('a rating cleared and put back saves nothing', (tester) async {
+    await open(tester);
+
+    await pick(tester, EditCollectionEntrySheet.ratingKey, 'No rating');
+    await pick(tester, EditCollectionEntrySheet.ratingKey, '7 out of 10');
+    await submit(tester);
+
+    verifyNoUpdate();
+    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
   });
 
   testWidgets('an unrated entry starts at and offers "No rating"', (
@@ -281,53 +323,66 @@ void main() {
     );
   });
 
-  testWidgets("emptying a set comment is refused with the can't-clear "
-      'message, and nothing is sent', (tester) async {
-    await open(tester);
+  for (final (what, typed) in [
+    ('an emptied comment', ''),
+    ('a comment of only whitespace', '   '),
+  ]) {
+    testWidgets('$what clears it', (tester) async {
+      await open(tester);
 
-    await type(tester, EditCollectionEntrySheet.commentKey, '   ');
-    await submit(tester);
+      await type(tester, EditCollectionEntrySheet.commentKey, typed);
+      await submit(tester);
 
-    expect(find.text(_cantClear), findsOneWidget);
-    verifyNoUpdate();
-    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
-  });
+      verify(
+        () => repository.updateCollectionEntry(
+          id: 'gc_1',
+          clear: {ClearableEntryField.comment},
+        ),
+      ).called(1);
+      expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
+    });
+  }
 
-  testWidgets('a blank comment on an entry with none is fine', (tester) async {
-    await open(tester, item: row(comment: null));
+  testWidgets('clearing what was never set saves nothing', (tester) async {
+    await open(tester, item: row(rating: null, comment: null));
 
+    await pick(tester, EditCollectionEntrySheet.ratingKey, 'No rating');
     await type(tester, EditCollectionEntrySheet.commentKey, '  ');
     await submit(tester);
 
-    expect(find.text(_cantClear), findsNothing);
     verifyNoUpdate();
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
   });
 
-  testWidgets('the quantity stops at maxQuantity', (tester) async {
+  testWidgets('setting a rating and emptying the comment queues one change '
+      'with both', (tester) async {
     await open(tester);
 
-    await type(
-      tester,
-      EditCollectionEntrySheet.quantityKey,
-      '${_storedMax + 1}',
-    );
+    await pick(tester, EditCollectionEntrySheet.ratingKey, '9 out of 10');
+    await type(tester, EditCollectionEntrySheet.commentKey, '');
     await submit(tester);
-    expect(find.text(_quantityTooMany), findsOneWidget);
-    verifyNoUpdate();
 
-    await type(tester, EditCollectionEntrySheet.quantityKey, '0');
-    await submit(tester);
-    expect(find.text(_quantityInvalid), findsOneWidget);
-    verifyNoUpdate();
-
-    await type(tester, EditCollectionEntrySheet.quantityKey, '$_storedMax');
-    await submit(tester);
-    expect(find.text(_quantityTooMany), findsNothing);
-    expect(find.text(_quantityInvalid), findsNothing);
     verify(
-      () => repository.updateCollectionEntry(id: 'gc_1', quantity: _storedMax),
+      () => repository.updateCollectionEntry(
+        id: 'gc_1',
+        rating: 9,
+        clear: {ClearableEntryField.comment},
+      ),
     ).called(1);
+  });
+
+  // Each copy is added and removed on its own (#1134).
+  testWidgets('has no copies field', (tester) async {
+    await open(tester);
+
+    expect(find.text('Copies'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(EditCollectionEntrySheet.sheetKey),
+        matching: find.byType(TextField),
+      ),
+      findsOne,
+    );
   });
 
   testWidgets('save submits the whole form and closes on saved', (
@@ -335,11 +390,12 @@ void main() {
   ) async {
     await open(tester);
 
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
 
-    verify(() => repository.updateCollectionEntry(id: 'gc_1', quantity: 3))
-        .called(1);
+    verify(
+      () => repository.updateCollectionEntry(id: 'gc_1', comment: 'better'),
+    ).called(1);
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
   });
 
@@ -357,11 +413,12 @@ void main() {
     );
     expect(Navigator.of(sheet), isNot(same(Navigator.of(opener))));
 
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
 
-    verify(() => repository.updateCollectionEntry(id: 'gc_1', quantity: 3))
-        .called(1);
+    verify(
+      () => repository.updateCollectionEntry(id: 'gc_1', comment: 'better'),
+    ).called(1);
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
     expect(find.byKey(_openKey), findsOneWidget);
   });
@@ -382,27 +439,27 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenThrow(StateError('disposed'));
     await open(tester);
 
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
 
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
     expect(find.text(_failedTitle), findsOneWidget);
     expect(
-      within(EditCollectionEntrySheet.quantityKey, find.text('3')),
+      within(EditCollectionEntrySheet.commentKey, find.text('better')),
       findsOneWidget,
     );
 
     // Editing retires the failure: it was about what was there before.
-    await type(tester, EditCollectionEntrySheet.quantityKey, '4');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better yet');
     expect(find.text(_failedTitle), findsNothing);
   });
 
@@ -411,15 +468,15 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenThrow(StateError('disposed'));
     await open(tester);
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
     expect(find.text(_failedTitle), findsOneWidget);
     expect(bloc.state.action, CollectionEntryAction.saveFailed);
@@ -434,62 +491,6 @@ void main() {
 
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
     expect(find.text(_failedTitle), findsNothing);
-  });
-
-  testWidgets('an edit refused at the limit shows the copies error', (
-    tester,
-  ) async {
-    when(
-      () => repository.updateCollectionEntry(
-        id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
-        rating: any(named: 'rating'),
-        playAgain: any(named: 'playAgain'),
-        favorite: any(named: 'favorite'),
-        comment: any(named: 'comment'),
-      ),
-    ).thenThrow(const CollectionQuantityLimitExceeded(quantity: 3));
-    await open(tester);
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
-
-    await submit(tester);
-
-    expect(bloc.state.action, CollectionEntryAction.saveQuantityTooMany);
-    expect(find.text(_quantityTooMany), findsOneWidget);
-    expect(find.text(_failedTitle), findsNothing);
-    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
-    expect(
-      within(EditCollectionEntrySheet.quantityKey, find.text('3')),
-      findsOneWidget,
-    );
-    expect(
-      tester
-          .widget<EditableText>(
-            find.descendant(
-              of: find.byKey(EditCollectionEntrySheet.quantityKey),
-              matching: find.byType(EditableText),
-            ),
-          )
-          .focusNode
-          .hasFocus,
-      isTrue,
-    );
-
-    // Editable again, and editing the copies retires the error.
-    await type(tester, EditCollectionEntrySheet.quantityKey, '4');
-    expect(find.text(_quantityTooMany), findsNothing);
-
-    await submit(tester);
-    verify(
-      () => repository.updateCollectionEntry(
-        id: any(named: 'id'),
-        quantity: 4,
-        rating: any(named: 'rating'),
-        playAgain: any(named: 'playAgain'),
-        favorite: any(named: 'favorite'),
-        comment: any(named: 'comment'),
-      ),
-    ).called(1);
   });
 
   testWidgets('one save carries a changed rating, favorite and play again', (
@@ -531,11 +532,11 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenAnswer((_) => held.future);
     await open(tester);

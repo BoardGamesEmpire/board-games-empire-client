@@ -17,6 +17,7 @@ import 'generated/schema_v18.dart' as v18;
 import 'generated/schema_v19.dart' as v19;
 import 'generated/schema_v2.dart' as v2;
 import 'generated/schema_v20.dart' as v20;
+import 'generated/schema_v21.dart' as v21;
 import 'generated/schema_v3.dart' as v3;
 import 'generated/schema_v4.dart' as v4;
 import 'generated/schema_v5.dart' as v5;
@@ -1798,4 +1799,217 @@ void main() {
       },
     );
   });
+
+  // Data-integrity coverage for v20 → v21 (#1134): the step creates
+  // `collection_copies`, empty, and drops `game_collections.release_id`, which
+  // named an entry's edition until each copy had its own. Every other column
+  // of an entry must come through as it was, its quantity included: an entry
+  // whose copies no read has brought yet is a valid row.
+  test('v20 to v21 keeps every entry, its quantity and its other columns, and '
+      'drops release_id', () async {
+    const at = '2024-01-15T10:30:00.000Z';
+    const later = '2024-02-15T10:30:00.000Z';
+
+    await verifier.testWithDataIntegrity(
+      oldVersion: 20,
+      newVersion: 21,
+      createOld: v20.DatabaseAtV20.new,
+      createNew: v21.DatabaseAtV21.new,
+      openTestedDatabase: ServerDatabase.new,
+      createItems: (batch, oldDb) {
+        batch
+          ..insert(oldDb.games, _v20Game)
+          ..insert(oldDb.platformGames, _v20PlatformGame)
+          ..insertAll(oldDb.gameCollections, const [
+            // Every column set, so one the step disturbed would show.
+            v20.GameCollectionsData(
+              id: 'gc_v20_live',
+              userId: 'user_v20_1',
+              platformGameId: 'pg_v20_1',
+              medium: 'Physical',
+              releaseId: 'rel_v20_1',
+              quantity: 2,
+              rating: 8,
+              playCount: 5,
+              playAgain: 1,
+              favorite: 0,
+              comment: 'Lent out',
+              lastPlayed: later,
+              lastUpdated: later,
+              isDirty: 1,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: later,
+            ),
+            // A tombstone, and an entry with no release.
+            v20.GameCollectionsData(
+              id: 'gc_v20_removed',
+              userId: 'user_v20_1',
+              platformGameId: 'pg_v20_1',
+              medium: 'Physical',
+              releaseId: 'rel_v20_2',
+              quantity: 3,
+              isDirty: 1,
+              isLocalOnly: 0,
+              deletedAt: later,
+              createdAt: at,
+              updatedAt: later,
+            ),
+            v20.GameCollectionsData(
+              id: 'gc_v20_digital',
+              userId: 'user_v20_2',
+              platformGameId: 'pg_v20_1',
+              medium: 'Digital',
+              quantity: 1,
+              isDirty: 0,
+              isLocalOnly: 1,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ]);
+      },
+      validateItems: (newDb) async {
+        expect(await newDb.select(newDb.gameCollections).get(), const [
+          v21.GameCollectionsData(
+            id: 'gc_v20_live',
+            userId: 'user_v20_1',
+            platformGameId: 'pg_v20_1',
+            medium: 'Physical',
+            quantity: 2,
+            rating: 8,
+            playCount: 5,
+            playAgain: 1,
+            favorite: 0,
+            comment: 'Lent out',
+            lastPlayed: later,
+            lastUpdated: later,
+            isDirty: 1,
+            isLocalOnly: 0,
+            createdAt: at,
+            updatedAt: later,
+          ),
+          v21.GameCollectionsData(
+            id: 'gc_v20_removed',
+            userId: 'user_v20_1',
+            platformGameId: 'pg_v20_1',
+            medium: 'Physical',
+            quantity: 3,
+            isDirty: 1,
+            isLocalOnly: 0,
+            deletedAt: later,
+            createdAt: at,
+            updatedAt: later,
+          ),
+          v21.GameCollectionsData(
+            id: 'gc_v20_digital',
+            userId: 'user_v20_2',
+            platformGameId: 'pg_v20_1',
+            medium: 'Digital',
+            quantity: 1,
+            isDirty: 0,
+            isLocalOnly: 1,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        ]);
+        // Nothing earlier recorded a copy, and nothing is made up.
+        expect(await newDb.select(newDb.collectionCopies).get(), isEmpty);
+        final columns = await newDb
+            .customSelect(
+              "SELECT name FROM pragma_table_info('game_collections')",
+            )
+            .get();
+        expect(
+          columns.map((row) => row.read<String>('name')),
+          isNot(contains('release_id')),
+        );
+      },
+    );
+  });
+
+  // The upgraded database as the app opens it: foreign keys are off during
+  // the step and on again after it, so the cascade has to hold for a database
+  // that held entries before the table existed.
+  test('deleting an entry deletes its copies in a database upgraded from '
+      'v20', () async {
+    final schema = await verifier.schemaAt(20);
+    const at = '2024-01-15T10:30:00.000Z';
+    final oldDb = v20.DatabaseAtV20(schema.newConnection());
+    await oldDb.into(oldDb.games).insert(_v20Game);
+    await oldDb.into(oldDb.platformGames).insert(_v20PlatformGame);
+    for (final (id, medium) in [
+      ('gc_v20_1', 'Physical'),
+      ('gc_v20_2', 'Digital'),
+    ]) {
+      await oldDb
+          .into(oldDb.gameCollections)
+          .insert(
+            v20.GameCollectionsData(
+              id: id,
+              userId: 'user_v20_1',
+              platformGameId: 'pg_v20_1',
+              medium: medium,
+              releaseId: 'rel_v20_1',
+              quantity: 2,
+              isDirty: 0,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          );
+    }
+    await oldDb.close();
+
+    final db = ServerDatabase(schema.newConnection());
+    addTearDown(db.close);
+    for (final entryId in ['gc_v20_1', 'gc_v20_2']) {
+      await db
+          .into(db.collectionCopiesTable)
+          .insert(
+            CollectionCopiesTableCompanion.insert(
+              id: 'copy_of_$entryId',
+              entryId: entryId,
+            ),
+          );
+    }
+
+    await (db.delete(
+      db.gameCollectionsTable,
+    )..where((t) => t.id.equals('gc_v20_1'))).go();
+
+    final left = await db.select(db.collectionCopiesTable).get();
+    expect(left.map((copy) => copy.id), ['copy_of_gc_v20_2']);
+  });
 }
+
+const _v20Game = v20.GamesData(
+  id: 'g_v20_1',
+  title: 'Brass: Birmingham',
+  contentType: 'BaseGame',
+  totalPlayCount: 0,
+  ownedByCount: 1,
+  categoriesJson: '[]',
+  mechanicsJson: '[]',
+  designersJson: '[]',
+  publishersJson: '[]',
+  tagsJson: '[]',
+  baseGamesJson: '[]',
+  reach: 'Public',
+  createdAt: '2024-01-15T10:30:00.000Z',
+  updatedAt: '2024-01-15T10:30:00.000Z',
+);
+
+const _v20PlatformGame = v20.PlatformGamesData(
+  id: 'pg_v20_1',
+  gameId: 'g_v20_1',
+  platformId: 'plat_tabletop',
+  platformName: 'Tabletop',
+  supportsSolo: 1,
+  supportsLocal: 1,
+  supportsOnline: 0,
+  hasAsyncPlay: 0,
+  hasRealtime: 0,
+  hasTutorial: 0,
+  createdAt: '2024-01-15T10:30:00.000Z',
+  updatedAt: '2024-01-15T10:30:00.000Z',
+);

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
@@ -22,8 +23,12 @@ const _queuedOp = AddToCollectionOperation(
   localId: 'gc_1',
   platformGameId: 'pg_1',
   medium: 'Physical',
-  quantity: 1,
 );
+
+/// What the repository queued for an add of one copy.
+const List<QueuedCollectionOp> _queued = [
+  (syncQueueId: 'sq_1', operation: _queuedOp),
+];
 
 const _openKey = Key('test.open_sheet');
 const _homeKey = Key('test.home');
@@ -32,15 +37,23 @@ const _mediumRequired = 'Choose physical or digital.';
 const _platformRequired = 'Choose a platform.';
 const Set<GameMedium> _both = {GameMedium.physical, GameMedium.digital};
 const _quantityInvalid = 'Enter a whole number, 1 or more.';
-const _quantityTooMany = "That's more copies than can be stored.";
+const _tooMany100 = 'You can add up to 100 copies. An entry holds at most 100.';
+const _tooMany7 = 'You can add up to 7 copies. An entry holds at most 100.';
+const _tooMany1 = 'You can add 1 copy. An entry holds at most 100.';
+const _copiesFull =
+    'You already have 100 copies of this. An entry holds at most 100.';
 const _failedTitle = "Couldn't add the game";
 
-/// The largest quantity the server's `Int` column holds.
-const _storedMax = 2147483647;
+/// The most copies an entry can own.
+const _storedMax = 100;
 
 void main() {
   late _MockGameCollectionRepository repository;
   late _MockSyncOperationSender sender;
+
+  /// The entries stored, which the repository's watches follow.
+  late Map<(String, GameMedium), GameCollection> stored;
+  late StreamController<void> storedChanged;
   late FakeSessionLease lease;
 
   /// What the sheet resolved to, once it has.
@@ -115,12 +128,25 @@ void main() {
         .thenAnswer((_) async => const SyncDelivered());
     result = null;
     resolved = false;
-    when(
-      () => repository.getCollectionEntry(
-        platformGameId: any(named: 'platformGameId'),
-        medium: any(named: 'medium'),
-      ),
-    ).thenAnswer((_) async => null);
+    stored = {};
+    storedChanged = StreamController<void>.broadcast();
+    addTearDown(storedChanged.close);
+    when(() => repository.watchEntriesForPlatformGames(any())).thenAnswer((
+      invocation,
+    ) {
+      final ids = invocation.positionalArguments.single as Set<String>;
+      List<GameCollection> entries() => [
+        for (final entry in stored.values)
+          if (ids.contains(entry.platformGameId)) entry,
+      ];
+      return Stream.multi((watcher) {
+        watcher.add(entries());
+        final changes = storedChanged.stream.listen(
+          (_) => watcher.add(entries()),
+        );
+        watcher.onCancel = changes.cancel;
+      });
+    });
     when(
       () => repository.addToCollection(
         platformGameId: any(named: 'platformGameId'),
@@ -130,27 +156,28 @@ void main() {
         comment: any(named: 'comment'),
       ),
     ).thenAnswer(
-      (_) async => (entry: entry(), syncQueueId: 'sq_1', operation: _queuedOp),
+      (_) async => (entry: entry(), queued: _queued),
     );
   });
 
+  /// Stores [quantity] copies, whoever put them there: the user's, or a
+  /// hydrate's under an open sheet. None is no entry.
   void owning(
     GameMedium medium,
     int quantity, {
     String platformGameId = 'pg_1',
-  }) =>
-      when(
-        () => repository.getCollectionEntry(
-          platformGameId: platformGameId,
-          medium: medium,
-        ),
-      ).thenAnswer(
-        (_) async => entry(
-          platformGameId: platformGameId,
-          medium: medium,
-          quantity: quantity,
-        ),
+  }) {
+    if (quantity == 0) {
+      stored.remove((platformGameId, medium));
+    } else {
+      stored[(platformGameId, medium)] = entry(
+        platformGameId: platformGameId,
+        medium: medium,
+        quantity: quantity,
       );
+    }
+    storedChanged.add(null);
+  }
 
   void verifyNoAdd() => verifyNever(
     () => repository.addToCollection(
@@ -176,7 +203,8 @@ void main() {
     WidgetTester tester, {
     List<CollectionAddOption>? options,
     String? platformGameId,
-    TextScaler textScaler = TextScaler.noScaling,
+    TextScaler? textScaler,
+    ThemeData? theme,
     bool pushed = false,
     bool nested = false,
   }) async {
@@ -202,14 +230,16 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: BgeTheme.light(),
+        theme: theme ?? BgeTheme.light(),
         localizationsDelegates:
             GameCollectionLocalizations.localizationsDelegates,
         supportedLocales: GameCollectionLocalizations.supportedLocales,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: textScaler),
-          child: child!,
-        ),
+        builder: (context, child) => textScaler == null
+            ? child!
+            : MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+                child: child!,
+              ),
         home: pushed
             ? Scaffold(
                 body: Builder(
@@ -470,24 +500,11 @@ void main() {
     }
 
     // The bloc is told each start, so a note can follow it.
-    verify(
-      () => repository.getCollectionEntry(
-        platformGameId: 'pg_tabletop',
-        medium: GameMedium.physical,
-      ),
-    ).called(1);
-    verify(
-      () => repository.getCollectionEntry(
-        platformGameId: 'pg_steam',
-        medium: GameMedium.digital,
-      ),
-    ).called(1);
-    verifyNever(
-      () => repository.getCollectionEntry(
-        platformGameId: 'pg_1',
-        medium: any(named: 'medium'),
-      ),
-    );
+    verify(() => repository.watchEntriesForPlatformGames({'pg_tabletop'}))
+        .called(1);
+    verify(() => repository.watchEntriesForPlatformGames({'pg_steam'}))
+        .called(1);
+    verifyNever(() => repository.watchEntriesForPlatformGames({'pg_1'}));
   });
 
   testWidgets('the user can change the starting medium', (tester) async {
@@ -855,13 +872,7 @@ void main() {
   testWidgets('a sheet dismissed while its add is written says so when the '
       'write fails', (tester) async {
     final write =
-        Completer<
-          ({
-            GameCollection entry,
-            String syncQueueId,
-            AddToCollectionOperation operation,
-          })
-        >();
+        Completer<({GameCollection entry, List<QueuedCollectionOp> queued})>();
     when(
       () => repository.addToCollection(
         platformGameId: any(named: 'platformGameId'),
@@ -939,7 +950,7 @@ void main() {
     ('abc', false),
     ('', false),
     (' 2 ', true),
-    ('2147483648', false),
+    ('101', false),
   ]) {
     testWidgets('copies "$typed" ${ok ? 'adds' : 'is refused'}', (
       tester,
@@ -962,7 +973,7 @@ void main() {
         verifyNoAdd();
         expect(
           find.text(
-            typed == '2147483648' ? _quantityTooMany : _quantityInvalid,
+            typed == '101' ? _tooMany100 : _quantityInvalid,
           ),
           findsOneWidget,
         );
@@ -971,16 +982,15 @@ void main() {
     });
   }
 
-  testWidgets('copies over the stored limit with what is already there are '
-      'refused', (tester) async {
+  testWidgets('an owned game takes at most the copies left', (tester) async {
     owning(GameMedium.physical, _storedMax - 7);
     await open(tester);
     await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
 
-    await type(tester, AddToCollectionSheet.quantityKey, '10');
+    await type(tester, AddToCollectionSheet.quantityKey, '8');
     await submit(tester);
 
-    expect(find.text(_quantityTooMany), findsOneWidget);
+    expect(find.text(_tooMany7), findsOneWidget);
     verifyNoAdd();
 
     await type(tester, AddToCollectionSheet.quantityKey, '7');
@@ -1004,9 +1014,28 @@ void main() {
     await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
     await submit(tester);
 
-    expect(find.text(_quantityTooMany), findsOneWidget);
+    expect(find.text(_tooMany7), findsOneWidget);
     verifyNoAdd();
   });
+
+  bool copiesFocused(WidgetTester tester) => tester
+      .widget<EditableText>(
+        find.descendant(
+          of: find.byKey(AddToCollectionSheet.quantityKey),
+          matching: find.byType(EditableText),
+        ),
+      )
+      .focusNode
+      .hasFocus;
+
+  /// The live regions a screen reader hears [message] from.
+  Iterable<SemanticsNode> liveRegionsSaying(String message) => find.semantics
+      .byPredicate(
+        (node) =>
+            node.getSemanticsData().flagsCollection.isLiveRegion &&
+            node.getSemanticsData().label == message,
+      )
+      .evaluate();
 
   /// What the copies field holds.
   String copiesText(WidgetTester tester) => tester
@@ -1075,7 +1104,7 @@ void main() {
     expect(find.text(_quantityInvalid), findsNothing);
   });
 
-  testWidgets('plus stops where the total reaches what can be stored', (
+  testWidgets('plus stops where the total reaches the most an entry holds', (
     tester,
   ) async {
     owning(GameMedium.physical, _storedMax - 2);
@@ -1085,20 +1114,7 @@ void main() {
     await increase(tester);
     await increase(tester);
     expect(copiesText(tester), '2');
-    expect(find.text(_quantityTooMany), findsNothing);
-  });
-
-  testWidgets('plus does nothing to copies that are not a number when no '
-      'more can be stored', (tester) async {
-    owning(GameMedium.physical, _storedMax);
-    await open(tester);
-    await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
-    await type(tester, AddToCollectionSheet.quantityKey, '');
-
-    await increase(tester);
-
-    expect(copiesText(tester), '');
-    expect(find.text(_quantityTooMany), findsNothing);
+    expect(find.textContaining('An entry holds at most'), findsNothing);
   });
 
   testWidgets('a step button at its limit keeps the focus and reads as '
@@ -1302,49 +1318,33 @@ void main() {
       ).thenAnswer((invocation) async {
         if (!refused) {
           refused = true;
-          throw const CollectionQuantityLimitExceeded(
-            quantity: 10,
+          throw const CollectionCopyLimitExceeded(
+            requested: 10,
             held: _storedMax - 7,
           );
         }
-        return (entry: entry(), syncQueueId: 'sq_1', operation: _queuedOp);
+        return (entry: entry(), queued: _queued);
       });
     }
 
-    bool copiesFocused(WidgetTester tester) => tester
-        .widget<EditableText>(
-          find.descendant(
-            of: find.byKey(AddToCollectionSheet.quantityKey),
-            matching: find.byType(EditableText),
-          ),
-        )
-        .focusNode
-        .hasFocus;
-
-    testWidgets('a submit that beats the lookup and passes the limit shows '
+    testWidgets('a submit that beats the watch and passes the limit shows '
         'the copies error', (tester) async {
       refuseFirstAdd();
-      // The lookup never answers, so the form has no entry to check against.
-      final lookup = Completer<GameCollection?>();
-      when(
-        () => repository.getCollectionEntry(
-          platformGameId: any(named: 'platformGameId'),
-          medium: any(named: 'medium'),
-        ),
-      ).thenAnswer((_) => lookup.future);
+      // The watch never answers, so the form has no entry to check against.
+      when(() => repository.watchEntriesForPlatformGames(any()))
+          .thenAnswer((_) => Stream.multi((_) {}));
       await open(tester);
       await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
       await type(tester, AddToCollectionSheet.quantityKey, '10');
 
       await submit(tester);
 
-      expect(find.text(_quantityTooMany), findsOneWidget);
+      expect(find.text(_tooMany7), findsOneWidget);
       expect(find.text(_failedTitle), findsNothing);
       expect(find.byKey(AddToCollectionSheet.sheetKey), findsOneWidget);
       expect(copiesText(tester), '10');
       expect(copiesFocused(tester), isTrue);
       expect(resolved, isFalse);
-      lookup.complete(null);
     });
 
     testWidgets('picking another medium after a refusal drops the error and '
@@ -1354,10 +1354,10 @@ void main() {
       await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
       await type(tester, AddToCollectionSheet.quantityKey, '10');
       await submit(tester);
-      expect(find.text(_quantityTooMany), findsOneWidget);
+      expect(find.text(_tooMany7), findsOneWidget);
 
       await pick(tester, AddToCollectionSheet.mediumKey, 'Digital');
-      expect(find.text(_quantityTooMany), findsNothing);
+      expect(find.text(_tooMany7), findsNothing);
 
       await submit(tester);
 
@@ -1378,16 +1378,17 @@ void main() {
       await open(tester);
       await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
       await type(tester, AddToCollectionSheet.quantityKey, '10');
-      // Stored since the lookup: the refusal counts these.
-      owning(GameMedium.physical, _storedMax - 7);
 
+      // The refusal counts copies the watch hasn't said are there.
       await submit(tester);
-      expect(find.text(_quantityTooMany), findsOneWidget);
+      expect(find.text(_tooMany7), findsOneWidget);
+      // The note above counts them too, not the five it read before.
+      expect(find.text('You have 93 physical copies.'), findsOneWidget);
 
       // Past what the stored entry leaves room for, the form's own check
       // keeps the error rather than sending what will be refused again.
       await type(tester, AddToCollectionSheet.quantityKey, '8');
-      expect(find.text(_quantityTooMany), findsOneWidget);
+      expect(find.text(_tooMany7), findsOneWidget);
       await submit(tester);
       verify(
         () => repository.addToCollection(
@@ -1400,7 +1401,11 @@ void main() {
       ).called(1);
 
       await type(tester, AddToCollectionSheet.quantityKey, '7');
-      expect(find.text(_quantityTooMany), findsNothing);
+      expect(find.text(_tooMany7), findsNothing);
+      expect(
+        find.text('You have 93 physical copies. Adding 7 makes 100.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('editing the copies clears the error and the next submit is '
@@ -1410,10 +1415,10 @@ void main() {
       await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
       await type(tester, AddToCollectionSheet.quantityKey, '10');
       await submit(tester);
-      expect(find.text(_quantityTooMany), findsOneWidget);
+      expect(find.text(_tooMany7), findsOneWidget);
 
       await type(tester, AddToCollectionSheet.quantityKey, '3');
-      expect(find.text(_quantityTooMany), findsNothing);
+      expect(find.text(_tooMany7), findsNothing);
 
       await submit(tester);
 
@@ -1426,7 +1431,315 @@ void main() {
       ).called(1);
       expect(resolved, isTrue);
     });
+
+    testWidgets('a submit that a sync filled the entry under says the entry '
+        'is full', (tester) async {
+      final semantics = tester.ensureSemantics();
+      when(
+        () => repository.addToCollection(
+          platformGameId: any(named: 'platformGameId'),
+          medium: any(named: 'medium'),
+          quantity: any(named: 'quantity'),
+          rating: any(named: 'rating'),
+          comment: any(named: 'comment'),
+        ),
+      ).thenAnswer((_) async {
+        owning(GameMedium.physical, _storedMax);
+        throw const CollectionCopyLimitExceeded(
+          requested: 1,
+          held: _storedMax,
+        );
+      });
+      owning(GameMedium.physical, _storedMax - 1);
+      await open(tester);
+      await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
+
+      await submit(tester);
+
+      expect(find.text(_copiesFull), findsOneWidget);
+      expect(liveRegionsSaying(_copiesFull), hasLength(1));
+      expect(copiesFocused(tester), isTrue);
+      expect(find.text(_failedTitle), findsNothing);
+      semantics.dispose();
+    });
   });
+
+  group('at a hundred owned (#1134)', () {
+    final full = find.byKey(AddToCollectionSheet.fullKey);
+
+    /// Opens the sheet on Tabletop, whose one medium is chosen already, with
+    /// [owned] physical copies stored.
+    Future<void> openOwning(WidgetTester tester, int owned) async {
+      owning(GameMedium.physical, owned, platformGameId: 'pg_tabletop');
+      await open(tester, options: [option(onTabletop)]);
+    }
+
+    testWidgets('the sheet opens saying so, once, and heard', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await openOwning(tester, _storedMax);
+
+      expect(full, findsOneWidget);
+      expect(find.text(_copiesFull), findsOneWidget);
+      expect(liveRegionsSaying(_copiesFull), hasLength(1));
+      // The reason says what is owned; a second count would only repeat it.
+      expect(find.byKey(AddToCollectionSheet.existingKey), findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets('an entry holding more, from before the limit, is full too', (
+      tester,
+    ) async {
+      const owns120 =
+          'You already have 120 copies of this. An entry holds at most 100.';
+      await openOwning(tester, _storedMax + 20);
+
+      expect(find.text(owns120), findsOneWidget);
+      await submit(tester);
+      verifyNoAdd();
+      expect(shows(AddToCollectionSheet.quantityKey, owns120), findsOne);
+      expect(find.text(owns120), findsOneWidget);
+    });
+
+    testWidgets('the copies field stays, read-only, with its value', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await openOwning(tester, _storedMax);
+
+      final field = tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(AddToCollectionSheet.quantityKey),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(field.readOnly, isTrue);
+      expect(field.enabled, isNot(false));
+      expect(copiesText(tester), '1');
+
+      for (final key in [
+        AddToCollectionSheet.quantityDecreaseKey,
+        AddToCollectionSheet.quantityIncreaseKey,
+      ]) {
+        expect(
+          tester.getSemantics(find.byKey(key)),
+          isSemantics(
+            isButton: true,
+            hasEnabledState: true,
+            isEnabled: false,
+            hasTapAction: false,
+          ),
+        );
+      }
+      await increase(tester);
+      expect(copiesText(tester), '1');
+      semantics.dispose();
+    });
+
+    testWidgets('the submit is refused with the reason announced', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await openOwning(tester, _storedMax);
+      expect(
+        find.semantics.byLabel('Add to collection').evaluate().single,
+        isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
+      );
+      final before = liveRegionsSaying(_copiesFull).single.id;
+
+      await submit(tester);
+
+      verifyNoAdd();
+      expect(find.byKey(AddToCollectionSheet.sheetKey), findsOneWidget);
+      // The field's error now, in place of the note: a new live region, so it
+      // is said again, and one, so it is said once.
+      expect(full, findsNothing);
+      expect(shows(AddToCollectionSheet.quantityKey, _copiesFull), findsOne);
+      expect(find.text(_copiesFull), findsOneWidget);
+      expect(liveRegionsSaying(_copiesFull).single.id, isNot(before));
+      expect(copiesFocused(tester), isTrue);
+
+      // A second submit is refused the same way.
+      await submit(tester);
+      verifyNoAdd();
+      expect(find.text(_copiesFull), findsOneWidget);
+      expect(copiesFocused(tester), isTrue);
+      semantics.dispose();
+    });
+
+    testWidgets('tabbing past the copies says nothing more', (tester) async {
+      await openOwning(tester, _storedMax);
+
+      await tester.tap(find.byKey(AddToCollectionSheet.quantityKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AddToCollectionSheet.commentKey));
+      await tester.pumpAndSettle();
+
+      expect(full, findsOneWidget);
+      expect(find.text(_copiesFull), findsOneWidget);
+    });
+
+    testWidgets('what is stored changing under the open sheet moves the '
+        'bound and the message', (tester) async {
+      await openOwning(tester, _storedMax - 1);
+      expect(find.text(_copiesFull), findsNothing);
+      await type(tester, AddToCollectionSheet.quantityKey, '2');
+      await submit(tester);
+      expect(find.text(_tooMany1), findsOneWidget);
+
+      owning(GameMedium.physical, _storedMax, platformGameId: 'pg_tabletop');
+      await tester.pumpAndSettle();
+      expect(find.text(_tooMany1), findsNothing);
+      expect(find.text(_copiesFull), findsOneWidget);
+      expect(copiesText(tester), '2');
+      await submit(tester);
+      verifyNoAdd();
+
+      // Two sold elsewhere: the copies typed fit again, and nothing says
+      // otherwise.
+      owning(
+        GameMedium.physical,
+        _storedMax - 2,
+        platformGameId: 'pg_tabletop',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(_copiesFull), findsNothing);
+      expect(
+        find.text('You have 98 physical copies. Adding 2 makes 100.'),
+        findsOneWidget,
+      );
+      await submit(tester);
+      verify(
+        () => repository.addToCollection(
+          platformGameId: 'pg_tabletop',
+          medium: GameMedium.physical,
+          quantity: 2,
+        ),
+      ).called(1);
+    });
+
+    testWidgets('an entry removed under the open sheet counts as none', (
+      tester,
+    ) async {
+      await openOwning(tester, _storedMax);
+
+      owning(GameMedium.physical, 0, platformGameId: 'pg_tabletop');
+      await tester.pumpAndSettle();
+
+      expect(find.text(_copiesFull), findsNothing);
+      await submit(tester);
+      verifyAdded('pg_tabletop', GameMedium.physical);
+    });
+
+    testWidgets('another medium of the game has its own hundred', (
+      tester,
+    ) async {
+      owning(GameMedium.physical, _storedMax);
+      await open(tester);
+      await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
+      await submit(tester);
+      expect(find.text(_copiesFull), findsOneWidget);
+
+      await pick(tester, AddToCollectionSheet.mediumKey, 'Digital');
+
+      expect(find.text(_copiesFull), findsNothing);
+      await submit(tester);
+      verifyAdded('pg_1', GameMedium.digital);
+    });
+  });
+
+  // A failure stays until the user edits the form, whatever a sync brings.
+  testWidgets('a sync under a failed add leaves its failure showing', (
+    tester,
+  ) async {
+    when(
+      () => repository.addToCollection(
+        platformGameId: any(named: 'platformGameId'),
+        medium: any(named: 'medium'),
+        quantity: any(named: 'quantity'),
+        rating: any(named: 'rating'),
+        comment: any(named: 'comment'),
+      ),
+    ).thenAnswer((_) async => throw StateError('disposed'));
+    await open(tester);
+    await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
+    await submit(tester);
+    expect(find.text(_failedTitle), findsOneWidget);
+
+    owning(GameMedium.physical, 4);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('You have 4 physical copies. Adding 1 makes 5.'),
+      findsOneWidget,
+    );
+    expect(find.text(_failedTitle), findsOneWidget);
+  });
+
+  // The first copy can land while a later one waits or is refused, so what
+  // is said of several doesn't say it of all of them.
+  for (final (outcome, answers, said, sync)
+      in <(String, List<SyncDelivery>, String, CollectionSync)>[
+        (
+          'all landing',
+          const [SyncDelivered(), SyncDelivered(), SyncDelivered()],
+          'Added Wingspan to your collection.',
+          CollectionSync.synced,
+        ),
+        (
+          'one waiting',
+          const [SyncDelivered(), SyncDelivered(), SyncNotClaimed()],
+          'Added Wingspan to your collection on this device. Not everything '
+              'has reached the server yet.',
+          CollectionSync.queued,
+        ),
+        (
+          'one refused',
+          const [SyncDelivered(), SyncParked('400'), SyncDelivered()],
+          "The server didn't accept everything you added for Wingspan. It's "
+              'saved on this device: review it from the home screen to try '
+              'again or discard it.',
+          CollectionSync.refused,
+        ),
+      ]) {
+    testWidgets('three copies, $outcome', (tester) async {
+      when(
+        () => repository.addToCollection(
+          platformGameId: any(named: 'platformGameId'),
+          medium: any(named: 'medium'),
+          quantity: any(named: 'quantity'),
+          rating: any(named: 'rating'),
+          comment: any(named: 'comment'),
+        ),
+      ).thenAnswer(
+        (_) async => (
+          entry: entry(),
+          queued: [
+            ..._queued,
+            for (final n in [2, 3])
+              (
+                syncQueueId: 'sq_$n',
+                operation: AddCopyOperation(
+                  collectionId: 'gc_1',
+                  clientRequestId: 'copy_$n',
+                  draft: CopyDraft.empty,
+                ),
+              ),
+          ],
+        ),
+      );
+      final left = [...answers];
+      when(() => sender.deliver(any(), any()))
+          .thenAnswer((_) async => left.removeAt(0));
+      await open(tester);
+
+      await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
+      await type(tester, AddToCollectionSheet.quantityKey, '3');
+      await submit(tester);
+
+      expect(find.text(said), findsOneWidget);
+      expect(result, sync);
+    });
+  }
 
   testWidgets('the comment field ends above the keyboard', (tester) async {
     useViewSize(tester, const Size(400, 800));
@@ -1455,5 +1768,31 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('10 out of 10'), findsOneWidget);
+  });
+
+  group('accessibility audit', () {
+    for (final (state, owned, arrange)
+        in <(String, int, Future<void> Function(WidgetTester)?)>[
+          ('nothing owned', 0, null),
+          ('some owned', 2, null),
+          ('a hundred owned', _storedMax, null),
+          ('a hundred owned, a refused submit', _storedMax, submit),
+        ]) {
+      auditScreen(
+        'add sheet, $state, whole page',
+        pump: (tester, theme) {
+          owning(GameMedium.physical, owned, platformGameId: 'pg_tabletop');
+          return open(tester, options: [option(onTabletop)], theme: theme);
+        },
+        arrange: (tester) async {
+          await useWholePage(tester);
+          await arrange?.call(tester);
+          expectWholePage(
+            tester,
+            within: find.byKey(AddToCollectionSheet.sheetKey),
+          );
+        },
+      );
+    }
   });
 }

@@ -14,9 +14,10 @@ enum AddToCollectionStatus {
   /// The add failed and nothing was saved. The form keeps what was typed.
   failed,
 
-  /// The add would take the entry past the most copies it can hold, and
+  /// The add would take the entry past the most copies it can own, and
   /// nothing was saved. The form keeps what was typed and shows the copies
-  /// field's own error instead of a failure (#676).
+  /// field's own error instead of a failure (#676). See
+  /// [AddToCollectionState.held].
   quantityTooMany,
 
   /// The game is in the collection: see [AddToCollectionState.sync] for
@@ -30,8 +31,10 @@ final class AddToCollectionState extends Equatable {
     this.platformGameId,
     this.medium,
     this.existing,
+    this.held,
     this.status = AddToCollectionStatus.editing,
     this.sync,
+    this.changes = 1,
   });
 
   /// The platform game chosen, or null until one is.
@@ -41,28 +44,69 @@ final class AddToCollectionState extends Equatable {
   final GameMedium? medium;
 
   /// The live entry already in the collection for [platformGameId] on
-  /// [medium], or null: none is, the lookup hasn't answered, or it failed.
-  /// An add on it raises its quantity.
+  /// [medium], as it is stored now, or null: none is, the watch hasn't
+  /// answered, or it failed. An add on it raises its quantity.
   final GameCollection? existing;
+
+  /// The copies the last refusal at the limit counted, until the stored entry
+  /// changes or another choice is made, and null otherwise. It counts where
+  /// [existing] is older, or hasn't been read (#676).
+  final int? held;
+
+  /// The copies owned of [platformGameId] on [medium], as far as is known. An
+  /// entry that was removed owns none (#1134).
+  int get owned => held ?? existing?.quantity ?? 0;
 
   final AddToCollectionStatus status;
 
-  /// What became of the add's send, set with [AddToCollectionStatus.added].
+  /// What became of the add's sends, the worst of them, set with
+  /// [AddToCollectionStatus.added].
   final CollectionSync? sync;
 
-  /// This state at [next], keeping the choice and the entry found. [sync]
-  /// goes with [AddToCollectionStatus.added].
+  /// How many changes the add queued, each with a send of its own (#1134), set
+  /// with [AddToCollectionStatus.added]. With more than one, [sync] may be
+  /// true of some and not of the rest.
+  final int changes;
+
+  /// This state at [next], keeping the choice and what is owned. [sync] and
+  /// [changes] go with [AddToCollectionStatus.added].
   AddToCollectionState withStatus(
     AddToCollectionStatus next, {
     CollectionSync? sync,
+    int changes = 1,
   }) => AddToCollectionState(
     platformGameId: platformGameId,
     medium: medium,
     existing: existing,
+    held: held,
     status: next,
     sync: sync,
+    changes: changes,
+  );
+
+  /// This state with [stored] as the entry there now, at [status] unless null.
+  /// [held] is not carried over: an entry just read is newer than what an
+  /// earlier refusal counted.
+  AddToCollectionState withStored(
+    GameCollection? stored, {
+    int? held,
+    AddToCollectionStatus? status,
+  }) => AddToCollectionState(
+    platformGameId: platformGameId,
+    medium: medium,
+    existing: stored,
+    held: held,
+    status: status ?? this.status,
   );
 
   @override
-  List<Object?> get props => [platformGameId, medium, existing, status, sync];
+  List<Object?> get props => [
+    platformGameId,
+    medium,
+    existing,
+    held,
+    status,
+    sync,
+    changes,
+  ];
 }

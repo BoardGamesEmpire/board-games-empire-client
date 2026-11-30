@@ -3,7 +3,8 @@ import 'package:game_collection/l10n/game_collection_localizations.dart';
 import 'package:ui/ui.dart';
 
 /// The rating dropdown of a collection entry's sheets (#45, #46): 1 to 10,
-/// and "No rating" as a choice of its own when [offerNone].
+/// and "No rating" as a choice of its own, which on a rated entry clears the
+/// rating (#679).
 ///
 /// Package-private: the add and edit sheets share it. It binds to a
 /// `FormControl<int>` named [formControlName], whose value is null for none.
@@ -12,7 +13,6 @@ class CollectionRatingField extends StatelessWidget {
     required this.formControlName,
     required this.fieldKey,
     required this.busy,
-    required this.offerNone,
     super.key,
   });
 
@@ -24,10 +24,6 @@ class CollectionRatingField extends StatelessWidget {
   /// Whether a write is under way, when the field is read-only.
   final bool busy;
 
-  /// Whether "No rating" is offered. An entry whose rating is set can't be
-  /// cleared (#679), so its sheet doesn't offer it.
-  final bool offerNone;
-
   @override
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
@@ -38,8 +34,7 @@ class CollectionRatingField extends StatelessWidget {
       label: l10n.addToCollectionRatingLabel,
       readOnly: busy,
       items: [
-        if (offerNone)
-          BgeDropdownItem(value: null, label: l10n.addToCollectionRatingNone),
+        BgeDropdownItem(value: null, label: l10n.addToCollectionRatingNone),
         for (var rating = 1; rating <= 10; rating++)
           BgeDropdownItem(
             value: rating,

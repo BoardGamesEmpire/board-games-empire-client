@@ -7,7 +7,7 @@ bespoke migration registry.
 
 ## Current state
 
-`ServerDatabase` is at `schemaVersion == 20`; `MetaDatabase` is at
+`ServerDatabase` is at `schemaVersion == 21`; `MetaDatabase` is at
 `schemaVersion == 2`. Both databases have real forward migrations, so each has
 a generated `<name>_database.steps.dart` and a `test/drift/<name>/**` scaffold
 (schema helpers + migration tests), all **committed** — regenerate them with
@@ -171,6 +171,24 @@ Server schema history:
   deferred. Nothing earlier recorded either, so nothing is backfilled: a user
   with no marker reads as a collection not yet confirmed. Nothing earlier
   references them, so no older step needs to drop anything.
+- **v20 → v21 (#1134):** adds `collection_copies`, the copies each collection
+  entry holds, keyed by the copy's id, with `entry_id` referencing
+  `game_collections` `ON DELETE CASCADE`, and its
+  `collection_copies_entry_id_idx`, and drops `game_collections.release_id`,
+  since each copy has its own edition. One `createTable`, one `createIndex` and
+  one `dropColumn` (`ALTER TABLE … DROP COLUMN`, SQLite 3.35+, in place).
+  `release_id` is in no key, index, CHECK, trigger or view, which `DROP COLUMN`
+  would refuse. The new table's foreign key points at an existing one and no
+  table is rebuilt, so #54 stays deferred. Nothing is backfilled: an entry
+  keeps its quantity with no copies cached, which is a valid row, and the
+  session's first pass, a full drain, brings them. No earlier step creates
+  `game_collections` from the live table, so none needs to put the column
+  back, and nothing earlier references the new table. Because deleting an
+  entry deletes its copies, `game_collections` must never be written with a
+  `REPLACE`, which deletes the row first. No queued op is rewritten, so one an
+  earlier version queued with a `quantity` loses it: an add makes one copy, and
+  an update of a quantity alone is completed with the entry as the server has
+  it, and neither shows as stuck. Accepted, as nothing is deployed (#1134).
 
 Meta schema history:
 
@@ -181,7 +199,7 @@ Meta schema history:
 
 Committed, generated artefacts (never hand-edited):
 
-- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v20.json`
+- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v21.json`
 - `drift_schemas/meta/drift_schema_v1.json`, `drift_schema_v2.json`
 
 CI fails if the latest snapshot of either database drifts from the live
@@ -272,8 +290,8 @@ promote `drift_dev` from a dev-dependency to a runtime dependency, so it is
 
 - **#54 — step-by-step harness activation.** The `stepByStep` dispatcher and
   the FK-off + transaction wrapper decision above. Every migration so far
-  has shipped without them: additive ones, one FK-free rebuild (v3) and v11's
-  in-place renames and drops. The trigger is the first rebuild of an
+  has shipped without them: additive ones, one FK-free rebuild (v3), and v11's
+  and v21's in-place renames and drops. The trigger is the first rebuild of an
   FK-referenced table (see "Adding a schema change"). The
   generated `test/drift/**` migration tests already exist and are committed.
 - **#55 — app-layer downgrade handling.** Catching `SchemaDowngradeError`,

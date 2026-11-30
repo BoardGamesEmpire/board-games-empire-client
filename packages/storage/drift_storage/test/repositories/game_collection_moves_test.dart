@@ -9,6 +9,8 @@ import 'package:drift_storage/src/repositories/sync_queue_repository_impl.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
 
+import '../support/collection_fixture.dart';
+import '../support/collection_snapshots.dart';
 import '../support/fixed_clock.dart';
 import '../support/platform_game_fixture.dart';
 
@@ -75,7 +77,7 @@ void main() {
     ({GameCollection entry, String syncQueueId}) added, {
     String id = _kServerId,
   }) => repo.reconcileFromServer(
-    _server(id: id),
+    _server(id: id).snapshot,
     completedSyncQueueId: added.syncQueueId,
   );
 
@@ -226,15 +228,15 @@ void main() {
       final reconciling = reconcile(added);
       final updated = await repo.updateCollectionEntry(
         id: added.entry.id,
-        quantity: 3,
+        rating: 3,
       );
       await reconciling;
 
       expect(updated.entry.id, _kServerId);
-      expect(updated.entry.quantity, 3);
+      expect(updated.entry.rating, 3);
       expect(updated.operation.collectionId, _kServerId);
       final row = await serverRow();
-      expect(row?.quantity, 3);
+      expect(row?.rating, 3);
       expect(row?.isDirty, isTrue);
     });
 
@@ -277,13 +279,102 @@ void main() {
 
     test('an id with no row and no move still throws', () async {
       await expectLater(
-        repo.updateCollectionEntry(id: 'gc-unknown', quantity: 2),
+        repo.updateCollectionEntry(id: 'gc-unknown', rating: 2),
         throwsStateError,
       );
       await expectLater(
         repo.removeFromCollection('gc-unknown'),
         throwsStateError,
       );
+    });
+  });
+
+  group('the copies of an entry that moves (#1134)', () {
+    late CollectionFixture f;
+
+    setUp(() => f = CollectionFixture.over(db, queue: queue, repo: repo));
+
+    test('go to the server row before the local row is deleted, which would '
+        'take them with it', () async {
+      final added = await add();
+      final op = await f.queued(added.syncQueueId);
+      faults.writes.clear();
+
+      await f.ackAdd(op, f.owning(['s1']), made: 's1');
+
+      int at(String start) =>
+          faults.writes.indexWhere((write) => write.startsWith(start));
+      final order = [
+        // The unique index lets one live row hold the triplet.
+        at('UPDATE "game_collections" SET "deleted_at"'),
+        at('INSERT INTO "game_collections"'),
+        at('UPDATE "collection_copies" SET "entry_id"'),
+        at('DELETE FROM "game_collections"'),
+      ];
+      expect(order, everyElement(isNonNegative), reason: '${faults.writes}');
+      expect(order, [...order]..sort(), reason: '${faults.writes}');
+    });
+
+    test('stay with the local row when the acknowledgement rolls '
+        'back', () async {
+      final added = await add();
+      final op = await f.queued(added.syncQueueId);
+      final removal = await f.removeCopy(f.copyIdOf(op), from: added.entry.id);
+      faults.failCollectionUpserts = true;
+
+      await expectLater(
+        f.ackAdd(op, f.owning(['s1']), made: 's1'),
+        throwsA(isA<_UpsertFault>()),
+      );
+      faults.failCollectionUpserts = false;
+
+      expect((await f.copyRows(added.entry.id)).map((copy) => copy.id), [
+        f.copyIdOf(op),
+      ]);
+      expect(await f.copyRows(), isEmpty);
+      final queued = (await f.queued(removal.id)).operation;
+      expect((queued as RemoveCopyOperation).copyId, f.copyIdOf(op));
+      expect(queued.collectionId, added.entry.id);
+      expect(repo.reconciledCopyId(f.copyIdOf(op)), isNull);
+    });
+  });
+
+  group('reconciledCopyId (#1134)', () {
+    late CollectionFixture f;
+
+    setUp(() => f = CollectionFixture.over(db, queue: queue, repo: repo));
+
+    test("answers the server's id for a copy an acknowledged add made, and "
+        'none before', () async {
+      final added = await add();
+      final op = await f.queued(added.syncQueueId);
+      expect(repo.reconciledCopyId(f.copyIdOf(op)), isNull);
+
+      await f.ackAdd(op, f.owning(['s1']), made: 's1');
+
+      expect(repo.reconciledCopyId(f.copyIdOf(op)), 's1');
+      expect(repo.reconciledCopyId('copy-unknown'), isNull);
+    });
+
+    test('answers none for a copy the server made no copy for', () async {
+      final added = await add();
+      final op = await f.queued(added.syncQueueId);
+
+      await f.ackAdd(op, f.owning(['o1', 'o2']), made: null);
+
+      expect(repo.reconciledCopyId(f.copyIdOf(op)), isNull);
+    });
+
+    test('still answers after disposal, and only for the repository that '
+        'made the acknowledgement', () async {
+      final added = await add();
+      final op = await f.queued(added.syncQueueId);
+      final other = otherTab();
+      await f.ackAdd(op, f.owning(['s1']), made: 's1');
+      await repo.onDispose();
+
+      expect(repo.reconciledCopyId(f.copyIdOf(op)), 's1');
+      expect(other.reconciledCopyId(f.copyIdOf(op)), isNull);
     });
   });
 
@@ -325,8 +416,11 @@ class _UpsertFault implements Exception {}
 
 /// Fails the upsert that writes a server row into `game_collections`
 /// while [failCollectionUpserts] is set.
+///
+/// Also keeps every write it passes on, in order, in [writes].
 class _Faults extends QueryInterceptor {
   bool failCollectionUpserts = false;
+  final List<String> writes = [];
 
   @override
   Future<int> runInsert(
@@ -339,7 +433,28 @@ class _Faults extends QueryInterceptor {
         statement.contains('ON CONFLICT')) {
       throw _UpsertFault();
     }
+    writes.add(statement);
     return executor.runInsert(statement, args);
+  }
+
+  @override
+  Future<int> runUpdate(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    writes.add(statement);
+    return executor.runUpdate(statement, args);
+  }
+
+  @override
+  Future<int> runDelete(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    writes.add(statement);
+    return executor.runDelete(statement, args);
   }
 }
 

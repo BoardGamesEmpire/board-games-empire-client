@@ -719,7 +719,6 @@ void main() {
               localId: 'e-1',
               platformGameId: 'pg-e-1',
               medium: 'physical',
-              quantity: 1,
             ).serialized,
             createdAt: DateTime.utc(2026),
           ),

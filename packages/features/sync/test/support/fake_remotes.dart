@@ -170,67 +170,217 @@ typedef CollectionWrite = ({
   Map<String, Object?> fields,
 });
 
-/// A collection remote that answers the three writes from [respond] and
-/// records each one. Reads are not a send, so they throw.
+/// One copy write as the sender sent it (#1134): the method, the entry it
+/// named, the copy it named (null for an add), the key an add carried (null
+/// for a removal), and the fields.
+///
+/// An add's key is recorded so a retry can be seen to send the same one.
+typedef CopyWrite = ({
+  String method,
+  String entryId,
+  String? copyId,
+  String? clientRequestId,
+  Map<String, Object?> fields,
+});
+
+/// A collection remote that answers an entry's writes from [respond], and
+/// records each request before it is answered.
+///
+/// As on the server, an entry's answer is the entry with the copies its owner
+/// still has, and a copy route answers the copy alone. Each answer may throw,
+/// as a server refusal does. The other reads are not a send, so they throw.
+///
+/// [entries] is what the server holds: what it last answered for each entry,
+/// with the copies added to it and removed from it since. A copy route and
+/// [fetchEntry] answer from it, unless a test sets [respondCopy] or
+/// [respondRead]. A copy answered by either counts as written.
 class FakeCollectionRemote implements GameCollectionRemoteDataSource {
   FakeCollectionRemote(this.respond);
 
-  /// Swappable mid-test, so a server can change its answer.
-  FutureOr<GameCollection> Function(CollectionWrite write) respond;
+  /// The answer to an entry's add, update and removal, swappable mid-test, so
+  /// a server can change it.
+  FutureOr<CollectionEntrySnapshot> Function(CollectionWrite write) respond;
+
+  /// The answer to [fetchEntry] of an entry id in place of the one [entries]
+  /// holds, swappable mid-test.
+  FutureOr<CollectionEntrySnapshot> Function(String id)? respondRead;
+
+  /// The answer to [addCopy] and [removeCopy] in place of the server's own,
+  /// swappable mid-test: a copy of its id alone, the same one for a key sent
+  /// again, and for a removal the copy removed.
+  FutureOr<CollectionCopy> Function(CopyWrite write)? respondCopy;
+
+  /// Each entry as the server holds it, by id.
+  final Map<String, CollectionEntrySnapshot> entries = {};
+
+  final Map<String, CollectionCopy> _byKey = {};
+
+  /// The ids of the copies the server holds as owned for [entryId].
+  List<String> owned(String entryId) => [
+    for (final copy in entries[entryId]?.copies ?? const <CollectionCopy>[])
+      copy.id,
+  ];
 
   final List<CollectionWrite> writes = [];
 
-  Future<GameCollection> _write(CollectionWrite write) async {
+  /// Every [addCopy] and [removeCopy] the sender made, in order.
+  final List<CopyWrite> copyWrites = [];
+
+  /// Every request, reads included, in order: its method and the path under
+  /// the collection route, such as `POST gc-server/copies`. An entry add is
+  /// `POST`.
+  final List<String> requests = [];
+
+  CollectionCopy _serverCopy(CopyWrite write) {
+    final copy = CollectionCopy(
+      id:
+          write.copyId ??
+          ['copy-server', if (_byKey.isNotEmpty) _byKey.length + 1].join('-'),
+      createdAt: DateTime.utc(2026, 10),
+    );
+    final key = write.clientRequestId;
+    if (key != null) return _byKey[key] ??= copy;
+    return copy.copyWith(
+      removedAt: DateTime.utc(2026, 10, 3),
+      removedOn: write.fields['removedOn'] as PartialDate?,
+      removeReason: write.fields['reason'] as GameRemovalReason?,
+    );
+  }
+
+  Future<CollectionEntrySnapshot> _write(CollectionWrite write) async {
     writes.add(write);
-    return respond(write);
+    requests.add([write.method, ?write.id].join(' '));
+    final answer = await respond(write);
+    return entries[answer.entry.id] = answer;
+  }
+
+  Future<CollectionCopy> _writeCopy(CopyWrite write) async {
+    copyWrites.add(write);
+    requests.add(
+      '${write.method} ${[write.entryId, 'copies', ?write.copyId].join('/')}',
+    );
+    final copy = await (respondCopy ?? _serverCopy)(write);
+    final held = entries[write.entryId];
+    if (held != null) {
+      // An entry owns its copies: it goes with the last, and comes back with
+      // one added.
+      final copies = [
+        for (final other in held.copies)
+          if (other.id != copy.id) other,
+        if (copy.isOwned && write.method == 'POST') copy,
+      ];
+      entries[write.entryId] = CollectionEntrySnapshot(
+        entry: held.entry.copyWith(
+          quantity: copies.length,
+          deletedAt: copies.isEmpty ? DateTime.utc(2026, 10, 3) : null,
+        ),
+        copies: copies,
+      );
+    }
+    return copy;
   }
 
   @override
-  Future<GameCollection> addToCollection({
+  Future<GameCollectionWithSummary> fetchEntry(String id) async {
+    requests.add('GET $id');
+    final snapshot = await respondRead?.call(id) ?? entries[id];
+    if (snapshot == null) {
+      throw const GameCollectionNotFoundException(
+        'Collection read returned 404',
+        statusCode: 404,
+      );
+    }
+    return (
+      snapshot: snapshot,
+      summary: PlatformGameSummary(
+        id: snapshot.entry.platformGameId,
+        platformId: 'plat-1',
+        platformName: 'Tabletop',
+        game: const GameSummary(id: 'g-1', title: 'Brass'),
+      ),
+    );
+  }
+
+  @override
+  Future<CollectionEntrySnapshot> addToCollection({
     required String platformGameId,
     required GameMedium medium,
-    String? releaseId,
-    int? quantity,
     int? rating,
     String? comment,
     bool? favorite,
     bool? playAgain,
+    CopyDraft? copy,
   }) => _write((
     method: 'POST',
     id: null,
     fields: {
       'platformGameId': platformGameId,
       'medium': medium,
-      'quantity': quantity,
-      'rating': rating,
-      'comment': comment,
-    },
-  ));
-
-  @override
-  Future<GameCollection> updateEntry({
-    required String id,
-    int? quantity,
-    int? rating,
-    String? comment,
-    bool? favorite,
-    bool? playAgain,
-    String? releaseId,
-  }) => _write((
-    method: 'PATCH',
-    id: id,
-    fields: {
-      'quantity': quantity,
       'rating': rating,
       'comment': comment,
       'favorite': favorite,
       'playAgain': playAgain,
+      'copy': copy,
     },
   ));
 
   @override
-  Future<GameCollection> removeEntry(String id, {String? reason}) =>
-      _write((method: 'DELETE', id: id, fields: const {}));
+  Future<CollectionEntrySnapshot> updateEntry({
+    required String id,
+    int? rating,
+    String? comment,
+    bool? favorite,
+    bool? playAgain,
+    Set<ClearableEntryField> clear = const {},
+  }) => _write((
+    method: 'PATCH',
+    id: id,
+    fields: {
+      'rating': rating,
+      'comment': comment,
+      'favorite': favorite,
+      'playAgain': playAgain,
+      'clear': clear,
+    },
+  ));
+
+  @override
+  Future<CollectionEntrySnapshot> removeEntry(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  }) => _write((
+    method: 'DELETE',
+    id: id,
+    fields: {'reason': reason, 'removedOn': removedOn},
+  ));
+
+  @override
+  Future<CollectionCopy> addCopy(
+    String entryId, {
+    required String clientRequestId,
+    CopyDraft draft = CopyDraft.empty,
+  }) => _writeCopy((
+    method: 'POST',
+    entryId: entryId,
+    copyId: null,
+    clientRequestId: clientRequestId,
+    fields: {'draft': draft},
+  ));
+
+  @override
+  Future<CollectionCopy> removeCopy(
+    String entryId,
+    String copyId, {
+    required PartialDate removedOn,
+    GameRemovalReason? reason,
+  }) => _writeCopy((
+    method: 'DELETE',
+    entryId: entryId,
+    copyId: copyId,
+    clientRequestId: null,
+    fields: {'reason': reason, 'removedOn': removedOn},
+  ));
 
   @override
   Object? noSuchMethod(Invocation invocation) =>

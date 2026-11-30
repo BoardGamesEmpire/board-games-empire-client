@@ -277,27 +277,51 @@
   },
   "addToCollectionQuantityLabel": "Copies",
   "@addToCollectionQuantityLabel": {
-    "description": "Label of the copies field, shared by the add sheet and the edit sheet. On the add sheet it is how many copies the user is adding, starting at 1; on the edit sheet it is how many copies the entry holds, starting at the entry's own count."
+    "description": "Label of the add sheet's copies field: how many copies the user is adding, starting at 1."
   },
   "addToCollectionQuantityInvalid": "Enter a whole number, 1 or more.",
   "@addToCollectionQuantityInvalid": {
-    "description": "Error under the copies field, on the add sheet and the edit sheet, when what was typed is not a whole number of at least 1: empty, zero, negative, a fraction or not a number."
+    "description": "Error under the add sheet's copies field when what was typed is not a whole number of at least 1: empty, zero, negative, a fraction or not a number."
   },
-  "addToCollectionQuantityTooMany": "That's more copies than can be stored.",
+  "addToCollectionQuantityTooMany": "{left, plural, =1{You can add 1 copy. An entry holds at most {max}.} other{You can add up to {left} copies. An entry holds at most {max}.}}",
   "@addToCollectionQuantityTooMany": {
-    "description": "Error under the copies field, on the add sheet and the edit sheet, when the copies are more than the server can store (over 2,147,483,647): on the add sheet, the copies being added together with any already in the collection; on the edit sheet, the copies typed. A storage limit, not a rule about how many copies a person may own."
+    "description": "Error under the add sheet's copies field when the copies typed are more than the collection entry has room for. An entry is one game on one platform and in one medium, and the user owns at most max copies of it at a time, so what is left is max less the copies already owned. Never shown with none left: addToCollectionCopiesFull says that.",
+    "placeholders": {
+      "left": {
+        "type": "int",
+        "example": "7"
+      },
+      "max": {
+        "type": "int",
+        "example": "100"
+      }
+    }
+  },
+  "addToCollectionCopiesFull": "You already have {owned} copies of this. An entry holds at most {max}.",
+  "@addToCollectionCopiesFull": {
+    "description": "Under the add sheet's copies field when the user already owns max copies or more of the game on the chosen platform and medium, so none can be added. An entry stored before the limit can own more than max, so owned is never less than max, and is never 1. Read by screen readers as it appears. A submit then is refused, and the same text becomes the field's error.",
+    "placeholders": {
+      "owned": {
+        "type": "int",
+        "example": "100"
+      },
+      "max": {
+        "type": "int",
+        "example": "100"
+      }
+    }
   },
   "addToCollectionQuantityDecrease": "One fewer copy",
   "@addToCollectionQuantityDecrease": {
-    "description": "Screen-reader name and tooltip of the minus button beside the copies field, on the add sheet and the edit sheet. It lowers the copies by one, not below 1."
+    "description": "Screen-reader name and tooltip of the minus button beside the add sheet's copies field. It lowers the copies by one, not below 1."
   },
   "addToCollectionQuantityIncrease": "One more copy",
   "@addToCollectionQuantityIncrease": {
-    "description": "Screen-reader name and tooltip of the plus button beside the copies field, on the add sheet and the edit sheet. It raises the copies by one."
+    "description": "Screen-reader name and tooltip of the plus button beside the add sheet's copies field. It raises the copies by one, not past those the entry has room for."
   },
   "addToCollectionQuantityStepped": "{count, plural, =1{1 copy} other{{count} copies}}",
   "@addToCollectionQuantityStepped": {
-    "description": "Announced to a screen reader, not shown, after the user presses the minus or plus button beside the copies field, on the add sheet or the edit sheet: the copies the field now holds.",
+    "description": "Announced to a screen reader, not shown, after the user presses the minus or plus button beside the add sheet's copies field: the copies the field now holds.",
     "placeholders": {
       "count": {
         "type": "int"
@@ -306,11 +330,11 @@
   },
   "addToCollectionRatingLabel": "Your rating (optional)",
   "@addToCollectionRatingLabel": {
-    "description": "Label of the optional rating, a whole number from 1 to 10, shared by the add sheet and the edit sheet. On the edit sheet a rating already set can be changed but not removed."
+    "description": "Label of the optional rating, a whole number from 1 to 10, shared by the add sheet and the edit sheet. On the edit sheet a rating already set can be changed or removed."
   },
   "addToCollectionRatingNone": "No rating",
   "@addToCollectionRatingNone": {
-    "description": "The add sheet's rating choice that leaves the game unrated, and its default. Also the edit sheet's starting choice for an entry with no rating, and what a collection entry's detail shows for one."
+    "description": "The rating choice for none, on the add sheet and the edit sheet: the add sheet's default and the edit sheet's for an entry with no rating. Picking it on a rated entry removes the rating when the edit is saved. Also what a collection entry's detail shows for an entry with no rating."
   },
   "addToCollectionRatingValue": "{rating} out of 10",
   "@addToCollectionRatingValue": {
@@ -324,7 +348,7 @@
   },
   "addToCollectionCommentLabel": "Comment (optional)",
   "@addToCollectionCommentLabel": {
-    "description": "Label of the optional free-text comment about the game, shared by the add sheet and the edit sheet. On the edit sheet a comment already set can be changed but not emptied."
+    "description": "Label of the optional free-text comment about the game, shared by the add sheet and the edit sheet. On the edit sheet, emptying a comment removes it when the edit is saved."
   },
   "addToCollectionHavePhysical": "{count, plural, =1{You have 1 physical copy.} other{You have {count} physical copies.}}",
   "@addToCollectionHavePhysical": {
@@ -386,29 +410,37 @@
       }
     }
   },
-  "addToCollectionQueued": "Added {title} to your collection on this device. It hasn't reached the server yet.",
+  "addToCollectionQueued": "{changes, plural, =1{Added {title} to your collection on this device. It hasn't reached the server yet.} other{Added {title} to your collection on this device. Not everything has reached the server yet.}}",
   "@addToCollectionQueued": {
-    "description": "Shown briefly on the game's screen after the add sheet closes with the game added on this device but not yet confirmed by the server: it couldn't be reached, or an earlier change to the same entry is still waiting. Must not promise when it will reach the server: the app sends it later on its own, on every platform (#447).",
+    "description": "Shown briefly on the game's screen after the add sheet closes with the game added on this device but not yet confirmed by the server: it couldn't be reached, or an earlier change to the same entry is still waiting. An add of several copies, or of a copy with a rating or comment for a game already owned, is several changes, and some of them may have reached the server: the second wording must be true whether none or some have. Must not promise when the rest will: the app sends it later on its own, on every platform (#447).",
     "placeholders": {
       "title": {
         "type": "String",
         "example": "Wingspan"
+      },
+      "changes": {
+        "type": "int",
+        "example": "3"
       }
     }
   },
-  "addToCollectionRefused": "The server didn't accept {title}. It's saved on this device: review it from the home screen to try again or discard it.",
+  "addToCollectionRefused": "{changes, plural, =1{The server didn't accept {title}. It's saved on this device: review it from the home screen to try again or discard it.} other{The server didn't accept everything you added for {title}. It's saved on this device: review it from the home screen to try again or discard it.}}",
   "@addToCollectionRefused": {
-    "description": "Shown briefly on the game's screen after the add sheet closes when the server refused the add, so it will not sync on its own (#190). Points the user at the notice on the home screen, which opens the screen where changes that couldn't sync can be retried or discarded. Must not promise that it will sync later.",
+    "description": "Shown briefly on the game's screen after the add sheet closes when the server refused the add, so it will not sync on its own (#190). An add of several copies, or of a copy with a rating or comment for a game already owned, is several changes: the second wording is for one or more of them refused, whatever became of the rest. Points the user at the notice on the home screen, which opens the screen where changes that couldn't sync can be retried or discarded. Must not promise that it will sync later.",
     "placeholders": {
       "title": {
         "type": "String",
         "example": "Wingspan"
+      },
+      "changes": {
+        "type": "int",
+        "example": "3"
       }
     }
   },
   "addToCollectionAdded": "Added {title} to your collection.",
   "@addToCollectionAdded": {
-    "description": "Shown briefly on the game's screen after the add sheet closes with the game added and confirmed by the server.",
+    "description": "Shown briefly on the game's screen after the add sheet closes with the game added, every copy of it, and confirmed by the server.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -418,7 +450,7 @@
   },
   "editCollectionTitle": "Edit {title}",
   "@editCollectionTitle": {
-    "description": "Heading of the sheet that edits a collection entry's copies, rating, comment, favorite and would-play-again, naming the game, for example \"Edit Wingspan\". Read by screen readers as the sheet's heading.",
+    "description": "Heading of the sheet that edits a collection entry's rating, comment, favorite and would-play-again, naming the game, for example \"Edit Wingspan\". Read by screen readers as the sheet's heading.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -433,10 +465,6 @@
   "editCollectionPlayAgain": "Would play again",
   "@editCollectionPlayAgain": {
     "description": "Label of the switch in the edit sheet that says the user would play the game again."
-  },
-  "editCollectionCommentCantClear": "A comment can't be removed yet. Change it instead.",
-  "@editCollectionCommentCantClear": {
-    "description": "Error under the edit sheet's comment field when the entry has a comment and the user emptied it. The server can't clear a comment yet, so the sheet asks for a different one."
   },
   "editCollectionSubmit": "Save",
   "@editCollectionSubmit": {
@@ -507,7 +535,7 @@
   },
   "collectionEntryEdit": "Edit",
   "@collectionEntryEdit": {
-    "description": "App bar button on a collection entry's detail that opens the sheet editing the entry's copies, rating, comment, favorite and would-play-again. Also the button's name to screen readers."
+    "description": "App bar button on a collection entry's detail that opens the sheet editing the entry's rating, comment, favorite and would-play-again. Also the button's name to screen readers."
   },
   "collectionEntryRemove": "Remove",
   "@collectionEntryRemove": {
@@ -723,8 +751,8 @@
   "@collectionExportName": {
     "description": "Name of the game collection in the export screen's list of the categories a data export includes (#93)."
   },
-  "collectionExportDescription": "Every game in your collection, with its copies, ratings, comments and play history.",
+  "collectionExportDescription": "Every game in your collection, with each copy's edition, condition, price, value, where you got it and your notes, plus ratings, comments and play history.",
   "@collectionExportDescription": {
-    "description": "One-line description under the game collection's name in the export screen's list of the categories a data export includes (#93)."
+    "description": "One-line description under the game collection's name in the export screen's list of the categories a data export includes (#93). It names what the file holds about each copy, including the prices, values, sources and notes that only the owner sees (#1134)."
   }
 }

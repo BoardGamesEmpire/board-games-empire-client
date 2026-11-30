@@ -78,10 +78,9 @@ import 'package:observability/observability.dart';
 /// not from the row on screen now, which may have changed while the sheet
 /// was open:
 ///
-/// - `quantity`, if it differs.
-/// - `rating`, if set and different. A null rating is unchanged (#679).
-/// - `comment`, trimmed, if not blank and different. A blank one is
-///   unchanged.
+/// - `rating`, if it differs, cleared if it is none now (#679).
+/// - `comment`, trimmed, if it differs, cleared if it is blank now. One of
+///   only whitespace is blank, the base's too.
 /// - `favorite` and `playAgain`, if they differ with null read as false.
 ///
 /// So a field nobody touched is never sent, and never writes the value the
@@ -105,9 +104,8 @@ import 'package:observability/observability.dart';
 /// ## What it never throws
 ///
 /// A write that throws (the session ended, or the entry was removed
-/// elsewhere) is logged and ends `saveFailed` or `removeFailed`, except an
-/// edit past the most copies an entry holds, which ends `saveQuantityTooMany`
-/// (#676); nothing is thrown out of the bloc. A removal that throws once the
+/// elsewhere) is logged and ends `saveFailed` or `removeFailed`; nothing is
+/// thrown out of the bloc. A removal that throws once the
 /// watch has answered null, before the removal (`gone`) or while it was under
 /// way, ends `removed` instead, with no sync: the entry is not in the
 /// collection, which is what was asked.
@@ -339,17 +337,17 @@ class CollectionEntryBloc
     if (_busy) return;
 
     final base = event.base;
-    final quantity = event.quantity != base.quantity ? event.quantity : null;
-    final rating = event.rating != null && event.rating != base.rating
-        ? event.rating
-        : null;
-    final trimmed = event.comment?.trim();
-    // Against the base trimmed too: a comment another client saved with a
-    // trailing space is untouched when the form still holds it.
-    final comment =
-        trimmed != null && trimmed.isNotEmpty && trimmed != base.comment?.trim()
-        ? trimmed
-        : null;
+    final rating = event.rating != base.rating ? event.rating : null;
+    // Both trimmed: a comment another client saved with a trailing space is
+    // untouched when the form still holds it.
+    final typed = event.comment?.trim() ?? '';
+    final held = base.comment?.trim() ?? '';
+    final comment = typed.isNotEmpty && typed != held ? typed : null;
+    final clear = {
+      if (event.rating == null && base.rating != null)
+        ClearableEntryField.rating,
+      if (typed.isEmpty && held.isNotEmpty) ClearableEntryField.comment,
+    };
     final favorite = event.favorite != (base.favorite ?? false)
         ? event.favorite
         : null;
@@ -357,11 +355,11 @@ class CollectionEntryBloc
         ? event.playAgain
         : null;
 
-    if (quantity == null &&
-        rating == null &&
+    if (rating == null &&
         comment == null &&
         favorite == null &&
-        playAgain == null) {
+        playAgain == null &&
+        clear.isEmpty) {
       return emit(
         state.withAction(CollectionEntryAction.saved, changed: false),
       );
@@ -378,18 +376,12 @@ class CollectionEntryBloc
     try {
       updated = await _repository.updateCollectionEntry(
         id: _entryId,
-        quantity: quantity,
         rating: rating,
         playAgain: playAgain,
         favorite: favorite,
         comment: comment,
+        clear: clear,
       );
-    } on CollectionQuantityLimitExceeded catch (error) {
-      _logger.info(
-        'The edit passes the most copies an entry holds',
-        error: error,
-      );
-      return emit(state.withAction(CollectionEntryAction.saveQuantityTooMany));
     } on Object catch (error, stackTrace) {
       _logger.warn(
         'Updating the collection entry failed',
@@ -463,7 +455,6 @@ class CollectionEntryBloc
     switch (state.action) {
       case CollectionEntryAction.saved ||
           CollectionEntryAction.saveFailed ||
-          CollectionEntryAction.saveQuantityTooMany ||
           CollectionEntryAction.removeFailed:
         emit(state.withAction(CollectionEntryAction.idle));
       case CollectionEntryAction.removed:

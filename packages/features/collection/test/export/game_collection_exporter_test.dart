@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:bge_test_support/domain.dart';
 import 'package:di/di.dart';
+import 'package:drift_storage/drift_storage.dart';
+import 'package:drift_storage/drift_storage_native.dart'
+    show inMemoryServerDatabase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
 import 'package:interfaces/orchestration.dart';
+import 'package:interfaces/portability.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
@@ -21,7 +25,7 @@ const _lockedKeys = {
   'platformName',
   'medium',
   'quantity',
-  'releaseId',
+  'copies',
   'rating',
   'comment',
   'playAgain',
@@ -43,6 +47,10 @@ void main() {
     addTearDown(container.dispose);
     repository = _MockGameCollectionRepository();
     calls = [];
+    // An entry with no copies cached reads as an empty list.
+    when(
+      () => repository.watchCopies(any()),
+    ).thenAnswer((_) => Stream.value(const []));
     server = ActiveServer(
       serverId: 'local-1',
       displayName: 'Server',
@@ -116,7 +124,6 @@ void main() {
           entry: base.entry.copyWith(
             createdAt: created,
             comment: 'Great',
-            releaseId: 'r-1',
             playAgain: true,
             playCount: 4,
           ),
@@ -135,7 +142,7 @@ void main() {
         'platformName': 'Board game',
         'medium': 'Physical',
         'quantity': 2,
-        'releaseId': 'r-1',
+        'copies': <Object?>[],
         'rating': 9,
         'comment': 'Great',
         'playAgain': true,
@@ -176,6 +183,313 @@ void main() {
       expect(entry['gameId'], 'g-a');
       expect(entry.containsKey('isLocalOnly'), isFalse);
       expect(entry.containsKey('isDirty'), isFalse);
+    });
+
+    group('copies', () {
+      Map<String, Object?> exportedEntry(UserDataExport? export) =>
+          (export!.data['entries']! as List<Object?>).single!
+              as Map<String, Object?>;
+
+      List<Map<String, Object?>> exportedCopies(UserDataExport? export) => [
+        for (final copy in exportedEntry(export)['copies']! as List<Object?>)
+          copy! as Map<String, Object?>,
+      ];
+
+      const copyKeys = [
+        'id',
+        'release',
+        'condition',
+        'acquiredOn',
+        'acquiredFrom',
+        'pricePaid',
+        'currentValue',
+        'note',
+        'createdAt',
+      ];
+
+      test('exports each owned copy, unknown fields as null, and no removed '
+          'one', () async {
+        container.registerSingleton<GameCollectionRepository>(repository);
+        rows([listItem('a', quantity: 2)]);
+        when(() => repository.watchCopies('a')).thenAnswer((_) {
+          calls.add('copies a');
+          return Stream.value([
+            CollectionCopy(
+              id: 'c-1',
+              release: const CopyRelease(
+                id: 'r-1',
+                editionName: 'Second edition',
+                releaseYear: 2019,
+              ),
+              condition: GameCondition.likeNew,
+              acquiredOn: PartialDate.month(2019, 3),
+              acquiredFrom: 'A friend',
+              pricePaid: const Money(amount: 4999, currency: 'USD'),
+              currentValue: const Money(amount: 6000, currency: 'EUR'),
+              note: '**Signed**',
+              createdAt: DateTime.utc(2026, 2, 3, 4, 5, 6).toLocal(),
+            ),
+            const CollectionCopy(id: 'c-2'),
+            // The repository's watch does not list these; an exporter that
+            // trusted every copy it was handed would export them.
+            CollectionCopy(id: 'c-removed', removedAt: DateTime.utc(2026, 3)),
+            CollectionCopy(
+              id: 'c-taken-back',
+              retractedAt: DateTime.utc(2026, 3),
+            ),
+          ]);
+        });
+
+        final export = await exporter.export(server);
+
+        expect(calls, ['read', 'copies a']);
+        final copies = exportedCopies(export);
+        expect([for (final copy in copies) copy['id']], ['c-1', 'c-2']);
+        expect(copies.first.keys.toList(), copyKeys);
+        expect(copies.first, {
+          'id': 'c-1',
+          'release': {
+            'id': 'r-1',
+            'editionName': 'Second edition',
+            'releaseYear': 2019,
+          },
+          'condition': 'LikeNew',
+          'acquiredOn': '2019-03',
+          'acquiredFrom': 'A friend',
+          'pricePaid': {'amount': 4999, 'currency': 'USD'},
+          'currentValue': {'amount': 6000, 'currency': 'EUR'},
+          'note': '**Signed**',
+          'createdAt': '2026-02-03T04:05:06.000Z',
+        });
+        expect(copies.last.keys.toList(), copyKeys);
+        expect(copies.last, {
+          'id': 'c-2',
+          'release': null,
+          'condition': null,
+          'acquiredOn': null,
+          'acquiredFrom': null,
+          'pricePaid': null,
+          'currentValue': null,
+          'note': null,
+          'createdAt': null,
+        });
+      });
+
+      test('a release with no edition name or year keeps the keys as '
+          'null', () async {
+        container.registerSingleton<GameCollectionRepository>(repository);
+        rows([listItem('a')]);
+        when(() => repository.watchCopies('a')).thenAnswer(
+          (_) => Stream.value(const [
+            CollectionCopy(
+              id: 'c-1',
+              release: CopyRelease(id: 'r-1'),
+            ),
+          ]),
+        );
+
+        final export = await exporter.export(server);
+
+        expect(exportedCopies(export).single['release'], {
+          'id': 'r-1',
+          'editionName': null,
+          'releaseYear': null,
+        });
+      });
+
+      test("a date is its own precision, and quantity stays the entry's "
+          'own', () async {
+        container.registerSingleton<GameCollectionRepository>(repository);
+        rows([listItem('a', quantity: 3)]);
+        when(() => repository.watchCopies('a')).thenAnswer(
+          (_) => Stream.value([
+            CollectionCopy(id: 'c-1', acquiredOn: PartialDate.year(2019)),
+            CollectionCopy(id: 'c-2', acquiredOn: PartialDate.day(2019, 3, 2)),
+          ]),
+        );
+
+        final export = await exporter.export(server);
+
+        expect(exportedEntry(export)['quantity'], 3);
+        expect(
+          [for (final copy in exportedCopies(export)) copy['acquiredOn']],
+          ['2019', '2019-03-02'],
+        );
+      });
+
+      test('each entry gets its own copies', () async {
+        container.registerSingleton<GameCollectionRepository>(repository);
+        rows([listItem('a'), listItem('b')]);
+        when(() => repository.watchCopies('b')).thenAnswer(
+          (_) => Stream.value(const [CollectionCopy(id: 'c-b')]),
+        );
+
+        final export = await exporter.export(server);
+
+        final entries = [
+          for (final entry in export!.data['entries']! as List<Object?>)
+            entry! as Map<String, Object?>,
+        ];
+        expect(entries.map((entry) => entry['copies']), [
+          <Object?>[],
+          [containsPair('id', 'c-b')],
+        ]);
+      });
+
+      test('over the real repository, leaves out a removed copy and a removed '
+          'entry', () async {
+        final db = inMemoryServerDatabase();
+        addTearDown(db.close);
+        const userId = 'user-abc';
+        const clock = LocalClockService();
+        final real = GameCollectionRepositoryImpl(
+          db: db,
+          syncQueue: SyncQueueRepositoryImpl(db, clock, userId: userId),
+          currentUserId: userId,
+          clock: clock,
+        );
+        await GameRepositoryImpl(db, userId: userId).cachePlatformGameSummaries(
+          const [
+            PlatformGameSummary(
+              id: 'pg-1',
+              platformId: 'plat-1',
+              platformName: 'Board game',
+              game: GameSummary(id: 'g-1', title: 'Wingspan'),
+            ),
+          ],
+        );
+        CollectionEntrySnapshot snapshot(
+          String id,
+          GameMedium medium,
+          List<String> copyIds,
+        ) => CollectionEntrySnapshot(
+          entry: GameCollection(
+            id: id,
+            userId: userId,
+            platformGameId: 'pg-1',
+            medium: medium,
+            quantity: copyIds.length,
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+          copies: [for (final copyId in copyIds) CollectionCopy(id: copyId)],
+        );
+        await real.mergeFromServer([
+          snapshot('gc-1', GameMedium.physical, ['copy-1', 'copy-2', 'copy-3']),
+          snapshot('gc-2', GameMedium.digital, ['copy-d']),
+        ], removalsSince: await real.removalMark());
+        await real.removeCopy(
+          collectionId: 'gc-1',
+          copyId: 'copy-2',
+          removedOn: PartialDate.year(2026),
+        );
+        await real.removeFromCollection('gc-2');
+        container.registerSingleton<GameCollectionRepository>(real);
+
+        final export = await exporter.export(server);
+
+        final entries = [
+          for (final entry in export!.data['entries']! as List<Object?>)
+            entry! as Map<String, Object?>,
+        ];
+        expect(entries, hasLength(1));
+        expect(entries.single['quantity'], 2);
+        expect(
+          [
+            for (final copy in entries.single['copies']! as List<Object?>)
+              (copy! as Map<String, Object?>)['id'],
+          ],
+          ['copy-1', 'copy-3'],
+        );
+      });
+
+      group('confirmed needs every entry to list the copies it counts', () {
+        setUp(() {
+          container.registerSingleton<GameCollectionRepository>(repository);
+          registerStatus().finished(CollectionHydrateOutcome.complete);
+        });
+
+        void copiesOf(String id, int count) {
+          when(() => repository.watchCopies(id)).thenAnswer(
+            (_) => Stream.value([
+              for (var n = 1; n <= count; n++) CollectionCopy(id: '$id-$n'),
+            ]),
+          );
+        }
+
+        test('two counted and none listed is unconfirmed', () async {
+          rows([listItem('a', quantity: 2)]);
+          copiesOf('a', 0);
+
+          expect((await exporter.export(server))!.confirmed, isFalse);
+        });
+
+        test('two counted and one listed is unconfirmed', () async {
+          rows([listItem('a', quantity: 2)]);
+          copiesOf('a', 1);
+
+          expect((await exporter.export(server))!.confirmed, isFalse);
+        });
+
+        test('two counted and two listed is confirmed', () async {
+          rows([listItem('a', quantity: 2)]);
+          copiesOf('a', 2);
+
+          expect((await exporter.export(server))!.confirmed, isTrue);
+        });
+
+        test('one short entry among whole ones is enough', () async {
+          rows([
+            listItem('a', quantity: 2),
+            listItem('b', quantity: 2),
+            listItem('c'),
+          ]);
+          copiesOf('a', 2);
+          copiesOf('b', 1);
+          copiesOf('c', 1);
+
+          expect((await exporter.export(server))!.confirmed, isFalse);
+        });
+
+        test('a removed copy is not one the entry lists', () async {
+          rows([listItem('a', quantity: 2)]);
+          when(() => repository.watchCopies('a')).thenAnswer(
+            (_) => Stream.value([
+              const CollectionCopy(id: 'a-1'),
+              CollectionCopy(id: 'a-2', removedAt: DateTime.utc(2026, 3)),
+            ]),
+          );
+
+          expect((await exporter.export(server))!.confirmed, isFalse);
+        });
+
+        test('an empty collection is confirmed', () async {
+          rows(const []);
+
+          expect((await exporter.export(server))!.confirmed, isTrue);
+        });
+      });
+
+      test('a copy read that fails fails the export', () async {
+        container.registerSingleton<GameCollectionRepository>(repository);
+        rows([listItem('a')]);
+        when(
+          () => repository.watchCopies('a'),
+        ).thenAnswer((_) => Stream.error(StateError('copies')));
+
+        await expectLater(exporter.export(server), throwsStateError);
+      });
+
+      test('a copy read that closes without a value fails the '
+          'export', () async {
+        container.registerSingleton<GameCollectionRepository>(repository);
+        rows([listItem('a')]);
+        when(
+          () => repository.watchCopies('a'),
+        ).thenAnswer((_) => const Stream.empty());
+
+        await expectLater(exporter.export(server), throwsStateError);
+      });
     });
 
     group('confirmed only when the last pass refreshed', () {

@@ -29,49 +29,59 @@ import 'package:observability/observability.dart';
 ///
 /// The queue entries for one collection entry go out in queue order, one
 /// at a time. Within a pass, once an op for an entry isn't delivered, for
-/// whatever reason, the entry's later ops wait for a later pass. While any
-/// op of the entry holds a live claim, earlier or later in the queue, the
-/// entry's other ops wait until that op settles or its claim runs out. Two
-/// ops of one entry in flight together can be applied by the server in one
-/// order and answered in the other, and the row is then left clean with
-/// the answer of the op applied first, which the server has since
-/// overwritten (#677). A later op holds an earlier one when a stuck op is
-/// retried by hand while a newer one is out, such as an add sent inline.
-/// The queue's claim refuses the held op either way
+/// whatever reason but the one that holds it alone (below), the entry's later
+/// ops wait for a later pass. While any op of the entry holds a live claim,
+/// earlier or later in the queue, the entry's other ops wait until that op
+/// settles or its claim runs out. Two ops of one entry in flight together can
+/// be applied by the server in one order and answered in the other, and the
+/// row is then left clean with the answer of the op applied first, which the
+/// server has since overwritten (#677). A later op holds an earlier one when
+/// a stuck op is retried by hand while a newer one is out, such as an add
+/// sent inline. The queue's claim refuses the held op either way
 /// ([SyncQueueRepository.claim]); the schedule waits out the claim too, so
 /// that [isStale] doesn't ask for passes that would send nothing.
 ///
-/// Across passes, an update or a removal queued behind an add that isn't
+/// Across passes, an op that names its entry by id (an update, a removal, or
+/// an add or a removal of a copy) queued behind an entry add that isn't
 /// acknowledged yet is held while its entry is local-only, parked adds
 /// included: the server has yet to confirm the entry, and the add's
 /// acknowledgement is what gives it the id the server knows it by,
 /// remapping the op onto it. The read a pass works from includes exhausted
-/// entries for that reason, and which entries are local-only. An add names
-/// the game rather than the id, so this rule holds no add, though the order
-/// can: an add queued behind an op the rule holds waits with it.
+/// entries for that reason, and which entries are local-only. An entry add
+/// names the game rather than the id, so this rule holds none, though the
+/// order can: one queued behind an op the rule holds waits with it.
 ///
-/// So while a parked add holds its entry's ops, a later add for the entry
+/// So while a parked entry add holds its entry's ops, a later entry add
 /// waits with them, and nothing more goes out for the entry until the
 /// parked add is retried or discarded by hand (#190). Sending the later add
 /// first would not be safe: an update queued before it would then land
 /// after it, and could undo what it set.
 ///
-/// That acknowledgement rewrites the ops queued behind the add, so after a
-/// delivered add that has any, the pass reads the queue again and sends them
-/// as rewritten. Whatever rewrites an op, the sender claims it only while it
-/// holds the payload this pass read ([SyncOperationSender.deliverEntry]), so
-/// an op rewritten since is left for the next pass, never sent stale.
+/// A copy removal is also held behind the op that makes its copy, parked or
+/// not (#1134): a copy add, or the entry add the copy came with. Behind a
+/// copy add it waits alone, and the entry's other ops go on past it, all but
+/// an entry add. [CollectionOpOrder] has these rules, which an immediate send
+/// keeps too.
+///
+/// An add's acknowledgement rewrites ops queued behind it. An entry add's
+/// moves the entry's other ops to the server's id, and either add's moves a
+/// removal of the copy it made to the id the server gave it. So after a
+/// delivered add that has any such op behind it, the pass reads the queue
+/// again and sends them as rewritten. Whatever rewrites an op, the sender
+/// claims it only while it holds the payload this pass read
+/// ([SyncOperationSender.deliverEntry]), so an op rewritten since is left for
+/// the next pass, never sent stale.
 ///
 /// An op that has exhausted its retries, parked or not, holds back nothing
-/// from the next pass on, unless it is an add for a local-only entry. That
-/// covers an update, a removal, and an add for an entry the server has
-/// confirmed, such as one raising its quantity or an older add that a newer
-/// one's acknowledgement remapped. The ops queued behind it name the entry
-/// by an id the server knows, and holding them would freeze the entry's
-/// newer edits behind one that may never be sent again. The cost is on the
-/// row. A newer op's acknowledgement writes the server's answer, which
-/// lacks the exhausted edit, so that edit stops showing even in fields the
-/// newer op didn't carry, though the row stays dirty
+/// else from the next pass on. That covers an update, a removal, a copy add
+/// but for a removal of its copy, and an entry add for an entry the server
+/// has confirmed, such as one an earlier version queued to raise its quantity
+/// or an older add that a newer one's acknowledgement remapped. The ops queued
+/// behind it name the entry by an id the server knows, and holding them would
+/// freeze the entry's newer edits behind one that may never be sent again.
+/// The cost is on the row. A newer op's acknowledgement writes the server's
+/// answer, which lacks the exhausted edit, so that edit stops showing even in
+/// fields the newer op didn't carry, though the row stays dirty
 /// ([GameCollectionRepository.reconcileFromServer]). That is what the row
 /// shows until the exhausted op is retried or discarded (#190).
 ///
@@ -195,28 +205,27 @@ class SyncQueueDrain {
   /// [SyncQueueRepository.getOutstandingEntries] answers, in its order, and
   /// [localOnly] what [GameCollectionRepository.getLocalOnlyIds] does. An op
   /// waiting on anything that ends by itself, such as a cooldown, a claim or
-  /// an add that can still go out, isn't held.
+  /// an add that can still go out, isn't held. [CollectionOpOrder] has the
+  /// rules.
   static Set<String> heldByStuckAdd(
     List<SyncQueueEntry> outstanding, {
     required Set<String> localOnly,
   }) {
-    final held = <String>{};
-    final heldTargets = <String>{};
-    // Targets an add that can go out confirms, which frees what is behind it.
-    final confirmed = <String>{};
+    final queued = <String, List<SyncQueueEntry>>{};
     for (final listed in _Snapshot(outstanding, localOnly: localOnly).entries) {
-      final target = listed.target;
-      if (listed.entry.isExhausted || target == null) continue;
-      if (heldTargets.contains(target)) {
-        held.add(listed.entry.id);
-      } else if (listed.op is AddToCollectionOperation) {
-        confirmed.add(target);
-      } else if (listed.behindAdd && !confirmed.contains(target)) {
-        held.add(listed.entry.id);
-        heldTargets.add(target);
+      final collectionId = listed.op?.collectionEntryId;
+      if (collectionId != null) {
+        (queued[collectionId] ??= []).add(listed.entry);
       }
     }
-    return held;
+    return {
+      for (final MapEntry(key: collectionId, value: ops) in queued.entries)
+        for (final entry in CollectionOpOrder.heldByStuck(
+          ops,
+          localOnly: localOnly.contains(collectionId),
+        ))
+          entry.id,
+    };
   }
 
   /// How long a completed entry is kept before a pass's purge deletes it.
@@ -473,8 +482,8 @@ class SyncQueueDrain {
           holdTarget();
           tally.waiting++;
           continue;
-        case _Held():
-          holdTarget();
+        case _Held(:final withLaterOps):
+          if (withLaterOps) holdTarget();
           tally.held++;
           continue;
         case _Sendable():
@@ -485,11 +494,9 @@ class SyncQueueDrain {
       switch (delivery) {
         case SyncDelivered():
           tally.delivered++;
-          if (listed.op is AddToCollectionOperation &&
-              snapshot.isShared(listed)) {
-            // Its acknowledgement remapped the entry's other ops onto the
-            // server id, so the payloads read above are stale. Read again,
-            // past what this pass has already visited, so they go out now.
+          if (snapshot.rewrittenBehind(listed)) {
+            // The payloads read above are stale. Read again, past what this
+            // pass has already visited, so the rewritten ops go out now.
             snapshot = await _read();
             i = -1;
           }
@@ -572,7 +579,9 @@ class SyncQueueDrain {
     required DateTime? lastClaimed,
   }) {
     if (listed.entry.isExhausted) return const _Spent();
-    if (waiting.contains(listed.target)) return const _Held();
+    if (waiting.contains(listed.target)) {
+      return const _Held(withLaterOps: true);
+    }
     var readyAt = _readyAt(listed.entry, now);
     if (readyAt != null && !readyAt.isAfter(now)) readyAt = null;
     if (lastClaimed != null) {
@@ -583,8 +592,11 @@ class SyncQueueDrain {
       }
     }
     if (readyAt != null) return _Waiting(readyAt);
-    if (listed.behindAdd) return const _Held();
-    return const _Sendable();
+    return switch (listed.hold) {
+      CollectionOpHold.none => const _Sendable(),
+      CollectionOpHold.alone => const _Held(withLaterOps: false),
+      CollectionOpHold.withLaterOps => const _Held(withLaterOps: true),
+    };
   }
 
   /// When [entry] may next be tried, or null for now.
@@ -682,8 +694,8 @@ class SyncQueueDrain {
         case _Waiting(:final until):
           if (earliest == null || until.isBefore(earliest)) earliest = until;
           if (target != null) waiting.add(target);
-        case _Held():
-          if (target != null) waiting.add(target);
+        case _Held(:final withLaterOps):
+          if (withLaterOps && target != null) waiting.add(target);
       }
     }
     return earliest;
@@ -701,30 +713,25 @@ class _Snapshot {
     final entries = <_Listed>[];
     final sharing = <String, int>{};
     final claimed = <String, DateTime>{};
-    final added = <String>{};
+    final orders = <String, CollectionOpOrder>{};
     for (final entry in outstanding) {
       final op = _decode(entry);
       final target = op == null ? null : _targetOf(op);
-      final namesEntryById = switch (op) {
-        UpdateCollectionOperation() || RemoveFromCollectionOperation() => true,
-        AddToCollectionOperation() ||
-        CreateHouseholdOperation() ||
-        CreateEventOperation() ||
-        null => false,
-      };
+      final collectionId = op?.collectionEntryId;
       entries.add(
         _Listed(
           entry,
           op,
           target,
-          behindAdd: namesEntryById && added.contains(target),
+          hold: op == null || collectionId == null
+              ? CollectionOpHold.none
+              : (orders[collectionId] ??= CollectionOpOrder(
+                  localOnly: localOnly.contains(collectionId),
+                )).next(op),
         ),
       );
       if (target != null) {
         sharing[target] = (sharing[target] ?? 0) + 1;
-        if (op is AddToCollectionOperation && localOnly.contains(op.localId)) {
-          added.add(target);
-        }
         final claimedAt = entry.status == SyncStatus.inProgress
             ? entry.lastAttemptAt
             : null;
@@ -751,8 +758,27 @@ class _Snapshot {
   /// How many entries in this read share each target.
   final Map<String, int> _sharing;
 
-  /// Whether another entry in this read shares [listed]'s target.
-  bool isShared(_Listed listed) => (_sharing[listed.target] ?? 0) > 1;
+  /// Whether delivering [listed] rewrites ops this read also holds, so that
+  /// they can no longer be sent as it read them.
+  ///
+  /// An entry add's acknowledgement moves the entry's other ops to the
+  /// server's id, and settles the removals of the copy it made. A copy add's
+  /// moves the removals of its copy (#1134).
+  bool rewrittenBehind(_Listed listed) => switch (listed.op) {
+    AddToCollectionOperation() => (_sharing[listed.target] ?? 0) > 1,
+    AddCopyOperation(:final copyId) => entries.any((other) {
+      final op = other.op;
+      return op is RemoveCopyOperation &&
+          op.copyId == copyId &&
+          other.target == listed.target;
+    }),
+    UpdateCollectionOperation() ||
+    RemoveFromCollectionOperation() ||
+    RemoveCopyOperation() ||
+    CreateHouseholdOperation() ||
+    CreateEventOperation() ||
+    null => false,
+  };
 
   /// For each target, the latest claim stamp among its entries this read
   /// found claimed, live or not. The latest is the one that decides: if any
@@ -778,11 +804,11 @@ class _Snapshot {
 
   /// The key one entry's ops share, so they go out in order.
   static String _targetOf(SyncOperation op) => switch (op) {
-    AddToCollectionOperation(:final localId) => 'collection:$localId',
-    UpdateCollectionOperation(:final collectionId) =>
-      'collection:$collectionId',
-    RemoveFromCollectionOperation(:final collectionId) =>
-      'collection:$collectionId',
+    AddToCollectionOperation() ||
+    UpdateCollectionOperation() ||
+    RemoveFromCollectionOperation() ||
+    AddCopyOperation() ||
+    RemoveCopyOperation() => 'collection:${op.collectionEntryId}',
     CreateHouseholdOperation(:final localId) => 'household:$localId',
     CreateEventOperation(:final localId) => 'event:$localId',
   };
@@ -790,7 +816,7 @@ class _Snapshot {
 
 /// One entry of a [_Snapshot].
 class _Listed {
-  const _Listed(this.entry, this.op, this.target, {required this.behindAdd});
+  const _Listed(this.entry, this.op, this.target, {required this.hold});
 
   final SyncQueueEntry entry;
 
@@ -801,11 +827,9 @@ class _Listed {
   /// The key its entry's ops share; null when [op] is.
   final String? target;
 
-  /// An update or a removal queued behind an add for its entry that this
-  /// read still holds, parked or not, while the entry is local-only: until
-  /// the server confirms the entry, the add's acknowledgement can still
-  /// change the id the op names.
-  final bool behindAdd;
+  /// How the op waits behind one this read holds before it for its entry,
+  /// parked or not ([CollectionOpOrder]).
+  final CollectionOpHold hold;
 }
 
 /// What the rules say about one entry of a [_Snapshot].
@@ -834,7 +858,11 @@ final class _Waiting extends _Verdict {
 /// Behind an op of its entry that goes first: it waits on that op, with no
 /// time of its own.
 final class _Held extends _Verdict {
-  const _Held();
+  const _Held({required this.withLaterOps});
+
+  /// Whether the entry's later ops wait with it, as they do but for one held
+  /// alone ([CollectionOpHold.alone]).
+  final bool withLaterOps;
 }
 
 /// What one pass did, for its log line.

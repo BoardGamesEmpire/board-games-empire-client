@@ -13,6 +13,8 @@ part 'game_collection.g.dart';
 /// Soft delete: [deletedAt] is the canonical tombstone marker. A row
 /// with `deletedAt != null` is awaiting remote confirmation before
 /// being purged. UI consumers should treat tombstoned rows as removed.
+///
+/// It names no edition: each of its copies has its own (#1134).
 @freezed
 abstract class GameCollection with _$GameCollection {
   const factory GameCollection({
@@ -23,9 +25,6 @@ abstract class GameCollection with _$GameCollection {
 
     required DateTime createdAt,
     required DateTime updatedAt,
-
-    /// Optional link to a specific `GameRelease` (printing/edition).
-    String? releaseId,
 
     @Default(1) int quantity,
     int? rating,

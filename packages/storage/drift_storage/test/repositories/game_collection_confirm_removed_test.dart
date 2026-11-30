@@ -7,6 +7,8 @@ import 'package:drift_storage/src/tables/game_access_table.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
 
+import '../support/collection_fixture.dart';
+import '../support/collection_snapshots.dart';
 import '../support/fixed_clock.dart';
 import '../support/platform_game_fixture.dart';
 
@@ -61,7 +63,10 @@ void main() {
       medium: GameMedium.physical,
     );
     final addOp = (await queue.getAllEntries()).single;
-    await repo.reconcileFromServer(_server(), completedSyncQueueId: addOp.id);
+    await repo.reconcileFromServer(
+      _server().snapshot,
+      completedSyncQueueId: addOp.id,
+    );
     await repo.removeFromCollection(_kServerId);
     return (await queue.getPendingEntries()).single.id;
   }
@@ -91,7 +96,7 @@ void main() {
       // confirmation pruned the rows.
       await seedPlatformGame(db, readableBy: _kUserId);
       await repo.mergeFromServer([
-        _server(quantity: 3, updatedAt: DateTime.utc(2026, 11)),
+        _server(quantity: 3, updatedAt: DateTime.utc(2026, 11)).snapshot,
       ], removalsSince: mark);
 
       final row = (await rows()).single;
@@ -120,7 +125,10 @@ void main() {
       expect(row.isLocalOnly, isTrue);
       expect(row.quantity, 2);
       final pending = await queue.getPendingEntries();
-      expect(pending.single.operation, isA<AddToCollectionOperation>());
+      expect(pending.map((queued) => queued.operation), [
+        isA<AddToCollectionOperation>(),
+        isA<AddCopyOperation>(),
+      ]);
     });
 
     test('with no local row, completes the removal alone', () async {
@@ -148,6 +156,87 @@ void main() {
     });
   });
 
+  group('confirmRemoved of a copy add that landed (#1134)', () {
+    /// A copy add queued with a removal of the copy it makes.
+    Future<({String addId, String copyId})> addedAndRemovedCopy() async {
+      await repo.addToCollection(
+        platformGameId: kFixturePlatformGameId,
+        medium: GameMedium.physical,
+      );
+      await repo.reconcileFromServer(
+        _server().snapshot,
+        completedSyncQueueId: (await queue.getAllEntries()).single.id,
+      );
+      final added = await repo.addCopy(collectionId: _kServerId);
+      final copyId = (added.operation as AddCopyOperation).copyId;
+      await repo.removeCopy(
+        collectionId: _kServerId,
+        copyId: copyId,
+        removedOn: PartialDate.year(2026),
+      );
+      return (addId: added.syncQueueId, copyId: copyId);
+    }
+
+    Future<String> copyTheRemovalNames() async => (await queue.getAllEntries())
+        .map((entry) => entry.operation)
+        .whereType<RemoveCopyOperation>()
+        .single
+        .copyId;
+
+    test('moves the queued removal and answers the move', () async {
+      final (:addId, :copyId) = await addedAndRemovedCopy();
+
+      await repo.confirmRemoved(
+        _kServerId,
+        completedSyncQueueId: addId,
+        copyMove: (localId: copyId, serverId: 'copy-server'),
+      );
+
+      expect(await copyTheRemovalNames(), 'copy-server');
+      expect(repo.reconciledCopyId(copyId), 'copy-server');
+    });
+
+    test('moves it with no local row too', () async {
+      final (:addId, :copyId) = await addedAndRemovedCopy();
+      await db.delete(db.gameCollectionsTable).go();
+
+      await repo.confirmRemoved(
+        _kServerId,
+        completedSyncQueueId: addId,
+        copyMove: (localId: copyId, serverId: 'copy-server'),
+      );
+
+      expect(await copyTheRemovalNames(), 'copy-server');
+      expect(repo.reconciledCopyId(copyId), 'copy-server');
+    });
+
+    test('rolls the move back when the add cannot be completed', () async {
+      final (:addId, :copyId) = await addedAndRemovedCopy();
+      // Fails the completion alone, after the move is written.
+      await db.customStatement(
+        'CREATE TRIGGER refuse_completion BEFORE UPDATE OF status ON '
+        "sync_queue WHEN NEW.status = 'completed' "
+        "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+
+      await expectLater(
+        repo.confirmRemoved(
+          _kServerId,
+          completedSyncQueueId: addId,
+          copyMove: (localId: copyId, serverId: 'copy-server'),
+        ),
+        throwsA(anything),
+      );
+
+      expect(await copyTheRemovalNames(), copyId);
+      expect(repo.reconciledCopyId(copyId), isNull);
+      expect(
+        (await queue.getEntry(addId))!.status,
+        isNot(SyncStatus.completed),
+      );
+    });
+  });
+
   group('the collection record (#469)', () {
     test("the last entry's confirmed removal ends the record and deletes the "
         'rows', () async {
@@ -168,7 +257,8 @@ void main() {
 
       await repo.reconcileFromServer(
         _server(updatedAt: DateTime.utc(2026, 3))
-            .copyWith(deletedAt: DateTime.utc(2026, 3)),
+            .copyWith(deletedAt: DateTime.utc(2026, 3))
+            .snapshot,
         completedSyncQueueId: removeOp,
       );
 
@@ -181,7 +271,9 @@ void main() {
     test("keeps the record while another medium's entry remains", () async {
       // A server-confirmed entry, as a hydrate writes it.
       await repo.mergeFromServer([
-        _server().copyWith(id: 'gc-digital', medium: GameMedium.digital),
+        _server()
+            .copyWith(id: 'gc-digital', medium: GameMedium.digital)
+            .snapshot,
       ], removalsSince: await repo.removalMark());
       final removeOp = await removedEntry();
 
@@ -249,6 +341,121 @@ void main() {
       expect(await gameRecords(db, _kUserId), {cacheAccessSourceCatalog});
       expect(await db.select(db.platformGamesTable).get(), hasLength(1));
       expect(await db.select(db.gamesTable).get(), hasLength(1));
+    });
+  });
+
+  group('copies (#1134)', () {
+    late CollectionFixture f;
+
+    setUp(() => f = CollectionFixture.over(db, queue: queue, repo: repo));
+
+    test("purges the entry's copies with it", () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final removal = await f.removeEntry();
+
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: removal.id);
+
+      expect(await rows(), isEmpty);
+      expect(await f.allCopyRows(), isEmpty);
+    });
+
+    test('an entry gone under a copy removal is purged, with the copies it '
+        'still owned', () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final removal = await f.removeCopy('s1');
+
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: removal.id);
+
+      expect(await rows(), isEmpty);
+      expect(await f.allCopyRows(), isEmpty);
+      expect((await f.queued(removal.id)).status, SyncStatus.completed);
+    });
+
+    test('keeps the entry, as one the server has yet to see, under a copy '
+        'add queued after it', () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final removal = await f.removeCopy('s1');
+      final add = await f.addCopy();
+
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: removal.id);
+
+      final row = (await rows()).single;
+      expect(row.deletedAt, isNull);
+      expect(row.isLocalOnly, isTrue);
+      expect(row.isDirty, isTrue);
+      expect(row.quantity, 1);
+      expect((await f.copyRows()).map((copy) => copy.id), [f.copyIdOf(add)]);
+      expect(await f.outstandingIds(), [add.id]);
+      expect(await platformGameRecords(db, _kUserId), {
+        cacheAccessSourceCollection,
+      });
+
+      // Where the entry is gone, that add is refused in its turn. It still
+      // has a game to be listed under, and discarding it ends the entry.
+      await f.park(add);
+      expect(await repo.titleOf(_kServerId), 'Test Game');
+      expect(await repo.discardQueuedOp(add.id), isTrue);
+
+      expect(await rows(), isEmpty);
+      expect(await f.allCopyRows(), isEmpty);
+      expect(await platformGameRecords(db, _kUserId), isEmpty);
+    });
+
+    test('keeps it, removed, when a removal queued after that add takes its '
+        'copy again, until the add is discarded', () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final removal = await f.removeCopy('s1');
+      final add = await f.addCopy();
+      final other = await f.removeCopy('s2');
+      await f.removeCopy(f.copyIdOf(add));
+
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: removal.id);
+
+      final row = (await rows()).single;
+      expect(row.deletedAt, isNotNull);
+      expect(row.isDirty, isTrue);
+      expect(row.isLocalOnly, isTrue);
+      expect(await f.beingRemoved(), {f.copyIdOf(add)});
+      expect(await f.outstandingIds(), hasLength(3));
+      expect(await repo.titleOf(_kServerId), 'Test Game');
+
+      // The add is refused in its turn, and discarded: nothing would acquire
+      // the entry any more, so it goes, and only that add's own removal with
+      // it.
+      await f.park(add);
+      expect(await repo.discardQueuedOp(add.id), isTrue);
+
+      expect(await rows(), isEmpty);
+      expect(await f.outstandingIds(), [other.id]);
+    });
+
+    test('an entry gone when a copy add is read back leaves no entry of '
+        'that add', () async {
+      await f.seedConfirmed(['s1']);
+      final edit = await f.update(comment: 'Edited');
+      final add = await f.addCopy();
+      // Removed on another device: the add holds the entry.
+      await f.ack(edit, f.removed());
+      expect((await rows()).single.isLocalOnly, isTrue);
+
+      // The add went through, and the entry was gone when it was read back.
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: add.id);
+
+      expect(await rows(), isEmpty);
+      expect(await f.allCopyRows(), isEmpty);
+      expect(await f.outstandingIds(), isEmpty);
+    });
+
+    test('keeps the copies of a re-add the queue has yet to send', () async {
+      await f.seedConfirmed(['s1']);
+      final removal = await f.removeEntry();
+      await f.add(quantity: 2);
+      final copies = await f.copyRows();
+
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: removal.id);
+
+      expect((await rows()).single.quantity, 2);
+      expect(await f.copyRows(), copies);
     });
   });
 }

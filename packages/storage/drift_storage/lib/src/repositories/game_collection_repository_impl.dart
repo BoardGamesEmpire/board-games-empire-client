@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:cuid2/cuid2.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/collection_copies_dao.dart';
+import 'package:drift_storage/src/repositories/collection_replay.dart';
 import 'package:drift_storage/src/repositories/expansion_links_codec.dart';
 import 'package:drift_storage/src/repositories/game_cache_access.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
@@ -8,6 +12,32 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
 import 'package:models/domain.dart';
+
+/// The ops still queued for an entry, as [GameCollectionRepositoryImpl]
+/// places them against an acknowledged op.
+typedef _Behind = ({
+  /// The acknowledged op, when the queue still holds it and it targets the
+  /// entry.
+  SyncQueueEntry? acknowledged,
+
+  /// Every op for the entry besides it that is not yet completed, in queue
+  /// order: the ones queued before it and the ones queued after.
+  List<SyncQueueEntry> outstanding,
+
+  /// The ops to replay over the server's answer, in queue order: the ones
+  /// of [outstanding] queued after the acknowledged op.
+  List<SyncQueueEntry> later,
+});
+
+/// What a write that looks up no queued op goes by.
+const _Behind _nothingQueued = (
+  acknowledged: null,
+  outstanding: [],
+  later: [],
+);
+
+/// What a discard leaves of the entry row it undoes an op on.
+typedef _Undone = ({int quantity, DateTime? deletedAt, bool isLocalOnly});
 
 /// Offline-first implementation of [GameCollectionRepository] backed by
 /// the per-server [ServerDatabase] plus a [SyncQueueRepository] for
@@ -26,9 +56,9 @@ import 'package:models/domain.dart';
 ///
 /// ## Atomicity
 ///
-/// Every mutation method wraps its local write **and** the matching
-/// sync-queue enqueue in a single [GeneratedDatabase.transaction]. If
-/// the enqueue fails (e.g. queue table constraint), the local write
+/// Every mutation method wraps its local writes **and** the matching
+/// sync-queue enqueues in a single [GeneratedDatabase.transaction]. If
+/// an enqueue fails (e.g. queue table constraint), the local write
 /// rolls back so the on-disk state cannot drift away from the sync
 /// log. [reconcileFromServer] applies the same rule to the local
 /// upsert + the optional `markCompleted` of the originating queue
@@ -36,8 +66,9 @@ import 'package:models/domain.dart';
 ///
 /// ## Current-user boundary
 ///
-/// `updateCollectionEntry`, `removeFromCollection`, and `watchEntry`
-/// filter by `userId == currentUserId` in addition to `id`. A caller
+/// `updateCollectionEntry`, `removeFromCollection`, `addCopy`,
+/// `removeCopy`, `watchEntry` and `watchCopies` filter by
+/// `userId == currentUserId` in addition to `id`. A caller
 /// that guesses another user's row id cannot mutate or observe it.
 /// The mutation methods preflight the row for the current user and
 /// throw [StateError] if it does not exist; the transaction then
@@ -65,31 +96,60 @@ import 'package:models/domain.dart';
 /// emitting A's frozen rows after A signs out and B signs in.
 ///
 /// The contract splits by return type: after `onDispose()` the
-/// `Future`-returning methods throw [StateError], while
-/// [watchCollection] and [watchEntry] **close** rather than error — a
+/// `Future`-returning methods throw [StateError], while the `watch*`
+/// methods **close** rather than error — a
 /// live subscription ends with `onDone` on the scope pop, and a call made
 /// after disposal returns an already-closed stream. The container calls
 /// `onDispose` when the user scope pops, because the repository is
 /// `Disposable`.
 ///
-/// ## Quantity validation
+/// ## Copies (#1134)
 ///
-/// `addToCollection.quantity` must be `> 0`. `updateCollectionEntry.quantity`
-/// must be `> 0` and no more than `GameCollectionRepository.maxQuantity`
-/// when provided (`null` means "leave unchanged"). Both methods throw
-/// [ArgumentError] for zero or less **before** opening the transaction, so the
-/// local cache and sync queue stay untouched on invalid input.
-/// `updateCollectionEntry` with every field `null` throws the same way:
-/// it has nothing to send. Removing an entry uses [removeFromCollection], not
-/// `addToCollection(quantity: 0)` or `updateCollectionEntry(quantity: 0)`.
+/// An entry's copies are rows of their own, in `collection_copies`
+/// ([CollectionCopiesDao]). [addToCollection] and [addCopy] insert one for each
+/// copy they queue, local-only, under the id its op holds. [removeCopy] marks
+/// its copy `removed_at` and leaves it, so a removal that is discarded can
+/// bring it back. [removeFromCollection] marks none: the tombstone hides the
+/// entry's copies, and keeps them as they are for the same discard. So a
+/// mark always belongs to a queued removal of that one copy, and a marked
+/// copy is always out of the quantity.
 ///
-/// An add can't take the entry past `GameCollectionRepository.maxQuantity`.
-/// A quantity past it throws before the transaction like the checks above,
-/// for an update as well as an add.
-/// The limit throws [CollectionQuantityLimitExceeded], not [ArgumentError].
-/// A live row whose copies and the quantity together pass it throws it
-/// inside the transaction, before anything is written: only
-/// there is the row read as it is.
+/// `quantity` moves by one for each copy added or removed, whether or not the
+/// rest of the entry's copies are cached. Counting the cached ones instead
+/// would be wrong for an entry cached before copies were: a quantity of 2 with
+/// none cached becomes 3 with one, and a count would then say 1, and remove
+/// the entry with that copy. Where every copy is cached the two agree. An
+/// entry whose quantity reaches 0 is tombstoned.
+///
+/// A write from the server is different: a snapshot holds every copy the
+/// entry owns. [mergeFromServer] and [reconcileFromServer] put its copies in
+/// place of the stored ones, and the quantity is the server's count of them.
+/// The ops still queued behind an acknowledgement are then replayed over the
+/// snapshot ([replayCollectionOps]), which leaves the server's copies, the
+/// ones the queued adds make and the marks of the queued removals, and
+/// counts what the entry owns among them. So a copy is stored only while the
+/// server owns it or an op still queued makes it, and marked only while a
+/// removal still queued takes it.
+///
+/// A discard has no snapshot to start from, so [discardQueuedOp] moves the
+/// quantity by one again for each copy it deletes or brings back, and only
+/// where the op it discards still shows in the stored copies. A live entry
+/// never counts none: one a discard brings back after a re-add had replaced
+/// its copies counts one, and lists none until the next read.
+///
+/// An entry can't own more than `GameCollectionRepository.maxCopies`. An add of
+/// more throws [CollectionCopyLimitExceeded] before the transaction. One that
+/// passes it together with what a live row owns throws it inside the
+/// transaction, before anything is written: only there is the row read as it
+/// is.
+///
+/// ## Validation
+///
+/// `addToCollection.quantity` must be `> 0`, and `updateCollectionEntry` must
+/// set or clear at least one field and must not do both to one. Each throws
+/// [ArgumentError] **before** opening the transaction, so the local cache and
+/// sync queue stay untouched on invalid input. Removing an entry uses
+/// [removeFromCollection], not `addToCollection(quantity: 0)`.
 ///
 /// ## Tombstones
 ///
@@ -109,9 +169,12 @@ import 'package:models/domain.dart';
 /// - [updateCollectionEntry] preflight filters `deletedAt IS NULL`,
 ///   so an id whose row is tombstoned throws [StateError] rather
 ///   than silently mutating a removed entry.
+/// - [addCopy]'s preflight does the same.
 /// - [removeFromCollection] is idempotent: re-removing an already
 ///   tombstoned row is a silent no-op returning `null`, neither bumping
 ///   `deletedAt` nor enqueuing a second `RemoveFromCollectionOperation`.
+///   So is [removeCopy], for a copy already marked or an entry already
+///   tombstoned.
 ///
 /// Tombstones are physically purged when the server confirms a
 /// removal: by [reconcileFromServer] when it returns a tombstone, or
@@ -122,6 +185,15 @@ import 'package:models/domain.dart';
 /// (`deletedAt == null && isLocalOnly == true`) that represents
 /// an unsynced re-add intent. See [reconcileFromServer] for the
 /// race scenario the carve-out defends against.
+///
+/// A local-only row is usually one an entry add still queued creates. It can
+/// also be an entry the server has removed that an add still queued will
+/// acquire again (#1134, [_settleRemoved]): a copy add, so it may have no
+/// entry add queued. That row is live while the ops queued for it leave it a
+/// copy, and removed otherwise, and it is never purged while such an add is
+/// queued: the add's answer is stored over it, and the game it names stays
+/// cached for that. Every local-only row has an add queued for it: when a
+/// discard leaves one with none, the row is deleted ([discardQueuedOp]).
 ///
 /// A purge can end the user's `collection` records (#469). Their record
 /// for a platform game ends once they have no entry on it, in any medium,
@@ -162,11 +234,11 @@ import 'package:models/domain.dart';
 ///   path — if the caller supplies a new value, the prior value
 ///   is overwritten; if null/omitted, the prior value is
 ///   preserved (`Value.absent()` on the companion).
-/// - **Quantity**: always uses the caller-supplied value; the
-///   prior quantity was tied to the previous ownership, which is
-///   over. (Contrast the live-row branch, which INCREMENTS
-///   quantity — a resurrected row is a fresh ownership
-///   declaration, not an increment of the prior one.)
+/// - **Copies and quantity**: the caller's copies replace any the
+///   tombstone holds; those were tied to the previous ownership,
+///   which is over. (Contrast the live-row branch, which ADDS to
+///   them — a resurrected row is a fresh ownership declaration, not
+///   an addition to the prior one.)
 /// - **Lifecycle markers** (`deletedAt`, `isDirty`, `isLocalOnly`,
 ///   `updatedAt`): reset to "new local-only entry" state so the
 ///   row goes through the normal sync flow.
@@ -194,17 +266,19 @@ import 'package:models/domain.dart';
 /// `addToCollection` branches on the result:
 ///
 /// - **No row exists**: fresh insert with a new cuid2 id.
-/// - **Live row exists**: increment `quantity` by the requested
-///   amount (rating/comment overwritten only if the caller supplied
-///   them; existing values otherwise preserved).
+/// - **Live row exists**: add the copies to it (rating/comment
+///   overwritten only if the caller supplied them; existing values
+///   otherwise preserved).
 /// - **Tombstoned row(s) exist, no live row**: resurrect the **most
 ///   recent** tombstone — see "Resurrection preserves play history"
 ///   above for the field-by-field semantics. Older tombstones are
 ///   left alone.
 ///
-/// Whatever branch fires, an `AddToCollectionOperation` is enqueued
-/// with the final post-write quantity; the server is expected to
-/// dedup or merge on its side.
+/// The first and last queue an `AddToCollectionOperation`, which makes
+/// one copy, and an `AddCopyOperation` for each further one. A live row
+/// queues an `UpdateCollectionOperation` for a rating or comment, and an
+/// `AddCopyOperation` for every copy: the server makes no copy for an
+/// entry add of a game the user owns.
 ///
 /// `reconcileFromServer` uses the same helper to detect id
 /// reassignment and tombstone confirmation — see [reconcileFromServer]
@@ -218,7 +292,8 @@ class GameCollectionRepositoryImpl
     required String currentUserId,
     required this._clock,
   }) : _userId = currentUserId,
-       _access = GameCacheAccess(_db);
+       _access = GameCacheAccess(_db),
+       _copies = CollectionCopiesDao(_db);
 
   final ServerDatabase _db;
   final SyncQueueRepository _syncQueue;
@@ -227,6 +302,9 @@ class GameCollectionRepositoryImpl
   /// Ends the user's `collection` records once their last entry for a
   /// platform game goes (#469).
   final GameCacheAccess _access;
+
+  /// The rows of the entries' copies (#1134).
+  final CollectionCopiesDao _copies;
 
   /// The platform games the open transaction purged entries on, and a
   /// merge's whole page, for it to release once its other writes are done
@@ -251,6 +329,15 @@ class GameCollectionRepositoryImpl
   /// [_writeServerEntry] need not carry it.
   Map<String, String>? _moving;
 
+  /// Local copy id → server copy id, for every copy an acknowledgement
+  /// through this repository has moved ([reconciledCopyId], #1134). In
+  /// memory only: nothing stores a copy's move.
+  final Map<String, String> _copyMoves = {};
+
+  /// The copy moves the open transaction has made, for [_purgingTransaction]
+  /// to add to [_copyMoves] once it commits. Open and closed with [_moving].
+  Map<String, String>? _movingCopies;
+
   /// Server-corrected time source (#12). Every consensus-relevant
   /// timestamp this repository produces — tombstone `deletedAt`,
   /// `updatedAt` (including resurrection), fresh-insert `createdAt` —
@@ -265,7 +352,8 @@ class GameCollectionRepositoryImpl
   /// [reconcileFromServer] and [confirmRemoved] confirm through this
   /// instance, on each discard through it that leaves a row to rebuild
   /// (#190), and on [removalMark]'s read of a row another instance's discard
-  /// left.
+  /// left, or of one whose add got stuck after a read was left to it
+  /// ([_leftToAdd]).
   int _mark = 0;
 
   /// The rows stamped [_olderThanAnyServerCopy] that the last [removalMark]
@@ -287,6 +375,14 @@ class GameCollectionRepositoryImpl
   /// an entry another op keeps dirty, a read asked for before that
   /// acknowledgement rebuilds over it, until that op settles.
   final Map<String, int> _rebuildFromServer = {};
+
+  /// Entries a read found owned on the server while a removed row kept for an
+  /// add still to be sent stood in their place ([_rebuild]), so nothing was
+  /// stored (#1134). If that add gets stuck, no answer brings the entry, and
+  /// a read of what changed since may not: [removalMark] moves the mark then,
+  /// for the next read to be of everything. In memory, as the mark is: the
+  /// first read of a session is of everything anyway.
+  final Set<String> _leftToAdd = {};
 
   @override
   String get disposedRepositoryName => 'GameCollectionRepository';
@@ -334,13 +430,7 @@ class GameCollectionRepositoryImpl
   // ── Mutations ──────────────────────────────────────────────────────────────
 
   @override
-  Future<
-    ({
-      GameCollection entry,
-      String syncQueueId,
-      AddToCollectionOperation operation,
-    })
-  >
+  Future<({GameCollection entry, List<QueuedCollectionOp> queued})>
   addToCollection({
     required String platformGameId,
     required GameMedium medium,
@@ -351,10 +441,8 @@ class GameCollectionRepositoryImpl
     checkNotDisposed();
     // Validate BEFORE opening the transaction so the cache and the
     // sync queue stay untouched on bad input. A zero or negative
-    // quantity makes no business sense — the duplicate-triplet path
-    // would increment a live row by 0 (no-op DB write that still
-    // enqueues an Add op) or DECREMENT it (silently corrupts the
-    // count). Use [removeFromCollection] to delete an entry.
+    // quantity makes no business sense: there is no copy to add. Use
+    // [removeFromCollection] to delete an entry.
     if (quantity <= 0) {
       throw ArgumentError.value(
         quantity,
@@ -362,8 +450,8 @@ class GameCollectionRepositoryImpl
         'must be positive (use removeFromCollection to delete an entry)',
       );
     }
-    if (quantity > GameCollectionRepository.maxQuantity) {
-      throw CollectionQuantityLimitExceeded(quantity: quantity);
+    if (quantity > GameCollectionRepository.maxCopies) {
+      throw CollectionCopyLimitExceeded(requested: quantity);
     }
 
     return _db.transaction(() async {
@@ -375,136 +463,229 @@ class GameCollectionRepositoryImpl
         wireMedium: wireMedium,
       );
 
+      final queued = <QueuedCollectionOp>[];
       final String entryId;
-      final int finalQuantity;
-      bool? raised;
+      // The copies left to add one by one: all of them to a live entry, and
+      // all but the one the entry add makes otherwise.
+      var copiesToAdd = quantity;
 
-      if (existing == null) {
-        // Fresh insert. cuid2 id — matches the backend's id format
-        // (the backend uses cuid2 explicitly). The server assigns its
-        // own id (the create DTO has no id field), so a different
-        // canonical id comes back and `reconcileFromServer` calls
-        // `_syncQueue.remapCollectionId` to rewrite any pending
-        // ops still referencing this local id.
-        entryId = cuid();
-        finalQuantity = quantity;
-        await _db
-            .into(_db.gameCollectionsTable)
-            .insert(
-              GameCollectionsTableCompanion.insert(
-                id: entryId,
-                userId: _userId,
-                platformGameId: platformGameId,
-                medium: wireMedium,
-                quantity: Value(quantity),
-                rating: Value(rating),
-                comment: Value(comment),
-                isDirty: const Value(true),
-                isLocalOnly: const Value(true),
-                createdAt: now,
-                updatedAt: now,
-              ),
-            );
-      } else if (existing.deletedAt != null) {
-        // Resurrect the most recent tombstone. Keep the id (server
-        // may still know about it from a prior sync) and the
-        // per-game metadata that survives ownership toggles — see
-        // the "Resurrection preserves play history" section in the
-        // class doc for the full rationale.
-        //
-        // What this write TOUCHES (lifecycle + caller-supplied):
-        //   - deletedAt:    cleared (alive again)
-        //   - isDirty:      true (queued for sync)
-        //   - isLocalOnly:  true (server hasn't seen this
-        //                   re-add yet; reconcileFromServer
-        //                   will flip it back after the AddOp
-        //                   completes)
-        //   - updatedAt:    now
-        //   - quantity:     caller-supplied value (a fresh
-        //                   ownership declaration, NOT an
-        //                   increment of the prior quantity)
-        //   - rating:       caller-supplied IF provided;
-        //                   else preserved
-        //   - comment:      caller-supplied IF provided;
-        //                   else preserved
-        //
-        // What this write LEAVES UNTOUCHED (preserved per-game
-        // metadata):
-        //   - playCount:    factual play history
-        //   - lastPlayed:   factual play history
-        //   - playAgain:    opinion about the game itself
-        //   - favorite:     opinion about the game itself
-        //   - releaseId:    server-managed edition reference
-        //   - lastUpdated:  display-only timestamp
-        //
-        // The Value.absent() guards on rating/comment match the
-        // live-row branch's "null means leave-unchanged" semantic,
-        // closing an asymmetry where the resurrection
-        // branch always overwrote with whatever the caller passed
-        // (including null) while the live-row branch preserved.
-        entryId = existing.id;
-        finalQuantity = quantity;
-        await (_db.update(
-          _db.gameCollectionsTable,
-        )..where((t) => t.id.equals(entryId))).write(
-          GameCollectionsTableCompanion(
-            quantity: Value(quantity),
-            rating: rating != null ? Value(rating) : const Value.absent(),
-            comment: comment != null ? Value(comment) : const Value.absent(),
-            deletedAt: const Value(null),
-            isDirty: const Value(true),
-            isLocalOnly: const Value(true),
-            updatedAt: Value(now),
-          ),
-        );
-      } else {
-        // Live row: increment quantity by the requested amount.
-        // Preserve existing rating/comment unless the caller supplied
-        // a new value.
+      if (existing != null && existing.deletedAt == null) {
+        // Live row: add the copies to it. Preserve existing rating/comment
+        // unless the caller supplied a new value.
         //
         // The total is checked against this row, read in the transaction:
         // the caller's own check may have used an earlier read, or none.
-        if (existing.quantity >
-            GameCollectionRepository.maxQuantity - quantity) {
-          throw CollectionQuantityLimitExceeded(
-            quantity: quantity,
-            held: existing.quantity,
-          );
-        }
+        _checkRoomFor(quantity, held: existing.quantity);
         entryId = existing.id;
-        finalQuantity = existing.quantity + quantity;
-        raised = true;
-        await (_db.update(
-          _db.gameCollectionsTable,
-        )..where((t) => t.id.equals(entryId))).write(
+        await _edit(
+          entryId,
           GameCollectionsTableCompanion(
-            quantity: Value(finalQuantity),
+            quantity: Value(existing.quantity + quantity),
             rating: rating != null ? Value(rating) : const Value.absent(),
             comment: comment != null ? Value(comment) : const Value.absent(),
-            isDirty: const Value(true),
-            updatedAt: Value(now),
+          ),
+          at: now,
+        );
+        // An entry add for an owned game would change nothing on the server
+        // but the rating and comment it carries, so those go as the edit
+        // they are, ahead of the copies.
+        if (rating != null || comment != null) {
+          queued.add(
+            await _enqueue(
+              UpdateCollectionOperation(
+                collectionId: entryId,
+                rating: rating,
+                comment: comment,
+              ),
+            ),
+          );
+        }
+      } else {
+        if (existing == null) {
+          // Fresh insert. cuid2 id — matches the backend's id format
+          // (the backend uses cuid2 explicitly). The server assigns its
+          // own id (the create DTO has no id field), so a different
+          // canonical id comes back and `reconcileFromServer` calls
+          // `_syncQueue.remapCollectionId` to rewrite any pending
+          // ops still referencing this local id.
+          entryId = cuid();
+          await _db
+              .into(_db.gameCollectionsTable)
+              .insert(
+                GameCollectionsTableCompanion.insert(
+                  id: entryId,
+                  userId: _userId,
+                  platformGameId: platformGameId,
+                  medium: wireMedium,
+                  quantity: Value(quantity),
+                  rating: Value(rating),
+                  comment: Value(comment),
+                  isDirty: const Value(true),
+                  isLocalOnly: const Value(true),
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+              );
+        } else {
+          // Resurrect the most recent tombstone. Keep the id (server
+          // may still know about it from a prior sync) and the
+          // per-game metadata that survives ownership toggles — see
+          // the "Resurrection preserves play history" section in the
+          // class doc for the full rationale.
+          //
+          // What this write TOUCHES (lifecycle + caller-supplied):
+          //   - deletedAt:    cleared (alive again)
+          //   - isDirty:      true (queued for sync)
+          //   - isLocalOnly:  true (server hasn't seen this
+          //                   re-add yet; reconcileFromServer
+          //                   will flip it back after the AddOp
+          //                   completes)
+          //   - updatedAt:    now
+          //   - quantity:     caller-supplied value (a fresh
+          //                   ownership declaration, NOT an
+          //                   addition to the prior copies), and
+          //                   the copies with it
+          //   - rating:       caller-supplied IF provided;
+          //                   else preserved
+          //   - comment:      caller-supplied IF provided;
+          //                   else preserved
+          //
+          // What this write LEAVES UNTOUCHED (preserved per-game
+          // metadata):
+          //   - playCount:    factual play history
+          //   - lastPlayed:   factual play history
+          //   - playAgain:    opinion about the game itself
+          //   - favorite:     opinion about the game itself
+          //   - lastUpdated:  display-only timestamp
+          //
+          // The Value.absent() guards on rating/comment match the
+          // live-row branch's "null means leave-unchanged" semantic,
+          // closing an asymmetry where the resurrection
+          // branch always overwrote with whatever the caller passed
+          // (including null) while the live-row branch preserved.
+          entryId = existing.id;
+          await (_db.update(
+            _db.gameCollectionsTable,
+          )..where((t) => t.id.equals(entryId))).write(
+            GameCollectionsTableCompanion(
+              quantity: Value(quantity),
+              rating: rating != null ? Value(rating) : const Value.absent(),
+              comment: comment != null ? Value(comment) : const Value.absent(),
+              deletedAt: const Value(null),
+              isDirty: const Value(true),
+              isLocalOnly: const Value(true),
+              updatedAt: Value(now),
+            ),
+          );
+          await _copies.replaceAll(entryId, const []);
+        }
+
+        final copyId = cuid();
+        await _copies.insertLocal(
+          entryId,
+          CopyDraft.empty.toLocalCopy(id: copyId, createdAt: now),
+        );
+        copiesToAdd--;
+        queued.add(
+          await _enqueue(
+            AddToCollectionOperation(
+              localId: entryId,
+              platformGameId: platformGameId,
+              medium: wireMedium,
+              copyId: copyId,
+              rating: rating,
+              comment: comment,
+            ),
           ),
         );
       }
 
-      final operation = AddToCollectionOperation(
-        localId: entryId,
-        platformGameId: platformGameId,
-        medium: wireMedium,
-        quantity: finalQuantity,
-        rating: rating,
-        comment: comment,
-        raised: raised,
-      );
-      final queued = await _syncQueue.enqueue(operation);
+      for (var i = 0; i < copiesToAdd; i++) {
+        queued.add(await _addLocalCopy(entryId, at: now));
+      }
 
       final row = await (_db.select(
         _db.gameCollectionsTable,
       )..where((t) => t.id.equals(entryId))).getSingle();
-      return (
-        entry: _mapRow(row),
-        syncQueueId: queued.id,
-        operation: operation,
+      return (entry: _mapRow(row), queued: queued);
+    });
+  }
+
+  @override
+  Future<QueuedCollectionOp> addCopy({
+    required String collectionId,
+    CopyDraft draft = CopyDraft.empty,
+  }) async {
+    checkNotDisposed();
+    return _db.transaction(() async {
+      final now = _clock.nowUtc();
+
+      // An id whose entry moved takes the copy where it went (#693).
+      final (id: target, row: existing) = await _followingMoves(
+        collectionId,
+        _liveRow,
+      );
+      if (existing == null) throw _noLiveEntry(collectionId);
+      _checkRoomFor(1, held: existing.quantity);
+
+      await _edit(
+        target,
+        GameCollectionsTableCompanion(quantity: Value(existing.quantity + 1)),
+        at: now,
+      );
+      return _addLocalCopy(target, draft: draft, at: now);
+    });
+  }
+
+  @override
+  Future<QueuedCollectionOp?> removeCopy({
+    required String collectionId,
+    required String copyId,
+    required PartialDate removedOn,
+    GameRemovalReason? reason,
+  }) async {
+    checkNotDisposed();
+    return _db.transaction(() async {
+      final now = _clock.nowUtc();
+
+      // An id whose entry moved loses the copy where it went (#693).
+      final (id: target, row: existing) = await _followingMoves(
+        collectionId,
+        _anyRow,
+      );
+      if (existing == null) throw _noEntry(collectionId);
+      // Already on its way out with its entry, whether or not it is cached.
+      if (existing.deletedAt != null) return null;
+      final copy = await _copies.find(entryId: target, copyId: copyId);
+      if (copy == null) {
+        throw StateError(
+          'Copy $copyId of GameCollection entry $target not found',
+        );
+      }
+      // Already on its way out by its own removal.
+      if (copy.removedAt != null) return null;
+
+      // The entry goes with the last copy it owns, as removeFromCollection
+      // takes it. The op does not say so: a replay and a discard read it off
+      // the entry as it then stands.
+      final isLast = existing.quantity <= 1;
+      await _copies.markRemoved(copyId, at: now);
+      await _edit(
+        target,
+        GameCollectionsTableCompanion(
+          quantity: Value(isLast ? 0 : existing.quantity - 1),
+          deletedAt: isLast ? Value(now) : const Value.absent(),
+        ),
+        at: now,
+      );
+
+      return _enqueue(
+        RemoveCopyOperation(
+          collectionId: target,
+          copyId: copyId,
+          reason: reason,
+          removedOn: removedOn,
+        ),
       );
     });
   }
@@ -519,92 +700,71 @@ class GameCollectionRepositoryImpl
   >
   updateCollectionEntry({
     required String id,
-    int? quantity,
     int? rating,
     bool? playAgain,
     bool? favorite,
     String? comment,
+    Set<ClearableEntryField> clear = const {},
   }) async {
     checkNotDisposed();
-    // Every field null is an update with nothing in it: the transport
-    // rejects that as an empty patch, so queueing it would leave an
-    // operation that can never be delivered.
-    if (quantity == null &&
-        rating == null &&
-        playAgain == null &&
-        favorite == null &&
-        comment == null) {
+    final clearsRating = clear.contains(ClearableEntryField.rating);
+    final clearsComment = clear.contains(ClearableEntryField.comment);
+    UpdateCollectionOperation updateOf(String collectionId) =>
+        UpdateCollectionOperation(
+          collectionId: collectionId,
+          rating: rating,
+          playAgain: playAgain,
+          favorite: favorite,
+          comment: comment,
+          clear: clear,
+        );
+    // Nothing set and nothing cleared is an update with nothing in it: the
+    // transport rejects that as an empty patch, so queueing it would leave
+    // an operation that can never be delivered.
+    if (updateOf(id).isEmpty) {
       throw ArgumentError.value(
         null,
         'fields',
-        'at least one field must be supplied — an update with nothing in '
-            'it cannot be sent',
+        'at least one field must be supplied or cleared — an update with '
+            'nothing in it cannot be sent',
       );
     }
-    // null = "leave unchanged" by the API contract; only validate
-    // when the caller actually supplied a value. Same pre-transaction
-    // fail-fast rationale as addToCollection.
-    if (quantity != null && quantity <= 0) {
+    // The transport refuses this too, and it doesn't say which was meant.
+    if ((rating != null && clearsRating) ||
+        (comment != null && clearsComment)) {
       throw ArgumentError.value(
-        quantity,
-        'quantity',
-        'must be positive when provided (omit to leave unchanged; '
-            'use removeFromCollection to delete the entry entirely)',
+        clear.map((field) => field.name).toList(),
+        'clear',
+        'names a field that is also being set',
       );
-    }
-    if (quantity != null && quantity > GameCollectionRepository.maxQuantity) {
-      throw CollectionQuantityLimitExceeded(quantity: quantity);
     }
 
     return _db.transaction(() async {
       final now = _clock.nowUtc();
 
-      // Preflight: the row must exist, belong to the current user,
-      // AND be live (not tombstoned). A tombstoned row is treated as
-      // "not found" — mutating a removed entry would leave the local
-      // state inconsistent with what the user can see in the UI.
-      Future<GameCollectionsTableData?> liveRow(String id) =>
-          (_db.select(_db.gameCollectionsTable)..where(
-                (t) =>
-                    t.id.equals(id) &
-                    t.userId.equals(_userId) &
-                    t.deletedAt.isNull(),
-              ))
-              .getSingleOrNull();
       // An id whose entry moved is edited where it went (#693).
-      final (id: target, row: existing) = await _followingMoves(id, liveRow);
-      if (existing == null) {
-        throw StateError(
-          'GameCollection entry $id not found for current user '
-          '(either absent or already removed)',
-        );
-      }
+      final (id: target, row: existing) = await _followingMoves(id, _liveRow);
+      if (existing == null) throw _noLiveEntry(id);
 
-      await (_db.update(
-        _db.gameCollectionsTable,
-      )..where((t) => t.id.equals(target) & t.userId.equals(_userId))).write(
+      await _edit(
+        target,
         GameCollectionsTableCompanion(
-          quantity: quantity != null ? Value(quantity) : const Value.absent(),
-          rating: rating != null ? Value(rating) : const Value.absent(),
+          // A field being cleared is null here, and is written as that.
+          rating: rating != null || clearsRating
+              ? Value(rating)
+              : const Value.absent(),
           playAgain: playAgain != null
               ? Value(playAgain)
               : const Value.absent(),
           favorite: favorite != null ? Value(favorite) : const Value.absent(),
-          comment: comment != null ? Value(comment) : const Value.absent(),
-          isDirty: const Value(true),
-          updatedAt: Value(now),
+          comment: comment != null || clearsComment
+              ? Value(comment)
+              : const Value.absent(),
         ),
+        at: now,
       );
 
-      final operation = UpdateCollectionOperation(
-        collectionId: target,
-        quantity: quantity,
-        rating: rating,
-        playAgain: playAgain,
-        favorite: favorite,
-        comment: comment,
-      );
-      final queued = await _syncQueue.enqueue(operation);
+      final queued = await _enqueue(updateOf(target));
 
       final row =
           await (_db.select(
@@ -613,32 +773,28 @@ class GameCollectionRepositoryImpl
               .getSingle();
       return (
         entry: _mapRow(row),
-        syncQueueId: queued.id,
-        operation: operation,
+        syncQueueId: queued.syncQueueId,
+        operation: queued.operation,
       );
     });
   }
 
   @override
   Future<({String syncQueueId, RemoveFromCollectionOperation operation})?>
-  removeFromCollection(String id) async {
+  removeFromCollection(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  }) async {
     checkNotDisposed();
     return _db.transaction(() async {
       final now = _clock.nowUtc();
 
       // An id whose entry moved is removed where it went (#693).
-      final (id: target, row: existing) = await _followingMoves(
-        id,
-        (id) =>
-            (_db.select(_db.gameCollectionsTable)
-                  ..where((t) => t.id.equals(id) & t.userId.equals(_userId)))
-                .getSingleOrNull(),
-      );
-      if (existing == null) {
-        // Genuinely missing or cross-user: throw to keep the existing
-        // contract for callers that pass an id they shouldn't.
-        throw StateError('GameCollection entry $id not found for current user');
-      }
+      final (id: target, row: existing) = await _followingMoves(id, _anyRow);
+      // Genuinely missing or cross-user: throw to keep the existing
+      // contract for callers that pass an id they shouldn't.
+      if (existing == null) throw _noEntry(id);
       if (existing.deletedAt != null) {
         // Already tombstoned. Re-remove is an idempotent silent
         // no-op: no DB write, no second
@@ -652,28 +808,112 @@ class GameCollectionRepositoryImpl
       // tombstoned rows, so a subsequent addToCollection on the same
       // triplet can resurrect this row (see addToCollection).
       // Physical purge happens later, via reconcileFromServer or
-      // confirmRemoved.
-      await (_db.update(
-        _db.gameCollectionsTable,
-      )..where((t) => t.id.equals(target) & t.userId.equals(_userId))).write(
-        GameCollectionsTableCompanion(
-          deletedAt: Value(now),
-          isDirty: const Value(true),
-          updatedAt: Value(now),
-        ),
+      // confirmRemoved. The quantity and the copies stay as they are, for a
+      // discard of the removal to bring back: a removed entry hides its
+      // copies, and a copy is marked only by a removal of its own.
+      await _edit(
+        target,
+        GameCollectionsTableCompanion(deletedAt: Value(now)),
+        at: now,
       );
 
-      final operation = RemoveFromCollectionOperation(collectionId: target);
-      final queued = await _syncQueue.enqueue(operation);
-      return (syncQueueId: queued.id, operation: operation);
+      return _enqueue(
+        RemoveFromCollectionOperation(
+          collectionId: target,
+          reason: reason,
+          removedOn: removedOn ?? today(),
+          removedOnAssumed: removedOn == null,
+        ),
+      );
     });
   }
 
-  /// Reconciles a confirmed server response.
+  @override
+  PartialDate today() {
+    final local = _clock.nowUtc().toLocal();
+    return PartialDate.day(local.year, local.month, local.day);
+  }
+
+  /// Queues [operation] and returns it with its queue entry's id.
+  Future<({String syncQueueId, T operation})> _enqueue<T extends SyncOperation>(
+    T operation,
+  ) async {
+    final queued = await _syncQueue.enqueue(operation);
+    return (syncQueueId: queued.id, operation: operation);
+  }
+
+  /// Puts a copy the server has yet to see under [entryId], and queues the op
+  /// that adds it, under the same id. Runs inside the caller's transaction,
+  /// which moves the entry's quantity.
+  Future<QueuedCollectionOp> _addLocalCopy(
+    String entryId, {
+    required DateTime at,
+    CopyDraft draft = CopyDraft.empty,
+  }) async {
+    // The copy's id and the add's idempotency key, so it is minted once.
+    final copyId = cuid();
+    await _copies.insertLocal(
+      entryId,
+      draft.toLocalCopy(id: copyId, createdAt: at),
+    );
+    return _enqueue(
+      AddCopyOperation(
+        collectionId: entryId,
+        clientRequestId: copyId,
+        draft: draft,
+      ),
+    );
+  }
+
+  /// Throws [CollectionCopyLimitExceeded] when [requested] more copies would
+  /// take an entry that owns [held] past the limit.
+  static void _checkRoomFor(int requested, {required int held}) {
+    if (held > GameCollectionRepository.maxCopies - requested) {
+      throw CollectionCopyLimitExceeded(requested: requested, held: held);
+    }
+  }
+
+  /// Writes [changes] to the entry [id] as a local edit made at [at]: the row
+  /// is dirty from then on.
+  Future<void> _edit(
+    String id,
+    GameCollectionsTableCompanion changes, {
+    required DateTime at,
+  }) =>
+      (_db.update(
+        _db.gameCollectionsTable,
+      )..where((t) => t.id.equals(id) & t.userId.equals(_userId))).write(
+        changes.copyWith(isDirty: const Value(true), updatedAt: Value(at)),
+      );
+
+  /// The current user's row under [id], tombstoned or live.
+  Future<GameCollectionsTableData?> _anyRow(String id) =>
+      (_db.select(_db.gameCollectionsTable)
+            ..where((t) => t.id.equals(id) & t.userId.equals(_userId)))
+          .getSingleOrNull();
+
+  /// The current user's live row under [id]. A tombstoned one is treated as
+  /// "not found": mutating a removed entry would leave the local state
+  /// inconsistent with what the user can see in the UI.
+  Future<GameCollectionsTableData?> _liveRow(String id) async {
+    final row = await _anyRow(id);
+    return row?.deletedAt == null ? row : null;
+  }
+
+  static StateError _noEntry(String id) =>
+      StateError('GameCollection entry $id not found for current user');
+
+  static StateError _noLiveEntry(String id) => StateError(
+    'GameCollection entry $id not found for current user '
+    '(either absent or already removed)',
+  );
+
+  /// Reconciles a confirmed server response: [snapshot] is the entry as the
+  /// server has it after the acknowledged op, with the copies it owns.
   ///
   /// ## Current-user boundary
   ///
-  /// Verifies `serverEntry.userId == _userId` and throws [StateError]
+  /// Verifies the entry's `userId == _userId` and throws [StateError]
   /// otherwise. The repository is scoped to a single user and cannot
   /// silently persist another user's row — a wrong/stale server
   /// response or a buggy caller is a programming error, not a data
@@ -689,11 +929,18 @@ class GameCollectionRepositoryImpl
   /// This method calls [SyncQueueRepository.remapCollectionId] to rewrite
   /// those payloads BEFORE dropping the stale local row. If the backend ever
   /// honours client ids, this branch becomes a no-op (local.id ==
-  /// serverEntry.id always) without any client-side change.
+  /// the server's always) without any client-side change.
+  ///
+  /// ## The copy an add made (#1134)
+  ///
+  /// [copyMove] comes after that remap, so the removals it looks for are
+  /// found under the server's entry id, and before the replay, which then
+  /// sees them as they stand: naming the server's copy, or completed. See
+  /// [_moveCopy].
   ///
   /// ## Tombstone confirmation (surgical purge)
   ///
-  /// When `serverEntry.deletedAt` is non-null, the server has
+  /// When the entry's `deletedAt` is non-null, the server has
   /// confirmed a removal. This call deletes every tombstone and
   /// every server-confirmed live row for the matching triplet —
   /// but preserves local-only resurrections
@@ -702,19 +949,33 @@ class GameCollectionRepositoryImpl
   /// pending re-add. See the interface doc for the race scenario;
   /// the predicate's exclusion clause is the carve-out.
   ///
-  /// No upsert of the server entry happens in this branch; row
-  /// identity is owned by the queue from here on. The removal is counted
-  /// for [removalMark].
+  /// The server's entry is not upserted in this branch. The removal is
+  /// counted for [removalMark]. An add still queued for the entry stands,
+  /// though, and keeps it: see [_settleRemoved].
+  ///
+  /// ## An answer for an entry purged since
+  ///
+  /// A live entry with no row here and no cached game to store it under is
+  /// an answer that arrives after the entry was purged with the last record
+  /// of its game (#469). Either a second answer, to an op sent twice, or the
+  /// first, to an op that outlived the purge because it acquires nothing: an
+  /// edit stuck before the removal and retried once another device had added
+  /// the game again, or an add an earlier version queued to raise a
+  /// quantity. Nothing is stored for it, and the op is completed: the insert
+  /// would fail its foreign key, and the next read brings the entry with its
+  /// game.
   ///
   /// ## Live-entry upsert, then replay
   ///
-  /// When `serverEntry.deletedAt` is null, the local row is
-  /// upserted with `isDirty: false, isLocalOnly: false`. If the
+  /// When the entry's `deletedAt` is null, the local row is
+  /// upserted with `isDirty: false, isLocalOnly: false`, and the snapshot's
+  /// copies take the place of the ones stored for it. If the
   /// local row had a different id, that stale row is dropped
-  /// before the upsert (after the remap), and the move is recorded for
-  /// [reconciledCollectionEntryId] (#693). Then the ops still queued
-  /// for the entry are replayed over it, and the row stays dirty while
-  /// any remain (#429) — see [_replayOutstanding].
+  /// (after the remap), and the move is recorded for
+  /// [reconciledCollectionEntryId] (#693). When ops are still queued
+  /// for the entry, the ones after the acknowledged op are replayed over
+  /// that first, and the row is stored dirty (#429) — see [_storeLive] and
+  /// [_queuedBehind].
   ///
   /// A server-driven pull uses [mergeFromServer] instead, which
   /// gives way to a dirty or local-only row (#259).
@@ -734,34 +995,43 @@ class GameCollectionRepositoryImpl
   /// `markCompleted` (and `remapCollectionId`) would throw inside the
   /// transaction and roll the whole thing back anyway. The op is then sent
   /// again. A re-sent add can't duplicate the server row, because adding is
-  /// an upsert on `(userId, platformGameId, medium)`. The drain keeps one
-  /// entry's ops in queue order, so the re-send goes out before any op
-  /// queued behind it; the cost accepted is an op delivered while the
-  /// re-send's claim still held it, which the re-send then overwrites
-  /// (#430).
+  /// an upsert on `(userId, platformGameId, medium)`, and a re-sent copy add
+  /// can't duplicate the copy, because it goes out under the same key. The
+  /// drain keeps one entry's ops in queue order, so the re-send goes out
+  /// before any op queued behind it; the cost accepted is an op delivered
+  /// while the re-send's claim still held it, which the re-send then
+  /// overwrites (#430).
   @override
   Future<void> reconcileFromServer(
-    GameCollection serverEntry, {
+    CollectionEntrySnapshot snapshot, {
     String? completedSyncQueueId,
+    CopyMove? copyMove,
   }) async {
     checkNotDisposed();
+    final serverEntry = snapshot.entry;
     // Boundary check: fail fast BEFORE opening the transaction so
     // the local cache and sync queue stay untouched on a
     // misrouted server response.
     _checkServerEntryUser(serverEntry, caller: 'reconcileFromServer');
 
     return _purgingTransaction(() async {
-      await _writeServerEntry(serverEntry);
+      final local = await _moveQueueToServerId(serverEntry);
+      if (copyMove != null) await _moveCopy(serverEntry.id, copyMove);
 
-      // Put back what is still queued for the entry (#429). Before the
-      // markCompleted below, so the lookup still sees the acknowledged op
-      // and can tell which of the others came after it.
-      if (serverEntry.deletedAt == null) {
-        await _replayOutstanding(
-          serverEntry,
-          acknowledgedSyncQueueId: completedSyncQueueId,
-        );
+      // Before the markCompleted below, so the lookup still sees the
+      // acknowledged op and can tell which of the others came after it.
+      final behind = await _queuedBehind(
+        serverEntry.id,
+        acknowledged: completedSyncQueueId,
+      );
+      if (serverEntry.deletedAt != null) {
+        await _settleRemoved(serverEntry, behind);
+      } else if (local != null || await _isCached(serverEntry.platformGameId)) {
+        await _storeLive(snapshot, local: local, behind: behind);
       }
+      // Otherwise the answer is a late one, for an entry purged since with
+      // the last record of its game (#469): there is no game to store it
+      // under. The next read brings the entry with its game.
 
       // Close the loop with the queued op that triggered this server
       // write, if the caller knows which one it was. Drift's
@@ -796,22 +1066,32 @@ class GameCollectionRepositoryImpl
   /// A purge is counted for [removalMark], as a returned tombstone's is.
   /// Like [reconcileFromServer], a scope popping mid-call throws and rolls
   /// both writes back, and the op is sent again.
+  ///
+  /// An add still queued for the entry keeps it, as it does under a returned
+  /// tombstone ([_settleRemoved]). From a copy op this answer means the entry
+  /// is gone, not just removed, so a copy add will be refused in its turn.
+  /// Purging the row now would leave the refused add no game to be listed
+  /// under. Kept, the row waits until the add is discarded, which deletes it
+  /// ([discardQueuedOp]).
+  ///
+  /// [copyMove] comes first, as in [reconcileFromServer]: the ops replayed
+  /// then name the copy as the server does ([_moveCopy]).
   @override
   Future<void> confirmRemoved(
     String collectionId, {
     required String completedSyncQueueId,
+    CopyMove? copyMove,
   }) async {
     checkNotDisposed();
     return _purgingTransaction(() async {
-      final local =
-          await (_db.select(_db.gameCollectionsTable)..where(
-                (t) => t.id.equals(collectionId) & t.userId.equals(_userId),
-              ))
-              .getSingleOrNull();
+      if (copyMove != null) await _moveCopy(collectionId, copyMove);
+      final local = await _anyRow(collectionId);
       if (local != null) {
-        await _purgeRemovedTriplet(
-          platformGameId: local.platformGameId,
-          wireMedium: local.medium,
+        await _settleRemoved(
+          _mapRow(
+            local,
+          ).copyWith(deletedAt: local.deletedAt ?? _clock.nowUtc()),
+          await _queuedBehind(collectionId, acknowledged: completedSyncQueueId),
         );
       }
       await _syncQueue.markCompleted(completedSyncQueueId);
@@ -848,128 +1128,420 @@ class GameCollectionRepositoryImpl
         // Nothing it did can be read back, so there is nothing to undo.
         return _syncQueue.discardStuck(entry.id);
       }
-      final target = switch (op) {
-        AddToCollectionOperation(:final localId) => localId,
-        UpdateCollectionOperation(:final collectionId) => collectionId,
-        RemoveFromCollectionOperation(:final collectionId) => collectionId,
-        CreateHouseholdOperation() => throw ArgumentError.value(
+      final target = op.collectionEntryId;
+      if (target == null) {
+        throw ArgumentError.value(
           syncQueueId,
           'syncQueueId',
-          'names a household op; HouseholdRepository discards those',
-        ),
-        CreateEventOperation() => throw ArgumentError.value(
-          syncQueueId,
-          'syncQueueId',
-          'names an event op; EventRepository discards those',
-        ),
-      };
+          'names a household or event op; their own repositories discard '
+              'those',
+        );
+      }
 
-      final row =
-          await (_db.select(_db.gameCollectionsTable)
-                ..where((t) => t.id.equals(target) & t.userId.equals(_userId)))
-              .getSingleOrNull();
-      final queued = await _syncQueue.getOutstandingOpsFor(target);
+      final row = await _anyRow(target);
+      // Placed against the op delivered last, as a rebuild places them
+      // ([_rebuild]): an op queued before that one was moved past, and the
+      // stored row does not show what it did. `shown` is the ops it does
+      // show.
+      final lastDelivered = await _syncQueue.lastDeliveredOpFor(target);
+      final placed = await _queuedBehind(
+        target,
+        acknowledged: lastDelivered?.id,
+      );
+      final queued = placed.outstanding;
+      final shown = {for (final queuedOp in placed.later) queuedOp.id};
       final at = queued.indexWhere((q) => q.id == entry.id);
       final earlier = queued.take(at < 0 ? queued.length : at).toList();
       final later = at < 0 ? const <SyncQueueEntry>[] : queued.sublist(at + 1);
 
-      // An add or a removal goes with every op queued after it for the
-      // entry, which all assumed it: the entry goes back to how it was before
-      // it. An update goes alone.
-      final rollsBack = op is! UpdateCollectionOperation;
+      // What goes with it: every op queued after it, where they all assumed
+      // it, and otherwise only the removals of the copy an add made, which
+      // have nothing left to remove.
+      final takesLaterOps = _takesLaterOps(
+        op,
+        row: row,
+        isShown: shown.contains(entry.id),
+        later: later,
+      );
+      final madeCopy = op.madeCopyId;
+      final doomed = [
+        for (final queuedOp in later)
+          if (takesLaterOps ||
+              (madeCopy != null && _removes(queuedOp.operation, madeCopy)))
+            queuedOp,
+      ];
       // One of those may be on its way to the server: an op behind a stuck
       // one is sent unless it is held. Its acknowledgement would bring back
       // what this discards.
-      if (rollsBack &&
-          later.any((queuedOp) => queuedOp.status == SyncStatus.inProgress)) {
+      if (doomed.any((queuedOp) => queuedOp.status == SyncStatus.inProgress)) {
         throw StateError(
-          'A later op for this entry is being sent; discard it once that '
-          'settles',
+          'An op this discard would delete with it is being sent; discard it '
+          'once that settles',
         );
       }
 
       // Checked in the statement that deletes it: an op another tab retried
       // since may be on its way to the server, so nothing is undone for it.
       if (!await _syncQueue.discardStuck(entry.id)) return false;
-      if (rollsBack) {
-        for (final queuedOp in later) {
-          await _syncQueue.discard(queuedOp.id);
-        }
+      for (final queuedOp in doomed) {
+        await _syncQueue.discard(queuedOp.id);
       }
       if (row == null) return true;
 
-      final kept = rollsBack ? earlier : [...earlier, ...later];
-      final settled = kept.isEmpty;
-      if (!rollsBack) {
-        await (_db.update(
-          _db.gameCollectionsTable,
-        )..where((t) => t.id.equals(row.id))).write(
-          GameCollectionsTableCompanion(
-            isDirty: Value(!settled),
-            updatedAt: settled
-                ? Value(_olderThanAnyServerCopy)
-                : const Value.absent(),
-          ),
-        );
-        if (!row.isLocalOnly) _rebuildFromServer[row.id] = ++_mark;
+      final kept = [
+        ...earlier,
+        for (final queuedOp in later)
+          if (!doomed.contains(queuedOp)) queuedOp,
+      ];
+      final now = _clock.nowUtc();
+      final undone = takesLaterOps
+          ? await _undoWithLaterOps(
+              op,
+              row,
+              earlier: earlier,
+              doomed: doomed,
+              kept: kept,
+              shown: shown,
+              now: now,
+            )
+          : await _undoAlone(
+              op,
+              row,
+              later: later,
+              kept: kept,
+              shown: shown,
+              now: now,
+            );
+
+      // An entry the server has yet to see is held by the adds queued for
+      // it, and by nothing else: a removal or an edit would not make the
+      // server own it. With no add left it goes, as one a discarded entry add
+      // created always has. An op still queued for it is left to be sent,
+      // and settles without it.
+      if (undone.isLocalOnly &&
+          !kept.any((queuedOp) => _acquires(queuedOp.operation))) {
+        await _deleteUnseen(row);
         return true;
       }
 
-      // A row that isn't local-only is one the server has now. Otherwise the
-      // server sees it only once an add still queued before this op arrives.
-      final unseen =
-          row.isLocalOnly &&
-          kept.any((queuedOp) => _createsEntry(queuedOp.operation));
-      var removed = false;
-      if (_createsEntry(op)) {
-        final before = earlier
-            .map((queuedOp) => queuedOp.operation)
-            .where(
-              (queued) =>
-                  queued is AddToCollectionOperation ||
-                  queued is RemoveFromCollectionOperation,
-            )
-            .lastOrNull;
-        if (before is RemoveFromCollectionOperation) {
-          // A re-add over a removal still queued: back to its tombstone.
-          removed = true;
-        } else if (before != null && _createsEntry(before)) {
-          // Queued over an entry an earlier add still queued created, so it
-          // raised the quantity, though an add queued before raises were
-          // recorded doesn't say so. The entry stays that add's.
-        } else if (row.isLocalOnly) {
-          // It created the entry, or revived it once the server had
-          // confirmed the removal. Nothing else on this device holds it.
-          await (_db.delete(
-            _db.gameCollectionsTable,
-          )..where((t) => t.id.equals(row.id))).go();
-          await _access.releaseCollection(
-            userId: _userId,
-            platformGameIds: {row.platformGameId},
-          );
-          return true;
-        }
-        // Otherwise a later add reached the server while this one was stuck,
-        // and the server has the entry.
-      }
-      final now = _clock.nowUtc();
+      final settled = kept.isEmpty;
       await (_db.update(
         _db.gameCollectionsTable,
       )..where((t) => t.id.equals(row.id))).write(
         GameCollectionsTableCompanion(
-          deletedAt: Value(removed ? now : null),
+          quantity: Value(undone.quantity),
+          deletedAt: Value(undone.deletedAt),
           isDirty: Value(!settled),
-          isLocalOnly: Value(unseen),
-          updatedAt: Value(settled ? _olderThanAnyServerCopy : now),
+          isLocalOnly: Value(undone.isLocalOnly),
+          // A row nothing is queued for any more is left for the next read
+          // to write over.
+          updatedAt: settled
+              ? Value(_olderThanAnyServerCopy)
+              : takesLaterOps
+              ? Value(now)
+              : const Value.absent(),
         ),
       );
-      if (!unseen) _rebuildFromServer[row.id] = ++_mark;
+      // A row that isn't local-only is one the server has now. Otherwise the
+      // server sees it only once an add still queued for it arrives.
+      if (!undone.isLocalOnly) _rebuildFromServer[row.id] = ++_mark;
       return true;
     });
   }
 
-  /// Whether [op] puts the entry on the server: an add that created it or
-  /// revived it from a removal, rather than one that raised its quantity.
+  /// Whether discarding [op] takes every op queued after it for the entry
+  /// ([later]) with it, because they all assumed it (#190, #1134). It is read
+  /// off the stored [row] and the queue: no op records what it found when it
+  /// was queued.
+  ///
+  /// **No op that an acknowledgement moved past does** ([isShown] is false):
+  /// the row shows nothing of it, so nothing queued since assumed it. A
+  /// removal the server refused, under a game added again since, goes alone,
+  /// and so does an add that was refused, under an entry removed and added
+  /// again since. With no row left there is nothing to go by, and the rules
+  /// below stand.
+  ///
+  /// For an op the row shows:
+  ///
+  /// - **An entry removal** does: what follows it is a re-add and what was
+  ///   done to that. It leaves the entry removed, and the one local write a
+  ///   removed entry accepts is an entry add. So the op queued right after it
+  ///   is an entry add that creates, or nothing is queued after it and the
+  ///   row is removed. This needs no history, so it also holds where
+  ///   [isShown] is wrong because the queue has pruned the op delivered last
+  ///   and every op still queued counts as shown.
+  ///
+  ///   A removal followed by anything else, or by nothing with the entry in
+  ///   the collection, goes alone. It was moved past, with one exception: the
+  ///   answer to an op queued before it, arriving after the ops queued since,
+  ///   replays it over them, and the row shows it again with those ops right
+  ///   after it. They were made on the entry in the collection, so they
+  ///   still stand without it, and the row is left for the next read to
+  ///   rebuild: nothing stored says what the entry is without the removal.
+  /// - **An entry add** does while the server has yet to see its entry: the
+  ///   ops after it name an entry only it would create. Once the server holds
+  ///   the entry (the row is not local-only: an op queued after the add was
+  ///   acknowledged first and found it live), the add would change nothing
+  ///   there but a rating or comment, and the ops after it stand without it.
+  ///   An add an earlier version queued to raise a quantity keeps the rule it
+  ///   was queued under.
+  /// - **A copy removal**, **a copy add** and **an update** never do. A copy
+  ///   removal that took the last copy is no exception: the game added again
+  ///   after it stands by its own add, whose answer stores whatever the
+  ///   server then holds.
+  static bool _takesLaterOps(
+    SyncOperation op, {
+    required GameCollectionsTableData? row,
+    required bool isShown,
+    required List<SyncQueueEntry> later,
+  }) => switch (op) {
+    RemoveFromCollectionOperation() =>
+      row == null ||
+          (isShown &&
+              (later.isEmpty
+                  ? row.deletedAt != null
+                  : _createsEntry(later.first.operation))),
+    AddToCollectionOperation() =>
+      row == null || (isShown && (!_createsEntry(op) || row.isLocalOnly)),
+    RemoveCopyOperation() ||
+    AddCopyOperation() ||
+    UpdateCollectionOperation() ||
+    CreateHouseholdOperation() ||
+    CreateEventOperation() => false,
+  };
+
+  /// Undoes [op] on [row] and nothing else, and returns what is left of the
+  /// row to store. [later] is every op that was queued after it, the ones
+  /// going with it included; [kept] is the ops that stay. [shown] is the ops
+  /// the stored row shows: an op an acknowledgement moved past is not one,
+  /// and its copy removal left no mark.
+  ///
+  /// A copy is marked only by a removal of its own that the row shows, which
+  /// took it off the quantity. An entry removal marks none: a removed entry
+  /// hides its copies. So the quantity is always the unmarked copies stored,
+  /// and any the entry counts beyond them, and it moves here exactly with
+  /// the copies:
+  ///
+  /// - **An add** takes its copy off when the copy is stored and unmarked.
+  ///   Marked, a removal of its own had taken it off already. The copy is not
+  ///   stored when the add was stuck behind an acknowledged op, whose replay
+  ///   left it out, nor for an entry add the server made nothing of. An entry
+  ///   left owning nothing is left removed, as the removals still queued for
+  ///   its other copies will leave it.
+  /// - **A copy removal** puts its copy back when the copy is stored and
+  ///   marked, unless the row shows another removal of the same copy still
+  ///   queued: then the mark is that one's. The copy is owned again, and an
+  ///   entry the removals of its copies had emptied is back with it. When an
+  ///   entry removal is queued after it, the entry stays removed, counting
+  ///   the copy for that removal's discard to bring back.
+  /// - **A copy removal whose copy is not stored**, on an entry removed here
+  ///   that the server holds: if the row shows no other removal still queued,
+  ///   this one was all that kept the entry removed, so the entry is back.
+  ///   Its copies went with a re-add discarded since, and the next read
+  ///   brings them. A removal the row does not show keeps nothing removed.
+  ///
+  ///   An entry the server holds is only ever removed here by a removal the
+  ///   row shows. So when this one is not shown, another is, and it changes
+  ///   nothing.
+  /// - **An update** leaves the values it set (#190).
+  Future<_Undone> _undoAlone(
+    SyncOperation op,
+    GameCollectionsTableData row, {
+    required List<SyncQueueEntry> later,
+    required List<SyncQueueEntry> kept,
+    required Set<String> shown,
+    required DateTime now,
+  }) async {
+    final keptShown = [
+      for (final queuedOp in kept)
+        if (shown.contains(queuedOp.id)) queuedOp.operation,
+    ];
+    var quantity = row.quantity;
+    var deletedAt = row.deletedAt;
+    switch (op) {
+      case AddCopyOperation() || AddToCollectionOperation():
+        final copyId = op.madeCopyId;
+        if (copyId == null) break;
+        final copy = await _copies.find(entryId: row.id, copyId: copyId);
+        if (copy == null) break;
+        await _copies.delete(entryId: row.id, copyId: copyId);
+        if (copy.removedAt == null) quantity--;
+        if (quantity <= 0) {
+          quantity = 0;
+          deletedAt ??= now;
+        }
+      case RemoveCopyOperation(:final copyId):
+        final copy = await _copies.find(entryId: row.id, copyId: copyId);
+        if (copy?.removedAt != null) {
+          if (keptShown.any((queued) => _removes(queued, copyId))) break;
+          await _copies.unmark(copyId);
+          quantity++;
+          final removedOutright = later.any(
+            (queuedOp) => queuedOp.operation is RemoveFromCollectionOperation,
+          );
+          if (!removedOutright) deletedAt = null;
+        } else if (copy == null &&
+            row.deletedAt != null &&
+            !row.isLocalOnly &&
+            !keptShown.any(_removesAny)) {
+          quantity = math.max(1, quantity);
+          deletedAt = null;
+        }
+      case UpdateCollectionOperation() ||
+          RemoveFromCollectionOperation() ||
+          CreateHouseholdOperation() ||
+          CreateEventOperation():
+        break;
+    }
+    return (
+      quantity: quantity,
+      deletedAt: deletedAt,
+      isLocalOnly: row.isLocalOnly,
+    );
+  }
+
+  /// Undoes [op] on [row] with every op queued after it ([doomed]), and
+  /// returns what is left of the row to store: the entry as it was before
+  /// [op], as far as the ops still queued ([kept], which are [earlier]) and
+  /// the stored copies say.
+  ///
+  /// ## Whether it is removed
+  ///
+  /// A removal undone brings the entry back. An entry add undone leaves it
+  /// as the op queued before it left it. Only the ops the stored row shows
+  /// ([shown]) count for that: one an acknowledgement moved past did not
+  /// shape the entry the add was queued over.
+  ///
+  /// - **A removal still queued**, of the entry or of a copy: back to that
+  ///   removal's tombstone. A copy removal counts as an entry removal does:
+  ///   the entry was removed when the add was queued, and no other op queued
+  ///   could have removed it.
+  /// - **An entry add still queued that creates the entry**: the entry stays
+  ///   that add's. The discarded one found it there, as an add an earlier
+  ///   version queued to raise a quantity did.
+  /// - **Neither**: the add created the entry, or revived it from a removal
+  ///   the server has confirmed. The server holds no such entry, so it is
+  ///   left removed and local-only, for the caller to delete unless a copy
+  ///   add queued before still holds it.
+  ///
+  /// ## The copies and the quantity
+  ///
+  /// The copies the discarded adds made here are deleted, and the copies the
+  /// discarded removals marked are owned again. The quantity follows them:
+  /// each deleted copy that was unmarked comes off, and each copy unmarked
+  /// goes back on. A live entry never counts none: the copies a discarded
+  /// re-add had replaced are not stored any more, and the next read brings
+  /// them.
+  ///
+  /// ## Whether the server has yet to see it
+  ///
+  /// The row is local-only afterwards if it was, unless that came from an
+  /// entry add now discarded with no entry add left to create the entry: then
+  /// the server holds the entry, as it did before the removal that add
+  /// followed.
+  Future<_Undone> _undoWithLaterOps(
+    SyncOperation op,
+    GameCollectionsTableData row, {
+    required List<SyncQueueEntry> earlier,
+    required List<SyncQueueEntry> doomed,
+    required List<SyncQueueEntry> kept,
+    required Set<String> shown,
+    required DateTime now,
+  }) async {
+    final revived =
+        _createsEntry(op) ||
+        doomed.any((queuedOp) => _createsEntry(queuedOp.operation));
+    var isLocalOnly =
+        row.isLocalOnly &&
+        (!revived || kept.any((queuedOp) => _createsEntry(queuedOp.operation)));
+    var removed = false;
+    if (_createsEntry(op)) {
+      final before = earlier
+          .where((queuedOp) => shown.contains(queuedOp.id))
+          .map((queuedOp) => queuedOp.operation)
+          .where((queued) => _createsEntry(queued) || _removesAny(queued))
+          .lastOrNull;
+      if (before == null) {
+        removed = true;
+        isLocalOnly = row.isLocalOnly;
+      } else if (_removesAny(before)) {
+        removed = true;
+      }
+    }
+
+    final keptCopies = {
+      for (final queuedOp in kept) ?queuedOp.operation.madeCopyId,
+    };
+    // A removal the row does not show left no mark: one on its copy is a
+    // discarded removal's.
+    final keptRemovals = {
+      for (final queuedOp in kept)
+        if (shown.contains(queuedOp.id))
+          if (queuedOp.operation case RemoveCopyOperation(:final copyId))
+            copyId,
+    };
+    var quantity = row.quantity;
+    for (final copy in await _copies.ofEntry(row.id)) {
+      final marked = copy.removedAt != null;
+      if (copy.isLocalOnly && !keptCopies.contains(copy.id)) {
+        // Made by an add that is going.
+        if (!marked) quantity--;
+      } else if (marked && !keptRemovals.contains(copy.id)) {
+        // Marked by a copy removal that is going.
+        quantity++;
+      }
+    }
+    await _copies.deleteLocalExcept(row.id, keptCopies);
+    await _copies.unmarkAllExcept(row.id, keptRemovals);
+    return (
+      quantity: math.max(removed ? 0 : 1, quantity),
+      deletedAt: removed ? now : null,
+      isLocalOnly: isLocalOnly,
+    );
+  }
+
+  /// Deletes [row], an entry the server has yet to see, and ends the records
+  /// it held (#469). Its copies go with it.
+  ///
+  /// The removal mark moves, so the next read is a full one. The server may
+  /// hold the entry after all: added on another device, where a merge left
+  /// it out for this row, or owned again since a removal this device gave
+  /// up. A read of what changed since the last one would not bring it.
+  Future<void> _deleteUnseen(GameCollectionsTableData row) async {
+    await (_db.delete(
+      _db.gameCollectionsTable,
+    )..where((t) => t.id.equals(row.id))).go();
+    await _access.releaseCollection(
+      userId: _userId,
+      platformGameIds: {row.platformGameId},
+    );
+    _mark++;
+  }
+
+  /// Whether [op] is a removal of the copy [copyId].
+  static bool _removes(SyncOperation op, String copyId) =>
+      op is RemoveCopyOperation && op.copyId == copyId;
+
+  /// Whether [op] is a removal, of the entry or of one of its copies.
+  static bool _removesAny(SyncOperation op) =>
+      op is RemoveFromCollectionOperation || op is RemoveCopyOperation;
+
+  /// Whether [op], once sent, makes the server own its entry: an entry add
+  /// that creates or revives, or a copy add, which acquires again an entry
+  /// that was removed.
+  ///
+  /// While one is queued for an entry, the entry's row is kept, removed or
+  /// not: the add's answer is stored over it ([_settleRemoved]).
+  static bool _acquires(SyncOperation? op) =>
+      op is AddCopyOperation || (op != null && _createsEntry(op));
+
+  /// Whether [op] puts the entry on the server by itself: an entry add that
+  /// created it or revived it from a removal, rather than one an earlier
+  /// version queued to raise its quantity.
+  ///
+  /// A copy add is not one, though it acquires again an entry removed on
+  /// another device ([_acquires]). An entry add always finds or makes its
+  /// entry; whether a copy add revives one depends on what the server holds.
   static bool _createsEntry(SyncOperation op) =>
       op is AddToCollectionOperation && op.raised != true;
 
@@ -1002,103 +1574,78 @@ class GameCollectionRepositoryImpl
     return row?.read(games.title);
   }
 
-  /// Re-applies the ops still queued for [serverEntry] over the clean row
-  /// [_writeServerEntry] just wrote, and keeps it dirty while any remain
-  /// (#429). Runs inside the caller's transaction.
+  /// The ops still queued for the entry [collectionId], placed against the
+  /// op being [acknowledged] (#429). Runs inside the caller's transaction.
   ///
   /// "Still queued" is every op for the entry that isn't completed,
-  /// claimed and exhausted ones included. The remap in [_writeServerEntry]
-  /// has already moved all of them to the server id, so they are found by
-  /// it on this acknowledgement and on every later one.
+  /// claimed and exhausted ones included. The remap in
+  /// [_moveQueueToServerId] has already moved all of them to the server id,
+  /// so they are found by it on this acknowledgement and on every later one.
   ///
-  /// Only the ops queued **after** the acknowledged one are replayed. The
-  /// server's answer already reflects the acknowledged op, so an older op
-  /// still outstanding (an exhausted one, say) would put back a value the
-  /// newer change replaced. An older op still keeps the row dirty: the
-  /// change it carries never reached the server. Its edit stops showing,
-  /// though, even in fields the newer change didn't carry: an exhausted
-  /// rating edit is gone from the row once a later quantity edit is
-  /// acknowledged. Those fields are not replayed (#190): the row shows the
-  /// server's value until the stuck op is retried or discarded. The lookup
-  /// returns the acknowledged op even once completed, so a second
+  /// `later` is the ops to replay: only the ones queued **after** the
+  /// acknowledged op. The server's answer already reflects the acknowledged
+  /// op, so an older op still outstanding (an exhausted one, say) would put
+  /// back a value the newer change replaced. An older op still keeps the row
+  /// dirty (it is in `outstanding`): the change it carries never reached the
+  /// server. Its
+  /// change stops showing, though, even where the newer one didn't touch it:
+  /// an exhausted rating edit is gone from the row once a later comment edit
+  /// is acknowledged, the copy of an exhausted copy add is no longer in the
+  /// entry, and a copy whose removal is exhausted is owned again. Those are
+  /// not replayed (#190): the row shows what the server holds until the
+  /// stuck op is retried or discarded.
+  ///
+  /// The lookup returns the acknowledged op even once completed, so a second
   /// delivery's acknowledgement, after the first completed it, still places
   /// it. When it can't be placed (the caller didn't name it, or it was
-  /// purged), its position is unknown, and every outstanding op is
-  /// replayed.
-  ///
-  /// The ops carry what the local writes recorded, so replaying them is
-  /// those writes again: an add sets its absolute quantity and any rating
-  /// or comment it carried, and revives the entry; an update sets the
-  /// fields it carries and leaves the rest; a remove tombstones. An add
-  /// that revives an entry the replay had tombstoned is a re-add the
-  /// server hasn't seen, so the row is local-only, as `addToCollection`
-  /// leaves it. That keeps the tombstone purge, when the removal is
-  /// acknowledged, from deleting the re-add.
-  Future<void> _replayOutstanding(
-    GameCollection serverEntry, {
-    required String? acknowledgedSyncQueueId,
+  /// purged or discarded), `acknowledged` is null, its position is unknown,
+  /// and every outstanding op is in `later`.
+  Future<_Behind> _queuedBehind(
+    String collectionId, {
+    required String? acknowledged,
   }) async {
     final outstanding = await _syncQueue.getOutstandingOpsFor(
-      serverEntry.id,
-      including: acknowledgedSyncQueueId,
+      collectionId,
+      including: acknowledged,
     );
-    final acknowledgedIndex = outstanding.indexWhere(
-      (queued) => queued.id == acknowledgedSyncQueueId,
+    final at = outstanding.indexWhere((queued) => queued.id == acknowledged);
+    return (
+      acknowledged: at < 0 ? null : outstanding[at],
+      outstanding: [
+        ...outstanding.take(at < 0 ? 0 : at),
+        ...outstanding.skip(at + 1),
+      ],
+      later: outstanding.sublist(at + 1),
     );
-    final stillQueued = outstanding.length - (acknowledgedIndex < 0 ? 0 : 1);
-    if (stillQueued == 0) return;
+  }
 
-    final now = _clock.nowUtc();
-    var replayed = serverEntry;
-    var isLocalOnly = false;
-    for (final queued in outstanding.skip(acknowledgedIndex + 1)) {
-      switch (queued.operation) {
-        case AddToCollectionOperation(
-          :final quantity,
-          :final rating,
-          :final comment,
-        ):
-          if (replayed.deletedAt != null) isLocalOnly = true;
-          replayed = replayed.copyWith(
-            quantity: quantity,
-            rating: rating ?? replayed.rating,
-            comment: comment ?? replayed.comment,
-            deletedAt: null,
-          );
-        case UpdateCollectionOperation(
-          :final quantity,
-          :final rating,
-          :final playAgain,
-          :final favorite,
-          :final comment,
-        ):
-          replayed = replayed.copyWith(
-            quantity: quantity ?? replayed.quantity,
-            rating: rating ?? replayed.rating,
-            playAgain: playAgain ?? replayed.playAgain,
-            favorite: favorite ?? replayed.favorite,
-            comment: comment ?? replayed.comment,
-          );
-        case RemoveFromCollectionOperation():
-          replayed = replayed.copyWith(deletedAt: now);
-        case CreateHouseholdOperation():
-        case CreateEventOperation():
-          // The lookup returns collection ops only.
-          break;
-      }
+  /// Settles what an add's acknowledgement says of the copy it made here
+  /// (#1134). Runs inside the caller's transaction, after the entry's ops are
+  /// under [collectionId] and before they are replayed.
+  ///
+  /// The server's copy, when it made one, takes the local copy's place: it is
+  /// in the acknowledged snapshot, and the local row is not stored again.
+  /// Removals queued against the local copy are rewritten to name it, so none
+  /// is sent under an id the server never had, and the move is kept for
+  /// [reconciledCopyId] once the transaction commits.
+  ///
+  /// With no server copy there is nothing for those removals to remove. They
+  /// are completed here, unsent, so the replay does not count them.
+  Future<void> _moveCopy(String collectionId, CopyMove move) async {
+    final (:localId, :serverId) = move;
+    if (serverId == null) {
+      await _syncQueue.completeCopyRemovals(
+        collectionId: collectionId,
+        copyId: localId,
+      );
+    } else if (serverId != localId) {
+      await _syncQueue.remapCopyId(
+        collectionId: collectionId,
+        localId: localId,
+        serverId: serverId,
+      );
+      _movingCopies![localId] = serverId;
     }
-
-    await _db
-        .into(_db.gameCollectionsTable)
-        .insertOnConflictUpdate(
-          _modelToCompanion(
-            replayed.copyWith(
-              isDirty: true,
-              isLocalOnly: isLocalOnly,
-              updatedAt: now,
-            ),
-          ),
-        );
   }
 
   /// Also moves the mark for a row a discard through another instance over
@@ -1110,6 +1657,11 @@ class GameCollectionRepositoryImpl
   /// after the mark moves reads everything, so it sees the copy of every
   /// row the server holds and rewrites it. A row stamped again after that
   /// is a later discard, and moves the mark again.
+  ///
+  /// And moves it for an entry a read found owned and left to an add
+  /// ([_leftToAdd]), once that add can no longer be sent by itself, or is gone
+  /// with the row it held, as by another tab's discard. The queue and the row
+  /// show both, whichever tab they happened in. Once for each such read.
   @override
   Future<int> removalMark() async {
     checkNotDisposed();
@@ -1127,6 +1679,17 @@ class GameCollectionRepositoryImpl
     final awaiting = {for (final row in rows) row.read(t.id)!};
     if (!_counted.containsAll(awaiting)) _mark++;
     _counted = awaiting;
+    for (final id in _leftToAdd.toList()) {
+      final row = await _anyRow(id);
+      if (row != null && row.isLocalOnly) {
+        // Live again, the game was added once more here: it hides nothing,
+        // until that copy is removed too.
+        if (row.deletedAt == null || await _anAddGoesOut(id)) continue;
+      }
+      _leftToAdd.remove(id);
+      // Confirmed, the add's answer brought the entry.
+      if (row == null || row.isLocalOnly) _mark++;
+    }
     return _mark;
   }
 
@@ -1136,97 +1699,174 @@ class GameCollectionRepositoryImpl
   /// cannot land between "no row is dirty" and the upsert that would
   /// overwrite it. See the interface doc for the
   /// cases the check covers.
+  ///
+  /// The copies stored for the page's entries are read once, ahead of the
+  /// writes (#1134), so an entry whose copies come back as they are stored
+  /// costs no statement of its own, and wakes no watcher of the copies.
   @override
   Future<void> mergeFromServer(
-    List<GameCollection> serverEntries, {
+    List<CollectionEntrySnapshot> snapshots, {
     required int removalsSince,
   }) async {
     checkNotDisposed();
-    for (final serverEntry in serverEntries) {
-      _checkServerEntryUser(serverEntry, caller: 'mergeFromServer');
+    for (final snapshot in snapshots) {
+      _checkServerEntryUser(snapshot.entry, caller: 'mergeFromServer');
     }
-    if (serverEntries.isEmpty) return;
+    if (snapshots.isEmpty) return;
     // Seen, whether or not the merge writes it. A row it keeps stamped is
     // counted again, at a cost of one more full read.
-    _counted.removeAll(serverEntries.map((entry) => entry.id));
+    _counted.removeAll(snapshots.map((snapshot) => snapshot.entry.id));
 
     return _purgingTransaction(() async {
-      for (final serverEntry in serverEntries) {
+      final stored = await _copies.ofEntries([
+        for (final snapshot in snapshots)
+          if (snapshot.entry.deletedAt == null) snapshot.entry.id,
+      ]);
+      // An id the list names twice is read again the second time: the first
+      // write is not in [stored]. Nor is a purge, which takes the copies of
+      // every row of its triplet, under whatever id.
+      final written = <String>{};
+      var purged = false;
+      for (final snapshot in snapshots) {
+        final serverEntry = snapshot.entry;
         // A read made before the discard can predate an acknowledgement
         // that came before it, so it leaves the entry to a later read. The
         // entry may be clean by then, with nothing left to keep it. A copy
         // the row keeps out, such as a removal, leaves it to a later one too.
         final discardedAt = _rebuildFromServer[serverEntry.id];
-        if (discardedAt != null) {
-          if (removalsSince < discardedAt) continue;
-          if (await _rebuild(serverEntry, removalsSince: removalsSince)) {
-            _rebuildFromServer.remove(serverEntry.id);
-            continue;
-          }
+        if (discardedAt != null && removalsSince < discardedAt) continue;
+        // Read once for both checks: a rebuild that returns false wrote
+        // nothing.
+        final rows = await _rowsAt(serverEntry);
+        if (await _rebuild(
+          snapshot,
+          rows: rows,
+          removalsSince: removalsSince,
+          afterDiscard: discardedAt != null,
+        )) {
+          _rebuildFromServer.remove(serverEntry.id);
+          written.add(serverEntry.id);
+          continue;
         }
-        if (await _localRowWins(serverEntry)) continue;
+        if (_localRowWins(serverEntry, rows)) continue;
         if (_removedSince(serverEntry, removalsSince)) continue;
         _rebuildFromServer.remove(serverEntry.id);
-        await _writeServerEntry(serverEntry);
+        await _writeServerEntry(
+          snapshot,
+          stored: written.add(serverEntry.id) && !purged
+              ? stored[serverEntry.id] ?? const []
+              : null,
+        );
+        purged = purged || serverEntry.deletedAt != null;
       }
       // The page's summaries gave the user a record on every platform game
       // it names, including one whose copy was skipped above for a removal
       // confirmed since the read. A platform game the user has no entry on
       // by now ends that record too.
-      _released!.addAll(serverEntries.map((entry) => entry.platformGameId));
+      _released!.addAll(
+        snapshots.map((snapshot) => snapshot.entry.platformGameId),
+      );
       // After the whole page: a live entry later in it may hold a platform
       // game an earlier tombstone purged.
       await _releasePurged();
     });
   }
 
-  /// Writes [serverEntry] over the row a discard left under its id,
-  /// then replays the ops still queued for it (#190). Returns false,
-  /// writing nothing, when anything else would keep the row: a server
-  /// tombstone, a removal confirmed since the read, the row being
-  /// local-only, another row for the triplet that is dirty or local-only, or
-  /// a clean row the server stamped later than [serverEntry].
+  /// Writes [snapshot] over the row stored under its id, then replays the
+  /// ops still queued for it. Returns false, writing nothing, unless the
+  /// row is one of the two a read may rebuild, and for a server tombstone or
+  /// a removal confirmed since the read.
+  ///
+  /// - **A row a discard left** ([afterDiscard], #190): it holds values the
+  ///   server never had. Not when anything else would keep it: the row being
+  ///   local-only, another row for the triplet that is dirty or local-only,
+  ///   or a clean row the server stamped later than [snapshot].
+  /// - **A removed row kept for a stuck add** (#1134): the server confirmed
+  ///   the entry removed, and [_settleRemoved] kept the row, local-only, for
+  ///   an add still queued. A read that finds the entry live was made after
+  ///   that (a read made before is skipped as one for a removal confirmed
+  ///   since), so the entry was acquired again, on another device or by one
+  ///   of this one's adds. Left alone, the row would hide a game the user
+  ///   owns until that add is retried or discarded. Only when it is the
+  ///   triplet's one row.
+  ///
+  ///   While an add for it is still to be sent ([_anAddGoesOut]), the row is
+  ///   left to it, as any local-only row is: that add's answer is newer than
+  ///   the read, and says which copy it made. Stored before it, the read would
+  ///   show a game the user removed, and the copy of an add that landed with
+  ///   its answer lost would pass for one that was there before it. The entry
+  ///   is noted in [_leftToAdd], for the read not to be lost.
+  ///
+  ///   A row removed here, then added and removed again before any of it
+  ///   was sent, is removed and local-only as well. With that add stuck, the
+  ///   same replay over the same entry leaves it as it is.
   ///
   /// The ops are placed against the one delivered last, as its
   /// acknowledgement placed them, so a stuck op queued before it stays out
   /// of the row. Once the queue has purged that op, every op still queued
   /// is replayed, and an older stuck edit shows again over a newer one the
   /// server has.
+  ///
+  /// [rows] is what [_rowsAt] finds for the entry.
   Future<bool> _rebuild(
-    GameCollection serverEntry, {
+    CollectionEntrySnapshot snapshot, {
+    required List<GameCollectionsTableData> rows,
     required int removalsSince,
+    required bool afterDiscard,
   }) async {
+    final serverEntry = snapshot.entry;
     if (serverEntry.deletedAt != null) return false;
     if (_removedSince(serverEntry, removalsSince)) return false;
-    final rows =
-        await (_db.select(_db.gameCollectionsTable)..where(
-              (t) =>
-                  t.userId.equals(_userId) &
-                  (t.id.equals(serverEntry.id) |
-                      (t.platformGameId.equals(serverEntry.platformGameId) &
-                          t.medium.equals(serverEntry.medium.toWire()))),
-            ))
-            .get();
     // A clean row stamped later than the copy holds one written since the
     // read, such as by another tab, which has no record of the discard.
-    final ownsIt = rows.every(
-      (row) =>
-          !row.isLocalOnly &&
-          (row.isDirty
-              ? row.id == serverEntry.id
-              : !row.updatedAt.isAfter(serverEntry.updatedAt)),
-    );
-    if (!ownsIt || rows.every((row) => row.id != serverEntry.id)) {
+    final ownsIt =
+        afterDiscard &&
+        rows.any((row) => row.id == serverEntry.id) &&
+        rows.every(
+          (row) =>
+              !row.isLocalOnly &&
+              (row.isDirty
+                  ? row.id == serverEntry.id
+                  : !row.updatedAt.isAfter(serverEntry.updatedAt)),
+        );
+    final keptForAnAdd =
+        rows.isNotEmpty &&
+        rows.every(
+          (row) =>
+              row.id == serverEntry.id &&
+              row.deletedAt != null &&
+              row.isLocalOnly,
+        );
+    if (!ownsIt && !keptForAnAdd) return false;
+    if (keptForAnAdd && await _anAddGoesOut(serverEntry.id)) {
+      _leftToAdd.add(serverEntry.id);
       return false;
     }
-    await _writeServerEntry(serverEntry);
+    final local = await _moveQueueToServerId(serverEntry);
     final lastDelivered = await _syncQueue.lastDeliveredOpFor(serverEntry.id);
-    await _replayOutstanding(
-      serverEntry,
-      acknowledgedSyncQueueId: lastDelivered?.id,
+    await _storeLive(
+      snapshot,
+      local: local,
+      behind: await _queuedBehind(
+        serverEntry.id,
+        acknowledged: lastDelivered?.id,
+      ),
     );
     return true;
   }
+
+  /// Whether an add that would acquire the local-only entry [collectionId]
+  /// ([_acquires]) is still going to be sent without anyone retrying or
+  /// discarding a change by hand.
+  ///
+  /// One that is stuck is not, and neither is one that waits behind a stuck
+  /// one, by the order the sender and the drain keep ([CollectionOpOrder]).
+  Future<bool> _anAddGoesOut(String collectionId) async =>
+      CollectionOpOrder.anyGoesOut(
+        await _syncQueue.getOutstandingOpsFor(collectionId),
+        localOnly: true,
+        wanted: _acquires,
+      );
 
   /// Counts a confirmed removal of the triplet, for [mergeFromServer]'s
   /// `removalsSince`.
@@ -1264,37 +1904,39 @@ class GameCollectionRepositoryImpl
     }
   }
 
-  /// Whether a row standing where [serverEntry] would land must be kept:
-  /// one with its id, or any row for its triplet, that is dirty or
-  /// local-only, or that is clean and holds a copy the server stamped
-  /// later than [serverEntry].
+  /// The rows standing where [serverEntry] would land: the one with its id,
+  /// and every row for its triplet, tombstones included.
   ///
-  /// The whole triplet, tombstones included, rather than only the
-  /// canonical row: the tombstone purge deletes every row for the
-  /// triplet, so a dirty tombstone behind a clean live row would
-  /// otherwise be purged along with it.
+  /// The whole triplet rather than only the canonical row: the tombstone
+  /// purge deletes every row for the triplet, so a dirty tombstone behind a
+  /// clean live row would otherwise be purged along with it.
+  Future<List<GameCollectionsTableData>> _rowsAt(GameCollection serverEntry) =>
+      (_db.select(_db.gameCollectionsTable)..where(
+            (t) =>
+                t.userId.equals(_userId) &
+                (t.id.equals(serverEntry.id) |
+                    (t.platformGameId.equals(serverEntry.platformGameId) &
+                        t.medium.equals(serverEntry.medium.toWire()))),
+          ))
+          .get();
+
+  /// Whether one of [rows], the rows standing where [serverEntry] would land
+  /// ([_rowsAt]), must be kept: one that is dirty or local-only, or that is
+  /// clean and holds a copy the server stamped later than [serverEntry].
   ///
   /// The `updatedAt` comparison is sound only for a clean row, whose
   /// stamp is the server's: [_writeServerEntry] is the one write that
   /// clears the flags, and it stores the server's `updatedAt`. A dirty
   /// row's stamp is the local clock's, but a dirty row is kept anyway.
-  Future<bool> _localRowWins(GameCollection serverEntry) async {
-    final rows =
-        await (_db.select(_db.gameCollectionsTable)..where(
-              (t) =>
-                  t.userId.equals(_userId) &
-                  (t.id.equals(serverEntry.id) |
-                      (t.platformGameId.equals(serverEntry.platformGameId) &
-                          t.medium.equals(serverEntry.medium.toWire()))),
-            ))
-            .get();
-    return rows.any(
-      (row) =>
-          row.isDirty ||
-          row.isLocalOnly ||
-          row.updatedAt.isAfter(serverEntry.updatedAt),
-    );
-  }
+  static bool _localRowWins(
+    GameCollection serverEntry,
+    List<GameCollectionsTableData> rows,
+  ) => rows.any(
+    (row) =>
+        row.isDirty ||
+        row.isLocalOnly ||
+        row.updatedAt.isAfter(serverEntry.updatedAt),
+  );
 
   /// [find]'s row for [id], or, when it has none, for the id [id]'s entry
   /// moved to, with the id it was found under (#693). The id is [id] when
@@ -1326,69 +1968,255 @@ class GameCollectionRepositoryImpl
     }
   }
 
-  /// The write both server paths share: remap on id reassignment, then
-  /// purge on a tombstone or upsert a live entry clean. Runs inside the
-  /// caller's transaction.
-  Future<void> _writeServerEntry(GameCollection serverEntry) async {
-    // Look up any local row for the same triplet (live or
-    // tombstoned). The schema permits multiple tombstones per
-    // triplet, so this uses the same ordered+limited helper as
-    // addToCollection: picks the live row if any, else the most
-    // recent tombstone, else nothing — never throws.
+  /// Rewrites every op still queued against the local row of
+  /// [serverEntry]'s triplet to name the server's id, when the two differ,
+  /// and returns that row. Runs inside the caller's transaction, ahead of
+  /// every lookup of the entry's ops.
+  ///
+  /// The schema permits multiple tombstones per triplet, so the row is the
+  /// one [_findCanonicalRow] picks, as `addToCollection` does: the live row
+  /// if any, else the most recent tombstone, else nothing.
+  ///
+  /// Without the rewrite an op would be sent with an id the server doesn't
+  /// know once the local row is dropped, and the replay would not find it
+  /// under the server id (#429).
+  Future<GameCollectionsTableData?> _moveQueueToServerId(
+    GameCollection serverEntry,
+  ) async {
     final local = await _findCanonicalRow(
       platformGameId: serverEntry.platformGameId,
       wireMedium: serverEntry.medium.toWire(),
     );
-
-    // Id reassignment: rewrite every op still queued against the
-    // OLD local id, so none gets sent to the server with an unknown
-    // id once we drop the local row below, and the replay finds
-    // them all under the server id (#429).
     if (local != null && local.id != serverEntry.id) {
       await _syncQueue.remapCollectionId(
         oldCollectionId: local.id,
         newCollectionId: serverEntry.id,
       );
     }
+    return local;
+  }
 
-    final serverIsTombstone = serverEntry.deletedAt != null;
-
-    if (serverIsTombstone) {
+  /// The write a merge makes: remap on id reassignment, then purge on a
+  /// tombstone or store a live entry clean with its copies. No queued op is
+  /// looked up or replayed. Runs inside the caller's transaction.
+  ///
+  /// [stored] is the copies stored for the entry before this write, when the
+  /// caller has read them: see [_storeLive].
+  Future<void> _writeServerEntry(
+    CollectionEntrySnapshot snapshot, {
+    List<CollectionCopy>? stored,
+  }) async {
+    final serverEntry = snapshot.entry;
+    final local = await _moveQueueToServerId(serverEntry);
+    if (serverEntry.deletedAt != null) {
       await _purgeRemovedTriplet(
         platformGameId: serverEntry.platformGameId,
         wireMedium: serverEntry.medium.toWire(),
       );
     } else {
-      // Live entry path. Drop the stale local row if its id
-      // differs (after we already remapped any pending ops
-      // referencing it above), then upsert with the canonical
-      // server id.
-      if (local != null && local.id != serverEntry.id) {
-        await (_db.delete(
-          _db.gameCollectionsTable,
-        )..where((t) => t.id.equals(local.id))).go();
+      await _storeLive(
+        snapshot,
+        local: local,
+        behind: _nothingQueued,
+        stored: stored,
+      );
+    }
+  }
 
-        // Where it went, committed with the deletion so no reader finds
-        // one without the other, in this tab or another (#693). A rollback
-        // takes it too. A second reconcile of the same local id replaces it.
-        await _db
-            .into(_db.collectionMovesTable)
-            .insertOnConflictUpdate(
-              CollectionMovesTableCompanion.insert(
-                localId: local.id,
-                serverId: serverEntry.id,
-              ),
-            );
-        _moving![local.id] = serverEntry.id;
+  /// Stores the live entry [snapshot] holds, with its copies in place of the
+  /// ones stored for it (#1134), under the server's id. Runs inside the
+  /// caller's transaction.
+  ///
+  /// With nothing queued for the entry ([behind]), it is stored clean, as the
+  /// server has it. Otherwise the ops queued after the acknowledged one are
+  /// replayed over it first ([replayCollectionOps]), and the row is stored
+  /// dirty: an op for it has yet to land (#429). The copies are then what the
+  /// replay leaves: the server's, the ones the queued adds make, and the
+  /// marks of the queued removals. A copy stored before that is in neither is
+  /// gone, so no copy outlives the op that made it.
+  ///
+  /// ## An entry that moves
+  ///
+  /// [local] is the triplet's row before this write. When its id is not the
+  /// server's, the entry moves: the stale row is dropped, and the move is
+  /// recorded with it ([_dropMoved]).
+  ///
+  /// The order is fixed by two constraints. The unique index lets no two
+  /// live rows share a triplet, so the stale row is tombstoned before the
+  /// server's is written. And a copy is deleted with its entry, so the
+  /// copies move to the server's row, which must exist by then, before the
+  /// stale row goes.
+  ///
+  /// [stored] is the copies stored under the server's id before this write,
+  /// when the caller has read them. Copies that come back as they are stored
+  /// are then not written again. It is ignored for an entry that moves, since
+  /// the copies that came with it are not in it.
+  Future<void> _storeLive(
+    CollectionEntrySnapshot snapshot, {
+    required GameCollectionsTableData? local,
+    required _Behind behind,
+    List<CollectionCopy>? stored,
+  }) async {
+    final now = _clock.nowUtc();
+    final serverEntry = snapshot.entry.copyWith(
+      isDirty: false,
+      isLocalOnly: false,
+    );
+    final replayed = behind.outstanding.isNotEmpty
+        ? replayCollectionOps(
+            CollectionEntrySnapshot(
+              entry: serverEntry,
+              copies: snapshot.copies,
+            ),
+            behind.later,
+            now: now,
+          )
+        : null;
+    final entry = replayed == null
+        ? serverEntry
+        : replayed.entry.copyWith(isDirty: true, updatedAt: now);
+
+    final moves = local != null && local.id != serverEntry.id;
+    if (moves && local.deletedAt == null) {
+      await (_db.update(_db.gameCollectionsTable)
+            ..where((t) => t.id.equals(local.id)))
+          .write(GameCollectionsTableCompanion(deletedAt: Value(now)));
+    }
+    await _db
+        .into(_db.gameCollectionsTable)
+        .insertOnConflictUpdate(_modelToCompanion(entry));
+    if (moves) {
+      await _copies.moveToEntry(from: local.id, to: serverEntry.id);
+      await _dropMoved(from: local.id, to: serverEntry.id);
+    }
+
+    if (replayed == null) {
+      await _copies.replaceAll(
+        serverEntry.id,
+        snapshot.copies,
+        stored: moves ? null : stored,
+      );
+    } else {
+      await _copies.replaceAllReplayed(serverEntry.id, replayed.copies);
+    }
+  }
+
+  /// Settles a removal of [removed]'s triplet the server has confirmed: the
+  /// purge, unless an op still queued holds the entry (#1134). Runs inside
+  /// the caller's transaction.
+  ///
+  /// The server acquires a removed entry again when a copy is added to it,
+  /// and an entry add acquires one too. So an add still queued for the entry
+  /// stands, whoever removed it, and the entry ends as the server has it with
+  /// the queued ops over it: the ops in [behind] queued after the
+  /// acknowledged one are replayed over the removed entry, holding no copy
+  /// ([replayCollectionOps]).
+  ///
+  /// - **They leave it owned**: it is stored live under the server's id,
+  ///   local-only and dirty, with only the copies those ops make. The
+  ///   acknowledgement of one of its adds stores it clean.
+  /// - **They leave it removed, and an add is still queued for it**, among
+  ///   them or stuck before the acknowledged op: it is stored removed,
+  ///   local-only and dirty, with the copies the replay leaves marked. That
+  ///   add will acquire the entry again on the server, and its answer is
+  ///   stored over this row. Purging the row instead would end the user's
+  ///   record on the game (#469), prune the game from the cache, and leave
+  ///   that answer no game to be stored under. It would also leave the add
+  ///   no title to be listed by. The row ends with the add: acknowledged, it
+  ///   is stored as the server has it, or purged here if the entry is removed
+  ///   again and no other add is queued; discarded, it is deleted
+  ///   ([discardQueuedOp]).
+  /// - **They leave it removed, and nothing queued would acquire it**: the
+  ///   purge stands. A live row the purge spared is deleted with it when the
+  ///   op acknowledged is itself an add: that add was what held the row, and
+  ///   it has landed on an entry that is removed again. Any other
+  ///   acknowledgement leaves a spared row as the purge did.
+  ///
+  /// A row the purge spared under an id of its own, a re-add made after an
+  /// earlier purge, moves to the server's id when the entry is stored: its
+  /// ops name the server's id since [_moveQueueToServerId], and a row left
+  /// under the old one would have no op to settle it.
+  Future<void> _settleRemoved(GameCollection removed, _Behind behind) async {
+    final now = _clock.nowUtc();
+    final replayed = replayCollectionOps(
+      CollectionEntrySnapshot(
+        entry: removed.copyWith(quantity: 0, isLocalOnly: false),
+        copies: const [],
+      ),
+      behind.later,
+      now: now,
+    );
+    final held = behind.outstanding.any(
+      (queued) => _acquires(queued.operation),
+    );
+    final wireMedium = removed.medium.toWire();
+    await _purgeRemovedTriplet(
+      platformGameId: removed.platformGameId,
+      wireMedium: wireMedium,
+    );
+
+    // All the purge leaves of the triplet is a live row the server has yet
+    // to see.
+    final spared = await _findCanonicalRow(
+      platformGameId: removed.platformGameId,
+      wireMedium: wireMedium,
+    );
+    final sparedElsewhere = spared != null && spared.id != removed.id;
+    if (!replayed.entry.isDeleted || held) {
+      // With no row of the triplet left, the game may be cached no more: a
+      // late answer, for an entry purged since. There is nothing to store.
+      if (spared == null && !await _isCached(removed.platformGameId)) return;
+      if (sparedElsewhere) {
+        // Before the upsert: one live row holds the triplet. Its copies go
+        // with it, and the replay's take their place under the server's id.
+        await _dropMoved(from: spared.id, to: removed.id);
       }
       await _db
           .into(_db.gameCollectionsTable)
           .insertOnConflictUpdate(
             _modelToCompanion(
-              serverEntry.copyWith(isDirty: false, isLocalOnly: false),
+              replayed.entry.copyWith(
+                isDirty: true,
+                isLocalOnly: true,
+                updatedAt: now,
+              ),
             ),
           );
+      await _copies.replaceAllReplayed(removed.id, replayed.copies);
+    } else if (spared != null &&
+        !sparedElsewhere &&
+        _acquires(behind.acknowledged?.operation)) {
+      await (_db.delete(
+        _db.gameCollectionsTable,
+      )..where((t) => t.id.equals(spared.id))).go();
     }
+  }
+
+  /// Whether the platform game [platformGameId] is in the cache, for an entry
+  /// to be stored under.
+  Future<bool> _isCached(String platformGameId) async {
+    final found =
+        await (_db.selectOnly(_db.platformGamesTable)
+              ..addColumns([_db.platformGamesTable.id])
+              ..where(_db.platformGamesTable.id.equals(platformGameId)))
+            .getSingleOrNull();
+    return found != null;
+  }
+
+  /// Deletes the row [from], whose entry is stored under [to] from now on,
+  /// and records the move with the deletion, so no reader finds one without
+  /// the other, in this tab or another (#693). A rollback takes both, and a
+  /// second move of the same id replaces the record.
+  Future<void> _dropMoved({required String from, required String to}) async {
+    await (_db.delete(
+      _db.gameCollectionsTable,
+    )..where((t) => t.id.equals(from))).go();
+    await _db
+        .into(_db.collectionMovesTable)
+        .insertOnConflictUpdate(
+          CollectionMovesTableCompanion.insert(localId: from, serverId: to),
+        );
+    _moving![from] = to;
   }
 
   /// Deletes what a confirmed removal leaves behind for a triplet: every
@@ -1424,9 +2252,11 @@ class GameCollectionRepositoryImpl
   /// [_moves] only once the transaction commits (#693).
   Future<void> _purgingTransaction(Future<void> Function() body) async {
     final moved = <String, String>{};
+    final movedCopies = <String, String>{};
     await _db.transaction(() async {
       _released = {};
       _moving = moved;
+      _movingCopies = movedCopies;
       try {
         await body();
         assert(
@@ -1436,11 +2266,13 @@ class GameCollectionRepositoryImpl
       } finally {
         _released = null;
         _moving = null;
+        _movingCopies = null;
       }
     });
     // So a caller here can ask at once, without waiting on an emission to
     // read the move back.
     _moves.addAll(moved);
+    _copyMoves.addAll(movedCopies);
   }
 
   /// Releases the platform games the open transaction purged (#469), and
@@ -1526,8 +2358,25 @@ class GameCollectionRepositoryImpl
         });
       });
 
+  /// The query follows the entry's moves itself, where the other watches
+  /// leave that to their subscriber: nothing on a copy names its entry's id.
+  ///
+  /// Drift re-runs it on every write to the copies, the entries or the moves;
+  /// the `distinct` keeps the ones that leave these copies as they were from
+  /// waking a watcher.
+  @override
+  Stream<List<CollectionCopy>> watchCopies(String collectionId) =>
+      untilDisposed(
+        () => _copies
+            .watchOwned(userId: _userId, entryId: collectionId)
+            .distinct(listEquals),
+      );
+
   @override
   String? reconciledCollectionEntryId(String localId) => _moves[localId];
+
+  @override
+  String? reconciledCopyId(String localId) => _copyMoves[localId];
 
   // ── Refresh marker (#771) ──────────────────────────────────────────────────
 
@@ -1671,7 +2520,6 @@ class GameCollectionRepositoryImpl
     userId: row.userId,
     platformGameId: row.platformGameId,
     medium: GameMedium.fromWire(row.medium),
-    releaseId: row.releaseId,
     quantity: row.quantity,
     rating: row.rating,
     playCount: row.playCount,
@@ -1730,7 +2578,6 @@ class GameCollectionRepositoryImpl
         userId: m.userId,
         platformGameId: m.platformGameId,
         medium: m.medium.toWire(),
-        releaseId: Value(m.releaseId),
         quantity: Value(m.quantity),
         rating: Value(m.rating),
         playCount: Value(m.playCount),

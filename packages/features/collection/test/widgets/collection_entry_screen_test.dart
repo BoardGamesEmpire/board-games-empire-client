@@ -29,7 +29,10 @@ typedef _Updated = ({
   UpdateCollectionOperation operation,
 });
 
-const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', quantity: 3);
+const _updateOp = UpdateCollectionOperation(
+  collectionId: 'gc_1',
+  comment: 'better',
+);
 const _removeOp = RemoveFromCollectionOperation(collectionId: 'gc_1');
 
 const _openKey = Key('test.open_entry');
@@ -60,6 +63,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
+    registerFallbackValue(<ClearableEntryField>{});
   });
 
   setUp(() {
@@ -74,11 +78,11 @@ void main() {
     when(
       () => repository.updateCollectionEntry(
         id: any(named: 'id'),
-        quantity: any(named: 'quantity'),
         rating: any(named: 'rating'),
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenAnswer(
       (_) async => (
@@ -99,11 +103,11 @@ void main() {
 
   Future<_Updated> callUpdate() => repository.updateCollectionEntry(
     id: any(named: 'id'),
-    quantity: any(named: 'quantity'),
     rating: any(named: 'rating'),
     playAgain: any(named: 'playAgain'),
     favorite: any(named: 'favorite'),
     comment: any(named: 'comment'),
+    clear: any(named: 'clear'),
   );
 
   /// Wingspan with every field set.
@@ -272,14 +276,14 @@ void main() {
   Future<void> submit(WidgetTester tester) =>
       tapInView(tester, find.byKey(EditCollectionEntrySheet.submitKey));
 
-  /// Opens the sheet and submits a change to the copies, with the update held
+  /// Opens the sheet and submits a change to the comment, with the update held
   /// open until the returned completer completes. Pumps rather than settles:
   /// the submit spins while the save is out.
   Future<Completer<_Updated>> submitHeld(WidgetTester tester) async {
     final held = Completer<_Updated>();
     when(callUpdate).thenAnswer((_) => held.future);
     await openSheet(tester);
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await tester.ensureVisible(find.byKey(EditCollectionEntrySheet.submitKey));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(EditCollectionEntrySheet.submitKey));
@@ -289,7 +293,7 @@ void main() {
     return held;
   }
 
-  /// Submits a change to the copies from the open sheet, with the update
+  /// Submits a change to the comment from the open sheet, with the update
   /// held open, and dismisses the sheet by its barrier.
   Future<Completer<_Updated>> submitHeldThenDismiss(WidgetTester tester) async {
     final held = await submitHeld(tester);
@@ -458,7 +462,7 @@ void main() {
 
       watch.add(null);
       await tester.pumpAndSettle();
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
 
       expect(tester.takeException(), isNull);
@@ -520,11 +524,12 @@ void main() {
       await show(tester);
       await openSheet(tester);
 
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
 
-      verify(() => repository.updateCollectionEntry(id: 'gc_1', quantity: 3))
-          .called(1);
+      verify(
+        () => repository.updateCollectionEntry(id: 'gc_1', comment: 'better'),
+      ).called(1);
       expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
       expect(snackBarText(_savedCopy), findsOneWidget);
       expect(blocOf(tester).state.action, CollectionEntryAction.idle);
@@ -548,7 +553,7 @@ void main() {
         await show(tester);
         await openSheet(tester);
 
-        await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+        await type(tester, EditCollectionEntrySheet.commentKey, 'better');
         await submit(tester);
 
         expect(snackBarText(copy), findsOneWidget);
@@ -574,7 +579,7 @@ void main() {
       await show(tester);
       await openSheet(tester);
 
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
 
       expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
@@ -1305,22 +1310,13 @@ void main() {
       expectWholePage(tester, within: of);
     }
 
-    /// Opens the sheet, changes the copies and submits a save that fails.
+    /// Opens the sheet, changes the comment and submits a save that fails.
     Future<void> submitFailing(WidgetTester tester) async {
       when(callUpdate).thenThrow(StateError('disposed'));
       await openSheet(tester);
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
       expect(find.text(_saveFailedCopy), findsOneWidget);
-    }
-
-    /// Opens the sheet, empties the copies and submits: the form refuses it.
-    Future<void> submitInvalid(WidgetTester tester) async {
-      await openSheet(tester);
-      await type(tester, EditCollectionEntrySheet.quantityKey, '');
-      await submit(tester);
-      verifyNever(callUpdate);
-      expect(find.text('Enter a whole number, 1 or more.'), findsOneWidget);
     }
 
     Future<void> openDialog(WidgetTester tester) async {
@@ -1506,12 +1502,6 @@ void main() {
     );
 
     auditScreen(
-      'edit sheet, a rejected submit, whole page',
-      pump: pushed(),
-      arrange: (tester) => openWhole(tester, sheet, submitInvalid),
-    );
-
-    auditScreen(
       'edit sheet, save failed, whole page',
       pump: pushed(),
       arrange: (tester) => openWhole(tester, sheet, submitFailing),
@@ -1519,8 +1509,8 @@ void main() {
 
     final ratingItem = find.widgetWithText(MenuItemButton, '1 out of 10');
 
-    /// Opens the sheet and its rating menu. Over [bareRow], unrated, the
-    /// menu offers "No rating" beside 1 to 10.
+    /// Opens the sheet and its rating menu, which offers "No rating" beside 1
+    /// to 10, on a rated entry too.
     Future<void> openRatingMenu(WidgetTester tester) async {
       await openSheet(tester);
       await tapInView(tester, find.byKey(EditCollectionEntrySheet.ratingKey));
@@ -1531,6 +1521,12 @@ void main() {
     auditScreen(
       'edit sheet, rating menu open',
       pump: pushed(item: bareRow()),
+      arrange: openRatingMenu,
+    );
+
+    auditScreen(
+      'edit sheet, rating menu open on a rated entry',
+      pump: pushed(),
       arrange: openRatingMenu,
     );
 

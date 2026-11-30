@@ -6,6 +6,8 @@ enum StuckSyncOpKind {
   addToCollection,
   updateCollection,
   removeFromCollection,
+  addCopy,
+  removeCopy,
   createHousehold,
   createEvent,
 

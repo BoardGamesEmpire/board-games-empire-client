@@ -10,12 +10,12 @@ sealed class CollectionEntryEvent {
 /// and the entry the sheet opened on, [base]: the bloc works out what changed
 /// against [base], not against the row it shows now.
 ///
-/// A null [rating] means none is set, which is unchanged: a rating once set
-/// is never cleared (#679). The same goes for a blank [comment].
+/// A null [rating] is none: it clears the rating when [base] had one, and is
+/// unchanged when it had none (#679). So is a null or blank [comment], and a
+/// comment of [base]'s that is only whitespace counts as none.
 final class CollectionEntryEditSubmitted extends CollectionEntryEvent {
   const CollectionEntryEditSubmitted({
     required this.base,
-    required this.quantity,
     required this.favorite,
     required this.playAgain,
     this.rating,
@@ -30,8 +30,10 @@ final class CollectionEntryEditSubmitted extends CollectionEntryEvent {
   /// changed, and the save would write the old value back over the new one.
   final GameCollection base;
 
-  final int quantity;
+  /// The rating the form holds, or null for "No rating".
   final int? rating;
+
+  /// The comment the form holds, as typed.
   final String? comment;
   final bool favorite;
   final bool playAgain;
@@ -50,9 +52,8 @@ final class CollectionEntryRemoveConfirmed extends CollectionEntryEvent {
 }
 
 /// The screen has shown a failed or finished save or removal and is done with
-/// it. Takes `saved`, `saveFailed`, `saveQuantityTooMany`, `removeFailed`
-/// and `removed` back to `idle`; does nothing while a save or a removal is
-/// under way.
+/// it. Takes `saved`, `saveFailed`, `removeFailed` and `removed` back to
+/// `idle`; does nothing while a save or a removal is under way.
 ///
 /// A screen clears `removed` only when it couldn't close on it, because
 /// another route covered it. The view is then `gone` once the row is absent,

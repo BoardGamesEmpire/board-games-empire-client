@@ -541,9 +541,10 @@ never `enabled: false`**. A disabled field leaves the focus order, so a
 keyboard or screen-reader user mid-form has the control vanish underneath them
 for the duration of a network call. Read-only keeps it present and readable and
 still closes the keyboard submit path. A field with nothing to choose, one
-option, is read-only too (#797). `BgeTextField` and `BgeDropdownField`
-deliberately expose no `enabled` so two screens cannot make opposite choices
-about the same moment.
+option, is read-only too (#797). So is a number field whose limit leaves no
+number to enter, with a line under it that says why (#1134). `BgeTextField` and
+`BgeDropdownField` deliberately expose no `enabled` so two screens cannot make
+opposite choices about the same moment.
 
 The in-flight signal is carried by `BgeSubmitButton` — label swap plus spinner,
 in a live region — not by greying the form out.
@@ -631,10 +632,10 @@ without it. While the app is offline its control is disabled, through the
 and sent when the connection returns, so its control stays enabled. Offline
 is the state the app is built to work in, and a queued write is the work.
 
-Five operations are queued today (`SyncOperation`): add, update and remove a
-collection entry; create a household; create an event. Every other write is
-direct. A new direct-write control takes the gate; a new queued operation
-leaves its control alone.
+Seven operations are queued today (`SyncOperation`): add, update and remove a
+collection entry; add and remove a copy; create a household; create an event.
+Every other write is direct. A new direct-write control takes the gate; a new
+queued operation leaves its control alone.
 
 The failure banner stays as the fallback. The gate follows a debounced flag
 (the strip's 2 s wait), so a write can still start in the moments before the

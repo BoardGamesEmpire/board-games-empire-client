@@ -54,7 +54,6 @@ GameCollectionsTableCompanion _collection({
   String platformGameId = kFixturePlatformGameId,
   String medium = 'Physical',
   DateTime? deletedAt,
-  String? releaseId,
   int quantity = 1,
 }) {
   final now = DateTime.now().toUtc();
@@ -65,7 +64,6 @@ GameCollectionsTableCompanion _collection({
     medium: medium,
     quantity: Value(quantity),
     deletedAt: Value(deletedAt),
-    releaseId: Value(releaseId),
     createdAt: now,
     updatedAt: now,
   );
@@ -83,8 +81,8 @@ void main() {
   tearDown(() async => db.close());
 
   group('ServerDatabase', () {
-    test('reports schemaVersion 20', () {
-      expect(db.schemaVersion, equals(20));
+    test('reports schemaVersion 21', () {
+      expect(db.schemaVersion, equals(21));
     });
 
     group('PRAGMA foreign_keys', () {
@@ -200,21 +198,74 @@ void main() {
       });
     });
 
-    group('game_collections.releaseId column', () {
-      test('stores and reads back nullable text', () async {
-        await seedPlatformGame(db);
-        await db
-            .into(db.gameCollectionsTable)
-            .insert(_collection(id: 'col-1', releaseId: 'rel-42'));
-        final row = await db.select(db.gameCollectionsTable).getSingle();
-        expect(row.releaseId, equals('rel-42'));
-      });
+    group('collection_copies', () {
+      Future<void> insertCopy(String id, {String entryId = 'col-1'}) => db
+          .into(db.collectionCopiesTable)
+          .insert(
+            CollectionCopiesTableCompanion.insert(id: id, entryId: entryId),
+          );
 
-      test('defaults to null when omitted', () async {
+      Future<List<String>> copyIds() async => [
+        for (final row in await db.select(db.collectionCopiesTable).get())
+          row.id,
+      ];
+
+      setUp(() async {
         await seedPlatformGame(db);
         await db.into(db.gameCollectionsTable).insert(_collection(id: 'col-1'));
-        final row = await db.select(db.gameCollectionsTable).getSingle();
-        expect(row.releaseId, isNull);
+        await db
+            .into(db.gameCollectionsTable)
+            .insert(_collection(id: 'col-2', medium: 'Digital'));
+      });
+
+      test('rejects a copy of an entry that does not exist', () async {
+        await expectLater(
+          () => insertCopy('copy-1', entryId: 'nonexistent'),
+          _isFkViolation,
+        );
+      });
+
+      test('deleting an entry deletes its copies, and no others', () async {
+        await insertCopy('copy-1');
+        await insertCopy('copy-2');
+        await insertCopy('copy-3', entryId: 'col-2');
+
+        await (db.delete(
+          db.gameCollectionsTable,
+        )..where((t) => t.id.equals('col-1'))).go();
+
+        expect(await copyIds(), ['copy-3']);
+      });
+
+      test('an upsert over an entry keeps its copies', () async {
+        // How every server write stores an entry. A REPLACE would delete the
+        // row first, and its copies with it.
+        await insertCopy('copy-1');
+
+        await db
+            .into(db.gameCollectionsTable)
+            .insertOnConflictUpdate(_collection(id: 'col-1', quantity: 2));
+
+        expect(await copyIds(), ['copy-1']);
+      });
+
+      test('a watch of the copies re-runs when their entry goes', () async {
+        // SQLite deletes them, so drift has to be told it did.
+        await insertCopy('copy-1');
+        final seen = <int>[];
+        final sub = db
+            .select(db.collectionCopiesTable)
+            .watch()
+            .listen((rows) => seen.add(rows.length));
+        addTearDown(sub.cancel);
+        await pumpEventQueue();
+
+        await (db.delete(
+          db.gameCollectionsTable,
+        )..where((t) => t.id.equals('col-1'))).go();
+        await pumpEventQueue();
+
+        expect(seen, [1, 0]);
       });
     });
 

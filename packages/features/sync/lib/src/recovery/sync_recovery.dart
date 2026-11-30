@@ -83,7 +83,8 @@ class SyncRecovery {
 
   /// Deletes [entryId] and undoes what it did locally, then starts a
   /// refresh of the cache it touched, without waiting for it. A collection
-  /// add or removal takes the later ops for its entry with it
+  /// add or removal can take the later ops for its entry with it, and a copy
+  /// add takes a removal of its copy
   /// ([GameCollectionRepository.discardQueuedOp]).
   ///
   /// Does nothing for an op that isn't stuck: one still being worked on is
@@ -120,7 +121,9 @@ class SyncRecovery {
         }
       case AddToCollectionOperation() ||
           UpdateCollectionOperation() ||
-          RemoveFromCollectionOperation():
+          RemoveFromCollectionOperation() ||
+          AddCopyOperation() ||
+          RemoveCopyOperation():
         if (await _collection.discardQueuedOp(entryId)) {
           _refresh(_refreshCollection, 'collection');
         }
@@ -173,6 +176,16 @@ class SyncRecovery {
       RemoveFromCollectionOperation(:final collectionId) => StuckSyncOp(
         entryId: entry.id,
         kind: StuckSyncOpKind.removeFromCollection,
+        subject: await _titleOf(collectionId),
+      ),
+      AddCopyOperation(:final collectionId) => StuckSyncOp(
+        entryId: entry.id,
+        kind: StuckSyncOpKind.addCopy,
+        subject: await _titleOf(collectionId),
+      ),
+      RemoveCopyOperation(:final collectionId) => StuckSyncOp(
+        entryId: entry.id,
+        kind: StuckSyncOpKind.removeCopy,
         subject: await _titleOf(collectionId),
       ),
     };

@@ -10,6 +10,7 @@ import 'package:observability/observability.dart';
 import 'package:sync_queue/sync_queue.dart';
 
 import 'support/counting_queue.dart';
+import 'support/fake_remotes.dart';
 import 'support/harness.dart';
 
 class _MockLogger extends Mock implements BgeLogger {}
@@ -32,6 +33,12 @@ class _InterleavingQueue extends CountingQueue {
     return super.getOutstandingEntries();
   }
 }
+
+const capReached = GameCollectionRemotePermanentException(
+  'Copy add returned 409',
+  statusCode: 409,
+  code: CollectionErrorCode.copyLimitReached,
+);
 
 /// A [CrossTabLock] held by the test: [hold] takes a name, [run] queues
 /// behind it in arrival order, and a waiter whose `abandon` completes first
@@ -145,6 +152,25 @@ void main() {
   });
 
   Future<SyncQueueEntry> entry(String id) => h.entry(id);
+
+  /// The server's answer to an update: the entry with the rating it carried,
+  /// and the copies it holds.
+  CollectionEntrySnapshot rated(CollectionWrite write) => serverSnapshot(
+    rating: write.fields['rating']! as int,
+    copies: h.collectionRemote.owned('gc-server'),
+  );
+
+  /// An add as an earlier version queued it over an entry already there, to
+  /// raise its quantity (#190). Nothing queues one now, and one still in a
+  /// queue is still sent.
+  Future<SyncQueueEntry> queuedRaise(String localId) => h.queue.enqueue(
+    AddToCollectionOperation(
+      localId: localId,
+      platformGameId: kPlatformGameId,
+      medium: GameMedium.physical.toWire(),
+      raised: true,
+    ),
+  );
 
   group('one pass', () {
     test(
@@ -350,8 +376,8 @@ void main() {
     test('an op behind a cooling op of the same entry waits with '
         'it', () async {
       await h.confirmedEntry();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 3);
+      await h.queuedRating(2);
+      await h.queuedRating(3);
       h.collectionRemote.respond = (_) =>
           throw const GameCollectionRemoteTransientException(
             'Collection update failed',
@@ -362,17 +388,16 @@ void main() {
 
       // The server is back, but the first update is still cooling: sending
       // the second alone would land the edits out of order.
-      h.collectionRemote.respond = (write) =>
-          serverEntry(quantity: write.fields['quantity']! as int);
+      h.collectionRemote.respond = rated;
       await drain.drain();
       expect(h.collectionRemote.writes, hasLength(1));
 
       h.advance(const Duration(minutes: 1));
       await drain.drain();
-      expect(
-        h.collectionRemote.writes.skip(1).map((w) => w.fields['quantity']),
-        [2, 3],
-      );
+      expect(h.collectionRemote.writes.skip(1).map((w) => w.fields['rating']), [
+        2,
+        3,
+      ]);
     });
   });
 
@@ -428,7 +453,7 @@ void main() {
 
     test('is false for an op only a parked add holds back', () async {
       final add = await h.queuedAdd();
-      await h.collection.updateCollectionEntry(id: add.local.id, quantity: 2);
+      await h.queuedRating(2, id: add.local.id);
       h.collectionRemote.respond = (_) =>
           throw const GameCollectionNotFoundException(
             'Collection add returned 404',
@@ -566,23 +591,26 @@ void main() {
     // create: a read per update, or a fresh listing after each add, would
     // cost the pass a read of every row per op.
     await h.confirmedEntry();
-    await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
-    await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 3);
+    await h.queuedRating(2);
+    await h.queuedRating(3);
     await h.collection.addToCollection(
       platformGameId: kPlatformGameId,
       medium: GameMedium.digital,
     );
     final create = await h.queuedCreate();
     h.collectionRemote.respond = (write) => write.method == 'POST'
-        ? GameCollection(
-            id: 'gc-digital',
-            userId: kUserId,
-            platformGameId: kPlatformGameId,
-            medium: GameMedium.digital,
-            createdAt: DateTime.utc(2026, 10),
-            updatedAt: DateTime.utc(2026, 10, 2),
+        ? CollectionEntrySnapshot(
+            entry: GameCollection(
+              id: 'gc-digital',
+              userId: kUserId,
+              platformGameId: kPlatformGameId,
+              medium: GameMedium.digital,
+              createdAt: DateTime.utc(2026, 10),
+              updatedAt: DateTime.utc(2026, 10, 2),
+            ),
+            copies: const [CollectionCopy(id: 'copy-digital')],
           )
-        : serverEntry(quantity: write.fields['quantity']! as int);
+        : rated(write);
     final counted = CountingQueue(h.queue);
     await drain.close();
     drain = SyncQueueDrain(
@@ -1077,8 +1105,8 @@ void main() {
     test('a parked op holds its entry back for the rest of the pass, '
         'not after', () async {
       await h.confirmedEntry();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 3);
+      await h.queuedRating(2);
+      await h.queuedRating(3);
       var refused = false;
       h.collectionRemote.respond = (write) {
         if (!refused) {
@@ -1088,7 +1116,7 @@ void main() {
             statusCode: 404,
           );
         }
-        return serverEntry(quantity: write.fields['quantity']! as int);
+        return rated(write);
       };
 
       await drain.drain();
@@ -1096,13 +1124,13 @@ void main() {
 
       // A parked edit doesn't hold a newer one it doesn't depend on.
       await drain.drain();
-      expect(h.collectionRemote.writes.last.fields['quantity'], 3);
+      expect(h.collectionRemote.writes.last.fields['rating'], 3);
     });
 
     test('an update behind an unacknowledged add is held, a parked add '
         'included', () async {
       final add = await h.queuedAdd();
-      await h.collection.updateCollectionEntry(id: add.local.id, quantity: 2);
+      await h.queuedRating(2, id: add.local.id);
       h.collectionRemote.respond = (_) =>
           throw const GameCollectionNotFoundException(
             'Collection add returned 404',
@@ -1117,7 +1145,7 @@ void main() {
 
     test('an update behind an add another sender holds is held', () async {
       final add = await h.queuedAdd();
-      await h.collection.updateCollectionEntry(id: add.local.id, quantity: 2);
+      await h.queuedRating(2, id: add.local.id);
       expect(await h.queue.claim(add.id), isTrue);
 
       await drain.drain();
@@ -1127,12 +1155,11 @@ void main() {
 
     test('an op waits while a later op for its entry is claimed by another '
         'sender', () async {
-      // #677's order of events: an update is parked, the game is added
-      // again and sent inline, and the update is retried by hand while the
-      // add is still out.
+      // #677's order of events: an update is parked, a copy is added and
+      // sent inline, and the update is retried by hand while the add is
+      // still out.
       await h.confirmedEntry();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
-      final update = (await h.queue.getPendingEntries()).single;
+      final update = await h.queuedRating(2);
       h.collectionRemote.respond = (_) =>
           throw const GameCollectionNotFoundException(
             'Collection update returned 404',
@@ -1140,16 +1167,15 @@ void main() {
           );
       await drain.drain();
       expect((await entry(update.id)).isExhausted, isTrue);
-      final add = await h.queuedAdd();
+      final add = await h.queuedCopyAdd();
       expect(await h.queue.claim(add.id), isTrue);
       expect(await h.queue.retry(update.id), isTrue);
-      h.collectionRemote.respond = (write) =>
-          serverEntry(quantity: write.fields['quantity']! as int);
+      h.collectionRemote.respond = rated;
 
       await drain.drain();
       await pumpEventQueue();
 
-      expect(h.collectionRemote.writes, hasLength(1), reason: 'the 404 only');
+      expect(h.collectionRemote.requests, hasLength(1), reason: 'the 404 only');
       expect((await entry(update.id)).status, SyncStatus.pending);
       expect(drain.isStale, isFalse);
 
@@ -1159,23 +1185,20 @@ void main() {
       h.advance(const Duration(seconds: 2));
       expect(drain.isStale, isTrue);
       await drain.drain();
-      expect(h.collectionRemote.writes.skip(1).map((w) => w.method), [
-        'PATCH',
-        'POST',
+      expect(h.collectionRemote.requests.skip(1), [
+        'PATCH gc-server',
+        'POST gc-server/copies',
+        'GET gc-server',
       ]);
     });
 
     test('an op with an expired claim of its own waits while another op of '
         'its entry holds a live one', () async {
       await h.confirmedEntry();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
-      final first = (await h.queue.getPendingEntries()).single;
+      final first = await h.queuedRating(2);
       expect(await h.queue.claim(first.id), isTrue);
       h.advance(SyncQueueEntry.claimLease + const Duration(seconds: 1));
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 3);
-      final second = (await h.queue.getPendingEntries()).singleWhere(
-        (e) => e.id != first.id,
-      );
+      final second = await h.queuedRating(3);
       expect(await h.queue.claim(second.id), isTrue);
 
       await drain.drain();
@@ -1195,8 +1218,7 @@ void main() {
     test('a cooling op behind a claim that outlasts its cooldown waits for '
         'the claim', () async {
       await h.confirmedEntry();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
-      final first = (await h.queue.getPendingEntries()).single;
+      final first = await h.queuedRating(2);
       h.collectionRemote.respond = (_) =>
           throw const GameCollectionRemoteTransientException(
             'Collection update failed',
@@ -1207,10 +1229,7 @@ void main() {
       // The first update cools for a minute. Halfway through, another
       // sender claims a later update, whose claim runs out well after that.
       h.advance(const Duration(seconds: 30));
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 3);
-      final second = (await h.queue.getPendingEntries()).singleWhere(
-        (e) => e.id != first.id,
-      );
+      final second = await h.queuedRating(3);
       expect(await h.queue.claim(second.id), isTrue);
 
       await drain.drain();
@@ -1232,8 +1251,8 @@ void main() {
       final add = await h.queuedAdd();
       await h.collection.removeFromCollection(add.local.id);
       h.collectionRemote.respond = (write) => write.method == 'DELETE'
-          ? serverEntry(deletedAt: DateTime.utc(2026, 10, 3))
-          : serverEntry();
+          ? serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3))
+          : serverSnapshot();
 
       await drain.drain();
 
@@ -1244,32 +1263,31 @@ void main() {
       expect(await h.collection.getCollection(), isEmpty);
     });
 
-    test('a removal behind a parked add for a confirmed entry goes out: '
+    test('a removal behind a parked copy add of a confirmed entry goes out: '
         'the server knows its id', () async {
       await h.confirmedEntry();
-      // Adding it again raises the quantity, under the server's id.
-      await h.queuedAdd();
+      await h.queuedCopyAdd();
       await h.collection.removeFromCollection('gc-server');
-      h.collectionRemote.respond = (write) => write.method == 'POST'
-          ? throw const GameCollectionNotFoundException(
-              'Collection add returned 404',
-              statusCode: 404,
-            )
-          : serverEntry(deletedAt: DateTime.utc(2026, 10, 3));
+      h.collectionRemote
+        ..respondCopy = ((_) => throw const GameCollectionNotFoundException(
+          'Copy add returned 404',
+          statusCode: 404,
+        ))
+        ..respond = (_) => serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3));
 
       await drain.drain();
       await drain.drain();
 
-      expect(h.collectionRemote.writes.map((w) => (w.method, w.id)), [
-        ('POST', null),
-        ('DELETE', 'gc-server'),
+      expect(h.collectionRemote.requests, [
+        'POST gc-server/copies',
+        'DELETE gc-server',
       ]);
       expect(await h.collection.getCollection(), isEmpty);
     });
 
     test('an update behind an older parked add goes out once a newer add '
         'lands', () async {
-      await h.queuedAdd();
+      final add = await h.queuedAdd();
       h.collectionRemote.respond = (_) =>
           throw const GameCollectionNotFoundException(
             'Collection add returned 404',
@@ -1278,19 +1296,14 @@ void main() {
       await drain.drain();
       // Adding it again lands, and the acknowledgement remaps the parked add
       // onto the server's id.
-      await h.queuedAdd();
-      h.collectionRemote.respond = (write) =>
-          serverEntry(quantity: write.fields['quantity']! as int);
+      await queuedRaise(add.local.id);
+      h.collectionRemote.respond = (_) => serverSnapshot();
       await drain.drain();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 5);
+      await h.queuedRating(5);
 
       await drain.drain();
 
-      expect(h.collectionRemote.writes.map((w) => (w.method, w.id)), [
-        ('POST', null),
-        ('POST', null),
-        ('PATCH', 'gc-server'),
-      ]);
+      expect(h.collectionRemote.requests, ['POST', 'POST', 'PATCH gc-server']);
     });
 
     test('a newer add behind an update a parked add holds waits with it: '
@@ -1302,18 +1315,14 @@ void main() {
             statusCode: 404,
           );
       await drain.drain();
-      await h.collection.updateCollectionEntry(id: add.local.id, quantity: 2);
-      // Adding it again raises the quantity, still under the local id.
-      await h.queuedAdd();
-      h.collectionRemote.respond = (write) =>
-          serverEntry(quantity: write.fields['quantity']! as int);
+      await h.queuedRating(2, id: add.local.id);
+      await queuedRaise(add.local.id);
+      h.collectionRemote.respond = (_) => serverSnapshot();
 
       await drain.drain();
       await drain.drain();
 
-      expect(h.collectionRemote.writes.map((w) => (w.method, w.id)), [
-        ('POST', null),
-      ]);
+      expect(h.collectionRemote.requests, ['POST']);
     });
 
     test('an update behind a parked re-add is held: the removal ahead of it '
@@ -1321,9 +1330,9 @@ void main() {
       await h.confirmedEntry();
       await h.collection.removeFromCollection('gc-server');
       await h.queuedAdd();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 5);
+      await h.queuedRating(5);
       h.collectionRemote.respond = (write) => write.method == 'DELETE'
-          ? serverEntry(deletedAt: DateTime.utc(2026, 10, 3))
+          ? serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3))
           : throw const GameCollectionNotFoundException(
               'Collection add returned 404',
               statusCode: 404,
@@ -1348,12 +1357,12 @@ void main() {
             'Collection write returned 404',
             statusCode: 404,
           )
-        : serverEntry();
+        : serverSnapshot();
 
-    void accept() => h.collectionRemote.respond = (write) =>
-        write.method == 'DELETE'
-        ? serverEntry(deletedAt: DateTime.utc(2026, 10, 3))
-        : serverEntry();
+    void accept() =>
+        h.collectionRemote.respond = (write) => write.method == 'DELETE'
+        ? serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3))
+        : serverSnapshot();
 
     Future<List<String>> unsent() async => [
       for (final entry in await h.queue.getOutstandingEntries())
@@ -1384,7 +1393,7 @@ void main() {
 
     test('is an update and a removal behind one', () async {
       final id = await stuckAdd();
-      await h.collection.updateCollectionEntry(id: id, quantity: 2);
+      await h.queuedRating(2, id: id);
       await h.collection.removeFromCollection(id);
       final behind = await unsent();
       expect(behind, hasLength(2));
@@ -1394,8 +1403,8 @@ void main() {
 
     test('is a later add too, behind an update it holds', () async {
       final id = await stuckAdd();
-      await h.collection.updateCollectionEntry(id: id, quantity: 2);
-      await h.queuedAdd();
+      await h.queuedRating(2, id: id);
+      await queuedRaise(id);
       final behind = await unsent();
       expect(behind, hasLength(2));
 
@@ -1405,8 +1414,8 @@ void main() {
     test('is not a later add ahead of the update, nor the update: the add '
         'goes out and confirms the entry', () async {
       final id = await stuckAdd();
-      await h.queuedAdd();
-      await h.collection.updateCollectionEntry(id: id, quantity: 2);
+      await queuedRaise(id);
+      await h.queuedRating(2, id: id);
       expect(await unsent(), hasLength(2));
 
       await expectLeftBehind(const []);
@@ -1414,26 +1423,104 @@ void main() {
 
     test('is nothing behind an add that is not stuck', () async {
       final add = await h.queuedAdd();
-      await h.collection.updateCollectionEntry(id: add.local.id, quantity: 2);
+      await h.queuedRating(2, id: add.local.id);
 
       await expectLeftBehind(const []);
     });
 
     test('is nothing behind a stuck add for a confirmed entry', () async {
       await h.confirmedEntry();
-      final id = await stuckAdd();
-      await h.collection.updateCollectionEntry(id: id, quantity: 2);
+      final add = await queuedRaise('gc-server');
+      refuse('POST');
+      await drain.drain();
+      expect((await entry(add.id)).isStuck, isTrue);
+      await h.queuedRating(2);
 
       await expectLeftBehind(const []);
     });
 
     test('is nothing behind a stuck update', () async {
       await h.confirmedEntry();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
+      await h.queuedRating(2);
       refuse('PATCH');
       await drain.drain();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 3);
+      await h.queuedRating(3);
       expect(await unsent(), hasLength(1));
+
+      await expectLeftBehind(const []);
+    });
+
+    // An op of a copy counts as any other does (#1134).
+    test('is every copy op behind one, for a local-only entry', () async {
+      final add = await h.queuedAdd(quantity: 2);
+      final id = add.local.id;
+      await h.queue.park(add.id, error: 'refused');
+      await h.queuedCopyRemoval(add.op.copyId!, collectionId: id);
+      await h.queuedCopyAdd(collectionId: id);
+      final behind = await unsent();
+      expect(behind, hasLength(3));
+
+      await expectLeftBehind(behind);
+    });
+
+    // The add that would confirm the entry is itself held.
+    test('is a removal of the copy of one, the add queued behind it, and what '
+        'that add would have freed', () async {
+      final add = await h.queuedAdd();
+      final id = add.local.id;
+      await h.queue.park(add.id, error: 'refused');
+      await h.queuedCopyRemoval(add.op.copyId!, collectionId: id);
+      await h.queuedAdd();
+      await h.queuedRating(2, id: id);
+      final behind = await unsent();
+      expect(behind, hasLength(3));
+
+      await expectLeftBehind(behind);
+    });
+
+    test('is a removal of the copy of a stuck copy add, alone', () async {
+      await h.confirmedEntry(copies: ['copy-first', 'copy-second']);
+      final stuck = await h.queuedCopyAdd();
+      await h.queue.park(stuck.id, error: 'refused');
+      final held = await h.queuedCopyRemoval(stuck.op.copyId);
+      await h.queuedCopyRemoval('copy-second');
+      await h.queuedRating(2);
+      expect(await unsent(), hasLength(3));
+
+      await expectLeftBehind([held.id]);
+    });
+
+    test('is the game added again behind that removal too, with what follows '
+        'it', () async {
+      await h.confirmedEntry();
+      final stuck = await h.queuedCopyAdd();
+      await h.queue.park(stuck.id, error: 'refused');
+      final held = await h.queuedCopyRemoval(stuck.op.copyId);
+      await h.queuedCopyRemoval('copy-first');
+      final again = await h.queuedAdd();
+      final rating = await h.queuedRating(2);
+      expect(await unsent(), hasLength(4));
+
+      await expectLeftBehind([held.id, again.id, rating.id]);
+    });
+
+    test('is nothing behind a stuck copy add but a removal of its '
+        'copy', () async {
+      await h.confirmedEntry();
+      final stuck = await h.queuedCopyAdd();
+      await h.queue.park(stuck.id, error: 'refused');
+      await h.queuedCopyAdd();
+      await h.queuedRating(2);
+
+      await expectLeftBehind(const []);
+    });
+
+    test('is not a removal behind a copy add that goes out', () async {
+      await h.confirmedEntry();
+      final stuck = await h.queuedRating(1);
+      await h.queue.park(stuck.id, error: 'refused');
+      final add = await h.queuedCopyAdd();
+      await h.queuedCopyRemoval(add.op.copyId);
 
       await expectLeftBehind(const []);
     });
@@ -1452,11 +1539,287 @@ void main() {
     });
   });
 
+  group("one entry's copy ops stay in order (#1134)", () {
+    test('copies added with a game go out one by one behind its add, under '
+        'the id the server gave it', () async {
+      final add = await h.queuedAdd(quantity: 3);
+      var made = 0;
+      final copies = ['copy-first'];
+      h.collectionRemote
+        ..respondCopy = ((_) {
+          copies.add('copy-${++made}');
+          return CollectionCopy(id: copies.last);
+        })
+        ..respondRead = (_) => serverSnapshot(copies: [...copies]);
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, [
+        'POST',
+        'POST gc-server/copies',
+        'GET gc-server',
+        'POST gc-server/copies',
+        'GET gc-server',
+      ]);
+      expect(h.collectionRemote.copyWrites.map((w) => w.clientRequestId), [
+        for (final copyAdd in add.copyAdds)
+          (copyAdd.operation as AddCopyOperation).clientRequestId,
+      ]);
+      expect((await h.onlyEntry()).quantity, 3);
+      expect(
+        await h.copiesOf(),
+        unorderedEquals(['copy-first', 'copy-1', 'copy-2']),
+      );
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+    });
+
+    test("a removal of a copy goes out under the server's id once the copy's "
+        'add lands, in the same pass', () async {
+      await h.confirmedEntry();
+      final add = await h.queuedCopyAdd();
+      await h.queuedCopyRemoval(add.op.copyId);
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, [
+        'POST gc-server/copies',
+        'GET gc-server',
+        'DELETE gc-server/copies/copy-server',
+        'GET gc-server',
+      ]);
+      expect(await h.copiesOf(), ['copy-first']);
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+    });
+
+    test("so does a removal of the copy a game's own add makes", () async {
+      final add = await h.queuedAdd();
+      await h.queuedCopyRemoval(
+        add.op.copyId!,
+        collectionId: add.local.id,
+      );
+      h.collectionRemote.respondRead = (_) =>
+          serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3));
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, [
+        'POST',
+        'DELETE gc-server/copies/copy-first',
+        'GET gc-server',
+      ]);
+      expect(await h.hydrateCanWriteFixtureGame(), isTrue);
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+    });
+
+    test('a removal waits behind a stuck add of its copy', () async {
+      await h.confirmedEntry();
+      final add = await h.queuedCopyAdd();
+      final removal = await h.queuedCopyRemoval(add.op.copyId);
+      h.collectionRemote.respondCopy = (_) => throw capReached;
+
+      await drain.drain();
+      await drain.drain();
+      await pumpEventQueue();
+
+      expect(h.collectionRemote.requests, ['POST gc-server/copies']);
+      final held = await entry(removal.id);
+      expect(held.status, SyncStatus.pending);
+      expect(held.retryCount, 0);
+      expect(drain.isStale, isFalse, reason: 'it waits for a retry by hand');
+    });
+
+    test('and goes out once that add is retried', () async {
+      await h.confirmedEntry();
+      final add = await h.queuedCopyAdd();
+      await h.queuedCopyRemoval(add.op.copyId);
+      await h.queue.park(add.id, error: 'refused');
+      await drain.drain();
+      expect(await h.queue.retry(add.id), isTrue);
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, [
+        'POST gc-server/copies',
+        'GET gc-server',
+        'DELETE gc-server/copies/copy-server',
+        'GET gc-server',
+      ]);
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+    });
+
+    test("other copies' ops, and the entry's own, go on past it", () async {
+      await h.confirmedEntry(copies: ['copy-first', 'copy-second']);
+      final stuck = await h.queuedCopyAdd();
+      await h.queue.park(stuck.id, error: 'refused');
+      final held = await h.queuedCopyRemoval(stuck.op.copyId);
+      await h.queuedCopyRemoval('copy-second');
+      await h.queuedCopyAdd();
+      await h.queuedRating(4);
+      h.collectionRemote.respond = rated;
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, [
+        'DELETE gc-server/copies/copy-second',
+        'GET gc-server',
+        'POST gc-server/copies',
+        'GET gc-server',
+        'PATCH gc-server',
+      ]);
+      expect(
+        (await h.queue.getOutstandingEntries()).map((e) => e.id),
+        [stuck.id, held.id],
+      );
+    });
+
+    test('but not the game added again: its copy would be taken for the one '
+        'the stuck add made', () async {
+      await h.confirmedEntry();
+      final stuck = await h.queuedCopyAdd();
+      // It landed, and every answer was lost: the server has the copy.
+      await h.queue.park(stuck.id, error: 'timeout');
+      await h.queuedCopyRemoval(stuck.op.copyId);
+      await h.queuedCopyRemoval('copy-first');
+      final again = await h.queuedAdd();
+      h.collectionRemote
+        ..respondCopy = ((write) => CollectionCopy(
+          id: write.copyId ?? 'copy-landed',
+        ))
+        ..respondRead = ((_) => serverSnapshot(copies: ['copy-landed']))
+        ..respond = (_) => serverSnapshot(copies: ['copy-again']);
+
+      await drain.drain();
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, [
+        'DELETE gc-server/copies/copy-first',
+        'GET gc-server',
+      ]);
+      expect((await entry(again.id)).status, SyncStatus.pending);
+
+      // Retried, the copy moves to the server's id and its removal takes it.
+      // Only then is the game added again.
+      expect(await h.queue.retry(stuck.id), isTrue);
+      var removed = false;
+      h.collectionRemote
+        ..respondCopy = ((write) {
+          removed = removed || write.method == 'DELETE';
+          return CollectionCopy(id: write.copyId ?? 'copy-landed');
+        })
+        ..respondRead = (_) => removed
+            ? serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3))
+            : serverSnapshot(copies: ['copy-landed']);
+      h.collectionRemote.requests.clear();
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, [
+        'POST gc-server/copies',
+        'GET gc-server',
+        'DELETE gc-server/copies/copy-landed',
+        'GET gc-server',
+        'POST',
+      ]);
+      expect(await h.copiesOf(), ['copy-again']);
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+    });
+
+    test('an op after the held removal makes the drain stale', () async {
+      await h.confirmedEntry();
+      final stuck = await h.queuedCopyAdd();
+      await h.queue.park(stuck.id, error: 'refused');
+      await h.queuedCopyRemoval(stuck.op.copyId);
+      await h.queuedRating(4);
+      // The pass hands the update back, so the count stays what it was and
+      // only the schedule can say there is something to send.
+      h.collectionRemote.respond = (_) =>
+          throw const GameCollectionRemoteTransientException('no answer');
+
+      await drain.drain();
+      await pumpEventQueue();
+
+      expect(drain.isStale, isTrue);
+    });
+
+    test('a copy add and removal behind the stuck entry add of a local-only '
+        'entry are held', () async {
+      final add = await h.queuedAdd(quantity: 2);
+      final copyAdd = add.copyAdds.single.operation as AddCopyOperation;
+      await h.queuedCopyRemoval(add.op.copyId!, collectionId: add.local.id);
+      await h.queuedCopyRemoval(copyAdd.copyId, collectionId: add.local.id);
+      h.collectionRemote.respond = (_) =>
+          throw const GameCollectionNotFoundException(
+            'Collection add returned 404',
+            statusCode: 404,
+          );
+
+      await drain.drain();
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, ['POST']);
+    });
+
+    test('nothing goes on past a removal behind the stuck entry add that '
+        'makes its copy', () async {
+      final add = await h.queuedAdd();
+      await h.queue.park(add.id, error: 'refused');
+      await h.queuedCopyRemoval(add.op.copyId!, collectionId: add.local.id);
+      await h.queuedAdd();
+
+      await drain.drain();
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, isEmpty);
+    });
+
+    test('a 429 ends the pass, and hands the op back uncounted', () async {
+      await h.confirmedEntry();
+      final first = await h.queuedCopyAdd();
+      final second = await h.queuedCopyAdd();
+      final create = await h.queuedCreate();
+      h.collectionRemote.respondCopy = (_) =>
+          throw const GameCollectionRemoteTransientException(
+            'Copy add returned 429',
+            statusCode: 429,
+          );
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, ['POST gc-server/copies']);
+      expect(h.householdRemote.creates, isEmpty);
+      for (final id in [first.id, second.id, create.id]) {
+        expect((await entry(id)).status, SyncStatus.pending);
+        expect((await entry(id)).retryCount, 0);
+      }
+    });
+
+    test('a copy add nothing waits on costs the pass no read of the '
+        'queue', () async {
+      await h.confirmedEntry();
+      await h.queuedCopyAdd();
+      await h.queuedCopyAdd();
+      await h.queuedRating(4);
+      h.collectionRemote.respond = rated;
+      final counted = CountingQueue(h.queue);
+      await drain.close();
+      drain = SyncQueueDrain(
+        queue: counted,
+        sender: h.sender,
+        collection: h.collection,
+        now: h.deviceNow,
+      );
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, hasLength(5));
+      expect(counted.reads, 2, reason: 'to send, and to settle');
+    });
+  });
+
   test('an op rewritten after the listing waits for a pass that reads '
       'it again', () async {
     await h.confirmedEntry();
     final create = await h.queuedCreate();
-    await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
+    await h.queuedRating(2);
     // While the create is out, something else (a hydrate's merge, say)
     // remaps the entry's ops: the update this pass listed is stale.
     h.householdRemote.respond = (_) async {
@@ -1466,7 +1829,7 @@ void main() {
       );
       return serverHousehold();
     };
-    h.collectionRemote.respond = (_) => serverEntry(id: 'gc-moved');
+    h.collectionRemote.respond = (_) => serverSnapshot(id: 'gc-moved');
 
     await drain.drain();
     expect((await entry(create.id)).status, SyncStatus.completed);

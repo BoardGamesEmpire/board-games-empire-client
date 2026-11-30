@@ -20,7 +20,14 @@ import 'package:observability/observability.dart';
 /// - a collection add, update or remove is acknowledged with
 ///   [GameCollectionRepository.reconcileFromServer], which replays the ops
 ///   still queued behind it (#429). A removal the server reports as already
-///   done is acknowledged with [GameCollectionRepository.confirmRemoved].
+///   done is acknowledged with [GameCollectionRepository.confirmRemoved], and
+///   one it refuses for a date the user never gave is sent again without it,
+///   in the same attempt;
+/// - a copy add or removal is acknowledged the same way, with the entry read
+///   again after it (#1134): its own answer is the copy alone. The two
+///   requests are one attempt, under one claim and judged once. A copy add
+///   goes out keyed, so one whose re-read failed is replayed under its key.
+///   A re-read that says the entry is gone is settled as a confirmed removal.
 ///
 /// A failed request is judged by the exception's variant and status, as
 /// [SyncFailure] sets out, and recorded on the entry: parked, counted, or
@@ -51,6 +58,10 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   final EventRemoteDataSource _eventRemote;
   final BgeLogger _log;
 
+  /// The ids of the copies this session's copy adds were answered with
+  /// (#1134). Each was made by its own add, so none is an entry add's.
+  final Set<String> _madeByCopyAdds = {};
+
   @override
   Future<SyncDelivery> deliver(String entryId, SyncOperation operation) async {
     switch (operation) {
@@ -62,7 +73,9 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         return _dispatch(entryId, operation);
       case AddToCollectionOperation() ||
           UpdateCollectionOperation() ||
-          RemoveFromCollectionOperation():
+          RemoveFromCollectionOperation() ||
+          AddCopyOperation() ||
+          RemoveCopyOperation():
         // Read back as stored: an earlier add's acknowledgement may have
         // moved the op to the server's id since [operation] was queued
         // (#429), and the order is kept under the id it names now.
@@ -85,9 +98,8 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   /// collection entry, so sending it now could land it out of order (#45).
   ///
   /// This is the drain's queue-order rule: an earlier op holds it back
-  /// unless that op is exhausted. An exhausted add still holds back an
-  /// update or a removal while the entry is local-only, since the add's
-  /// acknowledgement can still change the id they name.
+  /// unless that op is exhausted, and [CollectionOpOrder] says which ops an
+  /// exhausted one holds back all the same, and which wait alone.
   ///
   /// The drain has a second rule, that a live claim by any other op of the
   /// entry, earlier or later, holds the rest (#677). It isn't checked here
@@ -102,26 +114,20 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       // [deliverEntry] counts a payload that won't decode.
       return false;
     }
-    final target = switch (op) {
-      AddToCollectionOperation(:final localId) => localId,
-      UpdateCollectionOperation(:final collectionId) => collectionId,
-      RemoveFromCollectionOperation(:final collectionId) => collectionId,
-      CreateHouseholdOperation() || CreateEventOperation() => null,
-    };
+    final target = op.collectionEntryId;
     if (target == null) return false;
-    final earlier = (await _queue.getOutstandingOpsFor(target))
-        .takeWhile((queued) => queued.id != entry.id)
-        .toList();
-    if (earlier.any((queued) => !queued.isExhausted)) return true;
-    final namesEntryById =
-        op is UpdateCollectionOperation || op is RemoveFromCollectionOperation;
-    if (!namesEntryById ||
-        !earlier.any(
-          (queued) => queued.operation is AddToCollectionOperation,
-        )) {
-      return false;
+    final earlier = (await _queue.getOutstandingOpsFor(
+      target,
+    )).takeWhile((queued) => queued.id != entry.id).toList();
+    if (earlier.isEmpty) return false;
+    final order = CollectionOpOrder(
+      localOnly: (await _collection.getLocalOnlyIds()).contains(target),
+    );
+    for (final queued in earlier) {
+      final hold = order.next(queued.operation);
+      if (!queued.isExhausted && hold != CollectionOpHold.alone) return true;
     }
-    return (await _collection.getLocalOnlyIds()).contains(target);
+    return order.next(op) != CollectionOpHold.none;
   }
 
   @override
@@ -132,10 +138,12 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     final SyncOperation operation;
     try {
       operation = entry.operation;
-    } on Object catch (error) {
+    } on Object catch (thrown) {
       if (!await _queue.claim(entry.id, payload: entry.payload)) {
         return const SyncNotClaimed();
       }
+      // A copy op's payload holds what its owner alone may read (#1134).
+      final error = Redaction.withoutSource(thrown);
       _log.warn(
         'A queued payload could not be decoded; counted',
         error: error,
@@ -172,6 +180,8 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         entryId,
         operation,
       ),
+      AddCopyOperation() => _addCopy(entryId, operation),
+      RemoveCopyOperation() => _removeCopy(entryId, operation),
     };
     _report(entryId, operation, delivery);
     return delivery;
@@ -243,36 +253,122 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     String entryId,
     AddToCollectionOperation op,
   ) async {
-    final GameCollection added;
+    final copyId = op.copyId;
+    // Read before the request, so that a copy stored while it is out, with a
+    // late answer to an earlier op, can still be the one it made.
+    final Set<String> shown;
+    try {
+      shown = copyId == null ? const {} : await _shownCopies(op.localId);
+    } on Object catch (error) {
+      return _record(entryId, SyncFailed(SyncFailure.localFault, error));
+    }
+    final CollectionEntrySnapshot added;
     try {
       added = await _collectionRemote.addToCollection(
         platformGameId: op.platformGameId,
         // Throws FormatException for a medium this build doesn't know: a
         // payload that won't map, judged as a client fault below.
         medium: GameMedium.fromWire(op.medium),
-        quantity: op.quantity,
         rating: op.rating,
         comment: op.comment,
       );
     } on Object catch (error) {
       return _failedRequest(entryId, error);
     }
-    return _reconcile(entryId, added);
+    return _acknowledge(entryId, () async {
+      // The entry moved while the request was out: another op of the same
+      // game, queued under the server's id, was acknowledged meanwhile.
+      final movedTo = _collection.reconciledCollectionEntryId(op.localId);
+      await _collection.reconcileFromServer(
+        added,
+        completedSyncQueueId: entryId,
+        copyMove: copyId == null
+            ? null
+            : (
+                localId: copyId,
+                serverId: _madeCopyId(
+                  added,
+                  others: {
+                    ..._madeByCopyAdds,
+                    ...shown,
+                    if (movedTo != null) ...await _shownCopies(movedTo),
+                  },
+                ),
+              ),
+      );
+      return const SyncDelivered();
+    });
+  }
+
+  /// The ids of the copies the entry [collectionId] shows as owned. A copy the
+  /// server has yet to see is among them under an id the server never gives.
+  Future<Set<String>> _shownCopies(String collectionId) async => {
+    for (final copy in await _collection.watchCopies(collectionId).first)
+      copy.id,
+  };
+
+  /// The id of the copy an entry add made, when [answer] says which it is.
+  ///
+  /// It does when the entry owns exactly one copy, made by this request, and
+  /// that is none of [others]: the copies the entry showed as owned before the
+  /// add was sent, and the ones copy adds made. An add of a game the user
+  /// already owns there makes none, and the answer lists the copies it found;
+  /// with several listed, none can be told to be the add's. The server lists
+  /// only the copies still owned, so an add over a removed entry answers the
+  /// one it made, without those removed before it.
+  ///
+  /// **The dates tell a copy made from one found.** Every entry add stamps the
+  /// entry's `lastUpdated` with the moment the server took it, whether or not
+  /// it makes a copy, and a copy it makes is dated after that. So a copy dated
+  /// before it was there already, such as one added on another device that
+  /// this one has yet to read. Both dates are the server's, so this device's
+  /// clock has no part in it. With either missing nothing is known.
+  ///
+  /// **[others] are the copies this device knows of.** Adding a game again
+  /// clears the copies stored for its entry, so one shown by the time the add
+  /// is sent came with another op's answer, or with a read made while the add
+  /// was stuck, and the user may have kept it.
+  ///
+  /// A removal queued against the add's own copy must take neither. Where the
+  /// copy is the add's after all, because an earlier attempt landed and its
+  /// answer was lost, that removal is completed unsent. The copy stays, shown,
+  /// to be removed again, which a copy deleted by mistake could not be.
+  static String? _madeCopyId(
+    CollectionEntrySnapshot answer, {
+    required Set<String> others,
+  }) => switch ([
+    for (final copy in answer.copies)
+      if (copy.isOwned) copy,
+  ]) {
+    [CollectionCopy(:final id, :final createdAt?)]
+        when !others.contains(id) && _madeBy(answer.entry, createdAt) =>
+      id,
+    _ => null,
+  };
+
+  /// Whether [createdAt] is no earlier than the request [entry] answers.
+  static bool _madeBy(GameCollection entry, DateTime createdAt) {
+    final taken = entry.lastUpdated;
+    return taken != null && !createdAt.isBefore(taken);
   }
 
   Future<SyncDelivery> _updateCollectionEntry(
     String entryId,
     UpdateCollectionOperation op,
   ) async {
-    final GameCollection updated;
+    // Queued before copies, with only a quantity (#1134): there is nothing to
+    // send, and the server refuses an empty patch. It is settled with the
+    // entry as the server has it.
+    if (op.isEmpty) return _acknowledgeReadBack(entryId, op.collectionId);
+    final CollectionEntrySnapshot updated;
     try {
       updated = await _collectionRemote.updateEntry(
         id: op.collectionId,
-        quantity: op.quantity,
         rating: op.rating,
         comment: op.comment,
         favorite: op.favorite,
         playAgain: op.playAgain,
+        clear: op.clear,
       );
     } on Object catch (error) {
       return _failedRequest(entryId, error);
@@ -286,46 +382,195 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     String entryId,
     RemoveFromCollectionOperation op,
   ) async {
-    final GameCollection removed;
+    final CollectionEntrySnapshot removed;
     try {
-      removed = await _collectionRemote.removeEntry(op.collectionId);
+      removed = await _removeEntry(op);
     } on GameCollectionAlreadyRemovedException {
       // A re-sent removal the server had already applied: the work is done.
-      // The answer carries no entry, so the tombstone is settled from the
-      // local row; completing only the entry would leave it dirty for good.
-      return _acknowledge(entryId, () async {
-        await _collection.confirmRemoved(
-          op.collectionId,
-          completedSyncQueueId: entryId,
-        );
-        return const SyncDelivered();
-      });
+      return _confirmRemoved(entryId, op.collectionId);
     } on Object catch (error) {
       return _failedRequest(entryId, error);
     }
     return _reconcile(entryId, removed);
   }
 
+  /// Sends an entry's removal, dated as [op] says.
+  ///
+  /// One date covers every copy, and the server refuses it for the whole entry
+  /// where it ends before any copy was acquired, or has begun nowhere on Earth
+  /// yet. A date the user never gave can be that only by accident: a copy added
+  /// on another device after the removal was queued, or a device clock that ran
+  /// fast. The removal then goes out with none, and the server dates each copy
+  /// itself (#1134). A date the user gave stays refused, for them to see.
+  Future<CollectionEntrySnapshot> _removeEntry(
+    RemoveFromCollectionOperation op,
+  ) async {
+    try {
+      return await _collectionRemote.removeEntry(
+        op.collectionId,
+        reason: op.reason,
+        removedOn: op.removedOn,
+      );
+    } on GameCollectionRemotePermanentException catch (refusal) {
+      final refusedForItsDate =
+          refusal.code == CollectionErrorCode.dateOrder ||
+          refusal.code == CollectionErrorCode.dateInFuture;
+      if (!op.removedOnAssumed || !refusedForItsDate) rethrow;
+    }
+    return _collectionRemote.removeEntry(op.collectionId, reason: op.reason);
+  }
+
+  Future<SyncDelivery> _addCopy(String entryId, AddCopyOperation op) async {
+    final CollectionCopy added;
+    try {
+      added = await _collectionRemote.addCopy(
+        op.collectionId,
+        // The same key on every attempt at this add, so a retry after a lost
+        // response, or after a re-read that failed, answers the copy the
+        // first attempt made rather than a second one (#1134).
+        clientRequestId: op.clientRequestId,
+        draft: op.draft,
+      );
+    } on Object catch (error) {
+      // An entry gone included: the copy was never made, so the add is kept
+      // for its owner to discard.
+      return _failedRequest(entryId, error);
+    }
+    _madeByCopyAdds.add(added.id);
+    return _acknowledgeReadBack(
+      entryId,
+      op.collectionId,
+      // A replay answers the copy of its key even once it is removed. Its id
+      // is then still the one a queued removal of it has to name.
+      copyMove: (localId: op.copyId, serverId: added.id),
+    );
+  }
+
+  Future<SyncDelivery> _removeCopy(
+    String entryId,
+    RemoveCopyOperation op,
+  ) async {
+    try {
+      await _collectionRemote.removeCopy(
+        op.collectionId,
+        op.copyId,
+        removedOn: op.removedOn,
+        reason: op.reason,
+      );
+    } on GameCollectionCopyNotFoundException {
+      // A re-sent removal the server had already applied, or a copy removed
+      // or taken back on another device: there is nothing left to remove.
+    } on GameCollectionNotFoundException catch (refusal) {
+      return _removalEntryNotFound(entryId, op, refusal);
+    } on Object catch (error) {
+      return _failedRequest(entryId, error);
+    }
+    return _acknowledgeReadBack(entryId, op.collectionId);
+  }
+
+  /// Settles a copy removal the server answers with [refusal], its entry not
+  /// found.
+  ///
+  /// The server answers that for an entry the user may not change, as for one
+  /// that is gone, so the entry is read back to tell them apart (#1134). Gone
+  /// by the read too, it is settled as a confirmed removal. Still owning the
+  /// copy, the removal was refused, and it parks: settling it would drop the
+  /// entry's other copies here, and say nothing. Without the copy, there is
+  /// nothing left to remove. A read that fails is judged as the attempt's
+  /// failure.
+  Future<SyncDelivery> _removalEntryNotFound(
+    String entryId,
+    RemoveCopyOperation op,
+    GameCollectionNotFoundException refusal,
+  ) async {
+    final CollectionEntrySnapshot entry;
+    try {
+      entry = (await _collectionRemote.fetchEntry(op.collectionId)).snapshot;
+    } on GameCollectionNotFoundException {
+      return _confirmRemoved(entryId, op.collectionId);
+    } on Object catch (error) {
+      return _failedRequest(entryId, error);
+    }
+    final owned = entry.copies.any(
+      (copy) => copy.id == op.copyId && copy.isOwned,
+    );
+    return owned
+        ? _failedRequest(entryId, refusal)
+        : _reconcile(entryId, entry);
+  }
+
   // ── Recording the outcome ──────────────────────────────────────────
 
+  /// Reads the entry [collectionId] back and acknowledges the op with it:
+  /// the half of a copy op that says what the entry then holds (#1134).
+  ///
+  /// Part of the same attempt, under the same claim. A read that fails is
+  /// judged as the attempt's failure, and the next attempt sends the op again,
+  /// which the server answers without doing it twice.
+  Future<SyncDelivery> _acknowledgeReadBack(
+    String entryId,
+    String collectionId, {
+    CopyMove? copyMove,
+  }) async {
+    final CollectionEntrySnapshot entry;
+    try {
+      entry = (await _collectionRemote.fetchEntry(collectionId)).snapshot;
+    } on GameCollectionNotFoundException {
+      // Its owner can still read an entry that is merely removed, so this one
+      // is gone altogether.
+      return _confirmRemoved(entryId, collectionId, copyMove: copyMove);
+    } on Object catch (error) {
+      return _failedRequest(entryId, error);
+    }
+    return _reconcile(entryId, entry, copyMove: copyMove);
+  }
+
   /// Acknowledges a collection write the server accepted, completing the
-  /// entry in the same transaction.
-  Future<SyncDelivery> _reconcile(String entryId, GameCollection answer) =>
-      _acknowledge(entryId, () async {
-        await _collection.reconcileFromServer(
-          answer,
-          completedSyncQueueId: entryId,
-        );
-        return const SyncDelivered();
-      });
+  /// entry in the same transaction. An [answer] that is removed is as good as
+  /// any: the reconcile settles it as a confirmed removal.
+  Future<SyncDelivery> _reconcile(
+    String entryId,
+    CollectionEntrySnapshot answer, {
+    CopyMove? copyMove,
+  }) => _acknowledge(entryId, () async {
+    await _collection.reconcileFromServer(
+      answer,
+      completedSyncQueueId: entryId,
+      copyMove: copyMove,
+    );
+    return const SyncDelivered();
+  });
+
+  /// Acknowledges an op the server answers with the entry already removed, or
+  /// gone.
+  ///
+  /// The answer carries no entry, so the tombstone is settled from the local
+  /// row; completing only the queue entry would leave it dirty for good.
+  ///
+  /// [copyMove] is given where a copy add landed before the entry went. A
+  /// removal queued against its copy then names it as the server does, and is
+  /// not sent under an id the server never had.
+  Future<SyncDelivery> _confirmRemoved(
+    String entryId,
+    String collectionId, {
+    CopyMove? copyMove,
+  }) => _acknowledge(entryId, () async {
+    await _collection.confirmRemoved(
+      collectionId,
+      completedSyncQueueId: entryId,
+      copyMove: copyMove,
+    );
+    return const SyncDelivered();
+  });
 
   /// Runs [confirm], the local half of a send the server accepted.
   ///
   /// If it throws, the attempt is counted rather than handed back. A fault
   /// here may recur on every attempt, and an uncounted one would then be
   /// retried forever. The retry is safe: the server's half is replayed, not
-  /// repeated, since a household or event create is keyed (#131, #499) and
-  /// every collection write is an upsert, an absolute update or a removal.
+  /// repeated, since a household or event create and a copy add are keyed
+  /// (#131, #499, #1134) and every other collection write is an upsert, an
+  /// absolute update or a removal.
   Future<SyncDelivery> _acknowledge(
     String entryId,
     Future<SyncDelivery> Function() confirm,
@@ -352,9 +597,8 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     EventRemoteException(statusCode: final status?)
         when status >= 200 && status < 300 =>
       SyncFailed(SyncFailure.localFault, error),
+    GameCollectionRemoteException() => _judgeCollection(error),
     HouseholdRemotePermanentException() ||
-    GameCollectionRemotePermanentException() ||
-    GameCollectionNotFoundException() ||
     // A create the API refused, such as for an invitee it won't take, is
     // refused the same way on every attempt (#499). The two read refusals
     // never come from a create, and would be refusals too if one did.
@@ -363,7 +607,6 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     EventRemoteForbiddenException() ||
     EventRemoteNotFoundException() => SyncParked(error),
     HouseholdRemoteTransientException(:final statusCode) ||
-    GameCollectionRemoteTransientException(:final statusCode) ||
     EventRemoteTransientException(
       :final statusCode,
     ) => SyncFailed(_transientFailure(statusCode), error),
@@ -375,6 +618,27 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     // Nothing else should escape a remote. Counted, so it is bounded.
     _ => SyncFailed(SyncFailure.localFault, error),
   };
+
+  /// [_judge] for what the collection remote throws. A switch of its own, so
+  /// that a new variant has to be placed here.
+  static SyncDelivery _judgeCollection(GameCollectionRemoteException error) =>
+      switch (error) {
+        GameCollectionRemotePermanentException() ||
+        GameCollectionNotFoundException() ||
+        // A copy removal settles on it before it gets here (#1134). No other
+        // request names a copy, and from one it would be a refusal.
+        GameCollectionCopyNotFoundException() => SyncParked(error),
+        GameCollectionRemoteTransientException(:final statusCode) => SyncFailed(
+          _transientFailure(statusCode),
+          error,
+        ),
+        // An entry removal settles on it before it gets here, and no other
+        // request is answered it. Counted, so it is bounded.
+        GameCollectionAlreadyRemovedException() => SyncFailed(
+          SyncFailure.localFault,
+          error,
+        ),
+      };
 
   /// Which [SyncFailure] a transient answer carrying [status] is. Never a
   /// 2xx: [_judge] takes those first.
@@ -399,13 +663,13 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         await _bookkeeping(
           entryId,
           'park',
-          () => _queue.park(entryId, error: '$error'),
+          () => _queue.park(entryId, error: _stored(error)),
         );
       case SyncFailed(:final failure, :final error) when failure.counted:
         await _bookkeeping(
           entryId,
           'count the failed attempt at',
-          () => _queue.markFailed(entryId, error: '$error'),
+          () => _queue.markFailed(entryId, error: _stored(error)),
         );
       case SyncFailed():
         await _bookkeeping(entryId, 'hand back', () => _queue.release(entryId));
@@ -414,6 +678,10 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     }
     return delivery;
   }
+
+  /// [error] as it is kept on the entry. A failed statement's text names the
+  /// values it was bound to, and a copy's are its owner's alone (#1134).
+  static String _stored(Object error) => Redaction.stripBoundValues('$error');
 
   /// A queue write recording an outcome. If it throws, the entry stays
   /// claimed until its lease runs out, then any sender can take it.
@@ -466,6 +734,8 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       AddToCollectionOperation() => AddToCollectionOperation.type,
       UpdateCollectionOperation() => UpdateCollectionOperation.type,
       RemoveFromCollectionOperation() => RemoveFromCollectionOperation.type,
+      AddCopyOperation() => AddCopyOperation.type,
+      RemoveCopyOperation() => RemoveCopyOperation.type,
     },
   };
 }

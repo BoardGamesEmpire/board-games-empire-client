@@ -4,9 +4,9 @@ import 'package:reactive_forms/reactive_forms.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// The copies field between a minus and a plus button (#45, #46).
+/// The copies field between a minus and a plus button (#45).
 ///
-/// Package-private: the add and edit sheets share it. It binds to a
+/// Package-private: used by the add sheet. It binds to a
 /// `FormControl<String>` named [formControlName] and reads the copies from
 /// it, so a step starts from what was typed. A value that isn't a whole
 /// number from 1 can't be stepped down, and steps up to 1. Plus stops at
@@ -20,7 +20,7 @@ class CollectionQuantityField extends StatefulWidget {
   const CollectionQuantityField({
     required this.formControlName,
     required this.max,
-    required this.busy,
+    required this.readOnly,
     required this.fieldKey,
     required this.decreaseKey,
     required this.increaseKey,
@@ -30,7 +30,7 @@ class CollectionQuantityField extends StatefulWidget {
   });
 
   /// What was typed, read as copies: a whole number from 1, or null. The
-  /// sheets' validators read it the same way.
+  /// sheet's validator reads it the same way.
   static int? parseCopies(Object? typed) {
     final copies = typed is String ? int.tryParse(typed.trim()) : null;
     return copies != null && copies >= 1 ? copies : null;
@@ -38,12 +38,13 @@ class CollectionQuantityField extends StatefulWidget {
 
   final String formControlName;
 
-  /// The largest value the field takes, which plus can't step past.
+  /// The largest value the field takes, which plus can't step past. At least
+  /// 1, unless [readOnly].
   final int max;
 
-  /// Whether a write is under way, when neither button steps and the field
-  /// is read-only.
-  final bool busy;
+  /// Whether the copies can't be changed now, when neither button steps: a
+  /// write is under way, or there is no room for another copy.
+  final bool readOnly;
 
   /// The keys of the text field and of its minus and plus buttons.
   final Key fieldKey;
@@ -82,10 +83,9 @@ class _CollectionQuantityFieldState extends State<CollectionQuantityField> {
         final copies = CollectionQuantityField.parseCopies(control.value);
         final stepped = copies != null && copies == _stepped ? copies : null;
         final max = widget.max;
-        final canDecrease = !widget.busy && copies != null && copies > 1;
-        // A value that isn't a number steps to 1, which must fit too.
+        final canDecrease = !widget.readOnly && copies != null && copies > 1;
         final canIncrease =
-            !widget.busy && (copies == null ? max >= 1 : copies < max);
+            !widget.readOnly && (copies == null || copies < max);
 
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -102,7 +102,7 @@ class _CollectionQuantityFieldState extends State<CollectionQuantityField> {
                 formControlName: widget.formControlName,
                 label: widget.label,
                 keyboardType: TextInputType.number,
-                readOnly: widget.busy,
+                readOnly: widget.readOnly,
                 validationMessages: widget.validationMessages,
               ),
             ),

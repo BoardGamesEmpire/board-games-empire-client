@@ -34,7 +34,6 @@ void main() {
       localId: localId,
       platformGameId: 'pg-$localId',
       medium: 'Physical',
-      quantity: 1,
     ),
   );
 

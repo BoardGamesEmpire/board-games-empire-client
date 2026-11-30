@@ -18,7 +18,6 @@ Map<String, dynamic> _entryJson({
   String userId = 'user-abc',
   String platformGameId = 'pg_1',
   String medium = 'Physical',
-  String? releaseId,
   int quantity = 2,
   int? rating = 8,
   int? playCount = 5,
@@ -29,12 +28,12 @@ Map<String, dynamic> _entryJson({
   String? lastUpdated = '2026-02-02T09:00:00.000Z',
   String? deletedAt,
   String? deleteReason,
+  List<Map<String, dynamic>> copies = const [],
 }) => {
   'id': id,
   'userId': userId,
   'platformGameId': platformGameId,
   'medium': medium,
-  'releaseId': releaseId,
   'quantity': quantity,
   'rating': rating,
   'playCount': playCount,
@@ -62,7 +61,7 @@ Map<String, dynamic> _entryJson({
       'thumbnail': 'g_thumb.png',
     },
   },
-  'release': {'id': 'rel_1', 'editionName': 'Deluxe', 'releaseYear': 2018},
+  'copies': copies,
 };
 
 /// Every request asks Dio for `Response<String>` (#351), so a stubbed response
@@ -156,6 +155,54 @@ Map<String, dynamic> _listEnvelope(
     hasMore: hasMore,
   ),
 };
+
+/// A copy as the entry's owner reads it (backend `CollectionCopyDto`).
+Map<String, dynamic> _copyJson({
+  String id = 'copy_1',
+  Object? release = const {
+    'id': 'rel_1',
+    'editionName': 'Deluxe',
+    'releaseYear': 2018,
+  },
+  Object? condition = 'VeryGood',
+  Object? acquiredOn = '2019-03',
+  Object? acquiredFrom = 'Local shop',
+  Object? pricePaid = const {'amount': 4999, 'currency': 'USD'},
+  Object? currentValue = const {'amount': 6500, 'currency': 'USD'},
+  Object? note = 'Sleeved',
+  Object? removedAt,
+  Object? removedOn,
+  Object? removeReason,
+  Object? retractedAt,
+  Object? createdAt = '2026-01-15T10:30:00.000Z',
+}) => {
+  'id': id,
+  'release': release,
+  'condition': condition,
+  'acquiredOn': acquiredOn,
+  'acquiredFrom': acquiredFrom,
+  'pricePaid': pricePaid,
+  'currentValue': currentValue,
+  'note': note,
+  'removedAt': removedAt,
+  'removedOn': removedOn,
+  'removeReason': removeReason,
+  'retractedAt': retractedAt,
+  'createdAt': createdAt,
+};
+
+/// What another reader gets of a copy: its id, edition and condition only.
+Map<String, dynamic> _publicCopyJson({
+  String id = 'copy_9',
+  Object? condition = 'Good',
+}) => {
+  'id': id,
+  'release': {'id': 'rel_9', 'editionName': null, 'releaseYear': null},
+  'condition': condition,
+};
+
+/// A value no log, message or printed exception may carry.
+const _secret = 'SECRET-a1b2c3';
 
 void main() {
   late MockDio mockDio;
@@ -258,15 +305,15 @@ void main() {
 
   group('response mapping', () {
     test('maps every field the domain model carries', () async {
-      stubGet(_resp({'collection': _entryJson(releaseId: 'rel_1')}));
+      stubGet(_resp({'collection': _entryJson()}));
 
-      final (:entry, summary: _) = await remote.fetchEntry('gc_server_1');
+      final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+      final entry = snapshot.entry;
 
       expect(entry.id, 'gc_server_1');
       expect(entry.userId, 'user-abc');
       expect(entry.platformGameId, 'pg_1');
       expect(entry.medium, GameMedium.physical);
-      expect(entry.releaseId, 'rel_1');
       expect(entry.quantity, 2);
       expect(entry.rating, 8);
       expect(entry.playCount, 5);
@@ -284,7 +331,8 @@ void main() {
     test('a server-confirmed row has both sync flags false', () async {
       stubGet(_resp({'collection': _entryJson()}));
 
-      final (:entry, summary: _) = await remote.fetchEntry('gc_server_1');
+      final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+      final entry = snapshot.entry;
 
       expect(entry.isDirty, isFalse);
       expect(entry.isLocalOnly, isFalse);
@@ -293,7 +341,8 @@ void main() {
     test('maps a Digital medium', () async {
       stubGet(_resp({'collection': _entryJson(medium: 'Digital')}));
 
-      final (:entry, summary: _) = await remote.fetchEntry('gc_server_1');
+      final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+      final entry = snapshot.entry;
       expect(entry.medium, GameMedium.digital);
     });
 
@@ -321,9 +370,9 @@ void main() {
         }),
       );
 
-      final (:entry, summary: _) = await remote.fetchEntry('gc_server_1');
+      final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+      final entry = snapshot.entry;
 
-      expect(entry.releaseId, isNull);
       expect(entry.rating, isNull);
       expect(entry.playCount, isNull);
       expect(entry.playAgain, isNull);
@@ -345,7 +394,8 @@ void main() {
           }),
         );
 
-        final (:entry, summary: _) = await remote.fetchEntry('gc_server_1');
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+        final entry = snapshot.entry;
 
         expect(entry.deletedAt, DateTime.parse('2026-03-01T12:00:00.000Z'));
         expect(entry.isDeleted, isTrue);
@@ -360,7 +410,8 @@ void main() {
       stubGet(_resp(_listEnvelope([_entryJson()])));
 
       final page = await remote.fetchCollectionPage();
-      final (:entry, :summary) = page.items.single;
+      final (:snapshot, :summary) = page.items.single;
+      final entry = snapshot.entry;
 
       expect(entry.id, 'gc_server_1');
       expect(summary.id, 'pg_1');
@@ -378,7 +429,8 @@ void main() {
     test('a single-entry read returns the summary too', () async {
       stubGet(_resp({'collection': _entryJson()}));
 
-      final (:entry, :summary) = await remote.fetchEntry('gc_server_1');
+      final (:snapshot, :summary) = await remote.fetchEntry('gc_server_1');
+      final entry = snapshot.entry;
 
       expect(entry.platformGameId, 'pg_1');
       expect(summary.id, 'pg_1');
@@ -394,7 +446,7 @@ void main() {
       };
       stubGet(_resp({'collection': json}));
 
-      final (entry: _, :summary) = await remote.fetchEntry('gc_server_1');
+      final (snapshot: _, :summary) = await remote.fetchEntry('gc_server_1');
 
       expect(summary.image, isNull);
       expect(summary.thumbnail, isNull);
@@ -417,7 +469,7 @@ void main() {
       };
       stubGet(_resp({'collection': json}));
 
-      final (entry: _, :summary) = await remote.fetchEntry('gc_server_1');
+      final (snapshot: _, :summary) = await remote.fetchEntry('gc_server_1');
 
       expect(summary.image, isNull);
       expect(summary.thumbnail, isNull);
@@ -476,7 +528,7 @@ void main() {
           }),
         );
 
-        final (entry: _, :summary) = await remote.fetchEntry('gc_server_1');
+        final (snapshot: _, :summary) = await remote.fetchEntry('gc_server_1');
 
         expect(
           summary.game.facts,
@@ -520,7 +572,7 @@ void main() {
           }),
         );
 
-        final (entry: _, :summary) = await remote.fetchEntry('gc_server_1');
+        final (snapshot: _, :summary) = await remote.fetchEntry('gc_server_1');
 
         expect(summary.game.facts, const GameSummaryFacts());
         expect(summary.facts, const PlatformGameSummaryFacts());
@@ -529,7 +581,7 @@ void main() {
       test('absent from the row leave both facts null', () async {
         stubGet(_resp({'collection': _entryJson()}));
 
-        final (entry: _, :summary) = await remote.fetchEntry('gc_server_1');
+        final (snapshot: _, :summary) = await remote.fetchEntry('gc_server_1');
 
         expect(summary.game.facts, isNull);
         expect(summary.facts, isNull);
@@ -542,7 +594,7 @@ void main() {
           }),
         );
 
-        final (entry: _, :summary) = await remote.fetchEntry('gc_server_1');
+        final (snapshot: _, :summary) = await remote.fetchEntry('gc_server_1');
 
         expect(summary.facts?.platformType, PlatformType.unknown);
       });
@@ -586,9 +638,9 @@ void main() {
       );
     });
 
-    // The writes return a bare entry, which the drain reconciles onto a row
-    // whose platform game is already cached; they neither need the summary
-    // nor fail without it.
+    // The writes return the entry and its copies, which the drain reconciles
+    // onto a row whose platform game is already cached; they neither need the
+    // summary nor fail without it.
     test('a mutation response without the summary still maps', () async {
       stubPost(
         _resp({
@@ -596,12 +648,12 @@ void main() {
         }, statusCode: 201),
       );
 
-      final entry = await remote.addToCollection(
+      final snapshot = await remote.addToCollection(
         platformGameId: 'pg_1',
         medium: GameMedium.physical,
       );
 
-      expect(entry.id, 'gc_server_1');
+      expect(snapshot.entry.id, 'gc_server_1');
     });
   });
 
@@ -623,8 +675,8 @@ void main() {
       final page = await remote.fetchCollectionPage(page: 2, limit: 2);
 
       expect(page.items, hasLength(2));
-      expect(page.items.first.entry.id, 'gc_server_1');
-      expect(page.items.last.entry.medium, GameMedium.digital);
+      expect(page.items.first.snapshot.entry.id, 'gc_server_1');
+      expect(page.items.last.snapshot.entry.medium, GameMedium.digital);
       expect(page.meta.page, 2);
       expect(page.meta.limit, 2);
       expect(page.meta.total, 5);
@@ -1020,8 +1072,20 @@ void main() {
       );
     });
 
-    test('a 404 means the row does not exist for this actor', () {
-      stubGetThrows(_dioError(DioExceptionType.badResponse, status: 404));
+    test('a 404 that names the entry means the row does not exist for this '
+        'actor', () {
+      stubGetThrows(
+        _dioError(
+          DioExceptionType.badResponse,
+          status: 404,
+          body: jsonEncode({
+            'statusCode': 404,
+            'message': 'errors.game_collection.not_found',
+            'error': 'Not Found',
+            'code': 'COLLECTION_ENTRY_NOT_FOUND',
+          }),
+        ),
+      );
       expect(
         () => remote.fetchEntry('gc_server_1'),
         throwsA(
@@ -1031,6 +1095,14 @@ void main() {
             404,
           ),
         ),
+      );
+    });
+
+    test('a 404 that names nothing does not', () {
+      stubGetThrows(_dioError(DioExceptionType.badResponse, status: 404));
+      expect(
+        () => remote.fetchEntry('gc_server_1'),
+        throwsA(isA<GameCollectionRemoteTransientException>()),
       );
     });
   });
@@ -1054,23 +1126,23 @@ void main() {
         }, statusCode: 201),
       );
 
-      final entry = await remote.addToCollection(
+      final snapshot = await remote.addToCollection(
         platformGameId: 'pg_1',
         medium: GameMedium.physical,
       );
 
-      expect(entry.id, 'gc_server_1');
-      expect(entry.isLocalOnly, isFalse);
+      expect(snapshot.entry.id, 'gc_server_1');
+      expect(snapshot.entry.isLocalOnly, isFalse);
     });
 
     test('accepts a 200 as success too', () async {
       stubPost(_resp({'collection': _entryJson()}));
 
-      final entry = await remote.addToCollection(
+      final snapshot = await remote.addToCollection(
         platformGameId: 'pg_1',
         medium: GameMedium.physical,
       );
-      expect(entry.id, 'gc_server_1');
+      expect(snapshot.entry.id, 'gc_server_1');
     });
 
     test('hits the collection path', () async {
@@ -1110,8 +1182,6 @@ void main() {
       await remote.addToCollection(
         platformGameId: 'pg_1',
         medium: GameMedium.physical,
-        releaseId: 'rel_1',
-        quantity: 3,
         rating: 9,
         comment: 'heavy',
         favorite: true,
@@ -1123,31 +1193,11 @@ void main() {
         equals({
           'platformGameId': 'pg_1',
           'medium': 'Physical',
-          'releaseId': 'rel_1',
-          'quantity': 3,
           'rating': 9,
           'comment': 'heavy',
           'favorite': true,
           'playAgain': false,
         }),
-      );
-    });
-
-    test('a non-positive quantity is rejected before the request', () {
-      expect(
-        () => remote.addToCollection(
-          platformGameId: 'pg_1',
-          medium: GameMedium.physical,
-          quantity: 0,
-        ),
-        throwsArgumentError,
-      );
-      verifyNever(
-        () => mockDio.post<String>(
-          any(),
-          options: any(named: 'options'),
-          data: any(named: 'data'),
-        ),
       );
     });
 
@@ -1177,16 +1227,16 @@ void main() {
     test('maps the updated entry', () async {
       stubPatch(_resp({'collection': _entryJson(), 'message': 'ok'}));
 
-      final entry = await remote.updateEntry(id: 'gc_server_1', quantity: 2);
+      final snapshot = await remote.updateEntry(id: 'gc_server_1', rating: 2);
 
-      expect(entry.id, 'gc_server_1');
-      expect(entry.isDirty, isFalse);
+      expect(snapshot.entry.id, 'gc_server_1');
+      expect(snapshot.entry.isDirty, isFalse);
     });
 
     test('hits the id path with PATCH', () async {
       stubPatch(_resp({'collection': _entryJson()}));
 
-      await remote.updateEntry(id: 'gc_server_1', quantity: 2);
+      await remote.updateEntry(id: 'gc_server_1', rating: 2);
 
       verify(
         () => mockDio.patch<String>(
@@ -1200,26 +1250,21 @@ void main() {
     test('sends only the fields supplied', () async {
       stubPatch(_resp({'collection': _entryJson()}));
 
-      await remote.updateEntry(id: 'gc_server_1', quantity: 4, favorite: true);
+      await remote.updateEntry(id: 'gc_server_1', rating: 4, favorite: true);
 
-      expect(capturedBody(), equals({'quantity': 4, 'favorite': true}));
+      expect(capturedBody(), equals({'rating': 4, 'favorite': true}));
     });
 
     test('omits nulls rather than sending them (a null would CLEAR)', () async {
       stubPatch(_resp({'collection': _entryJson()}));
 
-      await remote.updateEntry(
-        id: 'gc_server_1',
-        quantity: 4,
-      );
+      await remote.updateEntry(id: 'gc_server_1', rating: 4);
 
       final body = capturedBody();
-      expect(body.containsKey('rating'), isFalse);
       expect(body.containsKey('comment'), isFalse);
       expect(body.containsKey('favorite'), isFalse);
       expect(body.containsKey('playAgain'), isFalse);
-      expect(body.containsKey('releaseId'), isFalse);
-      expect(body, equals({'quantity': 4}));
+      expect(body, equals({'rating': 4}));
     });
 
     test('never sends the server-managed play fields', () async {
@@ -1227,12 +1272,10 @@ void main() {
 
       await remote.updateEntry(
         id: 'gc_server_1',
-        quantity: 4,
         rating: 7,
         comment: 'x',
         favorite: true,
         playAgain: true,
-        releaseId: 'rel_1',
       );
 
       final body = capturedBody();
@@ -1265,13 +1308,6 @@ void main() {
       );
     });
 
-    test('a non-positive quantity is rejected before the request', () {
-      expect(
-        () => remote.updateEntry(id: 'gc_server_1', quantity: 0),
-        throwsArgumentError,
-      );
-    });
-
     test('a 404 without the API error envelope is transient, not a permanent '
         'discard of the edit', () {
       stubPatchThrows(
@@ -1282,7 +1318,7 @@ void main() {
         ),
       );
       expect(
-        () => remote.updateEntry(id: 'gc_server_1', quantity: 2),
+        () => remote.updateEntry(id: 'gc_server_1', rating: 2),
         throwsA(isA<GameCollectionRemoteTransientException>()),
       );
     });
@@ -1298,7 +1334,7 @@ void main() {
           _dioError(DioExceptionType.badResponse, status: 404, body: body),
         );
         expect(
-          () => remote.updateEntry(id: 'gc_server_1', quantity: 2),
+          () => remote.updateEntry(id: 'gc_server_1', rating: 2),
           throwsA(isA<GameCollectionRemoteTransientException>()),
           reason: 'body: $body',
         );
@@ -1308,7 +1344,7 @@ void main() {
     test('a 404 means the row does not exist — permanent, not completion', () {
       stubPatchThrows(_dioError(DioExceptionType.badResponse, status: 404));
       expect(
-        () => remote.updateEntry(id: 'gc_server_1', quantity: 2),
+        () => remote.updateEntry(id: 'gc_server_1', rating: 2),
         throwsA(
           isA<GameCollectionNotFoundException>().having(
             (e) => e.isRetryable,
@@ -1339,10 +1375,13 @@ void main() {
         }),
       );
 
-      final entry = await remote.removeEntry('gc_server_1');
+      final snapshot = await remote.removeEntry('gc_server_1');
 
-      expect(entry.isDeleted, isTrue);
-      expect(entry.deletedAt, DateTime.parse('2026-03-01T12:00:00.000Z'));
+      expect(snapshot.entry.isDeleted, isTrue);
+      expect(
+        snapshot.entry.deletedAt,
+        DateTime.parse('2026-03-01T12:00:00.000Z'),
+      );
     });
 
     test('hits the id path with DELETE', () async {
@@ -1382,7 +1421,7 @@ void main() {
         }),
       );
 
-      await remote.removeEntry('gc_server_1', reason: 'Sold');
+      await remote.removeEntry('gc_server_1', reason: GameRemovalReason.sold);
 
       expect(capturedQueryOnDelete(), equals({'reason': 'Sold'}));
     });
@@ -1520,6 +1559,744 @@ void main() {
     });
   });
 
+  group('copies (#1134)', () {
+    Map<String, dynamic> capturedPostBody() =>
+        verify(
+              () => mockDio.post<String>(
+                any(),
+                options: any(named: 'options'),
+                data: captureAny(named: 'data'),
+              ),
+            ).captured.single
+            as Map<String, dynamic>;
+
+    Map<String, dynamic> capturedPatchBody() =>
+        verify(
+              () => mockDio.patch<String>(
+                any(),
+                options: any(named: 'options'),
+                data: captureAny(named: 'data'),
+              ),
+            ).captured.single
+            as Map<String, dynamic>;
+
+    Map<String, dynamic> capturedDeleteQuery() =>
+        verify(
+              () => mockDio.delete<String>(
+                any(),
+                options: any(named: 'options'),
+                queryParameters: captureAny(named: 'queryParameters'),
+              ),
+            ).captured.single
+            as Map<String, dynamic>;
+
+    group('a row maps its copies', () {
+      test('release included, owner fields and all', () async {
+        stubGet(
+          _resp({
+            'collection': _entryJson(
+              copies: [
+                _copyJson(
+                  removedAt: '2026-03-01T12:00:00.000Z',
+                  removedOn: '2026-03',
+                  removeReason: 'Sold',
+                  retractedAt: '2026-03-02T12:00:00.000Z',
+                ),
+              ],
+            ),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        final copy = snapshot.copies.single;
+        expect(copy.id, 'copy_1');
+        expect(copy.release?.id, 'rel_1');
+        expect(copy.release?.editionName, 'Deluxe');
+        expect(copy.release?.releaseYear, 2018);
+        expect(copy.condition, GameCondition.veryGood);
+        expect(copy.acquiredOn, PartialDate.month(2019, 3));
+        expect(copy.acquiredFrom, 'Local shop');
+        expect(copy.pricePaid, const Money(amount: 4999, currency: 'USD'));
+        expect(copy.currentValue, const Money(amount: 6500, currency: 'USD'));
+        expect(copy.note, 'Sleeved');
+        expect(copy.removedAt, DateTime.parse('2026-03-01T12:00:00.000Z'));
+        expect(copy.removedOn, PartialDate.month(2026, 3));
+        expect(copy.removeReason, GameRemovalReason.sold);
+        expect(copy.retractedAt, DateTime.parse('2026-03-02T12:00:00.000Z'));
+        expect(copy.createdAt, DateTime.parse('2026-01-15T10:30:00.000Z'));
+        expect(copy.isLocalOnly, isFalse);
+      });
+
+      test('with only the public fields', () async {
+        stubGet(
+          _resp({
+            'collection': _entryJson(copies: [_publicCopyJson()]),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        final copy = snapshot.copies.single;
+        expect(copy.id, 'copy_9');
+        expect(copy.release?.id, 'rel_9');
+        expect(copy.release?.editionName, isNull);
+        expect(copy.condition, GameCondition.good);
+        expect(copy.acquiredOn, isNull);
+        expect(copy.acquiredFrom, isNull);
+        expect(copy.pricePaid, isNull);
+        expect(copy.currentValue, isNull);
+        expect(copy.note, isNull);
+        expect(copy.removedAt, isNull);
+        expect(copy.createdAt, isNull);
+        expect(copy.isOwned, isTrue);
+      });
+
+      test('a null release is none', () async {
+        stubGet(
+          _resp({
+            'collection': _entryJson(copies: [_copyJson(release: null)]),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        expect(snapshot.copies.single.release, isNull);
+      });
+
+      test('an unknown condition is null', () async {
+        stubGet(
+          _resp({
+            'collection': _entryJson(
+              copies: [_copyJson(condition: 'Mint')],
+            ),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        expect(snapshot.copies.single.condition, isNull);
+        expect(snapshot.copies.single.id, 'copy_1');
+      });
+
+      test('a value this build cannot read is none, and the read '
+          'still succeeds', () async {
+        stubGet(
+          _resp({
+            'collection': _entryJson(
+              copies: [
+                _copyJson(
+                  release: {'editionName': 'No id'},
+                  acquiredOn: '2019-13',
+                  pricePaid: {'amount': '49.99', 'currency': 'USD'},
+                  currentValue: {'amount': -1, 'currency': 'USD'},
+                  note: 42,
+                  acquiredFrom: ['a'],
+                  removedAt: 'last Tuesday',
+                  removedOn: 2019,
+                  removeReason: 'Vanished',
+                  retractedAt: 7,
+                  createdAt: 'soon',
+                ),
+              ],
+            ),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        final copy = snapshot.copies.single;
+        expect(copy.id, 'copy_1');
+        expect(copy.release, isNull);
+        expect(copy.acquiredOn, isNull);
+        expect(copy.pricePaid, isNull);
+        expect(copy.currentValue, isNull);
+        expect(copy.note, isNull);
+        expect(copy.acquiredFrom, isNull);
+        expect(copy.removedAt, isNull);
+        expect(copy.removedOn, isNull);
+        expect(copy.removeReason, isNull);
+        expect(copy.retractedAt, isNull);
+        expect(copy.createdAt, isNull);
+      });
+
+      test('a copy with no id is a permanent failure', () {
+        stubGet(
+          _resp({
+            'collection': _entryJson(
+              copies: [
+                {'release': null, 'note': _secret},
+              ],
+            ),
+          }),
+        );
+
+        expect(
+          () => remote.fetchEntry('gc_server_1'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.toString(),
+              'toString',
+              isNot(contains(_secret)),
+            ),
+          ),
+        );
+      });
+
+      test('no copies, or none sent, is an empty list', () async {
+        stubGet(_resp({'collection': _entryJson()}));
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+        expect(snapshot.copies, isEmpty);
+
+        final bare = _entryJson()..remove('copies');
+        stubGet(_resp({'collection': bare}));
+        final (snapshot: noCopies, summary: _) = await remote.fetchEntry(
+          'gc_server_1',
+        );
+        expect(noCopies.copies, isEmpty);
+      });
+
+      test('on a page, and on every write', () async {
+        stubGet(
+          _resp(
+            _listEnvelope([
+              _entryJson(copies: [_copyJson()]),
+            ]),
+          ),
+        );
+        final page = await remote.fetchCollectionPage();
+        expect(page.items.single.snapshot.copies.single.id, 'copy_1');
+
+        stubPost(
+          _resp({
+            'collection': _entryJson(copies: [_copyJson(id: 'copy_a')]),
+          }, statusCode: 201),
+        );
+        final added = await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+        );
+        expect(added.copies.single.id, 'copy_a');
+
+        stubPatch(
+          _resp({
+            'collection': _entryJson(copies: [_copyJson(id: 'copy_b')]),
+          }),
+        );
+        final updated = await remote.updateEntry(id: 'gc_1', rating: 3);
+        expect(updated.copies.single.id, 'copy_b');
+
+        stubDelete(
+          _resp({
+            'collection': _entryJson(
+              deletedAt: '2026-03-01T12:00:00.000Z',
+            ),
+          }),
+        );
+        final removed = await remote.removeEntry('gc_1');
+        expect(removed.copies, isEmpty);
+        expect(removed.entry.isDeleted, isTrue);
+      });
+
+      test('a removed entry still reads for its owner', () async {
+        stubGet(
+          _resp({
+            'collection': _entryJson(deletedAt: '2026-03-01T12:00:00.000Z'),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        expect(snapshot.entry.isDeleted, isTrue);
+      });
+    });
+
+    group('no entry body carries quantity or releaseId', () {
+      test('on an add with every field set', () async {
+        stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          rating: 9,
+          comment: 'heavy',
+          favorite: true,
+          playAgain: false,
+          copy: CopyDraft(
+            condition: GameCondition.good,
+            acquiredOn: PartialDate.year(2019),
+            acquiredFrom: 'shop',
+            pricePaid: const Money(amount: 1, currency: 'EUR'),
+            currentValue: const Money(amount: 2, currency: 'EUR'),
+            note: 'n',
+          ),
+        );
+
+        final body = capturedPostBody();
+        expect(body.containsKey('quantity'), isFalse);
+        expect(body.containsKey('releaseId'), isFalse);
+        expect(
+          (body['copy'] as Map<String, dynamic>).containsKey('releaseId'),
+          isFalse,
+        );
+      });
+
+      test('on an update with every field set', () async {
+        stubPatch(_resp({'collection': _entryJson()}));
+
+        await remote.updateEntry(
+          id: 'gc_1',
+          rating: 7,
+          comment: 'x',
+          favorite: true,
+          playAgain: true,
+        );
+
+        final body = capturedPatchBody();
+        expect(body.containsKey('quantity'), isFalse);
+        expect(body.containsKey('releaseId'), isFalse);
+      });
+    });
+
+    group('an add with a copy', () {
+      test('sends the draft as copy, unset keys absent', () async {
+        stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          copy: CopyDraft(
+            condition: GameCondition.brandNew,
+            acquiredOn: PartialDate.day(2019, 3, 2),
+            pricePaid: const Money(amount: 4999, currency: 'USD'),
+          ),
+        );
+
+        expect(
+          capturedPostBody(),
+          equals({
+            'platformGameId': 'pg_1',
+            'medium': 'Physical',
+            'copy': {
+              'condition': 'New',
+              'acquiredOn': '2019-03-02',
+              'pricePaid': {'amount': 4999, 'currency': 'USD'},
+            },
+          }),
+        );
+      });
+
+      test('with no copy sends none', () async {
+        stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+        );
+
+        expect(capturedPostBody().containsKey('copy'), isFalse);
+      });
+    });
+
+    group('updateEntry names what it clears', () {
+      test('sends a cleared rating as null and leaves out the rest', () async {
+        stubPatch(_resp({'collection': _entryJson()}));
+
+        await remote.updateEntry(
+          id: 'gc_1',
+          clear: const {ClearableEntryField.rating},
+        );
+
+        expect(capturedPatchBody(), equals({'rating': null}));
+      });
+
+      test('sends a cleared comment beside a set rating', () async {
+        stubPatch(_resp({'collection': _entryJson()}));
+
+        await remote.updateEntry(
+          id: 'gc_1',
+          rating: 6,
+          clear: const {ClearableEntryField.comment},
+        );
+
+        expect(capturedPatchBody(), equals({'rating': 6, 'comment': null}));
+      });
+
+      test('a field both set and cleared is an ArgumentError, before the '
+          'request', () {
+        expect(
+          () => remote.updateEntry(
+            id: 'gc_1',
+            rating: 6,
+            clear: const {ClearableEntryField.rating},
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => remote.updateEntry(
+            id: 'gc_1',
+            comment: 'x',
+            clear: const {ClearableEntryField.comment},
+          ),
+          throwsArgumentError,
+        );
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('nothing set or cleared is an ArgumentError, before the '
+          'request', () {
+        expect(
+          () => remote.updateEntry(id: 'gc_1'),
+          throwsArgumentError,
+        );
+        verifyZeroInteractions(mockDio);
+      });
+    });
+
+    group('removals send reason and removedOn as query parameters', () {
+      test('an entry removal', () async {
+        stubDelete(
+          _resp({
+            'collection': _entryJson(deletedAt: '2026-03-01T12:00:00.000Z'),
+          }),
+        );
+
+        await remote.removeEntry(
+          'gc_1',
+          reason: GameRemovalReason.gifted,
+          removedOn: PartialDate.month(2024, 6),
+        );
+
+        expect(
+          capturedDeleteQuery(),
+          equals({'reason': 'Gifted', 'removedOn': '2024-06'}),
+        );
+      });
+
+      test('a copy removal', () async {
+        stubDelete(
+          _resp({'copy': _copyJson(removedOn: '2024-06'), 'message': 'ok'}),
+        );
+
+        final copy = await remote.removeCopy(
+          'gc_1',
+          'copy_1',
+          reason: GameRemovalReason.traded,
+          removedOn: PartialDate.day(2024, 6, 2),
+        );
+
+        verify(
+          () => mockDio.delete<String>(
+            '$_path/gc_1/copies/copy_1',
+            options: any(named: 'options'),
+            queryParameters: any(named: 'queryParameters'),
+          ),
+        ).called(1);
+        expect(copy.id, 'copy_1');
+        expect(copy.removedOn, PartialDate.month(2024, 6));
+      });
+
+      test('a copy removal with no reason sends only the date', () async {
+        stubDelete(_resp({'copy': _copyJson()}));
+
+        await remote.removeCopy(
+          'gc_1',
+          'copy_1',
+          removedOn: PartialDate.year(2020),
+        );
+
+        expect(capturedDeleteQuery(), equals({'removedOn': '2020'}));
+      });
+    });
+
+    group('addCopy', () {
+      test('posts the draft and its key to the copies path', () async {
+        stubPost(
+          _resp({'copy': _copyJson(), 'message': 'ok'}, statusCode: 201),
+        );
+
+        final copy = await remote.addCopy(
+          'gc_1',
+          clientRequestId: 'key_1',
+          draft: CopyDraft(
+            condition: GameCondition.likeNew,
+            acquiredOn: PartialDate.month(2019, 3),
+            acquiredFrom: 'A friend',
+            pricePaid: const Money(amount: 4999, currency: 'USD'),
+            currentValue: const Money(amount: 6000, currency: 'USD'),
+            note: 'Sleeved',
+          ),
+        );
+
+        verify(
+          () => mockDio.post<String>(
+            '$_path/gc_1/copies',
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        ).called(1);
+        expect(copy.id, 'copy_1');
+        expect(copy.isLocalOnly, isFalse);
+      });
+
+      test('sends exactly the key and the fields that are set', () async {
+        stubPost(_resp({'copy': _copyJson()}, statusCode: 201));
+
+        await remote.addCopy(
+          'gc_1',
+          clientRequestId: 'key_1',
+          draft: CopyDraft(
+            condition: GameCondition.likeNew,
+            acquiredOn: PartialDate.month(2019, 3),
+            pricePaid: const Money(amount: 4999, currency: 'USD'),
+          ),
+        );
+
+        expect(
+          capturedPostBody(),
+          equals({
+            'clientRequestId': 'key_1',
+            'condition': 'LikeNew',
+            'acquiredOn': '2019-03',
+            'pricePaid': {'amount': 4999, 'currency': 'USD'},
+          }),
+        );
+      });
+
+      test('a full draft sends every key', () async {
+        stubPost(_resp({'copy': _copyJson()}, statusCode: 201));
+
+        await remote.addCopy(
+          'gc_1',
+          clientRequestId: 'key_1',
+          draft: CopyDraft(
+            condition: GameCondition.poor,
+            acquiredOn: PartialDate.day(2019, 3, 2),
+            acquiredFrom: 'A friend',
+            pricePaid: const Money(amount: 1, currency: 'USD'),
+            currentValue: const Money(amount: 2, currency: 'EUR'),
+            note: 'Sleeved',
+          ),
+        );
+
+        expect(
+          capturedPostBody(),
+          equals({
+            'clientRequestId': 'key_1',
+            'condition': 'Poor',
+            'acquiredOn': '2019-03-02',
+            'acquiredFrom': 'A friend',
+            'pricePaid': {'amount': 1, 'currency': 'USD'},
+            'currentValue': {'amount': 2, 'currency': 'EUR'},
+            'note': 'Sleeved',
+          }),
+        );
+      });
+
+      test('an empty draft sends only the key', () async {
+        stubPost(_resp({'copy': _copyJson()}, statusCode: 201));
+
+        await remote.addCopy('gc_1', clientRequestId: 'key_1');
+
+        expect(capturedPostBody(), equals({'clientRequestId': 'key_1'}));
+      });
+
+      test('a 2xx with no copy object is permanent', () {
+        stubPost(_resp({'message': 'ok'}, statusCode: 201));
+
+        expect(
+          () => remote.addCopy('gc_1', clientRequestId: 'key_1'),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+
+      test('a key the server would refuse is rejected before the request', () {
+        for (final key in ['', '   ', 'k' * 129]) {
+          expect(
+            () => remote.addCopy('gc_1', clientRequestId: key),
+            throwsArgumentError,
+            reason: 'key of ${key.length} characters',
+          );
+        }
+        verifyZeroInteractions(mockDio);
+      });
+    });
+
+    group('an id that is not one path segment throws before the request', () {
+      for (final id in ['', 'gc/1', 'gc 1', '../gc', 'gc?x=1']) {
+        test('${id.isEmpty ? '(empty)' : id}, as an entry id or a copy id', () {
+          expect(
+            () => remote.addCopy(id, clientRequestId: 'key_1'),
+            throwsArgumentError,
+          );
+          expect(
+            () => remote.removeCopy(
+              id,
+              'copy_1',
+              removedOn: PartialDate.year(2020),
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => remote.removeCopy(
+              'gc_1',
+              id,
+              removedOn: PartialDate.year(2020),
+            ),
+            throwsArgumentError,
+          );
+          verifyZeroInteractions(mockDio);
+        });
+      }
+    });
+
+    group('what the owner keeps private stays out of every failure', () {
+      final draft = CopyDraft(
+        acquiredOn: PartialDate.day(1987, 6, 5),
+        acquiredFrom: _secret,
+        pricePaid: const Money(amount: 123456789, currency: 'USD'),
+        currentValue: const Money(amount: 987654321, currency: 'USD'),
+        note: _secret,
+      );
+
+      /// Nothing the owner keeps private: not a value, not the date.
+      void expectPrivateAbsent(String text) {
+        expect(text, isNot(contains(_secret)));
+        expect(text, isNot(contains('123456789')));
+        expect(text, isNot(contains('987654321')));
+        expect(text, isNot(contains('1987')));
+      }
+
+      void expectClean(GameCollectionRemoteException failure) {
+        [
+          failure.message,
+          failure.toString(),
+          '${failure.cause}',
+        ].forEach(expectPrivateAbsent);
+      }
+
+      /// For a failure whose cause is the decoder's own error, which this
+      /// source does not write, so only what it writes is held to the rule.
+      void expectMessageClean(GameCollectionRemoteException failure) {
+        expectPrivateAbsent(failure.message);
+        expectPrivateAbsent(failure.toString());
+      }
+
+      DioException failing(DioExceptionType type, {int? status, Object? body}) {
+        final options = RequestOptions(
+          path: _path,
+          data: {'note': _secret, 'acquiredFrom': _secret},
+        );
+        return DioException(
+          type: type,
+          requestOptions: options,
+          response: status == null
+              ? null
+              : Response<String>(
+                  requestOptions: options,
+                  statusCode: status,
+                  data: jsonEncode(body ?? _errorEnvelope(status)),
+                ),
+        );
+      }
+
+      test('a connection fault', () async {
+        stubPostThrows(failing(DioExceptionType.connectionError));
+
+        try {
+          await remote.addCopy('gc_1', clientRequestId: 'k', draft: draft);
+          fail('expected a failure');
+        } on GameCollectionRemoteTransientException catch (error) {
+          expectClean(error);
+        }
+      });
+
+      test('a refusal and a server error', () async {
+        for (final status in [400, 409, 500]) {
+          stubPostThrows(
+            failing(DioExceptionType.badResponse, status: status),
+          );
+          try {
+            await remote.addCopy('gc_1', clientRequestId: 'k', draft: draft);
+            fail('expected a failure');
+          } on GameCollectionRemoteException catch (error) {
+            expectClean(error);
+          }
+        }
+      });
+
+      test('an error body that echoes the private values', () async {
+        final echo = {
+          ..._errorEnvelope(400),
+          'message': [
+            'note $_secret',
+            'acquiredFrom $_secret',
+            'pricePaid 123456789 USD',
+            'currentValue 987654321 USD',
+            'acquiredOn 1987-06-05',
+          ],
+          'code': 'COLLECTION_DATE_IN_FUTURE',
+          'field': 'acquiredOn',
+        };
+        stubPostThrows(
+          failing(DioExceptionType.badResponse, status: 400, body: echo),
+        );
+
+        try {
+          await remote.addCopy('gc_1', clientRequestId: 'k', draft: draft);
+          fail('expected a failure');
+        } on GameCollectionRemotePermanentException catch (error) {
+          expect(error.code, CollectionErrorCode.dateInFuture);
+          expectMessageClean(error);
+        }
+      });
+
+      test('a 2xx cut off mid-body', () async {
+        final whole = jsonEncode({
+          'copy': _copyJson(
+            acquiredOn: '1987-06-05',
+            acquiredFrom: _secret,
+            note: _secret,
+            pricePaid: {'amount': 123456789, 'currency': 'USD'},
+            currentValue: {'amount': 987654321, 'currency': 'USD'},
+          ),
+        });
+        stubPost(
+          Response<String>(
+            data: whole.substring(0, whole.length - 40),
+            statusCode: 201,
+            requestOptions: RequestOptions(path: _path),
+          ),
+        );
+
+        try {
+          await remote.addCopy('gc_1', clientRequestId: 'k', draft: draft);
+          fail('expected a failure');
+        } on GameCollectionRemoteException catch (error) {
+          expectMessageClean(error);
+          // Held to the same rule, so a leak through the decoder's own error
+          // shows up here too rather than going unremarked.
+          expectClean(error);
+        }
+      });
+
+      test('a copy the response cannot map', () async {
+        stubPost(
+          _resp({
+            'copy': {'note': _secret, 'acquiredFrom': _secret},
+          }, statusCode: 201),
+        );
+
+        try {
+          await remote.addCopy('gc_1', clientRequestId: 'k', draft: draft);
+          fail('expected a failure');
+        } on GameCollectionRemoteException catch (error) {
+          expectClean(error);
+        }
+      });
+    });
+  });
+
   group('an entry id that could reach another route is rejected before the '
       'request (#121)', () {
     // Empty, a second segment, a space, a parent segment, a query: each
@@ -1530,7 +2307,7 @@ void main() {
           'removal', () {
         expect(() => remote.fetchEntry(id), throwsArgumentError);
         expect(
-          () => remote.updateEntry(id: id, quantity: 2),
+          () => remote.updateEntry(id: id, rating: 2),
           throwsArgumentError,
         );
         expect(() => remote.removeEntry(id), throwsArgumentError);
@@ -1642,7 +2419,7 @@ void main() {
         );
 
         await expectLater(
-          () => remote.updateEntry(id: 'gc_1', quantity: 2),
+          () => remote.updateEntry(id: 'gc_1', rating: 2),
           throwsA(
             isA<GameCollectionRemoteTransientException>().having(
               (e) => e.statusCode,
@@ -1675,7 +2452,7 @@ void main() {
         );
 
         await expectLater(
-          () => remote.updateEntry(id: 'gc_1', quantity: 2),
+          () => remote.updateEntry(id: 'gc_1', rating: 2),
           throwsA(isA<GameCollectionRemotePermanentException>()),
         );
       });

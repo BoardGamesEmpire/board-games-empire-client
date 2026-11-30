@@ -7,8 +7,9 @@ void main() {
   const expected = (
     name: 'Game collection',
     description:
-        'Every game in your collection, with its copies, ratings, comments '
-        'and play history.',
+        "Every game in your collection, with each copy's edition, condition, "
+        'price, value, where you got it and your notes, plus ratings, '
+        'comments and play history.',
   );
 
   Future<BuildContext> pumpContext(WidgetTester tester) async {

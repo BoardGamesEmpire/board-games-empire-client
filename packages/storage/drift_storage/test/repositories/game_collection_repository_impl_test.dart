@@ -8,6 +8,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 
+import '../support/collection_snapshots.dart';
 import '../support/fixed_clock.dart';
 import '../support/platform_game_fixture.dart';
 import '../support/system_clock.dart';
@@ -55,7 +56,6 @@ void main() {
         localId: '',
         platformGameId: '',
         medium: '',
-        quantity: 0,
       ),
     );
     registerFallbackValue(const UpdateCollectionOperation(collectionId: ''));
@@ -116,7 +116,7 @@ void main() {
         ).called(1);
       });
 
-      test('returns the queue entry and the op it queued, for the caller '
+      test('returns the queue entries and the ops it queued, for the caller '
           'to send at once (#45)', () async {
         final added = await repo.addToCollection(
           platformGameId: kFixturePlatformGameId,
@@ -125,14 +125,16 @@ void main() {
           rating: 7,
         );
 
-        final queued =
-            verify(() => mockSync.enqueue(captureAny())).captured.single
-                as AddToCollectionOperation;
-        expect(added.syncQueueId, 'sq-stub');
-        expect(added.operation, same(queued));
-        expect(added.operation.localId, added.entry.id);
-        expect(added.operation.quantity, 2);
-        expect(added.operation.rating, 7);
+        final queued = verify(() => mockSync.enqueue(captureAny())).captured;
+        expect(added.queued, hasLength(2));
+        for (final (i, op) in added.queued.indexed) {
+          expect(op.syncQueueId, 'sq-stub');
+          expect(op.operation, same(queued[i]));
+        }
+        final entryAdd = added.queued.first.operation;
+        entryAdd as AddToCollectionOperation;
+        expect(entryAdd.localId, added.entry.id);
+        expect(entryAdd.rating, 7);
       });
 
       test('stores optional fields', () async {
@@ -186,7 +188,7 @@ void main() {
         expect(collection.single.id, equals(first.id));
       });
 
-      test('increments quantity on a live duplicate', () async {
+      test('adds to the quantity of a live duplicate', () async {
         final first = (await repo.addToCollection(
           platformGameId: kFixturePlatformGameId,
           medium: _kMedium,
@@ -207,7 +209,8 @@ void main() {
       });
 
       test(
-        'increment preserves existing rating/comment when caller omits them',
+        'an add to a live duplicate preserves its rating/comment when the '
+        'caller omits them',
         () async {
           final first = (await repo.addToCollection(
             platformGameId: kFixturePlatformGameId,
@@ -448,14 +451,16 @@ void main() {
         // production: on a server copy of the entry.
         final lastPlayedTimestamp = DateTime.utc(2025, 6);
         await repo.reconcileFromServer(
-          first.copyWith(
-            playCount: 5,
-            playAgain: true,
-            favorite: true,
-            lastPlayed: lastPlayedTimestamp,
-            isDirty: false,
-            isLocalOnly: false,
-          ),
+          first
+              .copyWith(
+                playCount: 5,
+                playAgain: true,
+                favorite: true,
+                lastPlayed: lastPlayedTimestamp,
+                isDirty: false,
+                isLocalOnly: false,
+              )
+              .snapshot,
         );
 
         // Tombstone, then re-add WITHOUT supplying any optional
@@ -524,47 +529,7 @@ void main() {
         expect(result.syncQueueId, 'sq-update');
         expect(result.operation.collectionId, entry.id);
         expect(result.operation.rating, 7);
-        expect(result.operation.quantity, isNull);
         expect(result.entry.rating, 7);
-      });
-
-      test(
-        'update past the max throws CollectionQuantityLimitExceeded before '
-        'the transaction',
-        () async {
-          final entry = (await repo.addToCollection(
-            platformGameId: kFixturePlatformGameId,
-            medium: _kMedium,
-          )).entry;
-
-          await expectLater(
-            () => repo.updateCollectionEntry(
-              id: entry.id,
-              quantity: GameCollectionRepository.maxQuantity + 1,
-            ),
-            throwsA(isA<CollectionQuantityLimitExceeded>()),
-          );
-
-          expect((await repo.getCollection()).single.quantity, 1);
-          verifyNever(
-            () => mockSync.enqueue(any(that: isA<UpdateCollectionOperation>())),
-          );
-        },
-      );
-
-      test('update takes maxQuantity itself', () async {
-        final entry = (await repo.addToCollection(
-          platformGameId: kFixturePlatformGameId,
-          medium: _kMedium,
-        )).entry;
-
-        final result = await repo.updateCollectionEntry(
-          id: entry.id,
-          quantity: GameCollectionRepository.maxQuantity,
-        );
-
-        expect(result.entry.quantity, GameCollectionRepository.maxQuantity);
-        expect(result.operation.quantity, GameCollectionRepository.maxQuantity);
       });
 
       test('updates specified fields only', () async {
@@ -658,7 +623,7 @@ void main() {
       });
     });
 
-    group('quantity validation', () {
+    group('validation', () {
       // The validation runs BEFORE the transaction opens, so all of
       // these assertions also verify that no DB row was written and
       // no sync op was enqueued.
@@ -695,15 +660,19 @@ void main() {
         },
       );
 
-      test('addToCollection throws CollectionQuantityLimitExceeded on a '
-          'quantity past what the server stores', () async {
+      test('addToCollection throws CollectionCopyLimitExceeded on a quantity '
+          'past what an entry can own', () async {
         await expectLater(
           () => repo.addToCollection(
             platformGameId: kFixturePlatformGameId,
             medium: _kMedium,
-            quantity: GameCollectionRepository.maxQuantity + 1,
+            quantity: GameCollectionRepository.maxCopies + 1,
           ),
-          throwsA(isA<CollectionQuantityLimitExceeded>()),
+          throwsA(
+            isA<CollectionCopyLimitExceeded>()
+                .having((e) => e.requested, 'requested', 101)
+                .having((e) => e.held, 'held', 0),
+          ),
         );
 
         expect(await repo.getCollection(), isEmpty);
@@ -714,10 +683,10 @@ void main() {
       // have answered yet: the live row is read here, in the transaction.
       test(
         'an add whose total passes the max throws '
-        'CollectionQuantityLimitExceeded with the held copies, and leaves the '
+        'CollectionCopyLimitExceeded with the held copies, and leaves the '
         'row as it was',
         () async {
-          const have = GameCollectionRepository.maxQuantity - 7;
+          const have = GameCollectionRepository.maxCopies - 7;
           await repo.addToCollection(
             platformGameId: kFixturePlatformGameId,
             medium: _kMedium,
@@ -732,9 +701,9 @@ void main() {
               quantity: 8,
             ),
             throwsA(
-              isA<CollectionQuantityLimitExceeded>()
+              isA<CollectionCopyLimitExceeded>()
                   .having((e) => e.held, 'held', have)
-                  .having((e) => e.quantity, 'quantity', 8),
+                  .having((e) => e.requested, 'requested', 8),
             ),
           );
 
@@ -744,31 +713,13 @@ void main() {
         },
       );
 
-      test('addToCollection raises a live row to exactly what the server '
-          'stores', () async {
-        await repo.addToCollection(
-          platformGameId: kFixturePlatformGameId,
-          medium: _kMedium,
-          quantity: GameCollectionRepository.maxQuantity - 7,
-        );
-
-        final added = await repo.addToCollection(
-          platformGameId: kFixturePlatformGameId,
-          medium: _kMedium,
-          quantity: 7,
-        );
-
-        expect(added.entry.quantity, GameCollectionRepository.maxQuantity);
-        expect(added.operation.quantity, GameCollectionRepository.maxQuantity);
-      });
-
       test(
         'addToCollection overwrites a removed row however many it held',
         () async {
           final first = await repo.addToCollection(
             platformGameId: kFixturePlatformGameId,
             medium: _kMedium,
-            quantity: GameCollectionRepository.maxQuantity,
+            quantity: GameCollectionRepository.maxCopies,
           );
           await repo.removeFromCollection(first.entry.id);
 
@@ -783,53 +734,6 @@ void main() {
       );
 
       test(
-        'updateCollectionEntry throws ArgumentError on quantity == 0',
-        () async {
-          final entry = (await repo.addToCollection(
-            platformGameId: kFixturePlatformGameId,
-            medium: _kMedium,
-            quantity: 5,
-          )).entry;
-          // Reset the mock so we can verify NO further enqueues fire
-          // from the failed update.
-          reset(mockSync);
-          _stubMockSyncDefaults(mockSync);
-
-          await expectLater(
-            () => repo.updateCollectionEntry(id: entry.id, quantity: 0),
-            throwsA(isA<ArgumentError>()),
-          );
-
-          verifyNever(() => mockSync.enqueue(any()));
-          // Underlying quantity unchanged.
-          final row = (await repo.getCollection()).single;
-          expect(row.quantity, equals(5));
-        },
-      );
-
-      test(
-        'updateCollectionEntry throws ArgumentError on negative quantity',
-        () async {
-          final entry = (await repo.addToCollection(
-            platformGameId: kFixturePlatformGameId,
-            medium: _kMedium,
-            quantity: 5,
-          )).entry;
-          reset(mockSync);
-          _stubMockSyncDefaults(mockSync);
-
-          await expectLater(
-            () => repo.updateCollectionEntry(id: entry.id, quantity: -2),
-            throwsA(isA<ArgumentError>()),
-          );
-
-          verifyNever(() => mockSync.enqueue(any()));
-          final row = (await repo.getCollection()).single;
-          expect(row.quantity, equals(5));
-        },
-      );
-
-      test(
         'updateCollectionEntry throws ArgumentError when no field is supplied',
         () async {
           // An operation with nothing in it is one the transport rejects
@@ -840,7 +744,7 @@ void main() {
             medium: _kMedium,
           )).entry;
           await repo.reconcileFromServer(
-            local.copyWith(isDirty: false, isLocalOnly: false),
+            local.copyWith(isDirty: false, isLocalOnly: false).snapshot,
           );
           reset(mockSync);
           _stubMockSyncDefaults(mockSync);
@@ -856,12 +760,7 @@ void main() {
         },
       );
 
-      test('updateCollectionEntry accepts null '
-          'quantity (leave-unchanged semantic)', () async {
-        // Sanity: the validation only fires on non-null negatives.
-        // null means "don't touch this field" by API contract, which
-        // is the path callers use to update other fields without
-        // affecting quantity.
+      test('updateCollectionEntry leaves the quantity as it was', () async {
         final entry = (await repo.addToCollection(
           platformGameId: kFixturePlatformGameId,
           medium: _kMedium,
@@ -1070,7 +969,7 @@ void main() {
           isLocalOnly: false,
         );
 
-        await repo.reconcileFromServer(serverEntry);
+        await repo.reconcileFromServer(serverEntry.snapshot);
 
         final result = await repo.getCollectionEntry(
           platformGameId: kFixturePlatformGameId,
@@ -1102,7 +1001,7 @@ void main() {
           isLocalOnly: false,
         );
         await repo.reconcileFromServer(
-          serverEntry,
+          serverEntry.snapshot,
           completedSyncQueueId: 'sq-add-1',
         );
 
@@ -1125,7 +1024,7 @@ void main() {
             isDirty: false,
             isLocalOnly: false,
           );
-          await repo.reconcileFromServer(serverEntry);
+          await repo.reconcileFromServer(serverEntry.snapshot);
 
           verifyNever(() => mockSync.markCompleted(any()));
         },
@@ -1178,7 +1077,7 @@ void main() {
             updatedAt: now,
           );
 
-          await repo.reconcileFromServer(serverEntry);
+          await repo.reconcileFromServer(serverEntry.snapshot);
 
           final live = await repo.getCollectionEntry(
             platformGameId: kFixturePlatformGameId,
@@ -1206,7 +1105,7 @@ void main() {
           );
 
           await expectLater(
-            () => repo.reconcileFromServer(foreign),
+            () => repo.reconcileFromServer(foreign.snapshot),
             throwsStateError,
           );
         });
@@ -1226,7 +1125,7 @@ void main() {
 
             await expectLater(
               () => repo.reconcileFromServer(
-                foreign,
+                foreign.snapshot,
                 completedSyncQueueId: 'sq-misrouted',
               ),
               throwsStateError,
@@ -1278,7 +1177,7 @@ void main() {
             );
 
             await repo.reconcileFromServer(
-              serverTombstone,
+              serverTombstone.snapshot,
               completedSyncQueueId: 'sq-remove-1',
             );
 
@@ -1358,7 +1257,7 @@ void main() {
               updatedAt: now,
             );
 
-            await repo.reconcileFromServer(serverTombstone);
+            await repo.reconcileFromServer(serverTombstone.snapshot);
 
             // Both tombstones gone.
             expect(await db.select(db.gameCollectionsTable).get(), isEmpty);
@@ -1385,7 +1284,7 @@ void main() {
               updatedAt: now,
             );
 
-            await repo.reconcileFromServer(serverTombstone);
+            await repo.reconcileFromServer(serverTombstone.snapshot);
 
             expect(await db.select(db.gameCollectionsTable).get(), isEmpty);
           },
@@ -1458,7 +1357,7 @@ void main() {
             updatedAt: t0,
           );
           await repo.reconcileFromServer(
-            staleTombstone,
+            staleTombstone.snapshot,
             completedSyncQueueId: 'sq-stale-remove',
           );
 
@@ -1508,7 +1407,7 @@ void main() {
               isDirty: false,
               isLocalOnly: false,
             );
-            await repo.reconcileFromServer(serverEntry);
+            await repo.reconcileFromServer(serverEntry.snapshot);
 
             verify(
               () => mockSync.remapCollectionId(
@@ -1535,7 +1434,7 @@ void main() {
             isDirty: false,
             isLocalOnly: false,
           );
-          await repo.reconcileFromServer(serverEntry);
+          await repo.reconcileFromServer(serverEntry.snapshot);
 
           verifyNever(
             () => mockSync.remapCollectionId(
@@ -1561,7 +1460,7 @@ void main() {
               updatedAt: now,
             );
 
-            await repo.reconcileFromServer(serverEntry);
+            await repo.reconcileFromServer(serverEntry.snapshot);
 
             verifyNever(
               () => mockSync.remapCollectionId(
@@ -1601,7 +1500,7 @@ void main() {
             deletedAt: now,
             updatedAt: now,
           );
-          await repo.reconcileFromServer(serverTombstone);
+          await repo.reconcileFromServer(serverTombstone.snapshot);
 
           verify(
             () => mockSync.remapCollectionId(
@@ -1667,11 +1566,13 @@ void main() {
           medium: _kMedium,
         )).entry;
         await repo.reconcileFromServer(
-          confirmed.copyWith(
-            id: 'server-confirmed-id',
-            isDirty: false,
-            isLocalOnly: false,
-          ),
+          confirmed
+              .copyWith(
+                id: 'server-confirmed-id',
+                isDirty: false,
+                isLocalOnly: false,
+              )
+              .snapshot,
         );
 
         await seedPlatformGame(db, id: 'pg-other');

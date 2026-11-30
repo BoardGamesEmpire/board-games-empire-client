@@ -35,7 +35,7 @@
   },
   "syncStuckUpdateCollection": "Change {title} in your collection",
   "@syncStuckUpdateCollection": {
-    "description": "A stuck change that edits an entry in the user's collection, such as its quantity or rating (#190). {title} is the game's title.",
+    "description": "A stuck change that edits an entry in the user's collection, such as its rating or comment (#190). {title} is the game's title.",
     "placeholders": {
       "title": {
         "type": "String"
@@ -58,6 +58,32 @@
   "syncStuckRemoveFromCollectionUnnamed": "Remove a game from your collection",
   "@syncStuckRemoveFromCollectionUnnamed": {
     "description": "A stuck change that removes a collection entry, when the game's title isn't known on this device (#190)."
+  },
+  "syncStuckAddCopy": "Add a copy of {title}",
+  "@syncStuckAddCopy": {
+    "description": "A stuck change that adds one more copy of a game the user already owns (#1134). {title} is the game's title.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckAddCopyUnnamed": "Add a copy of a game",
+  "@syncStuckAddCopyUnnamed": {
+    "description": "A stuck change that adds a copy of a game, when the game's title isn't known on this device (#1134)."
+  },
+  "syncStuckRemoveCopy": "Remove a copy of {title}",
+  "@syncStuckRemoveCopy": {
+    "description": "A stuck change that removes one copy of a game from the user's collection, such as one sold or given away (#1134). Any other copy of the game stays. {title} is the game's title.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckRemoveCopyUnnamed": "Remove a copy of a game",
+  "@syncStuckRemoveCopyUnnamed": {
+    "description": "A stuck change that removes one copy of a game, when the game's title isn't known on this device (#1134)."
   },
   "syncStuckCreateHousehold": "Create the household “{name}”",
   "@syncStuckCreateHousehold": {
@@ -105,9 +131,9 @@
   "@syncStuckDiscardBody": {
     "description": "Body of the confirmation before a stuck change is discarded (#190). Discarding can delete what the change created locally, such as a household that only exists on this device."
   },
-  "syncStuckDiscardBodyWithLater": "It won't be sent, and it's undone on this device. Any later changes to the same game that haven't synced are discarded with it. This can't be reversed.",
+  "syncStuckDiscardBodyWithLater": "It won't be sent, and it's undone on this device. Later changes to the same game that haven't synced may be discarded with it. This can't be reversed.",
   "@syncStuckDiscardBodyWithLater": {
-    "description": "Body of the confirmation before a stuck add to, or removal from, the collection is discarded (#190). The game goes back to how it was before that change, so every later change to it still waiting to sync is discarded too. Must say so before the user confirms."
+    "description": "Body of the confirmation before a stuck add to, or removal from, the collection is discarded (#190). The game goes back to how it was before that change, so later changes to it still waiting to sync are discarded too, unless the game has been added again and synced since (#1134). Says may, since the app can't tell which here. Must say so before the user confirms."
   },
   "syncStuckDiscardConfirm": "Discard",
   "@syncStuckDiscardConfirm": {

@@ -25,7 +25,6 @@ const _kOperation = AddToCollectionOperation(
   localId: 'local-1',
   platformGameId: 'pg-1',
   medium: 'Physical',
-  quantity: 1,
 );
 
 void main() {

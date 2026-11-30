@@ -59,15 +59,18 @@ void main() {
   void refuseEverything() {
     h.householdRemote.respond = (_) =>
         throw const HouseholdRemotePermanentException('rejected: 400');
-    h.collectionRemote.respond = (_) =>
-        throw const GameCollectionRemotePermanentException('rejected: 400');
+    h.collectionRemote
+      ..respond = ((_) =>
+          throw const GameCollectionRemotePermanentException('rejected: 400'))
+      ..respondCopy = (_) =>
+          throw const GameCollectionRemotePermanentException('rejected: 400');
     h.eventRemote.respond = (_) =>
         throw const EventCreateRefusedException('rejected: 403');
   }
 
   void acceptEverything() {
     h.householdRemote.respond = (_) => serverHousehold();
-    h.collectionRemote.respond = (_) => serverEntry();
+    h.collectionRemote.respond = (_) => serverSnapshot();
     h.eventRemote.respond = (_) => (snapshot: serverEvent(), deletedAt: null);
   }
 
@@ -117,8 +120,7 @@ void main() {
 
     test('names an update and a removal by their game', () async {
       await h.confirmedEntry();
-      await h.collection.updateCollectionEntry(id: 'gc-server', quantity: 2);
-      final update = (await h.queue.getOutstandingEntries()).single;
+      final update = await h.queuedRating(2);
       await park(update.id);
       await h.collection.removeFromCollection('gc-server');
       final remove = (await h.queue.getOutstandingEntries()).last;
@@ -129,6 +131,29 @@ void main() {
       expect(stuck.map((s) => (s.kind, s.subject)), [
         (StuckSyncOpKind.updateCollection, 'Brass'),
         (StuckSyncOpKind.removeFromCollection, 'Brass'),
+      ]);
+    });
+
+    test("a stuck copy op is listed with its game's title (#1134)", () async {
+      await h.confirmedEntry();
+      final add = await h.queuedCopyAdd();
+      await park(add.id);
+      final removal = await h.queuedCopyRemoval('copy-first');
+      await park(removal.id);
+
+      final stuck = await recovery().watch().first;
+
+      expect(stuck, [
+        StuckSyncOp(
+          entryId: add.id,
+          kind: StuckSyncOpKind.addCopy,
+          subject: 'Brass',
+        ),
+        StuckSyncOp(
+          entryId: removal.id,
+          kind: StuckSyncOpKind.removeCopy,
+          subject: 'Brass',
+        ),
       ]);
     });
 
@@ -207,6 +232,27 @@ void main() {
       expect(await recovery().watch().first, isEmpty);
     });
 
+    test(
+      'a retried copy add sends the key it was queued with (#1134)',
+      () async {
+        await h.confirmedEntry();
+        final add = await h.queuedCopyAdd();
+        await park(add.id);
+        h.collectionRemote
+          ..respondCopy = ((_) => const CollectionCopy(id: 'copy-server'))
+          ..respondRead = (_) =>
+              serverSnapshot(copies: ['copy-first', 'copy-server']);
+
+        expect(await recovery().retry(add.id), isTrue);
+
+        expect(h.collectionRemote.copyWrites.map((w) => w.clientRequestId), [
+          add.op.clientRequestId,
+          add.op.clientRequestId,
+        ]);
+        expect(await h.copiesOf(), ['copy-first', 'copy-server']);
+      },
+    );
+
     test('a retry the server refuses again parks the op again, and says '
         'so', () async {
       final create = await h.queuedCreate(name: 'Smiths');
@@ -240,6 +286,40 @@ void main() {
       expect(await h.queue.getAllEntries(), isEmpty);
       expect(collectionRefreshes, 1);
       expect(householdRefreshes, 0);
+    });
+
+    test('undoes a copy add through the collection, and refreshes it '
+        '(#1134)', () async {
+      await h.confirmedEntry();
+      final add = await h.queuedCopyAdd();
+      final removal = await h.queuedCopyRemoval(add.op.copyId);
+      await park(add.id);
+
+      await recovery().discard(add.id);
+
+      expect(await h.copiesOf(), ['copy-first']);
+      expect((await h.onlyEntry()).quantity, 1);
+      expect(
+        await h.queue.getEntry(removal.id),
+        isNull,
+        reason: 'its copy went with it',
+      );
+      expect(collectionRefreshes, 1);
+      expect(householdRefreshes, 0);
+    });
+
+    test('undoes a copy removal through the collection, and refreshes it '
+        '(#1134)', () async {
+      await h.confirmedEntry(copies: ['copy-first', 'copy-second']);
+      final removal = await h.queuedCopyRemoval('copy-second');
+      await park(removal.id);
+
+      await recovery().discard(removal.id);
+
+      expect(await h.copiesOf(), ['copy-first', 'copy-second']);
+      expect((await h.onlyEntry()).quantity, 2);
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+      expect(collectionRefreshes, 1);
     });
 
     test('undoes a household create and refreshes the households', () async {

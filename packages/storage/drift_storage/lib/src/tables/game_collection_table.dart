@@ -22,9 +22,9 @@ class GameCollectionsTable extends Table {
   TextColumn get platformGameId => text().references(PlatformGamesTable, #id)();
   TextColumn get medium => text()();
 
-  /// Optional link to a specific `GameRelease` (printing/edition).
-  TextColumn get releaseId => text().nullable()();
-
+  /// How many copies the user owns, as the server last counted them and the
+  /// changes made here since have moved it. `collection_copies` may hold fewer
+  /// (#1134).
   IntColumn get quantity => integer().withDefault(const Constant(1))();
   IntColumn get rating => integer().nullable()();
   IntColumn get playCount => integer().nullable()();

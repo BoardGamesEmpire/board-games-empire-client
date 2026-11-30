@@ -111,7 +111,7 @@ void main() {
 
       final page = await remote().fetchCollectionPage();
 
-      expect(page.items.single.entry.id, 'gc_1');
+      expect(page.items.single.snapshot.entry.id, 'gc_1');
       expect(page.meta.hasMore, isFalse);
     });
   });

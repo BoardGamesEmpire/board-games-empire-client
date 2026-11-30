@@ -10,8 +10,8 @@ typedef UnsentChanges = ({int waiting, int stuck});
 /// Counts [queue]'s outstanding entries once (#459), or is null when they
 /// can't be read within [timeout].
 ///
-/// [collection] says which entries the server has yet to confirm, since a
-/// change queued behind a stuck add for one is stuck with it
+/// [collection] says which entries the server has yet to confirm, which
+/// decides what a stuck add holds back. A change it holds is stuck with it
 /// ([SyncQueueDrain.heldByStuckAdd]): counted as waiting, it would be promised
 /// to a sign-in that won't send it. It is read only when something is stuck.
 /// Null is a session with no collection, whose queue holds no such change.

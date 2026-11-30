@@ -36,8 +36,9 @@ enum CollectionHydrateOutcome {
 /// open during the hydrate then grows a page at a time, rather than
 /// re-running its join after every row and showing each partial state.
 ///
-/// The entry goes through [GameCollectionRepository.mergeFromServer], not
-/// `reconcileFromServer`. This is server state nobody on this device asked
+/// The entry, with its copies (#1134), goes through
+/// [GameCollectionRepository.mergeFromServer], not `reconcileFromServer`.
+/// This is server state nobody on this device asked
 /// for, and a row the user changed offline must keep that change until the
 /// sync queue sends it.
 ///
@@ -147,9 +148,11 @@ enum CollectionHydrateOutcome {
 ///   copy did not change, and no delta would read it. That holds for a
 ///   discard through another browser tab too, which may close before its
 ///   own hydrate rebuilds the row: the mark moves for it at this pass's
-///   read. Every completed pass records the one it read, whether or not the
-///   delta mark moved, so each move costs one full drain rather than every
-///   pass after it.
+///   read. And it moves when an add gets stuck after a merge left an entry
+///   to it (#1134): the entry has not changed on the server since, and the
+///   merge stores it now. Every completed pass records the one it read,
+///   whether or not the delta mark moved, so each move costs one full drain
+///   rather than every pass after it.
 ///
 /// The delta mark is the server's timestamp, for the catch-up's reason. It
 /// has an overlap because the server stamps `updatedAt` before the write
@@ -175,7 +178,7 @@ enum CollectionHydrateOutcome {
 /// A known limit, accepted: a server change that does not move the entry's
 /// `updatedAt` is read by no delta. A change to a game's title or thumbnail
 /// is one. Deleting a game release is another: the database's `SET NULL`
-/// clears the entry's release without the ORM restamping it. The next
+/// clears a copy's edition without the ORM restamping its entry. The next
 /// session's full drain reads both.
 ///
 /// ## Nothing is purged
@@ -322,7 +325,7 @@ class GameCollectionHydrator {
       }
 
       final foreign = result.items
-          .where((item) => item.entry.userId != userId)
+          .where((item) => item.snapshot.entry.userId != userId)
           .length;
       if (foreign > 0) {
         // Counted, not named: no user id is written to this log channel.
@@ -382,8 +385,8 @@ class GameCollectionHydrator {
     }
   }
 
-  /// Writes one page: its summaries, then its entries. See the class doc
-  /// for why that order.
+  /// Writes one page: its summaries, then its entries with their copies
+  /// (#1134). See the class doc for why that order.
   ///
   /// A tombstone's summary is skipped. Merging a tombstone only ever
   /// deletes, so its entry needs no parent row, and writing one would cache
@@ -393,11 +396,11 @@ class GameCollectionHydrator {
     required int removalsSince,
   }) async {
     await _games.cachePlatformGameSummaries([
-      for (final (:entry, :summary) in items)
-        if (!entry.isDeleted) summary,
+      for (final (:snapshot, :summary) in items)
+        if (!snapshot.entry.isDeleted) summary,
     ]);
     await _collection.mergeFromServer([
-      for (final (:entry, summary: _) in items) entry,
+      for (final (:snapshot, summary: _) in items) snapshot,
     ], removalsSince: removalsSince);
   }
 
@@ -407,8 +410,8 @@ class GameCollectionHydrator {
   /// maximum does not depend on that.
   static DateTime? _newest(List<GameCollectionWithSummary> items) {
     DateTime? newest;
-    for (final (:entry, summary: _) in items) {
-      final at = entry.updatedAt;
+    for (final (:snapshot, summary: _) in items) {
+      final at = snapshot.entry.updatedAt;
       if (newest == null || at.isAfter(newest)) newest = at;
     }
     return newest;

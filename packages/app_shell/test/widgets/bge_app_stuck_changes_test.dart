@@ -39,7 +39,6 @@ final _stuckAdd = SyncQueueEntry(
     localId: 'gc-1',
     platformGameId: 'pg-1',
     medium: 'Physical',
-    quantity: 1,
   ).serialized,
   status: SyncStatus.failed,
   retryCount: SyncQueueEntry.maxRetries,

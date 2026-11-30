@@ -10,7 +10,7 @@ sealed class AddToCollectionEvent extends Equatable {
 }
 
 /// The sheet's platform and medium are now [platformGameId] and [medium],
-/// so the bloc looks for the entry already in the collection on them (#708).
+/// so the bloc watches the entry already in the collection on them (#708).
 ///
 /// Sent when the user picks either, and by the sheet for the start it
 /// chooses itself. A null [medium] is no choice yet: a platform with no type
@@ -55,6 +55,21 @@ final class AddToCollectionSubmitted extends AddToCollectionEvent {
     rating,
     comment,
   ];
+}
+
+/// The entry stored for the choice was read, or changed. The bloc's own event,
+/// so its emits stay inside a handler; not exported.
+final class AddToCollectionEntryChanged extends AddToCollectionEvent {
+  const AddToCollectionEntryChanged(this.entry, {required this.watch});
+
+  /// The live entry, or null when there is none.
+  final GameCollection? entry;
+
+  /// The watch that read it, which a later choice can leave behind (#773).
+  final int watch;
+
+  @override
+  List<Object?> get props => [entry, watch];
 }
 
 /// The user changed the form, which retires a failure it showed: it was

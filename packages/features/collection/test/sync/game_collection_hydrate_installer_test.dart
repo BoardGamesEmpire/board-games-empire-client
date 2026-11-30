@@ -48,13 +48,16 @@ Future<PaginatedResult<GameCollectionWithSummary>> _offline() async =>
 
 /// One server row whose entry was last updated at [updatedAt].
 GameCollectionWithSummary _row(DateTime updatedAt) => (
-  entry: GameCollection(
-    id: 'gc-1',
-    userId: 'user-1',
-    platformGameId: 'pg-1',
-    medium: GameMedium.physical,
-    createdAt: DateTime.utc(2026),
-    updatedAt: updatedAt,
+  snapshot: CollectionEntrySnapshot(
+    entry: GameCollection(
+      id: 'gc-1',
+      userId: 'user-1',
+      platformGameId: 'pg-1',
+      medium: GameMedium.physical,
+      createdAt: DateTime.utc(2026),
+      updatedAt: updatedAt,
+    ),
+    copies: const [CollectionCopy(id: 'copy-1')],
   ),
   summary: const PlatformGameSummary(
     id: 'pg-1',

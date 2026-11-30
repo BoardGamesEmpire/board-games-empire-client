@@ -18,14 +18,14 @@ class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
 class _MockLogger extends Mock implements BgeLogger {}
 
-const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', quantity: 3);
+const _updateOp = UpdateCollectionOperation(collectionId: 'gc_1', rating: 9);
 const _removeOp = RemoveFromCollectionOperation(collectionId: 'gc_1');
 
 /// What the repository queues for an edit or a removal sent on 'gc_1' after
 /// its add's reconcile moved it to 'gc_server' (#693).
 const _updateServerOp = UpdateCollectionOperation(
   collectionId: 'gc_server',
-  quantity: 3,
+  rating: 9,
 );
 const _removeServerOp = RemoveFromCollectionOperation(
   collectionId: 'gc_server',
@@ -39,6 +39,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
+    registerFallbackValue(<ClearableEntryField>{});
     registerFallbackValue(StackTrace.empty);
   });
 
@@ -92,11 +93,11 @@ void main() {
       when(
         () => repository.updateCollectionEntry(
           id: any(named: 'id'),
-          quantity: any(named: 'quantity'),
           rating: any(named: 'rating'),
           playAgain: any(named: 'playAgain'),
           favorite: any(named: 'favorite'),
           comment: any(named: 'comment'),
+          clear: any(named: 'clear'),
         ),
       ).thenAnswer(
         (_) async =>
@@ -112,11 +113,11 @@ void main() {
   >
   callUpdate() => repository.updateCollectionEntry(
     id: any(named: 'id'),
-    quantity: any(named: 'quantity'),
     rating: any(named: 'rating'),
     playAgain: any(named: 'playAgain'),
     favorite: any(named: 'favorite'),
     comment: any(named: 'comment'),
+    clear: any(named: 'clear'),
   );
 
   void verifyNoUpdate() => verifyNever(callUpdate);
@@ -126,7 +127,6 @@ void main() {
   /// The edit sheet's submit, from a sheet opened on [base] (the entry
   /// [row] gives, by default).
   CollectionEntryEditSubmitted edit({
-    int quantity = 2,
     int? rating = 7,
     String? comment = 'ok',
     bool favorite = false,
@@ -134,7 +134,6 @@ void main() {
     GameCollection? base,
   }) => CollectionEntryEditSubmitted(
     base: base ?? row().entry,
-    quantity: quantity,
     rating: rating,
     comment: comment,
     favorite: favorite,
@@ -237,7 +236,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 1,
       expect: () => [
@@ -252,7 +251,7 @@ void main() {
         verify(
           () => repository.updateCollectionEntry(
             id: 'gc_1',
-            quantity: 3,
+            rating: 9,
           ),
         ).called(1);
         verify(() => sender.deliver('sq_1', _updateOp)).called(1);
@@ -285,7 +284,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(comment: 'ok  ', rating: null));
+        bloc.add(edit(comment: 'ok  '));
       },
       skip: 1,
       expect: () => [
@@ -297,6 +296,132 @@ void main() {
       },
     );
 
+    for (final (what, submitted, clear)
+        in <(String, CollectionEntryEditSubmitted, Set<ClearableEntryField>)>[
+          (
+            'no rating on a rated entry clears the rating',
+            edit(rating: null),
+            {ClearableEntryField.rating},
+          ),
+          (
+            'an emptied comment clears the comment',
+            edit(comment: ''),
+            {ClearableEntryField.comment},
+          ),
+          (
+            'a null comment clears the comment',
+            edit(comment: null),
+            {ClearableEntryField.comment},
+          ),
+          (
+            'a comment of only whitespace clears the comment',
+            edit(comment: ' \n '),
+            {ClearableEntryField.comment},
+          ),
+          (
+            'both emptied clears both',
+            edit(rating: null, comment: ''),
+            {ClearableEntryField.rating, ClearableEntryField.comment},
+          ),
+        ]) {
+      blocTest<CollectionEntryBloc, CollectionEntryState>(
+        '$what, in one change (#679)',
+        setUp: answerUpdate,
+        build: build,
+        act: (bloc) async {
+          await show(bloc, row());
+          bloc.add(submitted);
+        },
+        skip: 2,
+        expect: () => [
+          ready(
+            row(),
+            action: CollectionEntryAction.saved,
+            sync: CollectionSync.synced,
+          ),
+        ],
+        verify: (_) {
+          verify(
+            () => repository.updateCollectionEntry(id: 'gc_1', clear: clear),
+          ).called(1);
+          verify(() => sender.deliver(any(), any())).called(1);
+        },
+      );
+    }
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'that sets a rating and empties the comment queues one change with '
+      'both',
+      setUp: answerUpdate,
+      build: build,
+      act: (bloc) async {
+        await show(bloc, row());
+        bloc.add(edit(rating: 9, comment: ''));
+      },
+      verify: (_) {
+        verify(
+          () => repository.updateCollectionEntry(
+            id: 'gc_1',
+            rating: 9,
+            clear: {ClearableEntryField.comment},
+          ),
+        ).called(1);
+        // And no other.
+        verifyNever(callUpdate);
+      },
+    );
+
+    // The base is what the user saw: a rating another device set since isn't
+    // one this save clears.
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'with no rating on an entry opened without one clears nothing, even when '
+      'one was set since',
+      build: build,
+      act: (bloc) async {
+        final opened = listItem('gc_1');
+        await show(bloc, opened);
+        await show(bloc, row());
+        bloc.add(
+          CollectionEntryEditSubmitted(
+            base: opened.entry,
+            favorite: false,
+            playAgain: false,
+          ),
+        );
+      },
+      skip: 2,
+      expect: () => [
+        ready(row(), action: CollectionEntryAction.saved, changed: false),
+      ],
+      verify: (_) {
+        verifyNoUpdate();
+        verifyNoSend();
+      },
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'that empties a comment of only whitespace changes nothing',
+      build: build,
+      act: (bloc) async {
+        final base = listItem('gc_1').entry.copyWith(comment: '  ');
+        bloc.add(
+          CollectionEntryEditSubmitted(
+            base: base,
+            comment: '',
+            favorite: false,
+            playAgain: false,
+          ),
+        );
+      },
+      expect: () => [
+        const CollectionEntryState(
+          action: CollectionEntryAction.saved,
+          changed: false,
+        ),
+      ],
+      verify: (_) => verifyNoUpdate(),
+    );
+
     blocTest<CollectionEntryBloc, CollectionEntryState>(
       'with a blank comment on an entry with none is unchanged',
       build: build,
@@ -306,7 +431,6 @@ void main() {
         bloc.add(
           CollectionEntryEditSubmitted(
             base: base.entry,
-            quantity: 1,
             comment: '   ',
             favorite: false,
             playAgain: false,
@@ -337,7 +461,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [
@@ -359,7 +483,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [
@@ -380,7 +504,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [
@@ -405,38 +529,11 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       skip: 2,
       expect: () => [ready(row(), action: CollectionEntryAction.saveFailed)],
       verify: (_) => verifyNoSend(),
-    );
-
-    blocTest<CollectionEntryBloc, CollectionEntryState>(
-      'an edit refused at the limit ends saveQuantityTooMany, sends nothing '
-      'and is no failure',
-      setUp: () => when(callUpdate).thenThrow(
-        const CollectionQuantityLimitExceeded(quantity: 3),
-      ),
-      build: build,
-      act: (bloc) async {
-        await show(bloc, row());
-        bloc.add(edit(quantity: 3));
-      },
-      skip: 2,
-      expect: () => [
-        ready(row(), action: CollectionEntryAction.saveQuantityTooMany),
-      ],
-      verify: (_) {
-        verifyNoSend();
-        verifyNever(
-          () => logger.warn(
-            any(),
-            error: any(named: 'error'),
-            stackTrace: any(named: 'stackTrace'),
-          ),
-        );
-      },
     );
 
     // The sheet's form is frozen when it opens, so a row that changed under
@@ -464,7 +561,7 @@ void main() {
       'needs no row: one with a base and no row yet still writes',
       setUp: answerUpdate,
       build: build,
-      act: (bloc) => bloc.add(edit(quantity: 3)),
+      act: (bloc) => bloc.add(edit(rating: 9)),
       expect: () => [
         const CollectionEntryState(action: CollectionEntryAction.saving),
         const CollectionEntryState(
@@ -473,7 +570,7 @@ void main() {
         ),
       ],
       verify: (_) => verify(
-        () => repository.updateCollectionEntry(id: 'gc_1', quantity: 3),
+        () => repository.updateCollectionEntry(id: 'gc_1', rating: 9),
       ).called(1),
     );
 
@@ -496,8 +593,8 @@ void main() {
       act: (bloc) async {
         await show(bloc, row());
         bloc
-          ..add(edit(quantity: 3))
-          ..add(edit(quantity: 4));
+          ..add(edit(rating: 9))
+          ..add(edit(rating: 10));
         await pumpEventQueue();
         _gate.complete();
       },
@@ -528,7 +625,7 @@ void main() {
         await show(bloc, row());
         bloc.add(const CollectionEntryRemoveConfirmed());
         await pumpEventQueue();
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         _gate.complete();
       },
@@ -544,7 +641,7 @@ void main() {
         await show(bloc, row());
         bloc.add(const CollectionEntryRemoveConfirmed());
         await pumpEventQueue();
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
       },
       verify: (_) => verifyNoUpdate(),
     );
@@ -633,7 +730,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         bloc.add(const CollectionEntryRemoveConfirmed());
         await pumpEventQueue();
@@ -732,22 +829,6 @@ void main() {
   });
 
   group('clearing the action', () {
-    blocTest<CollectionEntryBloc, CollectionEntryState>(
-      'saveQuantityTooMany goes idle',
-      setUp: () => when(callUpdate).thenThrow(
-        const CollectionQuantityLimitExceeded(quantity: 3),
-      ),
-      build: build,
-      act: (bloc) async {
-        await show(bloc, row());
-        bloc.add(edit(quantity: 3));
-        await pumpEventQueue();
-        bloc.add(const CollectionEntryActionCleared());
-      },
-      skip: 3,
-      expect: () => [ready(row())],
-    );
-
     for (final failed in [
       CollectionEntryAction.saveFailed,
       CollectionEntryAction.removeFailed,
@@ -764,7 +845,7 @@ void main() {
           await show(bloc, row());
           bloc.add(
             failed == CollectionEntryAction.saveFailed
-                ? edit(quantity: 3)
+                ? edit(rating: 9)
                 : const CollectionEntryRemoveConfirmed(),
           );
           await pumpEventQueue();
@@ -814,7 +895,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         bloc.add(const CollectionEntryActionCleared());
         await pumpEventQueue();
@@ -893,7 +974,7 @@ void main() {
     act: (bloc) async {
       await show(bloc, row());
       await show(bloc, null);
-      bloc.add(edit(quantity: 3));
+      bloc.add(edit(rating: 9));
     },
     skip: 2,
     expect: () => [
@@ -1488,7 +1569,7 @@ void main() {
         await reconcile(bloc);
         serverWatch.add(serverRow());
         await pumpEventQueue();
-        bloc.add(edit(quantity: 3, base: sheetOpenedOn));
+        bloc.add(edit(rating: 9, base: sheetOpenedOn));
         await pumpEventQueue();
       },
       skip: 2,
@@ -1504,11 +1585,11 @@ void main() {
         verify(
           () => repository.updateCollectionEntry(
             id: 'gc_server',
-            quantity: 3,
-            rating: any(named: 'rating'),
+            rating: 9,
             playAgain: any(named: 'playAgain'),
             favorite: any(named: 'favorite'),
             comment: any(named: 'comment'),
+            clear: any(named: 'clear'),
           ),
         ).called(1);
         verify(() => sender.deliver('sq_1', _updateOp)).called(1);
@@ -1668,16 +1749,16 @@ void main() {
         when(
           () => repository.updateCollectionEntry(
             id: 'gc_1',
-            quantity: 3,
-            rating: any(named: 'rating'),
+            rating: 9,
             playAgain: any(named: 'playAgain'),
             favorite: any(named: 'favorite'),
             comment: any(named: 'comment'),
+            clear: any(named: 'clear'),
           ),
         ).thenAnswer((_) async {
           await _gate.future;
           return (
-            entry: serverRow().entry.copyWith(quantity: 3),
+            entry: serverRow().entry.copyWith(rating: 9),
             syncQueueId: 'sq_1',
             operation: _updateServerOp,
           );
@@ -1686,7 +1767,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(quantity: 3));
+        bloc.add(edit(rating: 9));
         await pumpEventQueue();
         await reconcile(bloc);
         serverWatch.add(serverRow());

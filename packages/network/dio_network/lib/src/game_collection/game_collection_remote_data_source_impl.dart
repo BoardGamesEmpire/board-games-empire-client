@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:dio_network/src/games/game_summary_json.dart';
+import 'package:dio_network/src/network/api_error_envelope.dart';
 import 'package:dio_network/src/network/json_reads.dart';
 import 'package:dio_network/src/network/non_empty_string.dart';
 import 'package:dio_network/src/network/remote_failure.dart';
@@ -16,9 +17,15 @@ import 'package:network_interface/network_interface.dart';
 /// - [alreadyRemoved] — a `DELETE`. The backend's delete filter includes
 ///   `deletedAt: null`, so a re-sent removal 404s from a server that has
 ///   already done the work. Completion, not failure.
-/// - [missingRow] — a single-entry read, a patch, or an add. The row (or, for
-///   an add, the platform game / release) genuinely does not exist for this
-///   actor. Permanent.
+/// - [missingRow] — a patch or an add. The row (or, for an add, the platform
+///   game / release) genuinely does not exist for this actor. Permanent.
+/// - [codedRow] — a single-entry read, or a request to a copy route (#1134).
+///   It names a row, but which one is the body's to say, by its code: the
+///   copy, the entry, or another row the server could not find. The code is
+///   required, because Nest answers an unmatched route with an enveloped 404
+///   too, and that one carries `ROUTE_NOT_FOUND`, or none. The read needs it
+///   because the drain settles an entry the read calls gone as removed, and
+///   drops its row. See [_CollectionFailures.refused].
 /// - [unreachableEndpoint] — the **collection list**. An authenticated user's
 ///   collection is never absent: the route always exists, and an empty
 ///   collection is a 200 with an empty array. So a 404 here is a routing or
@@ -26,7 +33,12 @@ import 'package:network_interface/network_interface.dart';
 ///   deployed yet, a proxy misconfiguration — none of which the client can fix
 ///   and all of which are fixed server-side. Transient, so a hydrate retries
 ///   once the server is right instead of failing forever.
-enum _NotFoundMeaning { missingRow, alreadyRemoved, unreachableEndpoint }
+enum _NotFoundMeaning {
+  missingRow,
+  alreadyRemoved,
+  codedRow,
+  unreachableEndpoint,
+}
 
 /// [GameCollectionRemoteDataSource] over a **per-server** Dio instance (#253).
 ///
@@ -127,7 +139,7 @@ class GameCollectionRemoteDataSourceImpl
     _checkEntryId(id);
 
     const action = 'Collection fetch';
-    const failures = _CollectionFailures(_NotFoundMeaning.missingRow);
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
     final response = await sendForJson(
       () => _dio.get<String>(
         '$_basePath/$id',
@@ -146,18 +158,15 @@ class GameCollectionRemoteDataSourceImpl
   }
 
   @override
-  Future<GameCollection> addToCollection({
+  Future<CollectionEntrySnapshot> addToCollection({
     required String platformGameId,
     required GameMedium medium,
-    String? releaseId,
-    int? quantity,
     int? rating,
     String? comment,
     bool? favorite,
     bool? playAgain,
+    CopyDraft? copy,
   }) async {
-    _checkQuantity(quantity);
-
     const action = 'Collection add';
     const failures = _CollectionFailures(_NotFoundMeaning.missingRow);
     final response = await sendForJson(
@@ -168,12 +177,11 @@ class GameCollectionRemoteDataSourceImpl
           'platformGameId': platformGameId,
           'medium': medium.toWire(),
           // Null is omitted, never sent — see the class doc on the interface.
-          'releaseId': ?releaseId,
-          'quantity': ?quantity,
           'rating': ?rating,
           'comment': ?comment,
           'favorite': ?favorite,
           'playAgain': ?playAgain,
+          'copy': ?(copy == null ? null : _draftBody(copy)),
         },
       ),
       action: action,
@@ -183,42 +191,56 @@ class GameCollectionRemoteDataSourceImpl
       response,
       action: action,
       family: failures,
-      map: _mapEntry,
+      map: _mapSnapshot,
     );
   }
 
   @override
-  Future<GameCollection> updateEntry({
+  Future<CollectionEntrySnapshot> updateEntry({
     required String id,
-    int? quantity,
     int? rating,
     String? comment,
     bool? favorite,
     bool? playAgain,
-    String? releaseId,
+    Set<ClearableEntryField> clear = const {},
   }) async {
     _checkEntryId(id);
-    _checkQuantity(quantity);
+
+    if (rating != null && clear.contains(ClearableEntryField.rating)) {
+      throw ArgumentError.value(
+        rating,
+        'rating',
+        'is both set and cleared',
+      );
+    }
+    if (comment != null && clear.contains(ClearableEntryField.comment)) {
+      throw ArgumentError.value(
+        'comment',
+        'comment',
+        'is both set and cleared',
+      );
+    }
 
     // Omitted, not nulled: on this endpoint an explicit null CLEARS the field,
-    // while the client's own contract is that null means leave-unchanged.
-    // `playCount` / `lastPlayed` / `platformGameId` / `medium` are absent from
-    // this method's parameters entirely — the server rejects them under
-    // `forbidNonWhitelisted`, so there is nothing to omit here (#253, #258).
+    // while the client's own contract is that null means leave-unchanged. A
+    // field in [clear] is the one thing sent as null. `playCount` /
+    // `lastPlayed` / `platformGameId` / `medium` are absent from this method's
+    // parameters entirely, and so are `quantity` and `releaseId`: the server
+    // rejects them under `forbidNonWhitelisted`, so there is nothing to omit
+    // here (#253, #258, #1134).
     final body = <String, dynamic>{
-      'quantity': ?quantity,
       'rating': ?rating,
       'comment': ?comment,
       'favorite': ?favorite,
       'playAgain': ?playAgain,
-      'releaseId': ?releaseId,
+      for (final field in clear) _wireKey(field): null,
     };
     if (body.isEmpty) {
       throw ArgumentError.value(
         body,
         'fields',
-        'at least one field must be supplied — the server rejects an empty '
-            'patch with a 400',
+        'at least one field must be supplied or cleared — the server rejects '
+            'an empty patch with a 400',
       );
     }
 
@@ -234,12 +256,16 @@ class GameCollectionRemoteDataSourceImpl
       response,
       action: action,
       family: failures,
-      map: _mapEntry,
+      map: _mapSnapshot,
     );
   }
 
   @override
-  Future<GameCollection> removeEntry(String id, {String? reason}) async {
+  Future<CollectionEntrySnapshot> removeEntry(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  }) async {
     _checkEntryId(id);
 
     const action = 'Collection remove';
@@ -249,7 +275,10 @@ class GameCollectionRemoteDataSourceImpl
       () => _dio.delete<String>(
         '$_basePath/$id',
         options: _plainBody,
-        queryParameters: {'reason': ?reason},
+        queryParameters: {
+          'reason': ?reason?.toWire(),
+          'removedOn': ?removedOn?.toWire(),
+        },
       ),
       action: action,
       family: failures,
@@ -258,8 +287,61 @@ class GameCollectionRemoteDataSourceImpl
       response,
       action: action,
       family: failures,
-      map: _mapEntry,
+      map: _mapSnapshot,
     );
+  }
+
+  @override
+  Future<CollectionCopy> addCopy(
+    String entryId, {
+    required String clientRequestId,
+    CopyDraft draft = CopyDraft.empty,
+  }) async {
+    _checkEntryId(entryId);
+    checkClientRequestId(
+      clientRequestId,
+      maxLength: GameCollectionRemoteDataSource.maxClientRequestIdLength,
+    );
+
+    const action = 'Collection copy add';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.post<String>(
+        '$_basePath/$entryId/copies',
+        options: _plainBody,
+        data: {'clientRequestId': clientRequestId, ..._draftBody(draft)},
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleCopy(response, action: action, family: failures);
+  }
+
+  @override
+  Future<CollectionCopy> removeCopy(
+    String entryId,
+    String copyId, {
+    required PartialDate removedOn,
+    GameRemovalReason? reason,
+  }) async {
+    _checkEntryId(entryId);
+    _checkCopyId(copyId);
+
+    const action = 'Collection copy remove';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.delete<String>(
+        '$_basePath/$entryId/copies/$copyId',
+        options: _plainBody,
+        queryParameters: {
+          'reason': ?reason?.toWire(),
+          'removedOn': removedOn.toWire(),
+        },
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleCopy(response, action: action, family: failures);
   }
 
   // ── Reading the answer ──────────────────────────────────────────────
@@ -288,13 +370,36 @@ class GameCollectionRemoteDataSourceImpl
     );
   }
 
-  /// Maps a read's row to the entry plus the summary it embeds (#259).
+  /// Unwraps the `{ copy }` envelope the copy routes return, mapping it with
+  /// [_mapCopy].
+  CollectionCopy _singleCopy(
+    RemoteJson response, {
+    required String action,
+    required _CollectionFailures family,
+  }) {
+    final copy = response.body['copy'];
+    if (copy is! Map<String, dynamic>) {
+      throw GameCollectionRemotePermanentException(
+        '$action response missing a "copy" object',
+        statusCode: response.status,
+      );
+    }
+    return parseRemote(
+      family,
+      () => _mapCopy(copy),
+      action: action,
+      status: response.status,
+    );
+  }
+
+  /// Maps a read's row to the entry, its copies and the summary it embeds
+  /// (#259, #1134).
   ///
   /// The summary is required here: a read's caller stores the entry, which it
   /// cannot do without the platform game and game the summary names. A row
   /// without it throws, and `parseRemote` files that as permanent.
   GameCollectionWithSummary _mapEntryWithSummary(Map<String, dynamic> json) =>
-      (entry: _mapEntry(json), summary: _mapSummary(json));
+      (snapshot: _mapSnapshot(json), summary: _mapSummary(json));
 
   /// Maps the embedded `platformGame` object to a [PlatformGameSummary].
   ///
@@ -349,21 +454,121 @@ class GameCollectionRemoteDataSourceImpl
     );
   }
 
+  /// Maps a server collection payload to the entry and the copies it holds
+  /// (#1134).
+  ///
+  /// A row without `copies` holds none. A copy this build cannot read at all,
+  /// one with no id, fails the row as permanent, like any row it cannot map.
+  CollectionEntrySnapshot _mapSnapshot(Map<String, dynamic> json) {
+    final copies = json['copies'];
+    return CollectionEntrySnapshot(
+      entry: _mapEntry(json),
+      copies: switch (copies) {
+        null => const [],
+        final List<dynamic> rows => [
+          for (final row in rows) _mapCopy(row as Map<String, dynamic>),
+        ],
+        _ => throw FormatException(
+          '"copies" is ${copies.runtimeType}, expected a list',
+        ),
+      },
+    );
+  }
+
+  /// Maps a copy by hand, rather than with [CollectionCopy.fromJson], so that a
+  /// value this build cannot read is none and never fails the read (#1134): a
+  /// newer server may send a condition or removal reason this build has no name
+  /// for, a date in a form it cannot read, or a price of another shape. Only
+  /// the copy's id is required.
+  ///
+  /// It names no value in a failure: what a copy says is the owner's alone.
+  static CollectionCopy _mapCopy(Map<String, dynamic> json) => CollectionCopy(
+    id: json['id'] as String,
+    release: _mapCopyRelease(json['release']),
+    condition: GameCondition.fromWireOrNull(_textOrNull(json['condition'])),
+    acquiredOn: _partialDateOrNull(json['acquiredOn']),
+    acquiredFrom: _textOrNull(json['acquiredFrom']),
+    pricePaid: _moneyOrNull(json['pricePaid']),
+    currentValue: _moneyOrNull(json['currentValue']),
+    note: _textOrNull(json['note']),
+    // An unreadable removedAt or retractedAt reads as null, by the tolerant
+    // read rule above: a copy this build cannot date reads as owned.
+    removedAt: _timestampOrNull(json['removedAt']),
+    removedOn: _partialDateOrNull(json['removedOn']),
+    removeReason: GameRemovalReason.fromWireOrNull(
+      _textOrNull(json['removeReason']),
+    ),
+    retractedAt: _timestampOrNull(json['retractedAt']),
+    createdAt: _timestampOrNull(json['createdAt']),
+  );
+
+  /// The body key of an entry field an update clears, spelled by the wire's
+  /// own name and not by the enum's, which only happens to match it.
+  static String _wireKey(ClearableEntryField field) => switch (field) {
+    ClearableEntryField.rating => 'rating',
+    ClearableEntryField.comment => 'comment',
+  };
+
+  /// The edition a copy names, or null when there is none or it has no id.
+  static CopyRelease? _mapCopyRelease(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final id = json['id'];
+    if (id is! String) return null;
+    final year = json['releaseYear'];
+    return CopyRelease(
+      id: id,
+      editionName: _textOrNull(json['editionName']),
+      releaseYear: year is int ? year : null,
+    );
+  }
+
+  /// A price of the shape the server sends: whole minor units, zero or more,
+  /// and a currency code. Anything else is none.
+  static Money? _moneyOrNull(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final amount = json['amount'];
+    final currency = json['currency'];
+    if (amount is! int || amount < 0 || currency is! String) return null;
+    return Money(amount: amount, currency: currency);
+  }
+
+  static PartialDate? _partialDateOrNull(Object? json) =>
+      json is String ? PartialDate.tryParse(json) : null;
+
+  static DateTime? _timestampOrNull(Object? json) =>
+      json is String ? DateTime.tryParse(json) : null;
+
+  static String? _textOrNull(Object? json) => json is String ? json : null;
+
+  /// A draft as the body of a copy: the fields the person said, and no
+  /// others. It names no release (#678).
+  static Map<String, dynamic> _draftBody(CopyDraft draft) => {
+    'condition': ?draft.condition?.toWire(),
+    'acquiredOn': ?draft.acquiredOn?.toWire(),
+    'acquiredFrom': ?draft.acquiredFrom,
+    'pricePaid': ?_moneyBody(draft.pricePaid),
+    'currentValue': ?_moneyBody(draft.currentValue),
+    'note': ?draft.note,
+  };
+
+  static Map<String, dynamic>? _moneyBody(Money? money) => money == null
+      ? null
+      : {'amount': money.amount, 'currency': money.currency};
+
   /// Maps a server collection payload to the domain [GameCollection].
   ///
   /// Explicit field mapping (not [GameCollection.fromJson]) keeps the server
   /// representation decoupled from the local-persistence representation: the
   /// response carries fields the model doesn't (`visibility`, `deleteReason`,
-  /// the `release` summary — #253, #264, #404 — and the `platformGame`
-  /// summary, which [_mapSummary] reads for the two reads) and omits the
-  /// client-only sync flags, which default to `false` for this
+  /// `copies`, which [_mapSnapshot] reads — #253, #264, #1134 — and the
+  /// `platformGame` summary, which [_mapSummary] reads for the two reads) and
+  /// omits the client-only sync flags, which default to `false` for this
   /// server-confirmed row.
   GameCollection _mapEntry(Map<String, dynamic> json) => GameCollection(
     id: json['id'] as String,
     userId: json['userId'] as String,
     platformGameId: json['platformGameId'] as String,
     medium: GameMedium.fromWire(json['medium'] as String),
-    releaseId: json['releaseId'] as String?,
     quantity: json['quantity'] as int,
     rating: json['rating'] as int?,
     playCount: json['playCount'] as int?,
@@ -379,18 +584,6 @@ class GameCollectionRemoteDataSourceImpl
 
   // ── Guards: requests the server is guaranteed to reject ─────────────
 
-  /// The server validates `quantity` as positive. Zero is not "remove" — the
-  /// repository contract says the same thing about its own add path.
-  void _checkQuantity(int? quantity) {
-    if (quantity != null && quantity < 1) {
-      throw ArgumentError.value(
-        quantity,
-        'quantity',
-        'must be greater than zero — use removeEntry to delete an entry',
-      );
-    }
-  }
-
   /// One path segment of URL-safe characters: an entry id that can only
   /// reach the route it names. Every id the server mints is a cuid2, which
   /// this accepts.
@@ -405,6 +598,19 @@ class GameCollectionRemoteDataSourceImpl
         id,
         'id',
         'is not a well-formed entry id, so the request could reach another '
+            'route',
+      );
+    }
+  }
+
+  /// The same rule for a copy id, which goes into the path after the entry's,
+  /// so one that left its segment would reach another copy route or none.
+  void _checkCopyId(String id) {
+    if (!_wellFormedId.hasMatch(id)) {
+      throw ArgumentError.value(
+        id,
+        'copyId',
+        'is not a well-formed copy id, so the request could reach another '
             'route',
       );
     }
@@ -454,7 +660,15 @@ final class _CollectionFailures
   /// fault rather than data. Every other refusal takes the shared default.
   @override
   GameCollectionRemoteException? refused(RemoteRefusal refusal) {
-    if (refusal.status != 404) return null;
+    // Read off the body whether or not it is the whole envelope: a refusal
+    // that names its row or its rule is coded, and a coded body need not carry
+    // `statusCode` and `error` (#1134).
+    final code = CollectionErrorCode.fromWire(
+      apiErrorField(refusal.body, 'code'),
+    );
+
+    if (refusal.status != 404) return _permanentWith(refusal, code);
+
     return switch (notFound) {
       _NotFoundMeaning.alreadyRemoved => GameCollectionAlreadyRemovedException(
         refusal.message,
@@ -466,7 +680,40 @@ final class _CollectionFailures
         statusCode: refusal.status,
         cause: refusal.cause,
       ),
+      _NotFoundMeaning.codedRow => switch (code) {
+        CollectionErrorCode.copyNotFound => GameCollectionCopyNotFoundException(
+          refusal.message,
+          statusCode: refusal.status,
+          cause: refusal.cause,
+        ),
+        CollectionErrorCode.entryNotFound => GameCollectionNotFoundException(
+          refusal.message,
+          statusCode: refusal.status,
+          cause: refusal.cause,
+        ),
+        // No code, or one that is not a row of the API's (`ROUTE_NOT_FOUND`):
+        // an enveloped 404 that names nothing is an unmatched route, and the
+        // shared default makes it transient.
+        null => null,
+        // A row the API names that is neither: a release or a platform game
+        // that is gone. The same request meets the same answer.
+        _ => _permanentWith(refusal, code),
+      },
       _NotFoundMeaning.unreachableEndpoint => null,
     };
   }
+
+  /// A refusal that carries its code, or null to take the shared default,
+  /// which is the same permanent failure with none.
+  GameCollectionRemotePermanentException? _permanentWith(
+    RemoteRefusal refusal,
+    CollectionErrorCode? code,
+  ) => code == null
+      ? null
+      : GameCollectionRemotePermanentException(
+          refusal.message,
+          statusCode: refusal.status,
+          cause: refusal.cause,
+          code: code,
+        );
 }

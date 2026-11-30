@@ -152,6 +152,15 @@ abstract final class Redaction {
     return stripped == text ? error : stripped;
   }
 
+  /// [error] itself, or a [FormatException] of its message alone when it is
+  /// one.
+  ///
+  /// A [FormatException] prints a part of the source it could not read, which
+  /// can be a response body or a queued payload, and hold what the owner keeps
+  /// private (#1134).
+  static Object withoutSource(Object error) =>
+      error is FormatException ? FormatException(error.message) : error;
+
   /// The index of the first ` with [` after `Tried to send Request`, or -1
   /// when there is none or it belongs to a request that bound nothing.
   static int _firstValuesList(String text) {

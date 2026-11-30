@@ -72,12 +72,41 @@ void main() {
       });
     });
 
+    test("toString leaves out the payload and the error, where the owner's "
+        'private values are', () {
+      final text = SyncQueueEntry(
+        id: 'entry_1',
+        payload: AddCopyOperation(
+          collectionId: 'col_1',
+          clientRequestId: 'copy_1',
+          draft: CopyDraft(
+            acquiredOn: PartialDate.year(1987),
+            acquiredFrom: 'Dave',
+            pricePaid: const Money(amount: 4999, currency: 'GBP'),
+            note: 'Signed',
+          ),
+        ).serialized,
+        createdAt: createdAt,
+        status: SyncStatus.failed,
+        retryCount: 2,
+        lastError: 'could not store Signed',
+        lastAttemptAt: createdAt,
+      ).toString();
+
+      for (final private in ['1987', 'Dave', '4999', 'Signed']) {
+        expect(text, isNot(contains(private)), reason: private);
+      }
+      for (final named in ['entry_1', 'failed', 'retryCount: 2']) {
+        expect(text, contains(named));
+      }
+    });
+
     test('operation deserializes the embedded payload', () {
       const add = AddToCollectionOperation(
         localId: 'col_1',
         platformGameId: 'pg_1',
         medium: 'Physical',
-        quantity: 2,
+        copyId: 'copy_1',
         rating: 9,
       );
       final entry = SyncQueueEntry(
@@ -92,7 +121,7 @@ void main() {
       expect(typed.localId, equals('col_1'));
       expect(typed.platformGameId, equals('pg_1'));
       expect(typed.medium, equals('Physical'));
-      expect(typed.quantity, equals(2));
+      expect(typed.copyId, equals('copy_1'));
       expect(typed.rating, equals(9));
     });
 

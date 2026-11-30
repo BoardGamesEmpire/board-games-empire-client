@@ -292,27 +292,416 @@ void main() {
       localId: 'col_1',
       platformGameId: 'pg_1',
       medium: 'Physical',
-      quantity: 1,
     );
 
-    test('round-trips whether the add raised a quantity (#190)', () {
-      const raise = AddToCollectionOperation(
-        localId: 'col_1',
-        platformGameId: 'pg_1',
-        medium: 'Physical',
-        quantity: 2,
-        raised: true,
-      );
+    test(
+      'round-trips whether the add raised an entry already there (#190)',
+      () {
+        const raise = AddToCollectionOperation(
+          localId: 'col_1',
+          platformGameId: 'pg_1',
+          medium: 'Physical',
+          raised: true,
+        );
 
-      final round = AddToCollectionOperation.fromJson(raise.toJson());
+        final round = AddToCollectionOperation.fromJson(raise.toJson());
 
-      expect(round.raised, isTrue);
-    });
+        expect(round.raised, isTrue);
+        expect(round.toJson()['raised'], isTrue);
+      },
+    );
 
     test('leaves the raise flag out of any other add, and reads its absence '
         'as null', () {
       expect(add.toJson().containsKey('raised'), isFalse);
       expect(AddToCollectionOperation.fromJson(add.toJson()).raised, isNull);
+    });
+
+    test('an add queued with a quantity decodes without it', () {
+      final op = AddToCollectionOperation.fromJson(const {
+        'type': 'add_to_collection',
+        'local_id': 'col_1',
+        'platform_game_id': 'pg_1',
+        'medium': 'Physical',
+        'quantity': 3,
+      });
+
+      expect(op.copyId, isNull);
+      expect(op.toJson().containsKey('quantity'), isFalse);
+      expect(op.toJson(), {
+        'type': 'add_to_collection',
+        'local_id': 'col_1',
+        'platform_game_id': 'pg_1',
+        'medium': 'Physical',
+      });
+    });
+
+    test(
+      'keeps the raise flag of an add queued with one, through a decode',
+      () {
+        final op = AddToCollectionOperation.fromJson(const {
+          'type': 'add_to_collection',
+          'local_id': 'col_1',
+          'platform_game_id': 'pg_1',
+          'medium': 'Physical',
+          'quantity': 2,
+          'raised': true,
+        });
+
+        expect(op.raised, isTrue);
+        expect(op.toJson()['raised'], isTrue);
+      },
+    );
+
+    test('round-trips the local id of the copy it makes', () {
+      const withCopy = AddToCollectionOperation(
+        localId: 'col_1',
+        platformGameId: 'pg_1',
+        medium: 'Digital',
+        copyId: 'copy_1',
+        rating: 8,
+        comment: 'fun',
+      );
+
+      final round = AddToCollectionOperation.fromJson(withCopy.toJson());
+
+      expect(round.copyId, 'copy_1');
+      expect(round.rating, 8);
+      expect(round.comment, 'fun');
+      expect(withCopy.toJson()['copy_id'], 'copy_1');
+    });
+  });
+
+  group('UpdateCollectionOperation', () {
+    test('an update queued with only a quantity decodes empty', () {
+      final op = UpdateCollectionOperation.fromJson(const {
+        'type': 'update_collection',
+        'collection_id': 'col_1',
+        'quantity': 4,
+      });
+
+      expect(op.isEmpty, isTrue);
+      expect(op.clear, isEmpty);
+      expect(op.toJson(), {
+        'type': 'update_collection',
+        'collection_id': 'col_1',
+      });
+    });
+
+    test(
+      'an update queued before the clear set decodes as clearing nothing',
+      () {
+        final op = UpdateCollectionOperation.fromJson(const {
+          'type': 'update_collection',
+          'collection_id': 'col_1',
+          'rating': 7,
+        });
+
+        expect(op.clear, isEmpty);
+        expect(op.isEmpty, isFalse);
+        expect(op.toJson().containsKey('clear'), isFalse);
+      },
+    );
+
+    test('a clear round-trips', () {
+      const op = UpdateCollectionOperation(
+        collectionId: 'col_1',
+        favorite: true,
+        clear: {ClearableEntryField.comment, ClearableEntryField.rating},
+      );
+
+      final round = UpdateCollectionOperation.fromJson(
+        jsonDecode(op.serialized) as Map<String, dynamic>,
+      );
+
+      expect(round.clear, {
+        ClearableEntryField.rating,
+        ClearableEntryField.comment,
+      });
+      expect(round.favorite, isTrue);
+      expect(op.toJson()['clear'], ['rating', 'comment']);
+    });
+
+    test('a clear alone is not empty', () {
+      const op = UpdateCollectionOperation(
+        collectionId: 'col_1',
+        clear: {ClearableEntryField.rating},
+      );
+
+      expect(op.isEmpty, isFalse);
+    });
+
+    test('a field with a value is not empty, and none is', () {
+      expect(
+        const UpdateCollectionOperation(
+          collectionId: 'c',
+          comment: 'x',
+        ).isEmpty,
+        isFalse,
+      );
+      expect(
+        const UpdateCollectionOperation(
+          collectionId: 'c',
+          playAgain: false,
+        ).isEmpty,
+        isFalse,
+      );
+      expect(
+        const UpdateCollectionOperation(collectionId: 'c').isEmpty,
+        isTrue,
+      );
+    });
+
+    test('a clear this build does not know fails the decode', () {
+      expect(
+        () => UpdateCollectionOperation.fromJson(const {
+          'type': 'update_collection',
+          'collection_id': 'col_1',
+          'clear': ['playCount'],
+        }),
+        throwsA(isA<FormatException>()),
+      );
+    });
+  });
+
+  group('RemoveFromCollectionOperation', () {
+    test('a removal queued before reasons decodes', () {
+      final op = RemoveFromCollectionOperation.fromJson(const {
+        'type': 'remove_from_collection',
+        'collection_id': 'col_1',
+      });
+
+      expect(op.reason, isNull);
+      expect(op.removedOn, isNull);
+      expect(op.toJson(), {
+        'type': 'remove_from_collection',
+        'collection_id': 'col_1',
+      });
+    });
+
+    test('round-trips a reason and the date it happened', () {
+      final op = RemoveFromCollectionOperation(
+        collectionId: 'col_1',
+        reason: GameRemovalReason.sold,
+        removedOn: PartialDate.month(2024, 6),
+      );
+
+      final round = RemoveFromCollectionOperation.fromJson(
+        jsonDecode(op.serialized) as Map<String, dynamic>,
+      );
+
+      expect(op.toJson()['reason'], 'Sold');
+      expect(op.toJson()['removed_on'], '2024-06');
+      expect(round.reason, GameRemovalReason.sold);
+      expect(round.removedOn, PartialDate.month(2024, 6));
+      expect(round.removedOnAssumed, isFalse);
+      expect(op.toJson().containsKey('removed_on_assumed'), isFalse);
+    });
+
+    test('round-trips that its date was assumed', () {
+      final op = RemoveFromCollectionOperation(
+        collectionId: 'col_1',
+        removedOn: PartialDate.day(2024, 6, 1),
+        removedOnAssumed: true,
+      );
+
+      final round = SyncOperation.deserialize(
+        op.serialized,
+      ) as RemoveFromCollectionOperation;
+
+      expect(round.removedOn, PartialDate.day(2024, 6, 1));
+      expect(round.removedOnAssumed, isTrue);
+      expect(round.serialized, op.serialized);
+    });
+
+    test('a reason this build does not know reads as none', () {
+      final op = RemoveFromCollectionOperation.fromJson(const {
+        'type': 'remove_from_collection',
+        'collection_id': 'col_1',
+        'reason': 'Recycled',
+      });
+
+      expect(op.reason, isNull);
+    });
+  });
+
+  group('AddCopyOperation', () {
+    final op = AddCopyOperation(
+      collectionId: 'col_1',
+      clientRequestId: 'copy_local_1',
+      draft: CopyDraft(
+        condition: GameCondition.likeNew,
+        acquiredOn: PartialDate.day(2019, 3, 2),
+        acquiredFrom: 'a friend',
+        pricePaid: const Money(amount: 4999, currency: 'USD'),
+        currentValue: const Money(amount: 6000, currency: 'USD'),
+        note: 'Signed',
+      ),
+    );
+
+    test('round-trips with its draft, its money and its dates', () {
+      final round = SyncOperation.deserialize(op.serialized);
+
+      expect(round, isA<AddCopyOperation>());
+      final typed = round as AddCopyOperation;
+      expect(typed.collectionId, 'col_1');
+      expect(typed.clientRequestId, 'copy_local_1');
+      expect(typed.draft, op.draft);
+      expect(typed.serialized, op.serialized);
+    });
+
+    test('writes the draft in its wire forms', () {
+      expect(op.toJson(), {
+        'type': 'add_collection_copy',
+        'collection_id': 'col_1',
+        'client_request_id': 'copy_local_1',
+        'draft': {
+          'condition': 'LikeNew',
+          'acquiredOn': '2019-03-02',
+          'acquiredFrom': 'a friend',
+          'pricePaid': {'amount': 4999, 'currency': 'USD'},
+          'currentValue': {'amount': 6000, 'currency': 'USD'},
+          'note': 'Signed',
+        },
+      });
+    });
+
+    test('an empty draft writes nothing', () {
+      const empty = AddCopyOperation(
+        collectionId: 'col_1',
+        clientRequestId: 'copy_local_2',
+        draft: CopyDraft.empty,
+      );
+
+      expect(empty.toJson()['draft'], <String, dynamic>{});
+      expect(
+        (SyncOperation.deserialize(empty.serialized) as AddCopyOperation).draft,
+        CopyDraft.empty,
+      );
+    });
+
+    test(
+      'the local copy is its client request id, and the op names its entry',
+      () {
+        expect(op.copyId, 'copy_local_1');
+        expect(op.recordId, 'col_1');
+        expect(SyncOperation.recordIdOf(op.serialized), 'col_1');
+        expect(op.toJson().containsKey('local_id'), isFalse);
+      },
+    );
+
+    test('toString leaves out the draft', () {
+      for (final private in ['4999', 'a friend', 'Signed', '2019']) {
+        expect(op.toString(), isNot(contains(private)), reason: private);
+      }
+    });
+  });
+
+  group('RemoveCopyOperation', () {
+    final op = RemoveCopyOperation(
+      collectionId: 'col_1',
+      copyId: 'copy_1',
+      reason: GameRemovalReason.traded,
+      removedOn: PartialDate.day(2024, 6, 1),
+    );
+
+    test('round-trips', () {
+      final round = SyncOperation.deserialize(op.serialized);
+
+      expect(round, isA<RemoveCopyOperation>());
+      final typed = round as RemoveCopyOperation;
+      expect(typed.collectionId, 'col_1');
+      expect(typed.copyId, 'copy_1');
+      expect(typed.reason, GameRemovalReason.traded);
+      expect(typed.removedOn, PartialDate.day(2024, 6, 1));
+      expect(typed.serialized, op.serialized);
+    });
+
+    test('writes its reason and date in their wire forms', () {
+      expect(op.toJson(), {
+        'type': 'remove_collection_copy',
+        'collection_id': 'col_1',
+        'copy_id': 'copy_1',
+        'reason': 'Traded',
+        'removed_on': '2024-06-01',
+      });
+    });
+
+    test('a removal with no reason writes none', () {
+      final plain = RemoveCopyOperation(
+        collectionId: 'col_1',
+        copyId: 'copy_1',
+        removedOn: PartialDate.year(2024),
+      );
+
+      expect(plain.toJson().containsKey('reason'), isFalse);
+
+      final round =
+          SyncOperation.deserialize(plain.serialized) as RemoveCopyOperation;
+      expect(round.reason, isNull);
+    });
+
+    test('a payload an earlier build queued, saying it took the last copy, '
+        'still decodes, and is written again without saying so', () {
+      // Earlier builds recorded `emptied`. Nothing reads it any more
+      // (#1134): what a removal took is read off the entry when it matters.
+      final queuedEarlier = {
+        'type': 'remove_collection_copy',
+        'collection_id': 'col_1',
+        'copy_id': 'copy_1',
+        'removed_on': '2024-06-01',
+        'emptied': true,
+      };
+
+      final round = SyncOperation.fromJson(queuedEarlier);
+
+      expect(round, isA<RemoveCopyOperation>());
+      expect((round as RemoveCopyOperation).copyId, 'copy_1');
+      expect(round.removedOn, PartialDate.day(2024, 6, 1));
+      expect(round.toJson(), {
+        'type': 'remove_collection_copy',
+        'collection_id': 'col_1',
+        'copy_id': 'copy_1',
+        'removed_on': '2024-06-01',
+      });
+    });
+
+    test('a date it cannot read fails the decode without quoting it', () {
+      final json = op.toJson()..['removed_on'] = '2024-02-30';
+
+      expect(
+        () => RemoveCopyOperation.fromJson(json),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.toString(),
+            'message',
+            allOf(isNot(contains('2024')), isNot(contains('02-30'))),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'a missing or mistyped date fails the decode as a FormatException',
+      () {
+        final missing = op.toJson()..remove('removed_on');
+        final mistyped = op.toJson()..['removed_on'] = 2024;
+
+        expect(
+          () => RemoveCopyOperation.fromJson(missing),
+          throwsFormatException,
+        );
+        expect(
+          () => RemoveCopyOperation.fromJson(mistyped),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test('names its entry by recordIdOf', () {
+      expect(op.recordId, 'col_1');
+      expect(SyncOperation.recordIdOf(op.serialized), 'col_1');
+      expect(op.toJson().containsKey('local_id'), isFalse);
     });
   });
 
@@ -344,7 +733,6 @@ void main() {
         'local_id': 'col_1',
         'platform_game_id': 'pg_1',
         'medium': 'Physical',
-        'quantity': 1,
       });
       expect(add, isA<AddToCollectionOperation>());
     });
@@ -373,6 +761,27 @@ void main() {
       });
     });
 
+    test('dispatches the copy operations', () {
+      expect(
+        SyncOperation.fromJson(const {
+          'type': 'add_collection_copy',
+          'collection_id': 'col_1',
+          'client_request_id': 'copy_1',
+          'draft': <String, dynamic>{},
+        }),
+        isA<AddCopyOperation>(),
+      );
+      expect(
+        SyncOperation.fromJson(const {
+          'type': 'remove_collection_copy',
+          'collection_id': 'col_1',
+          'copy_id': 'copy_1',
+          'removed_on': '2024-06',
+        }),
+        isA<RemoveCopyOperation>(),
+      );
+    });
+
     test('throws FormatException on an unknown type', () {
       expect(
         () => SyncOperation.fromJson(const {'type': 'not_a_real_op'}),
@@ -386,7 +795,6 @@ void main() {
       localId: 'col_local_1',
       platformGameId: 'pg_1',
       medium: 'Physical',
-      quantity: 1,
     );
     const update = UpdateCollectionOperation(collectionId: 'col_2', rating: 7);
 

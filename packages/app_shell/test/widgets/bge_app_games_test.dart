@@ -178,12 +178,6 @@ _MockGameCollectionRepository _collection({
     ),
   );
   when(
-    () => repository.getCollectionEntry(
-      platformGameId: any(named: 'platformGameId'),
-      medium: any(named: 'medium'),
-    ),
-  ).thenAnswer((_) async => null);
-  when(
     () => repository.addToCollection(
       platformGameId: any(named: 'platformGameId'),
       medium: any(named: 'medium'),
@@ -197,13 +191,16 @@ _MockGameCollectionRepository _collection({
     owned?.add([entry]);
     return (
       entry: entry,
-      syncQueueId: 'sq_1',
-      operation: AddToCollectionOperation(
-        localId: 'gc_1',
-        platformGameId: 'pg_1',
-        medium: medium.toWire(),
-        quantity: 1,
-      ),
+      queued: [
+        (
+          syncQueueId: 'sq_1',
+          operation: AddToCollectionOperation(
+            localId: 'gc_1',
+            platformGameId: 'pg_1',
+            medium: medium.toWire(),
+          ),
+        ),
+      ],
     );
   });
   return repository;
@@ -477,7 +474,6 @@ void main() {
         localId: 'gc_fallback',
         platformGameId: 'pg_fallback',
         medium: 'Physical',
-        quantity: 1,
       ),
     );
   });
