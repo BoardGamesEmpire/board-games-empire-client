@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
+import '../support/nested_page.dart';
+
 Widget _host(
   WidgetTester tester,
   Widget child, {
@@ -1015,6 +1017,229 @@ void main() {
       );
     });
   });
+
+  // A page's pop gives focus back from the page's history, which can't hand
+  // it on from a badge that has gone (#1087). On one navigator below the root
+  // one, and two, as the app's pages are (#1012).
+  for (final deep in [false, true]) {
+    for (final cover in NestedPageCover.values) {
+      group('when the badge of a cover that takes no focus goes under a '
+          '${cover.label}, ${deep ? 'two' : 'one'} deep (#1087)', () {
+        late ValueNotifier<BgeCoverExpansions?> expansions;
+
+        setUp(() => expansions = ValueNotifier(_expansions()));
+        tearDown(() => expansions.dispose());
+
+        Finder button(String label) => find.widgetWithText(TextButton, label);
+
+        Finder tile(String label) => find.byWidgetPredicate(
+          (widget) => widget is BgeCoverTile && widget.label == label,
+        );
+
+        /// The badge on the cover called [label].
+        Finder badgeOf(String label) =>
+            find.descendant(of: tile(label), matching: _badge);
+
+        /// A column of two buttons, [covers] in a row and [after], a button
+        /// of each label, with Azul's the cover whose badge goes, and [gap]
+        /// above and below the row. Before, unless [history] is false, then
+        /// Azul's badge is focused, and brought into view. The page is then
+        /// covered, and the badge goes.
+        ///
+        /// Returns a context inside the cover, to pop it from.
+        Future<BuildContext> loseTheBadge(
+          WidgetTester tester, {
+          List<String> covers = const ['Azul'],
+          List<String> after = const ['After', 'Later'],
+          bool history = true,
+          double gap = 0,
+        }) async {
+          await tester.pumpWidget(
+            hostAtSize(
+              tester,
+              onNestedNavigator(
+                Scaffold(
+                  body: BgeFocusHandoffScope(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final label in ['Before', 'Between'])
+                            TextButton(
+                              onPressed: () {},
+                              child: Text(label),
+                            ),
+                          SizedBox(height: gap),
+                          Row(
+                            children: [
+                              for (final label in covers)
+                                BgeFocusHandoff(
+                                  identity: label,
+                                  child: ValueListenableBuilder(
+                                    valueListenable: expansions,
+                                    builder: (_, expansions, _) => BgeCoverTile(
+                                      label: label,
+                                      expansions: label == 'Azul'
+                                          ? expansions
+                                          : _expansions(),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          SizedBox(height: gap),
+                          for (final label in after)
+                            TextButton(
+                              onPressed: () {},
+                              child: Text(label),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                deep: deep,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (history) {
+            Focus.of(tester.element(find.text('Before'))).requestFocus();
+            await tester.pump();
+          }
+          Focus.of(
+            tester.element(
+              find.descendant(
+                of: badgeOf('Azul'),
+                matching: find.byType(Icon),
+              ),
+            ),
+          ).requestFocus();
+          await tester.pump();
+          expect(focusedIn(badgeOf('Azul')), findsOneWidget);
+          await tester.ensureVisible(badgeOf('Azul'));
+          final above = await coverNestedPage(
+            tester,
+            cover,
+            page: tester.element(find.text('Before')),
+          );
+
+          expansions.value = null;
+          await tester.pump();
+          return above;
+        }
+
+        /// The cover's item takes focus only while focus is handed on from
+        /// it.
+        void expectNoStop(WidgetTester tester) {
+          final item = handoffNodeOf(tester, tile('Azul'));
+          expect(item.canRequestFocus, isFalse);
+          expect(item.skipTraversal, isTrue);
+          expect(item.hasFocus, isFalse);
+        }
+
+        testWidgets('the pop gives focus to the next stop after the cover, '
+            'and Tab goes on from there', (tester) async {
+          final above = await loseTheBadge(tester);
+
+          Navigator.of(above).pop();
+          await tester.pumpAndSettle();
+
+          expect(find.text('above'), findsNothing);
+          expect(badgeOf('Azul'), findsNothing);
+          expect(focusedIn(button('After')), findsOneWidget);
+          expectNoStop(tester);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(focusedIn(button('Later')), findsOneWidget);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pump();
+          expect(
+            focusedIn(button('Between')),
+            findsOneWidget,
+            reason: 'past the cover, which is no stop',
+          );
+        });
+
+        testWidgets('the pop gives focus to the next stop, not to the page', (
+          tester,
+        ) async {
+          final above = await loseTheBadge(tester, history: false);
+
+          Navigator.of(above).pop();
+          await tester.pumpAndSettle();
+
+          expect(focusedIn(button('After')), findsOneWidget);
+          expectNoStop(tester);
+        });
+
+        testWidgets('the pop gives focus to the next cover in its row', (
+          tester,
+        ) async {
+          final above = await loseTheBadge(
+            tester,
+            covers: ['Catan', 'Azul', 'Root'],
+          );
+
+          Navigator.of(above).pop();
+          await tester.pumpAndSettle();
+
+          expect(focusedIn(badgeOf('Root')), findsOneWidget);
+          expectNoStop(tester);
+        });
+
+        for (final (stop, label, after) in const [
+          ('next stop', 'After', ['After', 'Later']),
+          ('stop before', 'Between', <String>[]),
+        ]) {
+          testWidgets('brings the $stop into view when it is off screen', (
+            tester,
+          ) async {
+            final above = await loseTheBadge(tester, after: after, gap: 900);
+            final screen = Offset.zero & tester.view.physicalSize;
+            expect(
+              screen.overlaps(
+                tester.getRect(find.text(label, skipOffstage: false)),
+              ),
+              isFalse,
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(focusedIn(button(label)), findsOneWidget);
+            // As it is drawn: its tap target is taller.
+            final rect = tester.getRect(
+              find.descendant(
+                of: button(label),
+                matching: find.byType(InkWell),
+              ),
+            );
+            expect(rect.intersect(screen), rect);
+          });
+        }
+
+        testWidgets('the pop gives focus to the stop before the cover when '
+            'none comes after', (tester) async {
+          final above = await loseTheBadge(tester, after: []);
+
+          Navigator.of(above).pop();
+          await tester.pumpAndSettle();
+
+          expect(
+            focusedIn(button('Between')),
+            findsOneWidget,
+            reason: 'not the first stop of the page, as Tab goes round',
+          );
+          expectNoStop(tester);
+        });
+      });
+    }
+  }
 
   group('expansions and a missing part (#711)', () {
     testWidgets('the badge is a button named with its count and state', (

@@ -1,11 +1,37 @@
+import 'dart:async' show unawaited;
+
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart'
+    show RenderObjectVisitor, RenderProxyBox;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
+
+import '../support/nested_page.dart';
+
+/// A box whose layout skips its child, as no widget of the app's does.
+class _LayoutSkipped extends SingleChildRenderObjectWidget {
+  const _LayoutSkipped({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLayoutSkipped();
+}
+
+class _RenderLayoutSkipped extends RenderProxyBox {
+  @override
+  void performLayout() => size = constraints.smallest;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {}
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {}
+}
 
 /// A game in these tests: its id and its title.
 typedef _Game = ({String id, String title});
@@ -989,6 +1015,591 @@ void main() {
           same(_controlFocus(tester, 'Game x')),
         );
       });
+    });
+
+    testWidgets('a focused row whose new form takes no focus hands it on to '
+        'the next stop after that (#1087)', (tester) async {
+      final groups = _groups([
+        (_game('a'), _expansionsOf('a', 1)),
+        (_game('c'), _expansionsOf('c', 1)),
+      ]);
+      await tester.pumpWidget(_app(_FoldingList(groups: groups)));
+      await tester.tap(_controlOf('Game a'));
+      await tester.pumpAndSettle();
+      _rowFocus(tester, 'Expansion 0').requestFocus();
+      await tester.pump();
+
+      // One update takes the base game's row, and leaves rows that open
+      // nothing: the expansion's comes to top level as one.
+      groups.value = [
+        (_expansionsOf('a', 1).single, []),
+        (_game('c'), _expansionsOf('c', 1)),
+      ];
+      await tester.pumpWidget(_app(_FoldingList(groups: groups, inert: true)));
+      await tester.pump();
+
+      expect(
+        FocusManager.instance.primaryFocus,
+        same(_controlFocus(tester, 'Game c')),
+      );
+    });
+
+    // A page's pop gives focus back from the page's history, which can't
+    // hand it on from a control that has gone (#1087). On one navigator
+    // below the root one, and two, as the app's pages are (#1012).
+    for (final deep in [false, true]) {
+      for (final cover in NestedPageCover.values) {
+        group('the last expansion going from a row that takes no focus, under '
+            'a ${cover.label}, ${deep ? 'two' : 'one'} deep (#1087)', () {
+          late ValueNotifier<List<(_Game, List<_Game>)>> groups;
+
+          List<(_Game, List<_Game>)> games(Map<String, int> expansions) => [
+            for (final MapEntry(key: id, value: count) in expansions.entries)
+              (_game(id), _expansionsOf(id, count)),
+          ];
+
+          /// The list of [before], at its end if [scrolledToEnd], with the
+          /// control of each of [focused] focused in turn, the last of them
+          /// game a's, then covered, and a sync that makes it the list of
+          /// [after].
+          ///
+          /// Returns a context inside the cover, to pop it from.
+          Future<BuildContext> loseTheControl(
+            WidgetTester tester, {
+            required Map<String, int> before,
+            required Map<String, int> after,
+            List<String> focused = const ['a'],
+            bool scrolledToEnd = false,
+            VoidCallback? onFocused,
+            VoidCallback? onClosed,
+          }) async {
+            groups = _groups(games(before));
+            await tester.pumpWidget(
+              _app(
+                onNestedNavigator(
+                  _FoldingList(groups: groups, inert: true),
+                  deep: deep,
+                ),
+              ),
+            );
+            if (scrolledToEnd) {
+              final position = tester
+                  .state<ScrollableState>(find.byType(Scrollable).first)
+                  .position;
+              position.jumpTo(position.maxScrollExtent);
+              await tester.pump();
+            }
+            for (final id in focused) {
+              _controlFocus(tester, 'Game $id').requestFocus();
+              await tester.pump();
+            }
+            expect(_focusIsIn(tester, _controlOf('Game a')), isTrue);
+            onFocused?.call();
+            final above = await coverNestedPage(
+              tester,
+              cover,
+              page: tester.element(find.byType(_FoldingList)),
+              onClosed: onClosed,
+            );
+
+            groups.value = games(after);
+            await tester.pump();
+            return above;
+          }
+
+          FocusNode? focused() => FocusManager.instance.primaryFocus;
+
+          /// The item's node takes focus only while focus is handed on from
+          /// it.
+          void expectNoStopAt(WidgetTester tester, String title) {
+            final item = handoffNodeOf(tester, find.text(title));
+            expect(item.canRequestFocus, isFalse);
+            expect(item.skipTraversal, isTrue);
+            expect(item.hasFocus, isFalse);
+          }
+
+          /// Opens a dialog from the list, on the root navigator with [root],
+          /// and returns a context inside it.
+          Future<BuildContext> openDialog(
+            WidgetTester tester, {
+            required bool root,
+          }) async {
+            late BuildContext dialog;
+            unawaited(
+              showDialog<void>(
+                context: tester.element(find.byType(_FoldingList)),
+                useRootNavigator: root,
+                builder: (context) {
+                  dialog = context;
+                  return const Text('dialog');
+                },
+              ),
+            );
+            await tester.pumpAndSettle();
+            return dialog;
+          }
+
+          /// Pops the cover, until the frame the hand-off moves the focus in,
+          /// off game x's control or the page, where the pop puts it.
+          Future<void> popUntilHandedOn(
+            WidgetTester tester,
+            BuildContext above,
+          ) async {
+            Navigator.of(above).pop();
+            await tester.pump();
+            final page = FocusScope.of(
+              tester.element(find.byType(_FoldingList)),
+            );
+            final x = _controlFocus(tester, 'Game x');
+            for (
+              var i = 0;
+              i < 100 && (!page.hasFocus || focused() == page || x.hasFocus);
+              i++
+            ) {
+              await tester.pump(const Duration(milliseconds: 16));
+            }
+          }
+
+          Future<void> shiftTab(WidgetTester tester) async {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+            await tester.pump();
+          }
+
+          testWidgets('the pop gives focus to the next stop after the row, '
+              'not to the control focused before', (tester) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'b': 0, 'c': 1},
+              after: {'x': 1, 'a': 0, 'b': 0, 'c': 1},
+              focused: ['x', 'a'],
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(find.text('above'), findsNothing);
+            expect(_controlOf('Game a'), findsNothing);
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+            expectNoStopAt(tester, 'Game a');
+          });
+
+          testWidgets('the pop gives focus to the next stop after the row, '
+              'not to the page', (tester) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1},
+              after: {'x': 1, 'a': 0, 'c': 1},
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+            expectNoStopAt(tester, 'Game a');
+          });
+
+          testWidgets('the pop gives focus to the stop before the row when '
+              'none comes after', (tester) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'y': 1, 'a': 2, 'b': 0},
+              after: {'x': 1, 'y': 1, 'a': 0, 'b': 0},
+              focused: ['x', 'a'],
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(
+              focused(),
+              same(_controlFocus(tester, 'Game y')),
+              reason: 'not the first stop of the page, as Tab goes round',
+            );
+            expectNoStopAt(tester, 'Game a');
+
+            // The page's history is as it was, under the stop it found.
+            groups.value = games({'x': 1, 'b': 0});
+            await tester.pumpAndSettle();
+            expect(focused(), same(_controlFocus(tester, 'Game x')));
+          });
+
+          testWidgets('the stop it finds is the one the page has by then', (
+            tester,
+          ) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+              after: {'x': 1, 'n': 1, 'a': 0, 'd': 1},
+              focused: ['x', 'a'],
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(tester.takeException(), isNull);
+            expect(focused(), same(_controlFocus(tester, 'Game d')));
+          });
+
+          testWidgets("the user's Tab straight after goes on from there, and "
+              'the row is no stop', (tester) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+              after: {'x': 1, 'a': 0, 'c': 1, 'd': 1},
+              focused: ['x', 'a'],
+            );
+
+            Navigator.of(above).pop();
+            await tester.pump();
+            // Until the restore, and not a frame after it.
+            final c = _controlFocus(tester, 'Game c');
+            for (var i = 0; i < 100 && !c.hasPrimaryFocus; i++) {
+              await tester.pump(const Duration(milliseconds: 16));
+            }
+            expect(focused(), same(c));
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+            expect(focused(), same(_controlFocus(tester, 'Game d')));
+
+            await shiftTab(tester);
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+            await shiftTab(tester);
+            expect(focused(), same(_controlFocus(tester, 'Game x')));
+          });
+
+          testWidgets('a hot reload straight after leaves the focus there', (
+            tester,
+          ) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+              after: {'x': 1, 'a': 0, 'c': 1, 'd': 1},
+              focused: ['x', 'a'],
+            );
+
+            await popUntilHandedOn(tester, above);
+            tester.binding.buildOwner!.reassemble(tester.binding.rootElement!);
+            await tester.pumpAndSettle();
+
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+            expectNoStopAt(tester, 'Game a');
+          });
+
+          testWidgets('the row going straight after leaves the focus there', (
+            tester,
+          ) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+              after: {'x': 1, 'a': 0, 'c': 1, 'd': 1},
+              focused: ['x', 'a'],
+            );
+
+            await popUntilHandedOn(tester, above);
+            groups.value = games({'x': 1, 'c': 1, 'd': 1});
+            await tester.pumpAndSettle();
+
+            expect(tester.takeException(), isNull);
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+          });
+
+          for (final root in [false, true]) {
+            testWidgets('a ${root ? 'root' : 'nested'} dialog opened as the '
+                'cover goes keeps the focus, and gives it back there', (
+              tester,
+            ) async {
+              final above = await loseTheControl(
+                tester,
+                before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+                after: {'x': 1, 'a': 0, 'c': 1, 'd': 1},
+                focused: ['x', 'a'],
+              );
+
+              Navigator.of(above).pop();
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('above'), findsOneWidget);
+              final dialog = await openDialog(tester, root: root);
+              expect(FocusScope.of(dialog).hasFocus, isTrue);
+              expectNoStopAt(tester, 'Game a');
+
+              Navigator.of(dialog).pop();
+              await tester.pumpAndSettle();
+              expect(focused(), same(_controlFocus(tester, 'Game c')));
+              expectNoStopAt(tester, 'Game a');
+            });
+
+            testWidgets('a ${root ? 'root' : 'nested'} dialog opened straight '
+                'after keeps the focus, and gives it back there', (
+              tester,
+            ) async {
+              final above = await loseTheControl(
+                tester,
+                before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+                after: {'x': 1, 'a': 0, 'c': 1, 'd': 1},
+                focused: ['x', 'a'],
+              );
+
+              await popUntilHandedOn(tester, above);
+              final dialog = await openDialog(tester, root: root);
+              expect(FocusScope.of(dialog).hasFocus, isTrue);
+              expectNoStopAt(tester, 'Game a');
+
+              Navigator.of(dialog).pop();
+              await tester.pumpAndSettle();
+              expect(focused(), same(_controlFocus(tester, 'Game c')));
+              expectNoStopAt(tester, 'Game a');
+            });
+          }
+
+          testWidgets('focus the opener moves as it closes stays where it is', (
+            tester,
+          ) async {
+            late FocusNode moved;
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+              after: {'x': 1, 'a': 0, 'c': 1, 'd': 1},
+              focused: ['d', 'x', 'a'],
+              onFocused: () => moved = _controlFocus(tester, 'Game d'),
+              onClosed: () => moved.requestFocus(),
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(focused(), same(_controlFocus(tester, 'Game d')));
+            expectNoStopAt(tester, 'Game a');
+          });
+
+          if (cover == NestedPageCover.nestedPage) {
+            testWidgets('focus the user moves during the exit stays where it '
+                'is', (tester) async {
+              final above = await loseTheControl(
+                tester,
+                before: {'x': 1, 'y': 1, 'a': 2, 'c': 1},
+                after: {'x': 1, 'y': 1, 'a': 0, 'c': 1},
+                focused: ['x', 'a'],
+              );
+
+              Navigator.of(above).pop();
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('above'), findsOneWidget);
+              expect(focused(), same(_controlFocus(tester, 'Game x')));
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(focused(), same(_controlFocus(tester, 'Game y')));
+              expectNoStopAt(tester, 'Game a');
+            });
+          }
+
+          testWidgets('a sync straight after that takes the next stop too '
+              "leaves the focus to the page's history, not to the row", (
+            tester,
+          ) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1},
+              after: {'x': 1, 'a': 0, 'c': 1},
+              focused: ['x', 'a'],
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+            groups.value = games({'x': 1, 'a': 0});
+            await tester.pumpAndSettle();
+
+            expect(tester.takeException(), isNull);
+            expect(focused(), same(_controlFocus(tester, 'Game x')));
+            expectNoStopAt(tester, 'Game a');
+          });
+
+          testWidgets('another control lost under a second cover hands on '
+              'from its own row', (tester) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'a': 2, 'c': 1, 'd': 1},
+              after: {'x': 1, 'a': 0, 'c': 1, 'd': 1},
+              focused: ['x', 'a'],
+            );
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+
+            final second = await coverNestedPage(
+              tester,
+              cover,
+              page: tester.element(find.byType(_FoldingList)),
+            );
+            groups.value = games({'x': 1, 'a': 0, 'c': 0, 'd': 1});
+            await tester.pump();
+            Navigator.of(second).pop();
+            await tester.pumpAndSettle();
+
+            expect(focused(), same(_controlFocus(tester, 'Game d')));
+            expectNoStopAt(tester, 'Game a');
+            expectNoStopAt(tester, 'Game c');
+          });
+
+          testWidgets('with no stop left on the page, the row is no stop', (
+            tester,
+          ) async {
+            final above = await loseTheControl(
+              tester,
+              before: {'a': 2, 'b': 0},
+              after: {'a': 0, 'b': 0},
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(tester.takeException(), isNull);
+            expect(
+              focused(),
+              same(FocusScope.of(tester.element(find.byType(_FoldingList)))),
+            );
+            expectNoStopAt(tester, 'Game a');
+          });
+
+          testWidgets('brings the stop before into view when it is off '
+              'screen', (tester) async {
+            final bare = {for (var i = 0; i < 6; i++) 'b$i': 0};
+            final above = await loseTheControl(
+              tester,
+              before: {'x': 1, 'y': 1, ...bare, 'a': 2},
+              after: {'x': 1, 'y': 1, ...bare, 'a': 0},
+              scrolledToEnd: true,
+            );
+            // Built, as a lazy list's cache has it, above what is shown.
+            final viewport = find.byType(Viewport, skipOffstage: false).first;
+            expect(
+              tester.getRect(find.text('Game y', skipOffstage: false)).bottom,
+              lessThan(tester.getRect(viewport).top),
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(focused(), same(_controlFocus(tester, 'Game y')));
+            final control = tester.getRect(
+              find.descendant(
+                of: _controlOf('Game y'),
+                matching: find.byType(InkWell),
+              ),
+            );
+            expect(
+              control.top,
+              greaterThanOrEqualTo(tester.getRect(viewport).top),
+            );
+            expect(
+              control.bottom,
+              lessThanOrEqualTo(tester.getRect(viewport).bottom),
+            );
+          });
+
+          testWidgets('brings the next stop into view when it is off screen', (
+            tester,
+          ) async {
+            final above = await loseTheControl(
+              tester,
+              before: {
+                'x': 1,
+                'a': 2,
+                for (var i = 0; i < 6; i++) 'b$i': 0,
+                'c': 1,
+              },
+              after: {
+                'x': 1,
+                'a': 0,
+                for (var i = 0; i < 6; i++) 'b$i': 0,
+                'c': 1,
+              },
+              focused: ['x', 'a'],
+            );
+
+            Navigator.of(above).pop();
+            await tester.pumpAndSettle();
+
+            expect(focused(), same(_controlFocus(tester, 'Game c')));
+            final control = tester.getRect(
+              find.descendant(
+                of: _controlOf('Game c'),
+                matching: find.byType(InkWell),
+              ),
+            );
+            expect(control.top, greaterThan(0));
+            expect(
+              control.bottom,
+              lessThanOrEqualTo(
+                tester.getRect(find.byType(_FoldingList)).bottom,
+              ),
+            );
+          });
+        });
+      }
+    }
+
+    testWidgets('a stop that no layout has reached leaves the pop of an inert '
+        "row's lost control to the page's history (#1087)", (tester) async {
+      final expansions = ValueNotifier<BgeCoverExpansions?>(_expansions());
+      addTearDown(expansions.dispose);
+      Widget button(String label) =>
+          TextButton(onPressed: () {}, child: Text(label));
+      await tester.pumpWidget(
+        _app(
+          onNestedNavigator(
+            Scaffold(
+              body: Column(
+                children: [
+                  button('Before'),
+                  BgeFocusHandoffScope(
+                    child: BgeFocusHandoff(
+                      identity: 'a',
+                      child: ValueListenableBuilder(
+                        valueListenable: expansions,
+                        builder: (_, expansions, _) =>
+                            _row('Game a', inert: true, expansions: expansions),
+                      ),
+                    ),
+                  ),
+                  // Tab's order can't be read with it: it has no size.
+                  _LayoutSkipped(child: button('Skipped')),
+                  button('After'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final before = Focus.of(tester.element(find.text('Before')))
+        ..requestFocus();
+      await tester.pump();
+      _controlFocus(tester, 'Game a').requestFocus();
+      await tester.pump();
+      expect(_focusIsIn(tester, _controlOf('Game a')), isTrue);
+      final above = await coverNestedPage(
+        tester,
+        NestedPageCover.nestedPage,
+        page: before.context!,
+      );
+      expansions.value = null;
+      await tester.pump();
+
+      Navigator.of(above).pop();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(_controlOf('Game a'), findsNothing);
+      expect(FocusManager.instance.primaryFocus, same(before));
+      final item = handoffNodeOf(tester, find.text('Game a'));
+      expect(item.canRequestFocus, isFalse);
+      expect(item.skipTraversal, isTrue);
     });
 
     testWidgets('several base games stay open at once, and new pages keep '

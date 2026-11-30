@@ -19,6 +19,9 @@ import 'package:flutter/widgets.dart';
 /// navigator tells its routes that something outside them changed, as
 /// [NavigatorState.didChangeDependencies] does. Only the route's
 /// `isCurrent` is depended on, the narrowest aspect there is.
+///
+/// A page that has to hear of it as it changes reads its own route and
+/// `BgeOuterRoute` instead.
 bool anyRouteOver(BuildContext context) {
   BuildContext? at = context;
   while (at != null && at.mounted) {

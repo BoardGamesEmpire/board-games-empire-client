@@ -935,6 +935,85 @@ void main() {
     });
   });
 
+  // #1012: a shell page's own route stays current under a route on the root
+  // navigator, so the shell says whether one covers it.
+  group('buildAppRouter — a covered navigation shell (#1012)', () {
+    /// What Home is told of the route holding the shell.
+    BgeOuterRouteData outer(WidgetTester tester) => BgeOuterRoute.maybeOf(
+      tester.element(find.text('Home', skipOffstage: false)),
+    )!;
+
+    testWidgets('a shell page is covered while a pop-up is open', (
+      tester,
+    ) async {
+      await pumpRouter(
+        tester,
+        initialState: const AppBootstrapReady(),
+        navigationShellBuilder: (context, location, child) => child,
+      );
+      expect(outer(tester).current, isTrue);
+
+      late BuildContext popUp;
+      unawaited(
+        showBgePopup<void>(
+          tester.element(find.text('Home')),
+          semanticLabel: 'Probe pop-up',
+          builder: (context) {
+            popUp = context;
+            return const Text('pop-up');
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(outer(tester).current, isFalse);
+
+      Navigator.of(popUp).pop();
+      await tester.pumpAndSettle();
+      expect(outer(tester).current, isTrue);
+    });
+
+    testWidgets('a shell page is covered by a page on the root navigator, '
+        'and hears its exit', (tester) async {
+      final router = await pumpRouter(
+        tester,
+        initialState: const AppBootstrapReady(),
+        navigationShellBuilder: (context, location, child) => child,
+        serversBuilder: (_) => const Scaffold(body: Text('Servers')),
+      );
+      expect(outer(tester).above!.status, AnimationStatus.dismissed);
+
+      unawaited(router.push<void>(AppRoutes.servers));
+      await tester.pumpAndSettle();
+      expect(find.text('Servers'), findsOneWidget);
+      expect(outer(tester).current, isFalse);
+      expect(outer(tester).above!.status, AnimationStatus.completed);
+
+      router.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(outer(tester).current, isTrue);
+      expect(outer(tester).above!.status, AnimationStatus.reverse);
+      await tester.pumpAndSettle();
+      expect(outer(tester).above!.status, AnimationStatus.dismissed);
+    });
+
+    testWidgets('a page pushed inside the shell does not cover the shell', (
+      tester,
+    ) async {
+      final router = await pumpRouter(
+        tester,
+        initialState: const AppBootstrapReady(),
+        navigationShellBuilder: (context, location, child) => child,
+      );
+
+      unawaited(router.push<void>(AppRoutes.collectionEntryOf('c1')));
+      await tester.pumpAndSettle();
+
+      expect(router.state.uri.path, '/collection/c1');
+      expect(outer(tester).current, isTrue);
+    });
+  });
+
   group('buildAppRouter — error screen wiring', () {
     testWidgets('retry on the routed error screen calls cubit.retry()', (
       tester,
