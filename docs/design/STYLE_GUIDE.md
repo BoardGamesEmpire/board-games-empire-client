@@ -536,9 +536,10 @@ never `enabled: false`**. A disabled field leaves the focus order, so a
 keyboard or screen-reader user mid-form has the control vanish underneath them
 for the duration of a network call. Read-only keeps it present and readable and
 still closes the keyboard submit path. A field with nothing to choose, one
-option, is read-only too (#797). `BgeTextField` and `BgeDropdownField`
-deliberately expose no `enabled` so two screens cannot make opposite choices
-about the same moment.
+option, is read-only too (#797). So is a number field whose limit leaves no
+number to enter, with a line under it that says why (#1134). `BgeTextField` and
+`BgeDropdownField` deliberately expose no `enabled` so two screens cannot make
+opposite choices about the same moment.
 
 The in-flight signal is carried by `BgeSubmitButton` — label swap plus spinner,
 in a live region — not by greying the form out.

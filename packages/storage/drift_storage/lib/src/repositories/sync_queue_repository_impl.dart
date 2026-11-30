@@ -520,26 +520,14 @@ class SyncQueueRepositoryImpl
   static bool _targets(String payload, String collectionId) =>
       _targetOf(payload) == collectionId;
 
-  /// The collection entry [payload]'s op targets: an entry add's local id, or
-  /// the collection id of any other, a copy's add or removal included. Null
-  /// for a household or event op, which belong to no entry, and for a payload
-  /// that won't decode.
+  /// The collection entry [payload]'s op targets. Null for an op of no entry,
+  /// and for a payload that won't decode.
   static String? _targetOf(String payload) {
-    final SyncOperation op;
     try {
-      op = SyncOperation.deserialize(payload);
+      return SyncOperation.deserialize(payload).collectionEntryId;
     } on Object catch (_) {
       return null;
     }
-    return switch (op) {
-      AddToCollectionOperation() => op.localId,
-      UpdateCollectionOperation() => op.collectionId,
-      RemoveFromCollectionOperation() => op.collectionId,
-      AddCopyOperation() => op.collectionId,
-      RemoveCopyOperation() => op.collectionId,
-      CreateHouseholdOperation() => null,
-      CreateEventOperation() => null,
-    };
   }
 
   @override

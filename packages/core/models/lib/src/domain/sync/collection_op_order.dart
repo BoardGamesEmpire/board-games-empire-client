@@ -64,10 +64,9 @@ class CollectionOpOrder {
 
   bool _entryAddQueued = false;
 
-  /// The copies made by the entry adds and by the copy adds passed so far, by
-  /// their local ids.
-  final Set<String> _madeByEntryAdds = {};
-  final Set<String> _madeByCopyAdds = {};
+  /// How a removal of each copy the adds passed so far made waits, by the
+  /// copy's local id.
+  final Map<String, CollectionOpHold> _removalHolds = {};
 
   /// Whether a removal that waits was passed.
   bool _copyRemovalWaits = false;
@@ -76,19 +75,15 @@ class CollectionOpOrder {
   /// for the next.
   CollectionOpHold next(SyncOperation op) {
     final hold = _holdOf(op);
-    switch (op) {
-      case AddToCollectionOperation(:final copyId):
-        _entryAddQueued = true;
-        if (copyId != null) _madeByEntryAdds.add(copyId);
-      case AddCopyOperation(:final copyId):
-        _madeByCopyAdds.add(copyId);
-      case RemoveCopyOperation():
-        if (hold != CollectionOpHold.none) _copyRemovalWaits = true;
-      case UpdateCollectionOperation() ||
-          RemoveFromCollectionOperation() ||
-          CreateHouseholdOperation() ||
-          CreateEventOperation():
-        break;
+    final isEntryAdd = op is AddToCollectionOperation;
+    if (isEntryAdd) _entryAddQueued = true;
+    if (op.madeCopyId case final copyId?) {
+      _removalHolds[copyId] = isEntryAdd
+          ? CollectionOpHold.withLaterOps
+          : CollectionOpHold.alone;
+    }
+    if (op is RemoveCopyOperation && hold != CollectionOpHold.none) {
+      _copyRemovalWaits = true;
     }
     return hold;
   }
@@ -166,10 +161,8 @@ class CollectionOpOrder {
     if (_copyRemovalWaits && op is AddToCollectionOperation) {
       return CollectionOpHold.withLaterOps;
     }
-    final copyId = op is RemoveCopyOperation ? op.copyId : null;
-    if (_madeByEntryAdds.contains(copyId)) return CollectionOpHold.withLaterOps;
-    if (_madeByCopyAdds.contains(copyId)) return CollectionOpHold.alone;
-    return CollectionOpHold.none;
+    final hold = op is RemoveCopyOperation ? _removalHolds[op.copyId] : null;
+    return hold ?? CollectionOpHold.none;
   }
 
   /// Whether [op]'s request names its entry by id. An entry add's names the
@@ -185,7 +178,7 @@ class CollectionOpOrder {
   };
 }
 
-/// The collection entry an op is for.
+/// The collection entry an op is for, and the copy it made.
 extension CollectionEntryOfOp on SyncOperation {
   /// The id the op holds for its collection entry, or null for an op of no
   /// entry. A switch over every op, so that a new one has to answer it.
@@ -196,5 +189,17 @@ extension CollectionEntryOfOp on SyncOperation {
     AddCopyOperation(:final collectionId) ||
     RemoveCopyOperation(:final collectionId) => collectionId,
     CreateHouseholdOperation() || CreateEventOperation() => null,
+  };
+
+  /// The id of the copy the op made here when it was queued, or null when it
+  /// made none. A switch over every op, so that a new one has to answer it.
+  String? get madeCopyId => switch (this) {
+    AddToCollectionOperation(:final copyId) => copyId,
+    AddCopyOperation(:final copyId) => copyId,
+    UpdateCollectionOperation() ||
+    RemoveFromCollectionOperation() ||
+    RemoveCopyOperation() ||
+    CreateHouseholdOperation() ||
+    CreateEventOperation() => null,
   };
 }

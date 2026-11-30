@@ -91,7 +91,10 @@ CollectionEntrySnapshot replayCollectionOps(
           revive(
             copyId == null
                 ? null
-                : _localCopy(copyId, CopyDraft.empty, queuedOp.createdAt),
+                : CopyDraft.empty.toLocalCopy(
+                    id: copyId,
+                    createdAt: queuedOp.createdAt,
+                  ),
           );
         }
         entry = entry.copyWith(
@@ -119,7 +122,10 @@ CollectionEntrySnapshot replayCollectionOps(
         if (entry.isDeleted) break;
         entry = entry.copyWith(deletedAt: now, quantity: listed() + unlisted);
       case AddCopyOperation(:final clientRequestId, :final draft):
-        final copy = _localCopy(clientRequestId, draft, queuedOp.createdAt);
+        final copy = draft.toLocalCopy(
+          id: clientRequestId,
+          createdAt: queuedOp.createdAt,
+        );
         if (entry.isDeleted) {
           revive(copy);
         } else {
@@ -146,18 +152,3 @@ CollectionEntrySnapshot replayCollectionOps(
     copies: copies.values.toList(),
   );
 }
-
-/// The copy an add queued at [queuedAt] made here, under [id]: what
-/// `CollectionCopiesDao.insertLocal` stores for one.
-CollectionCopy _localCopy(String id, CopyDraft draft, DateTime queuedAt) =>
-    CollectionCopy(
-      id: id,
-      condition: draft.condition,
-      acquiredOn: draft.acquiredOn,
-      acquiredFrom: draft.acquiredFrom,
-      pricePaid: draft.pricePaid,
-      currentValue: draft.currentValue,
-      note: draft.note,
-      createdAt: queuedAt,
-      isLocalOnly: true,
-    );

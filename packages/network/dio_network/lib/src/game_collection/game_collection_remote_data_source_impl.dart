@@ -17,14 +17,15 @@ import 'package:network_interface/network_interface.dart';
 /// - [alreadyRemoved] — a `DELETE`. The backend's delete filter includes
 ///   `deletedAt: null`, so a re-sent removal 404s from a server that has
 ///   already done the work. Completion, not failure.
-/// - [missingRow] — a single-entry read, a patch, or an add. The row (or, for
-///   an add, the platform game / release) genuinely does not exist for this
-///   actor. Permanent.
-/// - [copyRow] — a request to a copy route (#1134). It names a row, but which
-///   one is the body's to say, by its code: the copy, the entry, or another
-///   row the server could not find. The code is required, because Nest answers
-///   an unmatched route with an enveloped 404 too, and that one carries
-///   `ROUTE_NOT_FOUND`, or none. See [_CollectionFailures.refused].
+/// - [missingRow] — a patch or an add. The row (or, for an add, the platform
+///   game / release) genuinely does not exist for this actor. Permanent.
+/// - [codedRow] — a single-entry read, or a request to a copy route (#1134).
+///   It names a row, but which one is the body's to say, by its code: the
+///   copy, the entry, or another row the server could not find. The code is
+///   required, because Nest answers an unmatched route with an enveloped 404
+///   too, and that one carries `ROUTE_NOT_FOUND`, or none. The read needs it
+///   because the drain settles an entry the read calls gone as removed, and
+///   drops its row. See [_CollectionFailures.refused].
 /// - [unreachableEndpoint] — the **collection list**. An authenticated user's
 ///   collection is never absent: the route always exists, and an empty
 ///   collection is a 200 with an empty array. So a 404 here is a routing or
@@ -35,7 +36,7 @@ import 'package:network_interface/network_interface.dart';
 enum _NotFoundMeaning {
   missingRow,
   alreadyRemoved,
-  copyRow,
+  codedRow,
   unreachableEndpoint,
 }
 
@@ -138,7 +139,7 @@ class GameCollectionRemoteDataSourceImpl
     _checkEntryId(id);
 
     const action = 'Collection fetch';
-    const failures = _CollectionFailures(_NotFoundMeaning.missingRow);
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
     final response = await sendForJson(
       () => _dio.get<String>(
         '$_basePath/$id',
@@ -303,7 +304,7 @@ class GameCollectionRemoteDataSourceImpl
     );
 
     const action = 'Collection copy add';
-    const failures = _CollectionFailures(_NotFoundMeaning.copyRow);
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
     final response = await sendForJson(
       () => _dio.post<String>(
         '$_basePath/$entryId/copies',
@@ -327,7 +328,7 @@ class GameCollectionRemoteDataSourceImpl
     _checkCopyId(copyId);
 
     const action = 'Collection copy remove';
-    const failures = _CollectionFailures(_NotFoundMeaning.copyRow);
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
     final response = await sendForJson(
       () => _dio.delete<String>(
         '$_basePath/$entryId/copies/$copyId',
@@ -679,7 +680,7 @@ final class _CollectionFailures
         statusCode: refusal.status,
         cause: refusal.cause,
       ),
-      _NotFoundMeaning.copyRow => switch (code) {
+      _NotFoundMeaning.codedRow => switch (code) {
         CollectionErrorCode.copyNotFound => GameCollectionCopyNotFoundException(
           refusal.message,
           statusCode: refusal.status,

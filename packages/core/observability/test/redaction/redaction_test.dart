@@ -244,6 +244,22 @@ void main() {
     });
   });
 
+  group('Redaction.withoutSource', () {
+    test('keeps the message of a FormatException and drops its source', () {
+      final out = Redaction.withoutSource(
+        const FormatException('Unexpected end of input', '{"note":"Signed', 9),
+      );
+
+      expect(out, isA<FormatException>());
+      expect('$out', 'FormatException: Unexpected end of input');
+    });
+
+    test('returns any other error itself', () {
+      final error = StateError('not a format');
+      expect(Redaction.withoutSource(error), same(error));
+    });
+  });
+
   group('Redaction.maskMiddle', () {
     test('defaults keep one char on each end', () {
       expect(Redaction.maskMiddle('secret'), 's****t');

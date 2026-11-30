@@ -261,7 +261,7 @@ void main() {
   // statement about a row. With the body arriving as a `String`, that check
   // has to probe it — otherwise every application 404 reads as unreachable.
   group('the 404 envelope check survives a String body', () {
-    test('an application 404 on a single entry is a missing row', () async {
+    test('an application 404 on an update is a missing row', () async {
       final remote = remoteOver(
         cannedDio(
           body: _envelope(
@@ -274,7 +274,7 @@ void main() {
       );
 
       await expectLater(
-        remote.fetchEntry('gc_1'),
+        remote.updateEntry(id: 'gc_1', rating: 3),
         throwsA(isA<GameCollectionNotFoundException>()),
       );
     });
@@ -286,7 +286,7 @@ void main() {
       );
 
       await expectLater(
-        remote.fetchEntry('gc_1'),
+        remote.updateEntry(id: 'gc_1', rating: 3),
         throwsA(isA<GameCollectionRemoteTransientException>()),
       );
     });
@@ -479,6 +479,55 @@ void main() {
       'message': 'errors.game_collection.rejected',
       if (enveloped) 'error': error,
       'code': ?code,
+    });
+
+    // The read of one entry needs the code too: the drain settles an entry it
+    // calls gone as removed, and drops the row it has.
+    group('fetchEntry', () {
+      Future<Object?> read(String body, {int statusCode = 404}) =>
+          remoteOver(cannedDio(body: body, statusCode: statusCode)).fetchEntry(
+            'gc_1',
+          );
+
+      test('a 404 that names the entry is the entry missing', () async {
+        await expectLater(
+          read(coded(404, 'COLLECTION_ENTRY_NOT_FOUND')),
+          throwsA(
+            isA<GameCollectionNotFoundException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              404,
+            ),
+          ),
+        );
+      });
+
+      for (final (name, code) in [
+        ('no code', null),
+        ("Nest's route-not-found code", 'ROUTE_NOT_FOUND'),
+        ('a code this build does not know', 'COLLECTION_FROM_THE_FUTURE'),
+      ]) {
+        test('an enveloped 404 with $name is transient, never the entry '
+            'missing', () async {
+          await expectLater(
+            read(coded(404, code)),
+            throwsA(
+              isA<GameCollectionRemoteTransientException>().having(
+                (e) => e.statusCode,
+                'statusCode',
+                404,
+              ),
+            ),
+          );
+        });
+      }
+
+      test('a proxy 404 is transient', () async {
+        await expectLater(
+          read(_kHtml),
+          throwsA(isA<GameCollectionRemoteTransientException>()),
+        );
+      });
     });
 
     // Every call that sends a copy request, each over a real Dio that answers
@@ -721,7 +770,7 @@ void main() {
       );
     });
 
-    test('the entry routes keep their 404 rules, whatever the code', () async {
+    test('the entry writes keep their 404 rules, whatever the code', () async {
       final remote = remoteOver(
         cannedDio(
           body: coded(404, 'COLLECTION_COPY_NOT_FOUND'),
@@ -732,10 +781,6 @@ void main() {
       await expectLater(
         remote.removeEntry('gc_1'),
         throwsA(isA<GameCollectionAlreadyRemovedException>()),
-      );
-      await expectLater(
-        remote.fetchEntry('gc_1'),
-        throwsA(isA<GameCollectionNotFoundException>()),
       );
       await expectLater(
         remote.updateEntry(id: 'gc_1', rating: 3),

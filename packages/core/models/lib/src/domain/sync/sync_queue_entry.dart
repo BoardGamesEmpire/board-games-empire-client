@@ -64,4 +64,13 @@ abstract class SyncQueueEntry with _$SyncQueueEntry {
   /// it and nothing drops it until someone retries or discards it by hand
   /// (#190). The rule `SyncQueueRepository.watchStuckEntries` lists by.
   bool get isStuck => isExhausted && status != SyncStatus.completed;
+
+  /// Names the entry and where it stands, and leaves out [payload] and
+  /// [lastError]. A payload holds what its owner alone may read, such as a
+  /// copy's price and note (#1134), and a printed object can reach a log or a
+  /// crash report.
+  @override
+  String toString() =>
+      'SyncQueueEntry(id: $id, createdAt: $createdAt, status: ${status.name}, '
+      'retryCount: $retryCount, lastAttemptAt: $lastAttemptAt)';
 }

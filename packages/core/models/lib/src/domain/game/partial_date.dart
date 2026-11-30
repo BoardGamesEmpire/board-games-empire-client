@@ -37,7 +37,7 @@ final class PartialDate {
     return PartialDate._(year, null, null);
   }
 
-  const PartialDate._(this.year, this._month, this._day);
+  const PartialDate._(this.year, this.month, this.day);
 
   /// The date [text] writes, or null when it is not one: `YYYY`, `YYYY-MM` or
   /// `YYYY-MM-DD`, all digits and padded, and a day that exists.
@@ -72,29 +72,27 @@ final class PartialDate {
   static final RegExp _pattern = RegExp(r'^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$');
 
   final int year;
-  final int? _month;
-  final int? _day;
 
   /// The month, 1 to 12, or null when only the year is known.
-  int? get month => _month;
+  final int? month;
 
   /// The day of the month, or null when it is not known.
-  int? get day => _day;
+  final int? day;
 
-  DatePrecision get precision => switch ((_month, _day)) {
+  DatePrecision get precision => switch ((month, day)) {
     (null, _) => DatePrecision.year,
     (_, null) => DatePrecision.month,
     _ => DatePrecision.day,
   };
 
   /// The first day the date could mean, at UTC midnight.
-  DateTime get firstDay => DateTime.utc(year, _month ?? 1, _day ?? 1);
+  DateTime get firstDay => DateTime.utc(year, month ?? 1, day ?? 1);
 
   /// The last day the date could mean, at UTC midnight: the day itself, the
   /// month's end or December 31.
   DateTime get lastDay => switch (precision) {
     DatePrecision.day => firstDay,
-    DatePrecision.month => DateTime.utc(year, _month!, _daysIn(year, _month)),
+    DatePrecision.month => DateTime.utc(year, month!, _daysIn(year, month!)),
     DatePrecision.year => DateTime.utc(year, 12, 31),
   };
 
@@ -110,8 +108,8 @@ final class PartialDate {
     final y = year.toString().padLeft(4, '0');
     return switch (precision) {
       DatePrecision.year => y,
-      DatePrecision.month => '$y-${_two(_month!)}',
-      DatePrecision.day => '$y-${_two(_month!)}-${_two(_day!)}',
+      DatePrecision.month => '$y-${_two(month!)}',
+      DatePrecision.day => '$y-${_two(month!)}-${_two(day!)}',
     };
   }
 
@@ -119,11 +117,11 @@ final class PartialDate {
   bool operator ==(Object other) =>
       other is PartialDate &&
       other.year == year &&
-      other._month == _month &&
-      other._day == _day;
+      other.month == month &&
+      other.day == day;
 
   @override
-  int get hashCode => Object.hash(year, _month, _day);
+  int get hashCode => Object.hash(year, month, day);
 
   /// Names the precision and not the date: a date is the owner's own record,
   /// and must not reach a log or a crash report through a printed value.

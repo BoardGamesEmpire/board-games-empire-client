@@ -49,9 +49,9 @@ _Avoid_: Household collection, household library, shared games, household invent
 The games an event's attendees have offered to bring to it, each one copy from the
 offering attendee's own **collection**. It belongs to one event, not to a household,
 and is unrelated to a household's **pool**: a game joins it only by being offered, and
-leaves when it is taken back. Nominations for the event are made from it. The code calls
-it the pool and its rows offered games. On the event's screen it is the Games tab's
-**Pool** sub-tab, where the Games tab above it says which pool (#945).
+leaves when its attendee takes the offer back. Nominations for the event are made from
+it. The code calls it the pool and its rows offered games. On the event's screen it is
+the Games tab's **Pool** sub-tab, where the Games tab above it says which pool (#945).
 _Avoid_: Pool (unqualified, in an event context, except as that sub-tab's label), event
 collection, event library
 
@@ -90,9 +90,16 @@ When, where from and for how much a user got a copy. Its date is known as well a
 user knows it: a year, a month or a day.
 _Avoid_: Purchase, for a gift or trade
 
+**Removal**:
+Recording that a user no longer owns a copy, with its date and optionally a reason such
+as sold or traded. A removal is a copy's: an entry is removed with its last owned copy,
+and gets its history back if the user adds the game again.
+_Avoid_: Delete, tombstone, resurrection
+
 **Taken back**:
 A copy or rating change the user says never happened. It counts as neither owned nor
-removed, and can be restored.
+removed, and can be restored. Not a game taken back from an event's **games pool**: that
+offer was made, and is over.
 _Avoid_: Deleted, or retracted, in prose. Code names it `retractedAt`.
 
 **Visibility**:

@@ -582,9 +582,8 @@ class GameCollectionRepositoryImpl
 
         final copyId = cuid();
         await _copies.insertLocal(
-          entryId: entryId,
-          copyId: copyId,
-          createdAt: now,
+          entryId,
+          CopyDraft.empty.toLocalCopy(id: copyId, createdAt: now),
         );
         copiesToAdd--;
         queued.add(
@@ -710,14 +709,19 @@ class GameCollectionRepositoryImpl
     checkNotDisposed();
     final clearsRating = clear.contains(ClearableEntryField.rating);
     final clearsComment = clear.contains(ClearableEntryField.comment);
+    UpdateCollectionOperation updateOf(String collectionId) =>
+        UpdateCollectionOperation(
+          collectionId: collectionId,
+          rating: rating,
+          playAgain: playAgain,
+          favorite: favorite,
+          comment: comment,
+          clear: clear,
+        );
     // Nothing set and nothing cleared is an update with nothing in it: the
     // transport rejects that as an empty patch, so queueing it would leave
     // an operation that can never be delivered.
-    if (rating == null &&
-        playAgain == null &&
-        favorite == null &&
-        comment == null &&
-        clear.isEmpty) {
+    if (updateOf(id).isEmpty) {
       throw ArgumentError.value(
         null,
         'fields',
@@ -760,15 +764,7 @@ class GameCollectionRepositoryImpl
         at: now,
       );
 
-      final operation = UpdateCollectionOperation(
-        collectionId: target,
-        rating: rating,
-        playAgain: playAgain,
-        favorite: favorite,
-        comment: comment,
-        clear: clear,
-      );
-      final queued = await _syncQueue.enqueue(operation);
+      final queued = await _enqueue(updateOf(target));
 
       final row =
           await (_db.select(
@@ -777,8 +773,8 @@ class GameCollectionRepositoryImpl
               .getSingle();
       return (
         entry: _mapRow(row),
-        syncQueueId: queued.id,
-        operation: operation,
+        syncQueueId: queued.syncQueueId,
+        operation: queued.operation,
       );
     });
   }
@@ -821,13 +817,13 @@ class GameCollectionRepositoryImpl
         at: now,
       );
 
-      final operation = RemoveFromCollectionOperation(
-        collectionId: target,
-        reason: reason,
-        removedOn: removedOn ?? today(),
+      return _enqueue(
+        RemoveFromCollectionOperation(
+          collectionId: target,
+          reason: reason,
+          removedOn: removedOn ?? today(),
+        ),
       );
-      final queued = await _syncQueue.enqueue(operation);
-      return (syncQueueId: queued.id, operation: operation);
     });
   }
 
@@ -838,7 +834,9 @@ class GameCollectionRepositoryImpl
   }
 
   /// Queues [operation] and returns it with its queue entry's id.
-  Future<QueuedCollectionOp> _enqueue(SyncOperation operation) async {
+  Future<({String syncQueueId, T operation})> _enqueue<T extends SyncOperation>(
+    T operation,
+  ) async {
     final queued = await _syncQueue.enqueue(operation);
     return (syncQueueId: queued.id, operation: operation);
   }
@@ -854,10 +852,8 @@ class GameCollectionRepositoryImpl
     // The copy's id and the add's idempotency key, so it is minted once.
     final copyId = cuid();
     await _copies.insertLocal(
-      entryId: entryId,
-      copyId: copyId,
-      draft: draft,
-      createdAt: at,
+      entryId,
+      draft.toLocalCopy(id: copyId, createdAt: at),
     );
     return _enqueue(
       AddCopyOperation(
@@ -1083,11 +1079,7 @@ class GameCollectionRepositoryImpl
   }) async {
     checkNotDisposed();
     return _purgingTransaction(() async {
-      final local =
-          await (_db.select(_db.gameCollectionsTable)..where(
-                (t) => t.id.equals(collectionId) & t.userId.equals(_userId),
-              ))
-              .getSingleOrNull();
+      final local = await _anyRow(collectionId);
       if (local != null) {
         await _settleRemoved(
           _mapRow(
@@ -1130,28 +1122,17 @@ class GameCollectionRepositoryImpl
         // Nothing it did can be read back, so there is nothing to undo.
         return _syncQueue.discardStuck(entry.id);
       }
-      final target = switch (op) {
-        AddToCollectionOperation(:final localId) => localId,
-        UpdateCollectionOperation(:final collectionId) => collectionId,
-        RemoveFromCollectionOperation(:final collectionId) => collectionId,
-        AddCopyOperation(:final collectionId) => collectionId,
-        RemoveCopyOperation(:final collectionId) => collectionId,
-        CreateHouseholdOperation() => throw ArgumentError.value(
+      final target = op.collectionEntryId;
+      if (target == null) {
+        throw ArgumentError.value(
           syncQueueId,
           'syncQueueId',
-          'names a household op; HouseholdRepository discards those',
-        ),
-        CreateEventOperation() => throw ArgumentError.value(
-          syncQueueId,
-          'syncQueueId',
-          'names an event op; EventRepository discards those',
-        ),
-      };
+          'names a household or event op; their own repositories discard '
+              'those',
+        );
+      }
 
-      final row =
-          await (_db.select(_db.gameCollectionsTable)
-                ..where((t) => t.id.equals(target) & t.userId.equals(_userId)))
-              .getSingleOrNull();
+      final row = await _anyRow(target);
       // Placed against the op delivered last, as a rebuild places them
       // ([_rebuild]): an op queued before that one was moved past, and the
       // stored row does not show what it did. `shown` is the ops it does
@@ -1176,7 +1157,7 @@ class GameCollectionRepositoryImpl
         isShown: shown.contains(entry.id),
         later: later,
       );
-      final madeCopy = _copyMadeBy(op);
+      final madeCopy = op.madeCopyId;
       final doomed = [
         for (final queuedOp in later)
           if (takesLaterOps ||
@@ -1373,7 +1354,7 @@ class GameCollectionRepositoryImpl
     var deletedAt = row.deletedAt;
     switch (op) {
       case AddCopyOperation() || AddToCollectionOperation():
-        final copyId = _copyMadeBy(op);
+        final copyId = op.madeCopyId;
         if (copyId == null) break;
         final copy = await _copies.find(entryId: row.id, copyId: copyId);
         if (copy == null) break;
@@ -1483,7 +1464,7 @@ class GameCollectionRepositoryImpl
     }
 
     final keptCopies = {
-      for (final queuedOp in kept) ?_copyMadeBy(queuedOp.operation),
+      for (final queuedOp in kept) ?queuedOp.operation.madeCopyId,
     };
     // A removal the row does not show left no mark: one on its copy is a
     // discarded removal's.
@@ -1530,17 +1511,6 @@ class GameCollectionRepositoryImpl
     );
     _mark++;
   }
-
-  /// The id of the copy [op] made here when it was queued, if it made one.
-  static String? _copyMadeBy(SyncOperation op) => switch (op) {
-    AddCopyOperation(:final clientRequestId) => clientRequestId,
-    AddToCollectionOperation(:final copyId) => copyId,
-    UpdateCollectionOperation() ||
-    RemoveFromCollectionOperation() ||
-    RemoveCopyOperation() ||
-    CreateHouseholdOperation() ||
-    CreateEventOperation() => null,
-  };
 
   /// Whether [op] is a removal of the copy [copyId].
   static bool _removes(SyncOperation op, String copyId) =>

@@ -138,17 +138,15 @@ void main() {
   group('insertLocal()', () {
     test('stores what was said about a copy the server has not seen', () async {
       await dao.insertLocal(
-        entryId: _kEntryId,
-        copyId: 'copy-key',
-        draft: CopyDraft(
+        _kEntryId,
+        CopyDraft(
           condition: GameCondition.poor,
           acquiredOn: PartialDate.year(2020),
           acquiredFrom: 'A shop',
           pricePaid: const Money(amount: 100, currency: 'EUR'),
           currentValue: const Money(amount: 200, currency: 'GBP'),
           note: 'Boxed',
-        ),
-        createdAt: _kAt,
+        ).toLocalCopy(id: 'copy-key', createdAt: _kAt),
       );
 
       expect(

@@ -25,31 +25,10 @@ final class CollectionCopiesDao {
             ..where((t) => t.id.equals(copyId) & t.entryId.equals(entryId)))
           .getSingleOrNull();
 
-  /// Adds the copy [draft] describes to [entryId], as one the server has yet
-  /// to see. [copyId] is the id its op is queued under.
-  Future<void> insertLocal({
-    required String entryId,
-    required String copyId,
-    required DateTime createdAt,
-    CopyDraft draft = CopyDraft.empty,
-  }) => _db
-      .into(_db.collectionCopiesTable)
-      .insert(
-        _toCompanion(
-          entryId,
-          CollectionCopy(
-            id: copyId,
-            condition: draft.condition,
-            acquiredOn: draft.acquiredOn,
-            acquiredFrom: draft.acquiredFrom,
-            pricePaid: draft.pricePaid,
-            currentValue: draft.currentValue,
-            note: draft.note,
-            createdAt: createdAt,
-            isLocalOnly: true,
-          ),
-        ),
-      );
+  /// Adds [copy], which the server has yet to see ([CopyDraft.toLocalCopy]),
+  /// to [entryId].
+  Future<void> insertLocal(String entryId, CollectionCopy copy) =>
+      _db.into(_db.collectionCopiesTable).insert(_toCompanion(entryId, copy));
 
   /// Every copy stored for [entryId], one being removed included, by id.
   Future<List<CollectionCopy>> ofEntry(String entryId) async {

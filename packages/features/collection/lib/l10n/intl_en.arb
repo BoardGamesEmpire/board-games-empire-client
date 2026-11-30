@@ -283,19 +283,29 @@
   "@addToCollectionQuantityInvalid": {
     "description": "Error under the add sheet's copies field when what was typed is not a whole number of at least 1: empty, zero, negative, a fraction or not a number."
   },
-  "addToCollectionQuantityTooMany": "{left, plural, =1{You can add 1 copy. An entry holds at most 100.} other{You can add up to {left} copies. An entry holds at most 100.}}",
+  "addToCollectionQuantityTooMany": "{left, plural, =1{You can add 1 copy. An entry holds at most {max}.} other{You can add up to {left} copies. An entry holds at most {max}.}}",
   "@addToCollectionQuantityTooMany": {
-    "description": "Error under the add sheet's copies field when the copies typed are more than the collection entry has room for. An entry is one game on one platform and in one medium, and the user owns at most 100 copies of it at a time, so what is left is 100 less the copies already owned. Never shown with none left: addToCollectionCopiesFull says that.",
+    "description": "Error under the add sheet's copies field when the copies typed are more than the collection entry has room for. An entry is one game on one platform and in one medium, and the user owns at most max copies of it at a time, so what is left is max less the copies already owned. Never shown with none left: addToCollectionCopiesFull says that.",
     "placeholders": {
       "left": {
         "type": "int",
         "example": "7"
+      },
+      "max": {
+        "type": "int",
+        "example": "100"
       }
     }
   },
-  "addToCollectionCopiesFull": "You already have 100 copies of this, which is the most an entry holds.",
+  "addToCollectionCopiesFull": "You already have {max} copies of this, which is the most an entry holds.",
   "@addToCollectionCopiesFull": {
-    "description": "Under the add sheet's copies field when the user already owns 100 copies of the game on the chosen platform and medium, the most a collection entry holds, so none can be added. Read by screen readers as it appears. A submit then is refused, and the same text becomes the field's error."
+    "description": "Under the add sheet's copies field when the user already owns max copies of the game on the chosen platform and medium, the most a collection entry holds, so none can be added. Read by screen readers as it appears. A submit then is refused, and the same text becomes the field's error.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "100"
+      }
+    }
   },
   "addToCollectionQuantityDecrease": "One fewer copy",
   "@addToCollectionQuantityDecrease": {

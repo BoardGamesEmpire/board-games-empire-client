@@ -39,10 +39,10 @@ import 'package:models/domain.dart';
 ///
 /// ## Confirmed
 ///
-/// A pass that reached the server says only that the rows were read from it.
-/// An entry that lists fewer owned copies than its `quantity` was not, so
-/// one such entry leaves the whole export unconfirmed, whatever the last
-/// pass says.
+/// A pass that reached the server can still leave an entry's copies out, as
+/// for one with a change not yet sent. So one entry that lists fewer owned
+/// copies than its `quantity` leaves the whole export unconfirmed, whatever
+/// the last pass says.
 ///
 /// ## Before the read
 ///
@@ -188,7 +188,7 @@ class GameCollectionExporter implements UserDataExporter {
   /// this build cannot read, as an explicit `null`. Enums and dates use their
   /// wire text, as the server carries them, and an amount is its integer in
   /// the currency's smallest unit with the code beside it. A copy the user no
-  /// longer owns is not in `watchCopies`, so is not here.
+  /// longer owns is not passed here.
   Map<String, Object?> _copy(CollectionCopy copy) {
     final release = copy.release;
     return {

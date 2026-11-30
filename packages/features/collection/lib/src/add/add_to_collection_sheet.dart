@@ -39,8 +39,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// confirms moves the entry to the server's id, so the one written here is
 /// gone by then.
 ///
-/// The sheet can be dismissed while an add is under way, and the send can
-/// take as long as the network's connect timeout. The add goes on, and its
+/// The sheet can be dismissed while an add is under way. An add of several
+/// copies is several requests, one after another, so its sends can take longer
+/// than one of the network's connect timeouts. The add goes on, and its
 /// SnackBar shows once it settles, so a dismissed add is never silent: one
 /// whose write fails after the sheet is gone says it wasn't added. A failure
 /// the sheet already showed gets no SnackBar. Nor does one that settles after
@@ -175,8 +176,8 @@ Future<CollectionSync?> showAddToCollectionSheet(
 ///
 /// With no room for another copy, a line under the field says why as soon as
 /// that is known, in place of the note. It is a live region. The field stays
-/// in its place, read-only, with what it held and neither button stepping, as
-/// a field with nothing to choose does (STYLE_GUIDE, "In-flight forms"). The
+/// in its place, read-only, with what it held and neither button stepping
+/// (STYLE_GUIDE, "In-flight forms", on a number field at its limit). The
 /// submit stays enabled, and is refused: the line becomes the field's error,
 /// which is announced as it appears, with focus on the field. The error is set
 /// by the submit, not by the form's validator, which would show it as soon as
@@ -619,9 +620,13 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
             label: l10n.addToCollectionQuantityLabel,
             validationMessages: {
               _quantityInvalid: (_) => l10n.addToCollectionQuantityInvalid,
-              _quantityTooMany: (room) =>
-                  l10n.addToCollectionQuantityTooMany(room as int),
-              _quantityFull: (_) => l10n.addToCollectionCopiesFull,
+              _quantityTooMany: (room) => l10n.addToCollectionQuantityTooMany(
+                room as int,
+                GameCollectionRepository.maxCopies,
+              ),
+              _quantityFull: (_) => l10n.addToCollectionCopiesFull(
+                GameCollectionRepository.maxCopies,
+              ),
             },
           ),
           // Always in its place, drawing nothing unless full: a sibling that
@@ -719,7 +724,7 @@ class _FullNote extends StatelessWidget {
   Widget build(BuildContext context) {
     final message = GameCollectionLocalizations.of(
       context,
-    ).addToCollectionCopiesFull;
+    ).addToCollectionCopiesFull(GameCollectionRepository.maxCopies);
 
     return ReactiveStatusListenableBuilder(
       formControlName: _AddToCollectionSheetState._quantity,

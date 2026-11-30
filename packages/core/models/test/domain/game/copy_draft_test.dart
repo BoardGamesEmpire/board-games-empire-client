@@ -34,6 +34,36 @@ void main() {
       expect(CopyDraft.fromJson(const {'condition': 'Mint'}).condition, isNull);
     });
 
+    test('toLocalCopy is the copy as said, not yet on the server', () {
+      final at = DateTime.utc(2026, 10);
+
+      expect(
+        CopyDraft(
+          condition: GameCondition.acceptable,
+          acquiredOn: PartialDate.year(2019),
+          acquiredFrom: 'Dave',
+          pricePaid: const Money(amount: 1250, currency: 'GBP'),
+          currentValue: const Money(amount: 3175, currency: 'GBP'),
+          note: 'Signed',
+        ).toLocalCopy(id: 'copy_1', createdAt: at),
+        CollectionCopy(
+          id: 'copy_1',
+          condition: GameCondition.acceptable,
+          acquiredOn: PartialDate.year(2019),
+          acquiredFrom: 'Dave',
+          pricePaid: const Money(amount: 1250, currency: 'GBP'),
+          currentValue: const Money(amount: 3175, currency: 'GBP'),
+          note: 'Signed',
+          createdAt: at,
+          isLocalOnly: true,
+        ),
+      );
+      expect(
+        CopyDraft.empty.toLocalCopy(id: 'copy_1', createdAt: at),
+        CollectionCopy(id: 'copy_1', createdAt: at, isLocalOnly: true),
+      );
+    });
+
     test("toString leaves out what is the owner's alone", () {
       final text = CopyDraft(
         condition: GameCondition.acceptable,

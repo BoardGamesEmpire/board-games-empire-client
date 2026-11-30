@@ -1835,6 +1835,65 @@ void main() {
         (await h.entry(add.id)).lastError,
       ]);
     });
+
+    test('a database failure, whose text names the values it was bound '
+        'to', () async {
+      await h.confirmedEntry();
+      final add = await h.queuedCopyAdd(draft: copyDraft);
+      h.collectionRemote.respondRead = (_) => serverSnapshot().copyWith(
+        copies: [
+          const CollectionCopy(id: 'copy-first'),
+          CollectionCopy(
+            id: 'copy-server',
+            acquiredOn: copyDraft.acquiredOn,
+            acquiredFrom: copyDraft.acquiredFrom,
+            pricePaid: copyDraft.pricePaid,
+            currentValue: copyDraft.currentValue,
+            note: copyDraft.note,
+          ),
+        ],
+      );
+      await h.db.customStatement(
+        'CREATE TRIGGER refuse_copies BEFORE INSERT ON collection_copies '
+        "WHEN NEW.note IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+
+      final delivery = await h.sender.deliverEntry(await h.entry(add.id));
+
+      expect(delivery, failed(SyncFailure.localFault));
+      expect(
+        '${(delivery as SyncFailed).error}',
+        contains('From grandma'),
+        reason: 'the failure does name what it was bound to',
+      );
+      // The logger under test records what it is given. The sinks strip the
+      // same values from a logged error.
+      logger.lines.clear();
+      final lastError = (await h.entry(add.id)).lastError;
+      expect(lastError, contains('INSERT INTO "collection_copies"'));
+      expectNothingPrivate([lastError]);
+    });
+
+    test('a refusal that names the values of a failed statement', () async {
+      await h.confirmedEntry();
+      final add = await h.queuedCopyAdd(draft: copyDraft);
+      h.collectionRemote.respondCopy = (_) =>
+          throw const GameCollectionRemotePermanentException(
+            'Causing statement: INSERT INTO copies (note) VALUES (?), '
+            'parameters: From grandma',
+            statusCode: 400,
+          );
+
+      expect(
+        await h.sender.deliverEntry(await h.entry(add.id)),
+        isA<SyncParked>(),
+      );
+
+      logger.lines.clear();
+      final lastError = (await h.entry(add.id)).lastError;
+      expect(lastError, contains('Causing statement'));
+      expectNothingPrivate([lastError]);
+    });
   });
 
   group('an inline send and a retried op for one entry', () {

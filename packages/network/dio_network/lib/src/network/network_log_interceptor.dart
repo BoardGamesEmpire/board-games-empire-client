@@ -132,10 +132,8 @@ final RegExp _uriInText = RegExp(r'[A-Za-z][A-Za-z0-9+.\-]*://[^\s,;)"<>]+');
 /// type produced it, and `runtimeType` names the type.
 Object? _redactedError(Object? error) {
   if (error == null) return null;
-  // A FormatException prints a snippet of its `source` beside its message,
-  // and on a decode failure the source is the response body, which can hold
-  // what the owner keeps private. Only its message is read.
-  final text = error is FormatException ? error.message : '$error';
+  // On a decode failure a FormatException's source is the response body.
+  final text = '${Redaction.withoutSource(error)}';
   return _RedactedTransportError(
     // The type is the diagnosis a transport error offers beside its text.
     '${error.runtimeType}',

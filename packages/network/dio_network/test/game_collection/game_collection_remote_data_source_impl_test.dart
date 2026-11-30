@@ -1072,8 +1072,20 @@ void main() {
       );
     });
 
-    test('a 404 means the row does not exist for this actor', () {
-      stubGetThrows(_dioError(DioExceptionType.badResponse, status: 404));
+    test('a 404 that names the entry means the row does not exist for this '
+        'actor', () {
+      stubGetThrows(
+        _dioError(
+          DioExceptionType.badResponse,
+          status: 404,
+          body: jsonEncode({
+            'statusCode': 404,
+            'message': 'errors.game_collection.not_found',
+            'error': 'Not Found',
+            'code': 'COLLECTION_ENTRY_NOT_FOUND',
+          }),
+        ),
+      );
       expect(
         () => remote.fetchEntry('gc_server_1'),
         throwsA(
@@ -1083,6 +1095,14 @@ void main() {
             404,
           ),
         ),
+      );
+    });
+
+    test('a 404 that names nothing does not', () {
+      stubGetThrows(_dioError(DioExceptionType.badResponse, status: 404));
+      expect(
+        () => remote.fetchEntry('gc_server_1'),
+        throwsA(isA<GameCollectionRemoteTransientException>()),
       );
     });
   });

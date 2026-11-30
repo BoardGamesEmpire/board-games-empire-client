@@ -127,8 +127,9 @@ typedef GameCollectionWithSummary = ({
 ///   errors, timeouts, 401 (a session can expire mid-flight), 407, 408, 429,
 ///   all 5xx, any failure without a response status, and the 4xx the rules
 ///   below carve out — a 403 without the API's error envelope, a 404 without
-///   it, **every** 404 from [fetchCollectionPage], envelope or not, since
-///   that list route is never legitimately absent, and a 409 whose body says
+///   it, a 404 without a known code from [fetchEntry] or a copy route,
+///   **every** 404 from [fetchCollectionPage], envelope or not, since that
+///   list route is never legitimately absent, and a 409 whose body says
 ///   `retryable: true`.
 ///
 ///   That 409 is the backend's answer to a deadlock that outlived its own
@@ -165,10 +166,10 @@ typedef GameCollectionWithSummary = ({
 ///   message, so one that arrives without the envelope came from a proxy or
 ///   WAF rather than the API. An entry the actor may not read is refused as a
 ///   404, not a 403, so no per-call-site reading is needed here (#365).
-/// - [GameCollectionNotFoundException]: a 404 from [fetchEntry], [updateEntry]
-///   or [addToCollection] — the row (or, for an add, the platform game or
-///   release) does not exist for this actor. Permanent. From [addCopy] or
-///   [removeCopy] it is a 404 with the code
+/// - [GameCollectionNotFoundException]: a 404 from [updateEntry] or
+///   [addToCollection] — the row (or, for an add, the platform game or
+///   release) does not exist for this actor. Permanent. From [fetchEntry],
+///   [addCopy] or [removeCopy] it is a 404 with the code
 ///   [CollectionErrorCode.entryNotFound], the same statement about the entry.
 /// - [GameCollectionCopyNotFoundException]: a 404 from [addCopy] or
 ///   [removeCopy] with the code [CollectionErrorCode.copyNotFound]: the copy
@@ -239,13 +240,19 @@ typedef GameCollectionWithSummary = ({
 /// (see [CollectionErrorCode]). The code is read off the body whether or not
 /// the body is the whole error envelope, and a
 /// [GameCollectionRemotePermanentException] carries it as `code`. A code this
-/// build does not know is null. A coded 404 on a copy route is read by its
-/// code: the two rows above, or a permanent failure carrying the code for any
-/// other of the API's row codes, such as a release that is gone.
+/// build does not know is null. A coded 404 on a copy route or from
+/// [fetchEntry] is read by its code: the two rows above, or a permanent
+/// failure carrying the code for any other of the API's row codes, such as a
+/// release that is gone. One without a code, or with a code this build does
+/// not know, is transient: the envelope alone can be an unmatched route's.
 ///
-/// A copy route is told apart from an entry route by the request, not by the
-/// body: the 404 rules of the entry routes stay as they are, and read an
+/// Those routes are told apart from the entry writes by the request, not by
+/// the body: the 404 rules of the entry writes stay as they are, and read an
 /// enveloped 404 as the row whatever its code.
+///
+/// [fetchEntry] needs the code because a caller acts on "gone" by dropping
+/// what it holds: a drain that reads an entry back after a copy op settles one
+/// that is gone as a confirmed removal.
 ///
 /// ### Argument violations are not part of that taxonomy
 ///
@@ -259,8 +266,8 @@ typedef GameCollectionWithSummary = ({
 /// The id check keeps the 404 rules above honest (#121). An id goes into the
 /// path as it stands, and an empty one, or one carrying a slash, a space or a
 /// query, reaches another route or none. Nest answers an unmatched route with
-/// the envelope 404 a missing row gets, so a fetch or an update would report
-/// the row missing, and a removal would report it already removed.
+/// the envelope 404 a missing row gets, so an update would report the row
+/// missing, and a removal would report it already removed.
 abstract class GameCollectionRemoteDataSource {
   /// The backend's `limit` ceiling for this endpoint
   /// (`GAME_COLLECTION_MAX_PAGE_SIZE`). A larger `limit` is rejected with a
@@ -337,7 +344,8 @@ abstract class GameCollectionRemoteDataSource {
   ///
   /// Throws [GameCollectionNotFoundException] if the row does not exist for
   /// this actor (missing, another user's, or outside the actor's read scope —
-  /// the server collapses all three into a 404). An [id] that isn't one path
+  /// the server collapses all three into a 404), which takes a 404 with the
+  /// code [CollectionErrorCode.entryNotFound]. An [id] that isn't one path
   /// segment throws [ArgumentError] before the request.
   Future<GameCollectionWithSummary> fetchEntry(String id);
 
@@ -486,9 +494,12 @@ abstract class GameCollectionRemoteDataSource {
 /// A refusal the collection routes name with a `code` beside their message
 /// (#1134), by the code's own name on the wire.
 ///
-/// Only a code this client acts on is here; one a newer server adds reads as
-/// null from [fromWire], and a refusal carrying it is the same permanent
-/// failure without a code.
+/// Only [entryNotFound] and [copyNotFound] have a failure of their own, from
+/// the routes whose 404 is read by its code. Any other is carried on a
+/// [GameCollectionRemotePermanentException], which says what was refused and
+/// is handled as one without a code is. A code a newer server adds reads as
+/// null from [fromWire], and a refusal carrying it is read as one without a
+/// code.
 enum CollectionErrorCode {
   /// 404: the collection entry is missing, already removed, or not the
   /// actor's, which the 404 never tells apart.

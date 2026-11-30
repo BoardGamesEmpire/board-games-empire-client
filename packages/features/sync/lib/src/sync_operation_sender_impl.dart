@@ -140,7 +140,8 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       if (!await _queue.claim(entry.id, payload: entry.payload)) {
         return const SyncNotClaimed();
       }
-      final error = _withoutPayload(thrown);
+      // A copy op's payload holds what its owner alone may read (#1134).
+      final error = Redaction.withoutSource(thrown);
       _log.warn(
         'A queued payload could not be decoded; counted',
         error: error,
@@ -153,11 +154,6 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     }
     return _dispatch(entry.id, operation);
   }
-
-  /// [error], without the payload a [FormatException] prints a part of. A copy
-  /// op's payload holds what its owner alone may read (#1134).
-  static Object _withoutPayload(Object error) =>
-      error is FormatException ? FormatException(error.message) : error;
 
   SyncDelivery _notClaimed(String entryId, SyncOperation operation) {
     _log.debug(
@@ -602,13 +598,13 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         await _bookkeeping(
           entryId,
           'park',
-          () => _queue.park(entryId, error: '$error'),
+          () => _queue.park(entryId, error: _stored(error)),
         );
       case SyncFailed(:final failure, :final error) when failure.counted:
         await _bookkeeping(
           entryId,
           'count the failed attempt at',
-          () => _queue.markFailed(entryId, error: '$error'),
+          () => _queue.markFailed(entryId, error: _stored(error)),
         );
       case SyncFailed():
         await _bookkeeping(entryId, 'hand back', () => _queue.release(entryId));
@@ -617,6 +613,10 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     }
     return delivery;
   }
+
+  /// [error] as it is kept on the entry. A failed statement's text names the
+  /// values it was bound to, and a copy's are its owner's alone (#1134).
+  static String _stored(Object error) => Redaction.stripBoundValues('$error');
 
   /// A queue write recording an outcome. If it throws, the entry stays
   /// claimed until its lease runs out, then any sender can take it.
