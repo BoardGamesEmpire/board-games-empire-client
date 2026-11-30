@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
@@ -848,6 +849,53 @@ void main() {
     answer.complete(invite('i_1'));
     await sentAndSpinning(tester);
     expect(sent, 1);
+  });
+
+  testWidgets('a mode with focus keeps its place while a send is on its way, '
+      'and has focus again once it has failed (#741)', (tester) async {
+    final handle = tester.ensureSemantics();
+    final answer = Completer<HouseholdInvite>();
+    remote.onSend = (_, _) => answer.future;
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(SendHouseholdInviteScreen.emailKey),
+      'ana@example.com',
+    );
+    final mode = find.byKey(SendHouseholdInviteScreen.modeKey);
+    final segment = Focus.of(
+      tester.element(find.descendant(of: mode, matching: find.text('Person'))),
+    )..requestFocus();
+    await tester.pump();
+    expect(segment.hasPrimaryFocus, isTrue);
+
+    // A mouse, which leaves focus where it is.
+    await tester.ensureVisible(find.byKey(SendHouseholdInviteScreen.submitKey));
+    await tester.tap(
+      find.byKey(SendHouseholdInviteScreen.submitKey),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final park = Focus.of(tester.element(mode));
+    expect(segment.canRequestFocus, isFalse);
+    expect(park.hasPrimaryFocus, isTrue);
+    await tester.pump();
+    expect(
+      find.semantics.byPredicate(
+        (node) =>
+            node.label == 'How to invite' &&
+            node.flagsCollection.isFocused == Tristate.isTrue &&
+            node.flagsCollection.isEnabled == Tristate.isFalse,
+      ),
+      findsOne,
+    );
+
+    answer.completeError(StateError('no'));
+    await tester.pumpAndSettle();
+    expect(segment.hasPrimaryFocus, isTrue);
+    handle.dispose();
   });
 
   // #464: the send outlives the form. Left while it is under way, it still

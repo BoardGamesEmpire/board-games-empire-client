@@ -1066,9 +1066,7 @@ These are not aspirations; each is enforced somewhere.
   focus where it is, and a control with no such wrapper takes a `BgeFocusPark`
   (#741). `BgeSubmitButton` still disables itself while it sends, and inside
   `BgeOnlineOnly` the park keeps its place through that too. Neither is for a
-  text field, which goes read-only. Not built that way yet: the mode segments
-  of create event and of the household invite form, which the form's submit
-  disables and which have no park, so they still drop the focus they have.
+  text field, which goes read-only.
 
 ---
 

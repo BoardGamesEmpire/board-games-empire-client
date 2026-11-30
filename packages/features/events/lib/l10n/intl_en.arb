@@ -3417,7 +3417,7 @@
   },
   "eventCreateWhenTitle": "When",
   "@eventCreateWhenTitle": {
-    "description": "Heading of the section of the new-event form where the person sets when the event happens: how its date is settled, and its dates."
+    "description": "Heading of the section of the new-event form where the person sets when the event happens: how its date is settled, and its dates. A screen reader also reads it as the name of the three choices for how the date is settled, as unavailable, while the event is being created and one of them had focus."
   },
   "eventCreateModeFixed": "One date",
   "@eventCreateModeFixed": {

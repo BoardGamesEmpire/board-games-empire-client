@@ -206,7 +206,12 @@ class _NominationVoteControlState extends State<NominationVoteControl> {
                 ),
               ),
             BgeFocusPark(
-              parkedLabel: l10n.eventsVoteParked(title),
+              // Offline the reason too, as each choice carries it: while the
+              // place is held, this is the node that reads as focused.
+              parkedLabel: [
+                l10n.eventsVoteParked(title),
+                ?BgeConnectivityScope.onlineOnlyReasonOf(context),
+              ].join('\n'),
               child: SegmentedButton<VoteType>(
                 // Nothing is chosen before the viewer votes; after, the chosen
                 // vote pressed again is ignored in [_choose], so it never

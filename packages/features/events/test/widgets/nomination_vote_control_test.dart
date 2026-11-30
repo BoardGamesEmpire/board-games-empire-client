@@ -618,7 +618,7 @@ void main() {
       expect(
         tester.getSemantics(find.byWidget(groupNode(tester, 'n-1'))),
         isSemantics(
-          label: 'Your vote on Catan',
+          label: 'Your vote on Catan\n$_onlineOnlyCopy',
           hasEnabledState: true,
           isEnabled: false,
           isFocused: true,
@@ -627,7 +627,7 @@ void main() {
       // The choices are still nodes of their own, inside it.
       expect(
         find.semantics.descendant(
-          of: find.semantics.byLabel('Your vote on Catan'),
+          of: find.semantics.byLabel('Your vote on Catan\n$_onlineOnlyCopy'),
           matching: find.semantics.byLabel('Against Catan'),
         ),
         findsOne,
@@ -640,7 +640,10 @@ void main() {
       offline.value = false;
       await animate(tester);
       expect(against.hasPrimaryFocus, isTrue);
-      expect(find.semantics.byLabel('Your vote on Catan'), findsNothing);
+      expect(
+        find.semantics.byLabel(RegExp('Your vote on Catan')),
+        findsNothing,
+      );
       handle.dispose();
     });
 
