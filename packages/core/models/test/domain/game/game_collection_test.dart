@@ -9,7 +9,6 @@ GameCollection _make({
   bool isDirty = false,
   bool isLocalOnly = false,
   DateTime? deletedAt,
-  String? releaseId,
 }) => GameCollection(
   id: 'col_1',
   userId: 'user_1',
@@ -19,20 +18,18 @@ GameCollection _make({
   isDirty: isDirty,
   isLocalOnly: isLocalOnly,
   deletedAt: deletedAt,
-  releaseId: releaseId,
   createdAt: _now,
   updatedAt: _now,
 );
 
 void main() {
   group('GameCollection', () {
-    test('defaults: non-deleted, non-dirty, quantity 1, no releaseId', () {
+    test('defaults: non-deleted, non-dirty, quantity 1', () {
       final col = _make();
       expect(col.isDirty, isFalse);
       expect(col.isLocalOnly, isFalse);
       expect(col.isDeleted, isFalse);
       expect(col.quantity, equals(1));
-      expect(col.releaseId, isNull);
       expect(col.deletedAt, isNull);
     });
 
@@ -55,12 +52,20 @@ void main() {
       expect(none.copyWith(favorite: false).hasFavorited, isFalse);
     });
 
-    test('serializes deletedAt and releaseId with camelCase keys', () {
-      final col = _make(deletedAt: _now, releaseId: 'rel_42');
-      final json = col.toJson();
+    test('serializes deletedAt with a camelCase key', () {
+      final json = _make(deletedAt: _now).toJson();
 
       expect(json['deletedAt'], equals(_now.toIso8601String()));
-      expect(json['releaseId'], equals('rel_42'));
+    });
+
+    test('names no release: a copy has its own edition (#1134)', () {
+      expect(_make().toJson().containsKey('releaseId'), isFalse);
+    });
+
+    test('reads a stored row that still carries a release id', () {
+      final json = _make().toJson()..['releaseId'] = 'rel_42';
+
+      expect(GameCollection.fromJson(json), equals(_make()));
     });
 
     test('round-trips with all fields populated', () {
@@ -69,7 +74,6 @@ void main() {
         userId: 'user_2',
         platformGameId: 'pg_2',
         medium: GameMedium.digital,
-        releaseId: 'rel_2',
         quantity: 3,
         rating: 8,
         playCount: 12,

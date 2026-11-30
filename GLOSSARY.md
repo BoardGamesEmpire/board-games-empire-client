@@ -75,10 +75,25 @@ has a **pool**, never a collection.
 _Avoid_: Library, inventory, shelf
 
 **Collection entry**:
-One user's ownership of one game on one platform, in one medium. Keyed by platform game
-and medium, not by game alone: the same title owned physically and digitally, or on
-Tabletop and on Steam, is two entries.
+One game in a user's collection, on one platform and in one medium, with its copies. Keyed
+by platform game and medium, not by game alone: the same title owned physically and
+digitally, or on Tabletop and on Steam, is two entries.
 _Avoid_: Item, game (unqualified, when the ownership record is meant)
+
+**Copy**:
+One physical or digital copy of a game in a collection entry, with its own acquisition,
+condition, edition and removal. A game sold and bought again is two copies.
+_Avoid_: Item, unit, instance
+
+**Acquisition**:
+When, where from and for how much a user got a copy. Its date is known as well as the
+user knows it: a year, a month or a day.
+_Avoid_: Purchase, for a gift or trade
+
+**Taken back**:
+A copy or rating change the user says never happened. It counts as neither owned nor
+removed, and can be restored.
+_Avoid_: Deleted, or retracted, in prose. Code names it `retractedAt`.
 
 **Visibility**:
 Who may see a thing beyond its owner. Six levels, widening: private, household,

@@ -77,7 +77,7 @@ void main() {
         localId: 'col_1',
         platformGameId: 'pg_1',
         medium: 'Physical',
-        quantity: 2,
+        copyId: 'copy_1',
         rating: 9,
       );
       final entry = SyncQueueEntry(
@@ -92,7 +92,7 @@ void main() {
       expect(typed.localId, equals('col_1'));
       expect(typed.platformGameId, equals('pg_1'));
       expect(typed.medium, equals('Physical'));
-      expect(typed.quantity, equals(2));
+      expect(typed.copyId, equals('copy_1'));
       expect(typed.rating, equals(9));
     });
 

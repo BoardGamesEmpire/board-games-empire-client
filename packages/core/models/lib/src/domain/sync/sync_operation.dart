@@ -7,6 +7,9 @@ import 'package:models/src/domain/event/event_type.dart';
 import 'package:models/src/domain/event/game_addition_mode.dart';
 import 'package:models/src/domain/event/vote_quorum_type.dart';
 import 'package:models/src/domain/event/vote_threshold_type.dart';
+import 'package:models/src/domain/game/copy_draft.dart';
+import 'package:models/src/domain/game/game_removal_reason.dart';
+import 'package:models/src/domain/game/partial_date.dart';
 
 /// Sealed hierarchy of operations the sync queue can process.
 ///
@@ -25,6 +28,8 @@ sealed class SyncOperation {
       ),
       RemoveFromCollectionOperation.type =>
         RemoveFromCollectionOperation.fromJson(json),
+      AddCopyOperation.type => AddCopyOperation.fromJson(json),
+      RemoveCopyOperation.type => RemoveCopyOperation.fromJson(json),
       CreateHouseholdOperation.type => CreateHouseholdOperation.fromJson(json),
       CreateEventOperation.type => CreateEventOperation.fromJson(json),
       _ => throw FormatException('Unknown SyncOperation type: "$type"'),
@@ -71,18 +76,21 @@ final class AddToCollectionOperation extends SyncOperation {
     required this.localId,
     required this.platformGameId,
     required this.medium,
-    required this.quantity,
+    this.copyId,
     this.rating,
     this.comment,
     this.raised,
   });
 
+  /// Ignores `quantity` if a payload still carries it. An entry holds copies
+  /// now, not a count (#1134), so an add queued with one decodes as an add
+  /// without it, and is not written back with it.
   factory AddToCollectionOperation.fromJson(Map<String, dynamic> json) =>
       AddToCollectionOperation(
         localId: json['local_id'] as String,
         platformGameId: json['platform_game_id'] as String,
         medium: json['medium'] as String,
-        quantity: json['quantity'] as int,
+        copyId: json['copy_id'] as String?,
         rating: json['rating'] as int?,
         comment: json['comment'] as String?,
         raised: json['raised'] as bool?,
@@ -110,13 +118,17 @@ final class AddToCollectionOperation extends SyncOperation {
   final String localId;
   final String platformGameId;
   final String medium;
-  final int quantity;
+
+  /// The local id of the copy this add makes along with the entry (#1134), so
+  /// the server's answer can replace that copy's local row. Null on an add
+  /// queued before copies, and on one that makes none. Client-internal, like
+  /// [localId]: never sent.
+  final String? copyId;
   final int? rating;
   final String? comment;
 
-  /// True when this add raised the quantity of an entry already in the
-  /// collection, rather than creating the entry or reviving a removed one
-  /// (#190).
+  /// True when this add found the entry already there, rather than creating
+  /// it or reviving a removed one (#190).
   ///
   /// A discard of a raise leaves the entry where it was; a discard of any
   /// other add takes the entry away again. Null on any other add, and on an
@@ -124,6 +136,10 @@ final class AddToCollectionOperation extends SyncOperation {
   /// raise when it follows a queued add that created the entry, and
   /// otherwise as one that created it. Client-internal, like [localId]:
   /// never sent.
+  ///
+  /// Nothing sets it on a new add: an entry holds copies now, not a quantity
+  /// to raise (#1134). It is still read, and written back when set, so an op
+  /// queued with it keeps it through an id remap.
   final bool? raised;
 
   @override
@@ -135,44 +151,79 @@ final class AddToCollectionOperation extends SyncOperation {
     'local_id': localId,
     'platform_game_id': platformGameId,
     'medium': medium,
-    'quantity': quantity,
+    if (copyId != null) 'copy_id': copyId,
     if (rating != null) 'rating': rating,
     if (comment != null) 'comment': comment,
     if (raised != null) 'raised': raised,
   };
 }
 
+/// An entry field an update can clear, to say "no value" rather than leave it
+/// as it is: a null field on [UpdateCollectionOperation] means unchanged.
+///
+/// The JSON names are the enum names, and stay as they are.
+enum ClearableEntryField {
+  rating,
+  comment;
+
+  /// The field [name] names, or null when it is none this build knows.
+  static ClearableEntryField? fromNameOrNull(String name) =>
+      values.asNameMap()[name];
+}
+
 final class UpdateCollectionOperation extends SyncOperation {
   const UpdateCollectionOperation({
     required this.collectionId,
-    this.quantity,
     this.rating,
     this.playAgain,
     this.favorite,
     this.comment,
+    this.clear = const {},
   });
 
   /// Ignores `play_count` and `last_played` if a payload still carries
   /// them. The server owns play history and rejects both on an update
-  /// (#258), so they are not carried forward.
+  /// (#258), so they are not carried forward. The same holds for `quantity`
+  /// (#1134).
+  ///
+  /// A name in `clear` this build does not know fails the decode with a
+  /// [FormatException], like an enum name of [CreateEventOperation]: leaving
+  /// it out would send an update that does less than it was queued to do.
   factory UpdateCollectionOperation.fromJson(Map<String, dynamic> json) =>
       UpdateCollectionOperation(
         collectionId: json['collection_id'] as String,
-        quantity: json['quantity'] as int?,
         rating: json['rating'] as int?,
         playAgain: json['play_again'] as bool?,
         favorite: json['favorite'] as bool?,
         comment: json['comment'] as String?,
+        clear: {
+          for (final name in json['clear'] as List<dynamic>? ?? const [])
+            ClearableEntryField.fromNameOrNull(name as String) ??
+                (throw FormatException(
+                  'UpdateCollectionOperation: no field "$name" can be cleared',
+                )),
+        },
       );
 
   static const String type = 'update_collection';
 
   final String collectionId;
-  final int? quantity;
   final int? rating;
   final bool? playAgain;
   final bool? favorite;
   final String? comment;
+
+  /// The fields this update clears (#1134). A field named here has no value
+  /// afterwards, whatever its own field says.
+  final Set<ClearableEntryField> clear;
+
+  /// True when the update changes nothing: no field set and none cleared.
+  bool get isEmpty =>
+      rating == null &&
+      playAgain == null &&
+      favorite == null &&
+      comment == null &&
+      clear.isEmpty;
 
   @override
   String get recordId => collectionId;
@@ -181,26 +232,45 @@ final class UpdateCollectionOperation extends SyncOperation {
   Map<String, dynamic> toJson() => {
     'type': type,
     'collection_id': collectionId,
-    if (quantity != null) 'quantity': quantity,
     if (rating != null) 'rating': rating,
     if (playAgain != null) 'play_again': playAgain,
     if (favorite != null) 'favorite': favorite,
     if (comment != null) 'comment': comment,
+    if (clear.isNotEmpty)
+      'clear': [
+        for (final field in ClearableEntryField.values)
+          if (clear.contains(field)) field.name,
+      ],
   };
 }
 
 final class RemoveFromCollectionOperation extends SyncOperation {
-  const RemoveFromCollectionOperation({required this.collectionId});
+  const RemoveFromCollectionOperation({
+    required this.collectionId,
+    this.reason,
+    this.removedOn,
+  });
 
+  /// A removal queued before reasons carries neither, and reads as one with
+  /// neither (#1134). A reason this build does not know reads as none.
   factory RemoveFromCollectionOperation.fromJson(Map<String, dynamic> json) =>
       RemoveFromCollectionOperation(
         collectionId: json['collection_id'] as String,
+        reason: GameRemovalReason.fromWireOrNull(json['reason'] as String?),
+        removedOn: PartialDate.fromJsonOrNull(json['removed_on'] as String?),
       );
 
   static const String type = 'remove_from_collection';
 
   final String collectionId;
 
+  /// Why the entry's copies left, when the person said (#1134).
+  final GameRemovalReason? reason;
+
+  /// The date they left, as exactly as the person knows it. Null means the
+  /// server records the day it receives the removal.
+  final PartialDate? removedOn;
+
   @override
   String get recordId => collectionId;
 
@@ -208,6 +278,133 @@ final class RemoveFromCollectionOperation extends SyncOperation {
   Map<String, dynamic> toJson() => {
     'type': type,
     'collection_id': collectionId,
+    'reason': ?reason?.toWire(),
+    'removed_on': ?removedOn?.toWire(),
+  };
+}
+
+// ── Collection copy operations ───────────────────────────────────────
+
+/// Adds a copy to an entry (`POST /game-collections/:id/copies`, #1134).
+///
+/// Enqueued with the local-only copy it makes. [clientRequestId] is the
+/// copy's local id *and* the add's idempotency key: it goes to the server as
+/// `clientRequestId`, and the server answers the copy the first attempt made
+/// instead of adding another. That works only because it never changes for
+/// the life of the op, so every retry carries the same key. Never re-mint it.
+///
+/// Both copy ops name their entry by `collection_id` and have no `local_id`,
+/// so [SyncOperation.recordIdOf] finds the entry, and a remap of the entry's
+/// id reaches them.
+///
+/// The [draft]'s dates and prices are the owner's alone: this class prints
+/// none of them.
+final class AddCopyOperation extends SyncOperation {
+  const AddCopyOperation({
+    required this.collectionId,
+    required this.clientRequestId,
+    required this.draft,
+  });
+
+  factory AddCopyOperation.fromJson(Map<String, dynamic> json) =>
+      AddCopyOperation(
+        collectionId: json['collection_id'] as String,
+        clientRequestId: json['client_request_id'] as String,
+        draft: CopyDraft.fromJson(json['draft'] as Map<String, dynamic>),
+      );
+
+  static const String type = 'add_collection_copy';
+
+  /// The id of the entry the copy joins: a local id until the entry's own add
+  /// is confirmed, then the server's.
+  final String collectionId;
+
+  /// The local id of the copy, and the add's idempotency key.
+  final String clientRequestId;
+
+  /// What the person said about the copy. A field left null is left out of
+  /// the JSON and of the request.
+  final CopyDraft draft;
+
+  /// The local id of the copy this op makes.
+  String get copyId => clientRequestId;
+
+  @override
+  String get recordId => collectionId;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'collection_id': collectionId,
+    'client_request_id': clientRequestId,
+    'draft': {
+      for (final MapEntry(:key, :value) in draft.toJson().entries) key: ?value,
+    },
+  };
+
+  /// Names the entry and the copy, not the draft.
+  @override
+  String toString() =>
+      'AddCopyOperation(collectionId: $collectionId, '
+      'clientRequestId: $clientRequestId)';
+}
+
+/// Records that a copy left an entry (`DELETE /game-collections/:id/copies/
+/// :copyId`, #1134).
+///
+/// [removedOn] is the date the copy left, as exactly as the person knows it.
+/// [emptied] says the removal took the entry's last owned copy, so the
+/// entry goes with it; the server works that out itself, and it is never
+/// sent.
+final class RemoveCopyOperation extends SyncOperation {
+  const RemoveCopyOperation({
+    required this.collectionId,
+    required this.copyId,
+    required this.removedOn,
+    this.reason,
+    this.emptied = false,
+  });
+
+  factory RemoveCopyOperation.fromJson(Map<String, dynamic> json) =>
+      RemoveCopyOperation(
+        collectionId: json['collection_id'] as String,
+        copyId: json['copy_id'] as String,
+        reason: GameRemovalReason.fromWireOrNull(json['reason'] as String?),
+        removedOn: _requiredDate(json['removed_on']),
+        emptied: json['emptied'] as bool? ?? false,
+      );
+
+  static const String type = 'remove_collection_copy';
+
+  /// The date [value] writes, or a [FormatException] when it is missing or is
+  /// not one. The message never holds [value]: a date is the owner's own
+  /// record, and a decode failure can reach a log.
+  static PartialDate _requiredDate(Object? value) =>
+      (value is String ? PartialDate.tryParse(value) : null) ??
+      (throw const FormatException(
+        'RemoveCopyOperation: removed_on is missing or is not a date',
+      ));
+
+  final String collectionId;
+  final String copyId;
+  final GameRemovalReason? reason;
+  final PartialDate removedOn;
+
+  /// True when this removal took the entry's last owned copy. Client-internal:
+  /// a discard reads it to put the entry back, and it is never sent.
+  final bool emptied;
+
+  @override
+  String get recordId => collectionId;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'collection_id': collectionId,
+    'copy_id': copyId,
+    'reason': ?reason?.toWire(),
+    'removed_on': removedOn.toWire(),
+    if (emptied) 'emptied': true,
   };
 }
 
