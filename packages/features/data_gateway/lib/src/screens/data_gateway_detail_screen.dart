@@ -91,8 +91,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// and goes keeps the rest in place: the bar has a slot of its own whether it
 /// shows or not, and each switch is keyed.
 ///
-/// The Dismiss on the worklist's banner goes the same way when the row does.
-/// While the row shows, [LanguageLinkWorklist] hands focus on from it.
+/// The worklist's controls and the Dismiss on its banner go the same way when
+/// the row does. While the row shows, [LanguageLinkWorklist] hands focus on
+/// from them.
 ///
 /// ## Access
 ///
@@ -209,6 +210,13 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
     skipTraversal: true,
   );
 
+  /// Around the worklist, for the same. It takes none itself.
+  final FocusNode _worklist = FocusNode(
+    debugLabel: 'language worklist',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+
   final FocusNode _refresh = FocusNode(debugLabel: 'data gateway refresh');
 
   /// On the app bar's title, which takes focus only when sent there: it is no
@@ -225,6 +233,7 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
   @override
   void dispose() {
     _controls.dispose();
+    _worklist.dispose();
     _linksDismiss.dispose();
     _refresh.dispose();
     _heading.dispose();
@@ -262,6 +271,7 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
           // On every build, in every state: see the footer's doc.
           footer: _OutcomeFooter(
             controls: _controls,
+            worklist: _worklist,
             refresh: _refresh,
             heading: _heading,
             linksDismiss: _linksDismiss,
@@ -362,10 +372,16 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
                             ],
                           ),
                         ),
-                        LanguageLinkWorklist(
-                          remote: widget.remote,
-                          dismiss: _linksDismiss,
-                          refresh: _refresh,
+                        Focus(
+                          focusNode: _worklist,
+                          // As above.
+                          includeSemantics: false,
+                          child: LanguageLinkWorklist(
+                            remote: widget.remote,
+                            within: _worklist,
+                            dismiss: _linksDismiss,
+                            refresh: _refresh,
+                          ),
                         ),
                       ],
                   },
@@ -734,6 +750,7 @@ class _SavingBar extends StatelessWidget {
 class _OutcomeFooter extends StatefulWidget {
   const _OutcomeFooter({
     required this.controls,
+    required this.worklist,
     required this.refresh,
     required this.heading,
     required this.linksDismiss,
@@ -741,6 +758,9 @@ class _OutcomeFooter extends StatefulWidget {
 
   /// Has focus while the interview button or a switch does.
   final FocusNode controls;
+
+  /// Has focus while one of the worklist's own controls does.
+  final FocusNode worklist;
 
   /// The refresh control's node: what is left when no control of the
   /// DataGateway's is. On every surface but access denied.
@@ -808,9 +828,11 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
   /// focus, and hands it on after that frame. Not if the user has moved focus
   /// meanwhile, and not if the control can still take focus then.
   void _onState(BuildContext context, DataGatewayDetailState state) {
-    if (!widget.controls.hasFocus &&
+    // The worklist's to hand on, while it is here.
+    final onWorklist = widget.worklist.hasFocus || widget.linksDismiss.hasFocus;
+    if (!onWorklist &&
+        !widget.controls.hasFocus &&
         !_dismiss.hasFocus &&
-        !widget.linksDismiss.hasFocus &&
         !widget.refresh.hasFocus) {
       return;
     }
@@ -841,8 +863,7 @@ class _OutcomeFooterState extends State<_OutcomeFooter> {
               ? widget.refresh
               : widget.heading;
         }
-        // The worklist's to hand on, while it is here.
-        if (focused == widget.linksDismiss) return null;
+        if (onWorklist) return null;
         if (now.outcome != null) {
           _focusDismiss();
           return null;

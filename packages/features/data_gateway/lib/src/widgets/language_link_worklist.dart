@@ -55,8 +55,14 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// - The banner's Dismiss goes when pressed, and with the rows when a read
 ///   takes them. Focus on it then goes back to the row's menu it came from, if
-///   that is still listed, or else to the selected filter. With no filters
-///   either, under a refused read, it goes to the page's refresh.
+///   that is still listed, or else to the selected filter.
+/// - Any other control that goes hands focus on too, whatever takes it (#692).
+///   Show more, gone with the last page, hands it to the menu of the row above
+///   it. A filter, Retry, and Show more with no row left hand it to the
+///   selected filter.
+/// - With no filters either, under a refused read, it goes to the page's
+///   refresh. When the page takes the whole worklist down, its focus is the
+///   page's to hand on.
 ///
 /// Show more stays enabled while its page loads, and the bloc drops a press
 /// made meanwhile, because a disabled button gives up keyboard focus (#607).
@@ -71,6 +77,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 class LanguageLinkWorklist extends StatefulWidget {
   const LanguageLinkWorklist({
     required this.remote,
+    required this.within,
     required this.dismiss,
     required this.refresh,
     super.key,
@@ -98,6 +105,10 @@ class LanguageLinkWorklist extends StatefulWidget {
   static Key menuKey(String id) => Key('language_link_worklist.menu_$id');
 
   final DataGatewayRemoteDataSource remote;
+
+  /// The node the page puts around the worklist, which has focus while one of
+  /// its controls does, and takes none itself.
+  final FocusNode within;
 
   /// The node of the Dismiss on the [LanguageLinkOutcomeBanner].
   final FocusNode dismiss;
@@ -173,7 +184,7 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
   /// Runs on every state, before the frame that builds it.
   void _onState(BuildContext context, LanguageLinkListState state) {
     final links = _linksOf(state);
-    _followFocusedDismiss();
+    _followFocusedControl();
     _followFocusedMenu(state, links);
     _listed = links;
     _listedUnder = state.filter;
@@ -241,29 +252,38 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
     _moveFocus(id, place, _listedUnder, inView: true);
   }
 
-  /// When the banner's Dismiss has focus and the next frame takes it, hands
-  /// focus on: see the worklist's doc. A banner made new keeps the Dismiss.
-  void _followFocusedDismiss() {
-    final dismiss = widget.dismiss;
-    if (!dismiss.hasFocus) return;
+  /// When the banner's Dismiss, a filter, Show more or Retry has focus and the
+  /// next frame takes it, hands focus on: see the worklist's doc. A banner made
+  /// new keeps the Dismiss. A row's menu is [_followFocusedMenu]'s.
+  void _followFocusedControl() {
+    final onDismiss = widget.dismiss.hasFocus;
+    if (!onDismiss && !widget.within.hasFocus) return;
+    if (_menus.values.any((menu) => menu.hasFocus)) return;
+    final focused = FocusManager.instance.primaryFocus;
+    // The row above Show more, the one control that goes and leaves the rows.
+    final above = onDismiss ? null : _listed.lastOrNull;
+    final place = _listed.length - 1;
+    final filter = _listedUnder;
     handFocusOnAfterFrame(
       context,
-      untouched: dismiss,
+      untouched: focused,
       to: () {
-        if (dismiss.context?.mounted ?? false) return null;
-        // What focus would fall back on, the last to have it before.
-        final before = FocusScope.of(
-          context,
-          createDependency: false,
-        ).focusedChild;
-        if (_menus.values.any((menu) => menu.descendants.contains(before))) {
-          return before;
+        if (focused?.context?.mounted ?? false) return null;
+        final state = context.read<LanguageLinkListBloc>().state;
+        if (onDismiss) {
+          // What focus would fall back on, the last to have it before.
+          final before = FocusScope.of(
+            context,
+            createDependency: false,
+          ).focusedChild;
+          if (_menus.values.any((menu) => menu.descendants.contains(before))) {
+            return before;
+          }
         }
-        return _focusBackTarget(
-              null,
-              context.read<LanguageLinkListBloc>().state.filter,
-            ) ??
-            widget.refresh;
+        final row = above == null
+            ? null
+            : _rowToFocus(above.id, place, filter, state);
+        return _focusBackTarget(row?.id, state.filter);
       },
     );
   }
@@ -293,11 +313,7 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
       reveal: inView ? FocusReveal.keyboard : FocusReveal.never,
       to: () {
         final state = context.read<LanguageLinkListBloc>().state;
-        final menuToBeHad =
-            state is LanguageLinkListReady &&
-            state.mayUpdate &&
-            state.filter == filter;
-        final row = menuToBeHad ? _rowAfter(id, place, _linksOf(state)) : null;
+        final row = _rowToFocus(id, place, filter, state);
         return _focusBackTarget(row?.id, state.filter);
       },
     );
@@ -328,26 +344,42 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
     }
   }
 
-  /// The row whose menu takes focus after the row [id], which was at [place]:
-  /// itself while it is in [links], the row now in its place, or the one before
-  /// it. Null with no rows.
-  LanguageLink? _rowAfter(String id, int place, List<LanguageLink> links) =>
-      links.where((link) => link.id == id).firstOrNull ??
-      (place < links.length ? links[place] : links.lastOrNull);
+  /// The row whose menu takes focus after the row [id], which was at [place]
+  /// under [filter]: itself while [state] lists it, the row now in its place,
+  /// or the one before it. Null with no rows, or no menus to be had.
+  LanguageLink? _rowToFocus(
+    String id,
+    int place,
+    LanguageLinkFilter filter,
+    LanguageLinkListState state,
+  ) {
+    if (state is! LanguageLinkListReady ||
+        !state.mayUpdate ||
+        state.filter != filter) {
+      return null;
+    }
+    final links = state.links;
+    return links.where((link) => link.id == id).firstOrNull ??
+        (place < links.length ? links[place] : links.lastOrNull);
+  }
 
   /// The menu of the row [rowId], or with no row to take focus, the chip of
-  /// [filter]. A row that is listed and not built takes nothing: the page has
-  /// moved on from it, and the chip would pull it back.
+  /// [filter], or refresh where a refused read has taken the chips. A row that
+  /// is listed and not built takes nothing: the page has moved on from it, and
+  /// the chip would pull it back.
   FocusNode? _focusBackTarget(String? rowId, LanguageLinkFilter filter) {
-    final target = rowId == null
-        ? _chips[filter]
-        : _menus[rowId]?.descendants
-              .where((node) => node.canRequestFocus)
-              .firstOrNull;
-    final control = target?.context;
-    // A node keeps its context after its widget is gone.
-    return control == null || !control.mounted ? null : target;
+    if (rowId == null) return _built(_chips[filter]) ?? widget.refresh;
+    return _built(
+      _menus[rowId]?.descendants
+          .where((node) => node.canRequestFocus)
+          .firstOrNull,
+    );
   }
+
+  /// [node] if its widget is in the tree: a node keeps its context after its
+  /// widget is gone.
+  static FocusNode? _built(FocusNode? node) =>
+      (node?.context?.mounted ?? false) ? node : null;
 
   @override
   void dispose() {

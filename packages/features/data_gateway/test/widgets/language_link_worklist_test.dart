@@ -2489,6 +2489,177 @@ void main() {
     }
   });
 
+  group('focus when a control goes with the read that takes it', () {
+    final chip = textIn(filter(waiting), 'Waiting');
+    final more = textIn(moreButton, 'Show more');
+    final retry = textIn(errorSurface, 'Try again');
+    final menuIcon = iconOf(menu('a'));
+    final interview = find.byKey(DataGatewayDetailScreen.interviewKey);
+
+    LanguageLinkListBloc linksBloc(WidgetTester tester) =>
+        tester.element(heading).read<LanguageLinkListBloc>();
+
+    /// The page with rows a and b and more to come, or a worklist that failed,
+    /// and focus on [control] with none before it.
+    Future<void> openOn(WidgetTester tester, Finder control) async {
+      if (control == retry) {
+        remote.onFetchLanguageLinks = (_, _, _, _) async => throw unreachable();
+      } else {
+        listing({
+          waiting: [a, b],
+        }, hasMore: true);
+      }
+      await pumpScreen(tester);
+      await focusOn(tester, control);
+      expect(focusOnNothing(), isFalse);
+    }
+
+    bool titleHasFocus(WidgetTester tester) => Focus.of(
+      tester.element(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('Data gateways'),
+        ),
+      ),
+      createDependency: false,
+    ).hasPrimaryFocus;
+
+    for (final (name, control) in [
+      ('the selected chip', chip),
+      ("a row's menu", menuIcon),
+      ('Show more', more),
+      ('Retry', retry),
+    ]) {
+      testWidgets('$name, with a worklist read that is refused: it goes to '
+          'refresh', (tester) async {
+        await openOn(tester, control);
+
+        remote.onFetchLanguageLinks = (_, _, _, _) async => throw forbidden();
+        linksBloc(tester).add(const LanguageLinkListLoadRequested());
+        await tester.pumpAndSettle();
+
+        expect(filter(waiting), findsNothing);
+        expect(focusIsIn(tester, refreshButton), isTrue);
+      });
+
+      for (final (ending, error, next) in [
+        // Access denied has no refresh.
+        ('refused', forbidden(), 'the heading'),
+        (
+          'answered gone',
+          const DataGatewayNotFoundException('gone', statusCode: 404),
+          'refresh',
+        ),
+        ('failed', unreachable(), 'refresh'),
+      ]) {
+        testWidgets("$name, with the DataGateway's read $ending: it goes to "
+            '$next', (tester) async {
+          await openOn(tester, control);
+
+          remote.onFetchOne = (_) async => throw error;
+          tester
+              .element(heading)
+              .read<DataGatewayDetailBloc>()
+              .add(const DataGatewayDetailLoadRequested());
+          await tester.pumpAndSettle();
+
+          expect(heading, findsNothing);
+          expect(
+            next == 'refresh'
+                ? focusIsIn(tester, refreshButton)
+                : titleHasFocus(tester),
+            isTrue,
+          );
+        });
+      }
+    }
+
+    testWidgets('Show more, with a worklist read that fails: it goes to the '
+        'selected chip', (tester) async {
+      await openOn(tester, more);
+
+      remote.onFetchLanguageLinks = (_, _, _, _) async => throw unreachable();
+      linksBloc(tester).add(const LanguageLinkListLoadRequested());
+      await tester.pumpAndSettle();
+
+      expect(errorSurface, findsOneWidget);
+      expect(focusIsIn(tester, filter(waiting)), isTrue);
+    });
+
+    testWidgets('Show more, when its last page takes it away: it goes to the '
+        'menu of the row above it', (tester) async {
+      await openOn(tester, more);
+
+      listing({
+        waiting: [c],
+      });
+      await pressKey(tester);
+      await tester.pumpAndSettle();
+
+      expect(moreButton, findsNothing);
+      expect(menu('c'), findsOneWidget);
+      expect(focusIsIn(tester, menu('b')), isTrue);
+    });
+
+    testWidgets('Retry pressed: it goes to the selected chip while the read '
+        'runs, and stays there', (tester) async {
+      await openOn(tester, retry);
+      final read = Completer<PaginatedResult<LanguageLink>>();
+      remote.onFetchLanguageLinks = (_, _, _, _) => read.future;
+
+      await pressKey(tester);
+      await tester.pump();
+      expect(errorSurface, findsNothing);
+      expect(focusIsIn(tester, filter(waiting)), isTrue);
+
+      read.complete(linkPageOf([a]));
+      await tester.pumpAndSettle();
+      expect(focusIsIn(tester, filter(waiting)), isTrue);
+    });
+
+    for (final (name, control) in [
+      ('the selected chip', chip),
+      ("a row's menu", menuIcon),
+    ]) {
+      testWidgets('$name, with both reads refused before the next frame: it '
+          'goes to the heading', (tester) async {
+        await openOn(tester, control);
+
+        remote
+          ..onFetchLanguageLinks = ((_, _, _, _) async => throw forbidden())
+          ..onFetchOne = (_) async => throw forbidden();
+        linksBloc(tester).add(const LanguageLinkListLoadRequested());
+        tester
+            .element(heading)
+            .read<DataGatewayDetailBloc>()
+            .add(const DataGatewayDetailLoadRequested());
+        await tester.pumpAndSettle();
+
+        expect(heading, findsNothing);
+        expect(titleHasFocus(tester), isTrue);
+      });
+    }
+
+    testWidgets('focus the user moves before the frame that takes it stays '
+        'where they put it', (tester) async {
+      final answer = Completer<PaginatedResult<LanguageLink>>();
+      await openOn(tester, chip);
+
+      remote.onFetchLanguageLinks = (_, _, _, _) => answer.future;
+      linksBloc(tester).add(const LanguageLinkListLoadRequested());
+      await tester.pumpAndSettle();
+      answer.completeError(forbidden());
+      await tester.idle();
+      expect(linksBloc(tester).state, isA<LanguageLinkListDenied>());
+      Focus.of(tester.element(textIn(interview, 'Interview again')))
+          .requestFocus();
+      await tester.pumpAndSettle();
+
+      expect(filter(waiting), findsNothing);
+      expect(focusIsIn(tester, interview), isTrue);
+    });
+  });
+
   group('the page around an action, on a long list', () {
     final longList = [for (var n = 1; n <= 40; n++) languageLink('r$n')];
 
