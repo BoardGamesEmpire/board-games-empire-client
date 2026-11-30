@@ -246,8 +246,8 @@ class _StuckRow extends StatelessWidget {
   ) async {
     final l10n = SyncLocalizations.of(context);
     // An add or a removal of a game can take the changes to it queued since
-    // ([GameCollectionRepository.discardQueuedOp]). A copy's takes nothing
-    // else the user can see.
+    // ([GameCollectionRepository.discardQueuedOp]). An add or a removal of a
+    // copy takes nothing else the user can see.
     final body = switch (kind) {
       StuckSyncOpKind.addToCollection || StuckSyncOpKind.removeFromCollection =>
         l10n.syncStuckDiscardBodyWithLater,

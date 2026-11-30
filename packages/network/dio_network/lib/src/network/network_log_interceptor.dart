@@ -118,9 +118,12 @@ class NetworkLogInterceptor extends Interceptor {
   }
 }
 
-/// A URI inside an error's text: a scheme, `://`, and everything up to the
-/// next separator the text puts after one.
-final RegExp _uriInText = RegExp(r'[A-Za-z][A-Za-z0-9+.\-]*://[^\s,;)"<>]+');
+/// A URI inside an error's text: a scheme, `://`, and everything up to
+/// whitespace or a mark no URI holds (`"`, `<`, `>`).
+///
+/// A comma, semicolon or bracket doesn't end it, since each is valid in a URI:
+/// the rest of a query that held one would stay in the text.
+final RegExp _uriInText = RegExp(r'[A-Za-z][A-Za-z0-9+.\-]*://[^\s"<>]+');
 
 /// [error] as something a sink can print without the query, fragment or
 /// userInfo of any URI its text names, or null when there is no error.
@@ -139,28 +142,37 @@ Object? _redactedError(Object? error) {
     '${error.runtimeType}',
     text.replaceAllMapped(_uriInText, (match) {
       final found = match.group(0)!;
-      // Text that wraps a URI in brackets or ends a sentence on it leaves the
-      // wrapper's closing mark and the full stop inside the match: they are
-      // not the URI's, so they stay out of it, and in the text. A bracket the
-      // URI opened itself, an IPv6 host's, stays.
+      // Text that wraps a URI in brackets, or goes on or ends a sentence after
+      // it, leaves the wrapper's closing mark and the punctuation inside the
+      // match: they are not the URI's, so they stay out of it, and in the
+      // text. A bracket the URI opened itself, an IPv6 host's, stays.
       var end = found.length;
       while (end > 0 && _isClosingMark(found, end)) {
         end--;
       }
       final uri = Uri.tryParse(found.substring(0, end));
-      final redacted = uri == null ? '<uri>' : redactUri(uri);
+      // A second URI run on after the first one is the first one's path, and
+      // its userInfo would be logged with it, so neither is named.
+      final redacted = uri == null || uri.path.contains('://')
+          ? '<uri>'
+          : redactUri(uri);
       return '$redacted${found.substring(end)}';
     }),
   );
 }
 
 /// Whether the last character of `text.substring(0, end)` is a mark that
-/// closes a wrapper or ends a sentence, rather than part of the URI.
+/// closes a wrapper or punctuates a sentence, rather than part of the URI.
 bool _isClosingMark(String text, int end) {
   final mark = text[end - 1];
-  if (mark == '.' || mark == '!' || mark == '?' || mark == ':') return true;
-  if (mark != ']' && mark != '}') return false;
-  final opener = mark == ']' ? '[' : '{';
+  if ('.!?:,;'.contains(mark)) return true;
+  final opener = switch (mark) {
+    ')' => '(',
+    ']' => '[',
+    '}' => '{',
+    _ => null,
+  };
+  if (opener == null) return false;
   final head = text.substring(0, end);
   return mark.allMatches(head).length > opener.allMatches(head).length;
 }

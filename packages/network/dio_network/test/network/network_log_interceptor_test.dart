@@ -215,6 +215,47 @@ void main() {
       );
     });
 
+    for (final (where, text) in [
+      ('a comma in the query', 'https://api.test/a?x=1,token=SECRET-q'),
+      ('a semicolon in the query', 'https://api.test/a?x=1;token=SECRET-q'),
+      ('a parenthesis in the query', 'https://api.test/a?x=(1)&token=SECRET-q'),
+      ('a comma in the fragment', 'https://api.test/a#x,SECRET-q'),
+      ('a comma in the path', 'https://api.test/a,b?token=SECRET-q'),
+      ('a comma in the password', 'https://me:pw,SECRET-q@api.test/a'),
+      (
+        'a second URI right after a comma',
+        'https://api.test/a,https://me:SECRET-q@api.test/b',
+      ),
+      (
+        'a second URI right after a bracket',
+        '(https://api.test/a)(https://me:SECRET-q@api.test/b)',
+      ),
+    ]) {
+      test('$where hides nothing of the URI from the redaction', () async {
+        final record = await failWith(Exception('failed on $text'));
+
+        expect('${record.error}', isNot(contains('SECRET-q')));
+        expect('${record.error}', contains('failed on'));
+      });
+    }
+
+    test('punctuation after a URI, and text after a space, are kept', () async {
+      final record = await failWith(
+        Exception(
+          'tried https://api.test/a?q=SECRET-q, https://api.test/b_(c); '
+          '(https://api.test/d), then stopped',
+        ),
+      );
+
+      expect(
+        '${record.error}',
+        contains(
+          'tried https://api.test/a, https://api.test/b_(c); '
+          '(https://api.test/d), then stopped',
+        ),
+      );
+    });
+
     test('an error with no URI keeps its type and message', () async {
       final record = await failWith(
         const SocketException('Connection refused'),

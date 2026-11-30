@@ -6,7 +6,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 /// The copies field between a minus and a plus button (#45).
 ///
-/// Package-private: the add sheet's. It binds to a
+/// Package-private: used by the add sheet. It binds to a
 /// `FormControl<String>` named [formControlName] and reads the copies from
 /// it, so a step starts from what was typed. A value that isn't a whole
 /// number from 1 can't be stepped down, and steps up to 1. Plus stops at
