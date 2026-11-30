@@ -163,5 +163,39 @@
   "syncStatusReview": "Review",
   "@syncStatusReview": {
     "description": "Button beside the navigation menu's count of changes that couldn't sync, opening the screen where each one can be retried or discarded (#47)."
+  },
+  "signOutUnsentTitle": "Sign out with unsent changes?",
+  "@signOutUnsentTitle": {
+    "description": "Title of the question asked before signing out while changes made on this device haven't reached the server (#459)."
+  },
+  "signOutUnsentWaiting": "{count, plural, =1{1 change hasn't reached the server yet. It'll be sent the next time you sign in to this account on this device.} other{{count} changes haven't reached the server yet. They'll be sent the next time you sign in to this account on this device.}}",
+  "@signOutUnsentWaiting": {
+    "description": "Sentence in the sign-out question counting the changes that will still be sent on their own, once this account signs in again here (#459). Not shown when there are none. Must not say anything is lost, and never says pending.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "signOutUnsentStuck": "{count, plural, =1{1 change couldn't sync. It stays on this device until you retry or discard it.} other{{count} changes couldn't sync. They stay on this device until you retry or discard them.}}",
+  "@signOutUnsentStuck": {
+    "description": "Sentence in the sign-out question counting the changes the server refused or that ran out of attempts, and any queued behind a refused add (#459). Not shown when there are none, and shown above signOutUnsentWaiting. Must not say signing in again sends them, or that anything is lost.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "signOutUnsentCancel": "Cancel",
+  "@signOutUnsentCancel": {
+    "description": "Button that closes the sign-out question and stays signed in (#459)."
+  },
+  "signOutUnsentReview": "Review",
+  "@signOutUnsentReview": {
+    "description": "Button that closes the sign-out question, stays signed in, and opens the screen where each change that couldn't sync can be retried or discarded (#459)."
+  },
+  "signOutUnsentConfirm": "Sign out",
+  "@signOutUnsentConfirm": {
+    "description": "Button that signs out with the unsent changes kept on this device (#459)."
   }
 }

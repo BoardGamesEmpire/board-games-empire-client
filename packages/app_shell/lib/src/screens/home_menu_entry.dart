@@ -45,7 +45,8 @@ class HomeMenuEntry {
 
   /// The entry's action, where it opens no [location]. Invoked with the
   /// navigation shell's own [BuildContext], under the auth scope and the
-  /// router, so provider reads (`context.read<AuthBloc>()`) resolve.
+  /// router, so provider reads (`context.read<AuthBloc>()`) resolve, and a
+  /// dialog it shows goes over the shell, as sign out's does (#459).
   final void Function(BuildContext context)? onSelected;
 
   /// Destructive/terminal actions (e.g. sign out) render apart from the

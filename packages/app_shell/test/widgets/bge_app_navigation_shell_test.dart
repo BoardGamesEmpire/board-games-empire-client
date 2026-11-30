@@ -22,7 +22,12 @@ import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:models/dto.dart';
 import 'package:network_interface/network_interface.dart';
-import 'package:sync_queue/sync_queue.dart' show SyncQueueDrain, SyncStatusLine;
+import 'package:sync_queue/sync_queue.dart'
+    show
+        SignOutUnsentDialog,
+        StuckSyncOpsScreen,
+        SyncQueueDrain,
+        SyncStatusLine;
 import 'package:ui/ui.dart' show BgeOfflineStrip, BgePage, BgeSyncStatusScope;
 
 import '../support/active_server_fakes.dart';
@@ -39,6 +44,40 @@ class _Collection implements GameCollectionRepository {
   @override
   Stream<List<GameCollectionListItem>> watchCollectionListItems() =>
       Stream.multi((stream) => stream.add(const []));
+
+  @override
+  Future<Set<String>> getLocalOnlyIds() async => const {};
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+/// The unread count, which is all the shell reads here.
+class _Notifications implements NotificationRemoteDataSource {
+  @override
+  Future<int> fetchUnreadCount() async => 0;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+/// A container that can be made to throw when asked for the sync queue, as a
+/// disposed one does when asked for anything.
+class _QueueRefusingContainer implements DependencyContainer {
+  _QueueRefusingContainer(this._inner);
+
+  final DependencyContainer _inner;
+  bool refuses = false;
+
+  @override
+  T get<T extends Object>() => _inner.get<T>();
+
+  @override
+  bool isRegistered<T extends Object>() => refuses && T == SyncQueueRepository
+      ? throw StateError('disposed')
+      : _inner.isRegistered<T>();
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -104,13 +143,42 @@ class _Sender implements SyncOperationSender {
       throw UnimplementedError('${invocation.memberName}');
 }
 
-/// The session's sync queue, with [waiting] changes outstanding and none
-/// stuck, whose watches stay open, as Drift's do (#47). A watch reads
-/// [waiting] as it starts.
+/// The session's sync queue, holding [waiting] changes waiting and [stuck]
+/// stuck, whose watches stay open, as Drift's do (#47). A watch reads them as
+/// it starts, and the read before a sign-out as it is asked for (#459).
 class _Queue implements SyncQueueRepository {
-  _Queue({this.waiting = 0});
+  _Queue({this.waiting = 0, this.stuck = 0});
 
   int waiting;
+  final int stuck;
+
+  /// How many times the sign-out's read was asked for.
+  int reads = 0;
+
+  List<SyncQueueEntry> get _stuckEntries => [
+    for (var i = 0; i < stuck; i++)
+      SyncQueueEntry(
+        id: 'stuck-$i',
+        payload: '{}',
+        createdAt: DateTime.utc(2026, 11, 28),
+        status: SyncStatus.failed,
+        retryCount: SyncQueueEntry.maxRetries,
+      ),
+  ];
+
+  @override
+  Future<List<SyncQueueEntry>> getOutstandingEntries() async {
+    reads++;
+    return [
+      for (var i = 0; i < waiting; i++)
+        SyncQueueEntry(
+          id: 'waiting-$i',
+          payload: '{}',
+          createdAt: DateTime.utc(2026, 11, 28),
+        ),
+      ..._stuckEntries,
+    ];
+  }
 
   @override
   Stream<int> watchPendingCount() =>
@@ -118,7 +186,7 @@ class _Queue implements SyncQueueRepository {
 
   @override
   Stream<List<SyncQueueEntry>> watchStuckEntries() =>
-      Stream.multi((stream) => stream.add(const []));
+      Stream.multi((stream) => stream.add(_stuckEntries));
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -154,6 +222,20 @@ class _UserSessionScope implements UserSessionScope {
 
   @override
   Future<void> deactivate() async => activeUserId = null;
+}
+
+/// A user scope that can't start a session, which the shell recovers from by
+/// signing out.
+class _FailingUserSessionScope implements UserSessionScope {
+  @override
+  String? get activeUserId => null;
+
+  @override
+  Future<void> activate(String userId) async =>
+      throw StateError('activation failed');
+
+  @override
+  Future<void> deactivate() async {}
 }
 
 AuthResponse _sessionOf(String id, String username) => testAuthResponse()
@@ -219,6 +301,7 @@ void main() {
   Future<AppBootstrapCubit> pumpApp(
     WidgetTester tester,
     ActiveServer active, {
+    ActiveServerScope? scope,
     List<ServerConfig> recoveredServers = const [],
     FeedbackUncaughtErrorReporter? feedbackReporter,
     Future<void> Function()? beforeBoot,
@@ -231,7 +314,7 @@ void main() {
         outcomes: [
           BootstrapResult(
             hasServer: true,
-            activeServerScope: FakeActiveServerScope(active),
+            activeServerScope: scope ?? FakeActiveServerScope(active),
             recoveredServers: recoveredServers,
             orchestrator: orchestrator,
             registeredServers: registeredServers,
@@ -492,6 +575,316 @@ void main() {
     expect(find.byType(NavigationShell), findsNothing);
   });
 
+  // The flow's own behaviour is pinned in `sign_out_flow_test.dart`. What
+  // only this file can check is what the app hands it, and the dialog's place
+  // in the shell.
+  group('sign out with unsent changes (#459)', () {
+    final dialog = find.byType(SignOutUnsentDialog, skipOffstage: false);
+
+    SignOutCountingAuthRepository countingAuth() =>
+        SignOutCountingAuthRepository(initialSession: testAuthResponse());
+
+    ActiveServer unsentSession({
+      required _Queue queue,
+      FakeAuthRepository? auth,
+      SyncQueueDrain? drain,
+      UserSessionScope? userSessionScope,
+    }) => session(
+      auth: auth,
+      queue: queue,
+      drain: drain,
+      households: noHouseholds(),
+      userSessionScope: userSessionScope,
+    );
+
+    testWidgets('sign out from the menu asks when a change is waiting', (
+      tester,
+    ) async {
+      final auth = countingAuth();
+      await pumpApp(
+        tester,
+        unsentSession(auth: auth, queue: _Queue(waiting: 2), drain: _Drain()),
+      );
+
+      await openMenuEntry(tester, 'sign_out');
+
+      expect(
+        tester.widget<SignOutUnsentDialog>(dialog).unsent,
+        (waiting: 2, stuck: 0),
+      );
+      expect(find.byKey(MenuDrawer.drawerKey), findsNothing);
+      expect(auth.signOutCalls, 0);
+
+      await tester.tap(find.byKey(SignOutUnsentDialog.signOutKey));
+      await tester.pumpAndSettle();
+
+      expect(auth.signOutCalls, 1);
+      expect(find.byType(AuthScreen), findsOneWidget);
+      expect(find.byType(NavigationShell), findsNothing);
+    });
+
+    // A queue is what the count needs. The drain is what Review does.
+    testWidgets('it asks where the stuck changes cannot open, with no '
+        'Review', (tester) async {
+      await pumpApp(tester, unsentSession(queue: _Queue(stuck: 1)));
+
+      await openMenuEntry(tester, 'sign_out');
+
+      expect(dialog, findsOneWidget);
+      expect(find.byKey(SignOutUnsentDialog.reviewKey), findsNothing);
+    });
+
+    testWidgets('a queue whose factory throws signs out unasked', (
+      tester,
+    ) async {
+      final auth = countingAuth();
+      final active = session(auth: auth, households: noHouseholds());
+      active.container.registerFactory<SyncQueueRepository>(
+        () => throw StateError('no database'),
+      );
+      await pumpApp(tester, active);
+
+      await openMenuEntry(tester, 'sign_out');
+
+      expect(dialog, findsNothing);
+      expect(auth.signOutCalls, 1);
+      expect(find.byType(AuthScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    // The entry's reads run at the tap, on the container the menu was built
+    // with, which can be disposed by then.
+    testWidgets('a container disposed under the menu signs out unasked', (
+      tester,
+    ) async {
+      final auth = countingAuth();
+      final built = unsentSession(
+        auth: auth,
+        queue: _Queue(waiting: 1),
+        drain: _Drain(),
+      );
+      final container = _QueueRefusingContainer(built.container);
+      await pumpApp(
+        tester,
+        ActiveServer(
+          serverId: built.serverId,
+          displayName: built.displayName,
+          identity: built.identity,
+          container: container,
+        ),
+      );
+      await openMenu(tester);
+
+      container.refuses = true;
+      await tester.tap(find.byKey(MenuDrawer.entryKey('sign_out')));
+      await tester.pumpAndSettle();
+
+      expect(dialog, findsNothing);
+      expect(auth.signOutCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    // A renamed server is a new value, and the notification count's host is
+    // keyed by it. So the next build of the shell, as for a page arriving
+    // beneath the dialog, is of a new one.
+    testWidgets('a renamed server leaves the dialog up, and Sign out signs '
+        'out', (tester) async {
+      final auth = countingAuth();
+      final built = unsentSession(
+        auth: auth,
+        queue: _Queue(waiting: 1),
+        drain: _Drain(),
+      );
+      built.container.registerSingleton<NotificationRemoteDataSource>(
+        _Notifications(),
+      );
+      final scope = SwitchableActiveServerScope(built);
+      await pumpApp(tester, built, scope: scope);
+      await openMenuEntry(tester, 'sign_out');
+      final before = tester.element(find.byType(NavigationShell));
+
+      scope.switchTo(
+        ActiveServer(
+          serverId: built.serverId,
+          displayName: 'Renamed',
+          identity: built.identity,
+          container: built.container,
+        ),
+      );
+      unawaited(GoRouter.of(before).push<void>(AppRoutes.settings));
+      await tester.pumpAndSettle();
+      expect(before.mounted, isFalse, reason: 'the shell was built afresh');
+      expect(dialog, findsOneWidget);
+
+      await tester.tap(find.byKey(SignOutUnsentDialog.signOutKey));
+      await tester.pumpAndSettle();
+
+      expect(auth.signOutCalls, 1);
+      expect(find.byType(AuthScreen), findsOneWidget);
+    });
+
+    testWidgets('the dialog is on the root navigator, over the rail', (
+      tester,
+    ) async {
+      await pumpApp(
+        tester,
+        unsentSession(queue: _Queue(waiting: 1), drain: _Drain()),
+      );
+      await openMenuEntry(tester, 'sign_out');
+
+      expect(
+        Navigator.of(tester.element(dialog)),
+        Navigator.of(tester.element(rail), rootNavigator: true),
+      );
+      final games = find.byKey(NavigationShell.destinationKey('games'));
+      expect(games, findsOneWidget);
+      expect(games.hitTestable(), findsNothing);
+    });
+
+    testWidgets('Review opens the stuck changes, and from there pushes no '
+        'second copy', (tester) async {
+      // Tall enough for the menu to build the whole of its list, which the
+      // stuck changes' own lists the destinations in too.
+      useViewSize(tester, const Size(800, 1200));
+      final auth = countingAuth();
+      await pumpApp(
+        tester,
+        unsentSession(auth: auth, queue: _Queue(stuck: 1), drain: _Drain()),
+      );
+      await goToDestination(tester, 'collection');
+      await openMenuEntry(tester, 'sign_out');
+      await tester.tap(find.byKey(SignOutUnsentDialog.reviewKey));
+      await tester.pumpAndSettle();
+
+      expect(dialog, findsNothing);
+      expect(find.byType(StuckSyncOpsScreen), findsOneWidget);
+
+      await openMenuEntry(tester, 'sign_out');
+      await tester.tap(find.byKey(SignOutUnsentDialog.reviewKey));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(StuckSyncOpsScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(GameCollectionListScreen), findsOneWidget);
+      expect(auth.signOutCalls, 0);
+    });
+
+    testWidgets('after Cancel, focus returns to where it was when the dialog '
+        'opened', (tester) async {
+      await pumpApp(
+        tester,
+        unsentSession(queue: _Queue(waiting: 1), drain: _Drain()),
+      );
+      // By keyboard, all the way.
+      final menu = find.byIcon(Icons.menu);
+      await activateByKeyboard(tester, menu);
+      await activateByKeyboard(
+        tester,
+        find.byKey(MenuDrawer.entryKey('sign_out')),
+      );
+      expect(dialog, findsOneWidget);
+      // The dialog opened as the drawer closed, and the drawer's own hand-back
+      // didn't take focus out of it.
+      expect(
+        FocusScope.of(tester.element(dialog)).hasFocus,
+        isTrue,
+      );
+
+      await activateByKeyboard(
+        tester,
+        find.byKey(SignOutUnsentDialog.cancelKey),
+      );
+
+      expect(dialog, findsNothing);
+      // It opened from the drawer, which has gone and handed focus back to the
+      // button that opened it.
+      expect(
+        Focus.of(tester.element(menu)).hasPrimaryFocus,
+        isTrue,
+        reason: '${FocusManager.instance.primaryFocus}',
+      );
+    });
+
+    testWidgets('a switch of server closes the dialog and signs no one out', (
+      tester,
+    ) async {
+      final auth = countingAuth();
+      final next = countingAuth();
+      final first = unsentSession(
+        auth: auth,
+        queue: _Queue(waiting: 1),
+        drain: _Drain(),
+      );
+      final scope = SwitchableActiveServerScope(first);
+      await pumpApp(tester, first, scope: scope);
+      await openMenuEntry(tester, 'sign_out');
+      expect(dialog, findsOneWidget);
+      final signOut = tester
+          .widget<TextButton>(find.byKey(SignOutUnsentDialog.signOutKey))
+          .onPressed!;
+
+      // Tapped in the turn of the switch, so the dialog still answers.
+      scope.switchTo(buildActiveServer(next, serverId: 'server-uuid-2'));
+      signOut();
+      await tester.pumpAndSettle();
+
+      expect(dialog, findsNothing);
+      expect(auth.signOutCalls, 0);
+      expect(next.signOutCalls, 0);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets("another user's session closes the dialog and signs no one "
+        'out', (tester) async {
+      final auth = countingAuth();
+      await pumpApp(
+        tester,
+        unsentSession(
+          auth: auth,
+          queue: _Queue(waiting: 1),
+          drain: _Drain(),
+          userSessionScope: _UserSessionScope(),
+        ),
+      );
+      await openMenuEntry(tester, 'sign_out');
+      expect(dialog, findsOneWidget);
+
+      auth.emitAuthState(
+        AuthStateAuthenticated(session: _sessionOf('u2', 'other')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(dialog, findsNothing);
+      expect(auth.signOutCalls, 0);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the recovery sign-out never asks', (tester) async {
+      final auth = countingAuth();
+      final queue = _Queue(waiting: 2);
+      await pumpApp(
+        tester,
+        unsentSession(
+          auth: auth,
+          queue: queue,
+          drain: _Drain(),
+          userSessionScope: _FailingUserSessionScope(),
+        ),
+      );
+
+      expect(auth.signOutCalls, 1);
+      expect(find.byType(AuthScreen), findsOneWidget);
+      expect(dialog, findsNothing);
+      expect(queue.reads, 0);
+    });
+  });
+
   // #47: the session's sync status, under the drawer's header.
   group("the session's sync status (#47)", () {
     final status = find.descendant(
@@ -586,6 +979,8 @@ void main() {
       expect(tester.widget<Text>(detail).data, '2 changes waiting');
 
       await openMenuEntry(tester, 'sign_out');
+      await tester.tap(find.byKey(SignOutUnsentDialog.signOutKey));
+      await tester.pumpAndSettle();
 
       expect(find.byType(AuthScreen), findsOneWidget);
       expect(waiting.value, isNull);
