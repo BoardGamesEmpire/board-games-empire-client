@@ -297,10 +297,14 @@
       }
     }
   },
-  "addToCollectionCopiesFull": "You already have {max} copies of this, which is the most an entry holds.",
+  "addToCollectionCopiesFull": "You already have {owned} copies of this. An entry holds at most {max}.",
   "@addToCollectionCopiesFull": {
-    "description": "Under the add sheet's copies field when the user already owns max copies of the game on the chosen platform and medium, the most a collection entry holds, so none can be added. Read by screen readers as it appears. A submit then is refused, and the same text becomes the field's error.",
+    "description": "Under the add sheet's copies field when the user already owns max copies or more of the game on the chosen platform and medium, so none can be added. An entry stored before the limit can own more than max, so owned is never less than max, and is never 1. Read by screen readers as it appears. A submit then is refused, and the same text becomes the field's error.",
     "placeholders": {
+      "owned": {
+        "type": "int",
+        "example": "100"
+      },
       "max": {
         "type": "int",
         "example": "100"

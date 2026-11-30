@@ -1018,6 +1018,7 @@ void main() {
             collectionId: id,
             reason: GameRemovalReason.gifted,
             removedOn: removedOn,
+            removedOnAssumed: true,
           ),
           AddCopyOperation(
             collectionId: id,

@@ -822,6 +822,7 @@ class GameCollectionRepositoryImpl
           collectionId: target,
           reason: reason,
           removedOn: removedOn ?? today(),
+          removedOnAssumed: removedOn == null,
         ),
       );
     });
@@ -1072,13 +1073,18 @@ class GameCollectionRepositoryImpl
   /// Purging the row now would leave the refused add no game to be listed
   /// under. Kept, the row waits until the add is discarded, which deletes it
   /// ([discardQueuedOp]).
+  ///
+  /// [copyMove] comes first, as in [reconcileFromServer]: the ops replayed
+  /// then name the copy as the server does ([_moveCopy]).
   @override
   Future<void> confirmRemoved(
     String collectionId, {
     required String completedSyncQueueId,
+    CopyMove? copyMove,
   }) async {
     checkNotDisposed();
     return _purgingTransaction(() async {
+      if (copyMove != null) await _moveCopy(collectionId, copyMove);
       final local = await _anyRow(collectionId);
       if (local != null) {
         await _settleRemoved(

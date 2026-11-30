@@ -17,6 +17,10 @@ const kPlatformGameId = 'pg-1';
 /// The day every copy removal of the harness is dated.
 final PartialDate kRemovedOn = PartialDate.tryParse('2026-10-11')!;
 
+/// When the server took the request it answers with [serverSnapshot], unless a
+/// test says otherwise.
+final DateTime kWrittenAt = DateTime.utc(2026, 10, 2);
+
 /// What a server answers for a household create.
 Household serverHousehold({
   String id = 'hh-server',
@@ -37,6 +41,7 @@ GameCollection serverEntry({
   int? rating,
   DateTime? deletedAt,
   DateTime? updatedAt,
+  DateTime? lastUpdated,
 }) => GameCollection(
   id: id,
   userId: kUserId,
@@ -45,6 +50,7 @@ GameCollection serverEntry({
   quantity: quantity,
   rating: rating,
   deletedAt: deletedAt,
+  lastUpdated: lastUpdated ?? kWrittenAt,
   createdAt: DateTime.utc(2026, 10),
   updatedAt: updatedAt ?? DateTime.utc(2026, 10, 2),
 );
@@ -54,12 +60,18 @@ GameCollection serverEntry({
 ///
 /// The entry's quantity is their count. [copies] names them by id, oldest
 /// first, and is one by default. An entry removed on the server owns none.
+///
+/// The server took the request at [lastUpdated], and made the copies at
+/// [copiesMadeAt], which is then too unless given. Copies made before it are
+/// ones the entry owned already.
 CollectionEntrySnapshot serverSnapshot({
   String id = 'gc-server',
   List<String> copies = const ['copy-first'],
   int? rating,
   DateTime? deletedAt,
   DateTime? updatedAt,
+  DateTime? lastUpdated,
+  DateTime? copiesMadeAt,
 }) {
   final owned = deletedAt == null ? copies : const <String>[];
   return CollectionEntrySnapshot(
@@ -69,10 +81,14 @@ CollectionEntrySnapshot serverSnapshot({
       rating: rating,
       deletedAt: deletedAt,
       updatedAt: updatedAt,
+      lastUpdated: lastUpdated,
     ),
     copies: [
       for (final copy in owned)
-        CollectionCopy(id: copy, createdAt: DateTime.utc(2026, 10)),
+        CollectionCopy(
+          id: copy,
+          createdAt: copiesMadeAt ?? lastUpdated ?? kWrittenAt,
+        ),
     ],
   );
 }

@@ -494,6 +494,24 @@ void main() {
       expect(op.toJson()['removed_on'], '2024-06');
       expect(round.reason, GameRemovalReason.sold);
       expect(round.removedOn, PartialDate.month(2024, 6));
+      expect(round.removedOnAssumed, isFalse);
+      expect(op.toJson().containsKey('removed_on_assumed'), isFalse);
+    });
+
+    test('round-trips that its date was assumed', () {
+      final op = RemoveFromCollectionOperation(
+        collectionId: 'col_1',
+        removedOn: PartialDate.day(2024, 6, 1),
+        removedOnAssumed: true,
+      );
+
+      final round = SyncOperation.deserialize(
+        op.serialized,
+      ) as RemoveFromCollectionOperation;
+
+      expect(round.removedOn, PartialDate.day(2024, 6, 1));
+      expect(round.removedOnAssumed, isTrue);
+      expect(round.serialized, op.serialized);
     });
 
     test('a reason this build does not know reads as none', () {

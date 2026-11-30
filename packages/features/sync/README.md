@@ -47,13 +47,17 @@ remote that owns it, and records what happened:
   owns the row, and the entry is completed in the same transaction. A household
   create goes out keyed by its `localId`, so a retry after a lost response
   returns the first household (#131). A removal the server reports as already
-  done is settled locally, tombstone and entry together. A copy add or removal
+  done is settled locally, tombstone and entry together, and one it refuses for
+  a date the user never gave is sent again without it. A copy add or removal
   (#1134) is answered with the copy alone, so the entry is read again and that
   read is reconciled; the two requests are one attempt. A copy add goes out
   keyed too, so a retry after a lost response or a failed re-read adds no second
   copy. A removal of a copy the server no longer holds, and either op on an
-  entry that is gone by its re-read, are settled the same way. An entry add's
-  answer doesn't say which copy it made. It is taken to be the only one listed,
+  entry that is gone by its re-read, are settled the same way. A removal the
+  server answers with its entry not found is read back too: the server says
+  that of an entry the user may not change, and the removal is then refused. An
+  entry add's answer doesn't say which copy it made. It is taken to be the only
+  one listed, when the server made it no earlier than it took the request, and
   unless the entry already showed that one or a copy add made it.
 - **Refused as it stands** (a permanent or not-found answer that isn't a
   success): the entry is **parked**. It is kept with its error, its rows stay

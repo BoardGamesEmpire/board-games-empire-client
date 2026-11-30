@@ -903,30 +903,47 @@ void main() {
     });
 
     group('an add whose answer was lost', () {
-      test('is told its copy on the retry, though a read brought the entry in '
-          'between: the entry is local-only, and the read leaves it', () async {
+      test('leaves a removal queued against its copy unsent on the retry: the '
+          "copy is older than the request, as another device's is", () async {
         final add = await h.queuedAdd();
         final removal = await h.queuedCopyRemoval(
           add.op.copyId!,
           collectionId: add.local.id,
         );
+        h.collectionRemote.respond = (_) => throw noAnswer;
+        await h.sender.deliver(add.id, add.op);
+
+        h.collectionRemote.respond = (_) => serverSnapshot(
+          copies: ['copy-server'],
+          copiesMadeAt: kWrittenAt,
+          lastUpdated: kWrittenAt.add(const Duration(minutes: 1)),
+        );
+        final retried = await h.sender.deliverEntry(await h.entry(add.id));
+
+        // The copy is shown, so the removal can be made again.
+        expect(retried, isA<SyncDelivered>());
+        expect((await h.entry(removal.id)).status, SyncStatus.completed);
+        expect(await h.copiesOf(), ['copy-server']);
+      });
+
+      test('a read in between leaves the entry to the retry: it is '
+          'local-only', () async {
+        final add = await h.queuedAdd();
         final landed = serverSnapshot(copies: ['copy-server']);
         h.collectionRemote.respond = (_) => throw noAnswer;
         await h.sender.deliver(add.id, add.op);
         await h.collection.mergeFromServer([
           landed,
         ], removalsSince: await h.collection.removalMark());
+        expect(await h.copiesOf(add.local.id), [add.op.copyId]);
 
         h.collectionRemote.respond = (_) => landed;
-        final retried = await h.sender.deliverEntry(await h.entry(add.id));
+        await h.sender.deliverEntry(await h.entry(add.id));
 
-        expect(retried, isA<SyncDelivered>());
-        final op = (await h.entry(removal.id)).operation as RemoveCopyOperation;
-        expect(op.copyId, 'copy-server');
+        expect(await h.copiesOf(), ['copy-server']);
       });
 
-      test('over an entry kept, removed, for it, is told its copy on the '
-          'retry too: a read in between leaves the entry to it', () async {
+      test('and so does one over an entry kept, removed, for it', () async {
         final again = await _keptForReAdd(h);
         h.collectionRemote.respond = (_) => throw noAnswer;
         await h.sender.deliver(again.id, again.op);
@@ -1058,20 +1075,60 @@ void main() {
       expect(await h.copiesOf(), ['copy-theirs']);
     });
 
-    test('a copy of another device this one never showed is taken for the one '
-        'the add made, when it is the only one', () async {
+    for (final (what, answer) in <(String, CollectionEntrySnapshot)>[
+      (
+        'made before the server took the request',
+        serverSnapshot(
+          copies: ['copy-theirs'],
+          copiesMadeAt: kWrittenAt.subtract(const Duration(milliseconds: 1)),
+        ),
+      ),
+      (
+        'the server dates no more',
+        CollectionEntrySnapshot(
+          entry: serverEntry(),
+          copies: const [CollectionCopy(id: 'copy-theirs')],
+        ),
+      ),
+      (
+        'of an entry the server dates no more',
+        CollectionEntrySnapshot(
+          entry: serverEntry().copyWith(lastUpdated: null),
+          copies: [CollectionCopy(id: 'copy-theirs', createdAt: kWrittenAt)],
+        ),
+      ),
+    ]) {
+      test('a copy $what is not taken for the one the add made, though this '
+          'device never showed it', () async {
+        // Another device had added the game already, with one copy: the
+        // server made none for this add.
+        final add = await h.queuedAdd();
+        final removal = await h.queuedCopyRemoval(
+          add.op.copyId!,
+          collectionId: add.local.id,
+        );
+        h.collectionRemote.respond = (_) => answer;
+
+        await h.sender.deliver(add.id, add.op);
+
+        expect((await h.entry(removal.id)).status, SyncStatus.completed);
+        expect(h.collectionRemote.requests, ['POST']);
+        expect(await h.copiesOf(), ['copy-theirs']);
+        expect(h.collection.reconciledCopyId(add.op.copyId!), isNull);
+      });
+    }
+
+    test('a copy made after the server took the request is the one the add '
+        'made', () async {
       final add = await h.queuedAdd();
-      final removal = await h.queuedCopyRemoval(
-        add.op.copyId!,
-        collectionId: add.local.id,
+      h.collectionRemote.respond = (_) => serverSnapshot(
+        copies: ['copy-server'],
+        copiesMadeAt: kWrittenAt.add(const Duration(milliseconds: 40)),
       );
-      h.collectionRemote.respond = (_) =>
-          serverSnapshot(copies: ['copy-theirs']);
 
       await h.sender.deliver(add.id, add.op);
 
-      final op = (await h.entry(removal.id)).operation as RemoveCopyOperation;
-      expect(op.copyId, 'copy-theirs');
+      expect(h.collection.reconciledCopyId(add.op.copyId!), 'copy-server');
     });
 
     test('an add whose entry cannot be read is counted, and not '
@@ -1099,7 +1156,7 @@ void main() {
         copies: [
           CollectionCopy(id: 'copy-sold', removedAt: gone),
           CollectionCopy(id: 'copy-never', retractedAt: gone),
-          const CollectionCopy(id: 'copy-server'),
+          CollectionCopy(id: 'copy-server', createdAt: kWrittenAt),
         ],
       );
 
@@ -1211,6 +1268,125 @@ void main() {
         'reason': GameRemovalReason.sold,
         'removedOn': kRemovedOn,
       });
+    });
+  });
+
+  group('an entry removal the server refuses for its date (#1134)', () {
+    GameCollectionRemotePermanentException refusal(CollectionErrorCode code) =>
+        GameCollectionRemotePermanentException(
+          'Collection removal returned 400',
+          statusCode: 400,
+          code: code,
+        );
+
+    List<Object?> sentDates() => [
+      for (final write in h.collectionRemote.writes) write.fields['removedOn'],
+    ];
+
+    for (final code in [
+      CollectionErrorCode.dateOrder,
+      CollectionErrorCode.dateInFuture,
+    ]) {
+      test('${code.wire} is sent again with no date, when the user gave '
+          'none', () async {
+        // A copy added on another device since, dated after the day the
+        // removal was queued, or a device clock a day fast.
+        await h.confirmedEntry();
+        final today = h.collection.today();
+        final removal = await h.collection.removeFromCollection(
+          'gc-server',
+          reason: GameRemovalReason.sold,
+        );
+        h.collectionRemote.respond = (write) =>
+            write.fields['removedOn'] == null
+            ? serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3))
+            : throw refusal(code);
+
+        final delivery = await h.sender.deliver(
+          removal!.syncQueueId,
+          removal.operation,
+        );
+
+        expect(delivery, isA<SyncDelivered>());
+        expect(sentDates(), [today, null]);
+        expect(
+          h.collectionRemote.writes.last.fields['reason'],
+          GameRemovalReason.sold,
+        );
+        expect(await h.hydrateCanWriteFixtureGame(), isTrue);
+      });
+
+      test('${code.wire} parks it, when the user gave the date', () async {
+        await h.confirmedEntry();
+        final removal = await h.collection.removeFromCollection(
+          'gc-server',
+          removedOn: kRemovedOn,
+        );
+        h.collectionRemote.respond = (_) => throw refusal(code);
+
+        final delivery = await h.sender.deliver(
+          removal!.syncQueueId,
+          removal.operation,
+        );
+
+        expect(delivery, isA<SyncParked>());
+        expect(sentDates(), [kRemovedOn]);
+      });
+    }
+
+    test('any other refusal parks it, sent once', () async {
+      await h.confirmedEntry();
+      final removal = await h.collection.removeFromCollection('gc-server');
+      h.collectionRemote.respond = (_) =>
+          throw const GameCollectionRemotePermanentException(
+            'Collection removal returned 400',
+            statusCode: 400,
+          );
+
+      final delivery = await h.sender.deliver(
+        removal!.syncQueueId,
+        removal.operation,
+      );
+
+      expect(delivery, isA<SyncParked>());
+      expect(sentDates(), hasLength(1));
+    });
+
+    test('a second request that fails is judged as the attempt', () async {
+      await h.confirmedEntry();
+      final removal = await h.collection.removeFromCollection('gc-server');
+      h.collectionRemote.respond = (write) =>
+          throw write.fields['removedOn'] == null
+              ? noAnswer
+              : refusal(CollectionErrorCode.dateOrder);
+
+      final delivery = await h.sender.deliver(
+        removal!.syncQueueId,
+        removal.operation,
+      );
+
+      expect(delivery, failed(SyncFailure.unreachable));
+      expect((await h.entry(removal.syncQueueId)).retryCount, 0);
+    });
+
+    test('a second request answered as already removed settles', () async {
+      await h.confirmedEntry();
+      final removal = await h.collection.removeFromCollection('gc-server');
+      h.collectionRemote.respond = (write) =>
+          throw write.fields['removedOn'] == null
+              ? const GameCollectionAlreadyRemovedException(
+                  'Collection removal returned 404',
+                  statusCode: 404,
+                )
+              : refusal(CollectionErrorCode.dateOrder);
+
+      final delivery = await h.sender.deliver(
+        removal!.syncQueueId,
+        removal.operation,
+      );
+
+      expect(delivery, isA<SyncDelivered>());
+      expect(await h.hydrateCanWriteFixtureGame(), isTrue);
     });
   });
 
@@ -1349,6 +1525,7 @@ void main() {
       h.collectionRemote.respondRead = (_) => throw entryGone;
 
       await h.sender.deliver(add.id, add.op);
+      expect(h.collection.reconciledCopyId(add.op.copyId), 'copy-server');
 
       h.collectionRemote
         ..requests.clear()
@@ -1358,6 +1535,7 @@ void main() {
       expect(delivery, isA<SyncDelivered>());
       expect(h.collectionRemote.requests, [
         'DELETE gc-server/copies/copy-server',
+        'GET gc-server',
       ]);
       expect(await h.queue.getOutstandingEntries(), isEmpty);
     });
@@ -1516,7 +1694,9 @@ void main() {
     for (final (what, refuse) in <(String, void Function(Harness h))>[
       (
         'the removal',
-        (h) => h.collectionRemote.respondCopy = (_) => throw entryGone,
+        (h) => h.collectionRemote
+          ..respondCopy = ((_) => throw entryGone)
+          ..entries.clear(),
       ),
       (
         'the re-read',
@@ -1536,6 +1716,54 @@ void main() {
         expect(await h.hydrateCanWriteFixtureGame(), isTrue);
       });
     }
+
+    test('of an entry the user may read but not change is parked, and takes '
+        'nothing', () async {
+      await h.confirmedEntry(copies: ['copy-first', 'copy-second']);
+      final removal = await h.queuedCopyRemoval('copy-second');
+      h.collectionRemote.respondCopy = (_) => throw entryGone;
+
+      final delivery = await h.sender.deliver(removal.id, removal.op);
+
+      expect(delivery, isA<SyncParked>());
+      expect(h.collectionRemote.requests, [
+        'DELETE gc-server/copies/copy-second',
+        'GET gc-server',
+      ]);
+      expect((await h.entry(removal.id)).isExhausted, isTrue);
+      expect((await h.onlyEntry()).quantity, 1);
+      expect(await h.copiesOf(), ['copy-first']);
+    });
+
+    test('answered that its entry is gone, of a copy the read shows gone, '
+        'settles with the read', () async {
+      await h.confirmedEntry(copies: ['copy-first', 'copy-second']);
+      final removal = await h.queuedCopyRemoval('copy-second');
+      h.collectionRemote
+        ..entries['gc-server'] = serverSnapshot()
+        ..respondCopy = (_) => throw entryGone;
+
+      final delivery = await h.sender.deliver(removal.id, removal.op);
+
+      expect(delivery, isA<SyncDelivered>());
+      expect((await h.onlyEntry()).isDirty, isFalse);
+      expect(await h.copiesOf(), ['copy-first']);
+    });
+
+    test('answered that its entry is gone, with a read that fails, is judged '
+        'by the read', () async {
+      await h.confirmedEntry(copies: ['copy-first', 'copy-second']);
+      final removal = await h.queuedCopyRemoval('copy-second');
+      h.collectionRemote
+        ..respondCopy = ((_) => throw entryGone)
+        ..respondRead = (_) => throw noAnswer;
+
+      final delivery = await h.sender.deliver(removal.id, removal.op);
+
+      expect(delivery, failed(SyncFailure.unreachable));
+      expect((await h.entry(removal.id)).retryCount, 0);
+      expect(await h.copiesOf(), ['copy-first']);
+    });
 
     test('for an entry with no row here any more settles', () async {
       // Discarding an entry's add deletes its row, and leaves a removal of

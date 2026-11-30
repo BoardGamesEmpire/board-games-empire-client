@@ -249,6 +249,7 @@ final class RemoveFromCollectionOperation extends SyncOperation {
     required this.collectionId,
     this.reason,
     this.removedOn,
+    this.removedOnAssumed = false,
   });
 
   /// A removal queued before reasons carries neither, and reads as one with
@@ -258,6 +259,7 @@ final class RemoveFromCollectionOperation extends SyncOperation {
         collectionId: json['collection_id'] as String,
         reason: GameRemovalReason.fromWireOrNull(json['reason'] as String?),
         removedOn: PartialDate.fromJsonOrNull(json['removed_on'] as String?),
+        removedOnAssumed: json['removed_on_assumed'] as bool? ?? false,
       );
 
   static const String type = 'remove_from_collection';
@@ -271,6 +273,12 @@ final class RemoveFromCollectionOperation extends SyncOperation {
   /// server records the day it receives the removal.
   final PartialDate? removedOn;
 
+  /// True when the person gave no date, and [removedOn] is the day the removal
+  /// was queued. The sender may then leave the date out where the server
+  /// refuses it: nobody chose it, so nobody could correct it. Client-internal:
+  /// never sent.
+  final bool removedOnAssumed;
+
   @override
   String get recordId => collectionId;
 
@@ -280,6 +288,7 @@ final class RemoveFromCollectionOperation extends SyncOperation {
     'collection_id': collectionId,
     'reason': ?reason?.toWire(),
     'removed_on': ?removedOn?.toWire(),
+    if (removedOnAssumed) 'removed_on_assumed': true,
   };
 }
 

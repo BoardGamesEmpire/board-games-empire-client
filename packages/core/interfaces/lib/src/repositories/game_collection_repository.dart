@@ -278,7 +278,10 @@ abstract class GameCollectionRepository {
   /// [reason] and [removedOn] say why and when every copy left. A null
   /// [removedOn] records [today], as [removeCopy]'s callers pass for one
   /// leaving now: the server would otherwise date the removal on the day it
-  /// received it.
+  /// received it. The operation says that date was assumed
+  /// ([RemoveFromCollectionOperation.removedOnAssumed]), so it can be sent
+  /// without it where the server refuses that day, as for a copy added on
+  /// another device since and dated later.
   ///
   /// ### Idempotence
   ///
@@ -369,6 +372,8 @@ abstract class GameCollectionRepository {
   /// - **With none**, the server made no such copy, or none that can be told
   ///   from the ones the entry owned already, so there is nothing for those
   ///   removals to remove: they are completed without being sent.
+  ///
+  /// [confirmRemoved] takes one too, and settles it the same way.
   ///
   /// Either way the local copy is gone afterwards. The server's copy, if it
   /// made one, is in [snapshot].
@@ -567,10 +572,17 @@ abstract class GameCollectionRepository {
   /// the op alone would leave a dirty tombstone that [mergeFromServer]
   /// never writes over, hiding the entry for good.
   ///
-  /// With no local row under [collectionId], only the op is completed.
+  /// [copyMove] is given when the op is a copy add that landed before the
+  /// entry went. It is settled in that transaction too, as
+  /// [reconcileFromServer] settles one, so a removal never names the server's
+  /// copy while the add that made it is still queued.
+  ///
+  /// With no local row under [collectionId], only the op is completed, and
+  /// [copyMove] settled.
   Future<void> confirmRemoved(
     String collectionId, {
     required String completedSyncQueueId,
+    CopyMove? copyMove,
   });
 
   /// Discards the queued collection op [syncQueueId] names, and undoes what
@@ -963,7 +975,8 @@ abstract class GameCollectionRepository {
   /// if no acknowledgement through this repository has said (#1134).
   ///
   /// A copy added here is listed under the id its queued add holds until that
-  /// add is acknowledged ([reconcileFromServer]'s `copyMove`). The server's
+  /// add is acknowledged (the `copyMove` of [reconcileFromServer] or
+  /// [confirmRemoved]). The server's
   /// copy then takes its place in [watchCopies] under its own id, and a screen
   /// holding the copy by its local id finds it again with this.
   ///

@@ -41,7 +41,7 @@ const _tooMany100 = 'You can add up to 100 copies. An entry holds at most 100.';
 const _tooMany7 = 'You can add up to 7 copies. An entry holds at most 100.';
 const _tooMany1 = 'You can add 1 copy. An entry holds at most 100.';
 const _copiesFull =
-    'You already have 100 copies of this, which is the most an entry holds.';
+    'You already have 100 copies of this. An entry holds at most 100.';
 const _failedTitle = "Couldn't add the game";
 
 /// The most copies an entry can own.
@@ -1489,12 +1489,15 @@ void main() {
     testWidgets('an entry holding more, from before the limit, is full too', (
       tester,
     ) async {
+      const owns120 =
+          'You already have 120 copies of this. An entry holds at most 100.';
       await openOwning(tester, _storedMax + 20);
 
-      expect(find.text(_copiesFull), findsOneWidget);
+      expect(find.text(owns120), findsOneWidget);
       await submit(tester);
       verifyNoAdd();
-      expect(find.text(_copiesFull), findsOneWidget);
+      expect(shows(AddToCollectionSheet.quantityKey, owns120), findsOne);
+      expect(find.text(owns120), findsOneWidget);
     });
 
     testWidgets('the copies field stays, read-only, with its value', (

@@ -185,7 +185,10 @@ Server schema history:
   `game_collections` from the live table, so none needs to put the column
   back, and nothing earlier references the new table. Because deleting an
   entry deletes its copies, `game_collections` must never be written with a
-  `REPLACE`, which deletes the row first.
+  `REPLACE`, which deletes the row first. No queued op is rewritten, so one an
+  earlier version queued with a `quantity` loses it: an add makes one copy, and
+  an update of a quantity alone is completed with the entry as the server has
+  it, and neither shows as stuck. Accepted, as nothing is deployed (#1134).
 
 Meta schema history:
 

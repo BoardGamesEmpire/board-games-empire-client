@@ -625,6 +625,7 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
                 GameCollectionRepository.maxCopies,
               ),
               _quantityFull: (_) => l10n.addToCollectionCopiesFull(
+                state.owned,
                 GameCollectionRepository.maxCopies,
               ),
             },
@@ -632,7 +633,7 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
           // Always in its place, drawing nothing unless full: a sibling that
           // came as the note above went would have the field built anew
           // between them, and lose its focus.
-          _FullNote(full: full),
+          _FullNote(owned: state.owned),
           const BgeGap.md(),
           CollectionRatingField(
             formControlName: _rating,
@@ -713,18 +714,20 @@ class _ExistingNote extends StatelessWidget {
   }
 }
 
-/// Why no copy can be added to a [full] entry, under the copies field, until a
-/// refused submit makes it the field's error. Nothing while it isn't full.
+/// Why no copy can be added to a full entry, under the copies field, until a
+/// refused submit makes it the field's error. Nothing while there is room for
+/// one past those [owned].
 class _FullNote extends StatelessWidget {
-  const _FullNote({required this.full});
+  const _FullNote({required this.owned});
 
-  final bool full;
+  final int owned;
 
   @override
   Widget build(BuildContext context) {
+    final full = _AddToCollectionSheetState._roomFor(owned) == 0;
     final message = GameCollectionLocalizations.of(
       context,
-    ).addToCollectionCopiesFull(GameCollectionRepository.maxCopies);
+    ).addToCollectionCopiesFull(owned, GameCollectionRepository.maxCopies);
 
     return ReactiveStatusListenableBuilder(
       formControlName: _AddToCollectionSheetState._quantity,

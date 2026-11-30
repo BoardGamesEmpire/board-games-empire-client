@@ -754,6 +754,7 @@ void main() {
 
       expect(removed!.operation.reason, GameRemovalReason.gifted);
       expect(removed.operation.removedOn, PartialDate.year(2025));
+      expect(removed.operation.removedOnAssumed, isFalse);
       final [op] = await ops();
       expect(op.serialized, removed.operation.serialized);
     });
@@ -786,6 +787,7 @@ void main() {
         (entryRemoval as RemoveFromCollectionOperation).removedOn?.toWire(),
         '2026-03-05',
       );
+      expect(entryRemoval.removedOnAssumed, isTrue, reason: 'none was given');
     });
 
     test('is the local day, when UTC is already on the next', () async {

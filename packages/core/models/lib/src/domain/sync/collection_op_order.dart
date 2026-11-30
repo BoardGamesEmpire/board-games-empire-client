@@ -49,10 +49,11 @@ enum CollectionOpHold {
 /// waiting removal would then take it.
 ///
 /// **No entry add goes past a removal that waits**, either way. The server
-/// answers an entry add with the copies the entry owns, which is all that says
-/// which it made. A stuck add may have landed with its answer lost, and the
-/// game added again then makes no copy of its own there: the copy of the stuck
-/// add would be taken for it, and the removal would take that copy. A copy
+/// answers an entry add with the copies the entry owns, and their dates, which
+/// is all that says which it made. A stuck add may have landed with its answer
+/// lost, and the game added again then makes no copy of its own there: only its
+/// date tells the copy of the stuck add from one the re-add made, and a removal
+/// must not rest on that alone where it can wait instead. A copy
 /// removal that is itself stuck, behind a stuck entry add as behind a copy
 /// add, still holds a later entry add: it would take that copy once retried.
 class CollectionOpOrder {

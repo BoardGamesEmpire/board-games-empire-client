@@ -655,6 +655,7 @@ class SyncQueueRepositoryImpl
         collectionId: newId,
         reason: op.reason,
         removedOn: op.removedOn,
+        removedOnAssumed: op.removedOnAssumed,
       ),
       AddCopyOperation() => AddCopyOperation(
         collectionId: newId,

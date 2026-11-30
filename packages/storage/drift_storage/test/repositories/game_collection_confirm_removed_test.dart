@@ -156,6 +156,87 @@ void main() {
     });
   });
 
+  group('confirmRemoved of a copy add that landed (#1134)', () {
+    /// A copy add queued with a removal of the copy it makes.
+    Future<({String addId, String copyId})> addedAndRemovedCopy() async {
+      await repo.addToCollection(
+        platformGameId: kFixturePlatformGameId,
+        medium: GameMedium.physical,
+      );
+      await repo.reconcileFromServer(
+        _server().snapshot,
+        completedSyncQueueId: (await queue.getAllEntries()).single.id,
+      );
+      final added = await repo.addCopy(collectionId: _kServerId);
+      final copyId = (added.operation as AddCopyOperation).copyId;
+      await repo.removeCopy(
+        collectionId: _kServerId,
+        copyId: copyId,
+        removedOn: PartialDate.year(2026),
+      );
+      return (addId: added.syncQueueId, copyId: copyId);
+    }
+
+    Future<String> copyTheRemovalNames() async => (await queue.getAllEntries())
+        .map((entry) => entry.operation)
+        .whereType<RemoveCopyOperation>()
+        .single
+        .copyId;
+
+    test('moves the queued removal and answers the move', () async {
+      final (:addId, :copyId) = await addedAndRemovedCopy();
+
+      await repo.confirmRemoved(
+        _kServerId,
+        completedSyncQueueId: addId,
+        copyMove: (localId: copyId, serverId: 'copy-server'),
+      );
+
+      expect(await copyTheRemovalNames(), 'copy-server');
+      expect(repo.reconciledCopyId(copyId), 'copy-server');
+    });
+
+    test('moves it with no local row too', () async {
+      final (:addId, :copyId) = await addedAndRemovedCopy();
+      await db.delete(db.gameCollectionsTable).go();
+
+      await repo.confirmRemoved(
+        _kServerId,
+        completedSyncQueueId: addId,
+        copyMove: (localId: copyId, serverId: 'copy-server'),
+      );
+
+      expect(await copyTheRemovalNames(), 'copy-server');
+      expect(repo.reconciledCopyId(copyId), 'copy-server');
+    });
+
+    test('rolls the move back when the add cannot be completed', () async {
+      final (:addId, :copyId) = await addedAndRemovedCopy();
+      // Fails the completion alone, after the move is written.
+      await db.customStatement(
+        'CREATE TRIGGER refuse_completion BEFORE UPDATE OF status ON '
+        "sync_queue WHEN NEW.status = 'completed' "
+        "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+
+      await expectLater(
+        repo.confirmRemoved(
+          _kServerId,
+          completedSyncQueueId: addId,
+          copyMove: (localId: copyId, serverId: 'copy-server'),
+        ),
+        throwsA(anything),
+      );
+
+      expect(await copyTheRemovalNames(), copyId);
+      expect(repo.reconciledCopyId(copyId), isNull);
+      expect(
+        (await queue.getEntry(addId))!.status,
+        isNot(SyncStatus.completed),
+      );
+    });
+  });
+
   group('the collection record (#469)', () {
     test("the last entry's confirmed removal ends the record and deletes the "
         'rows', () async {
