@@ -34,7 +34,7 @@
 /// expansions under its row (#711),
 /// `BgeFocusHandoffScope` and `BgeFocusHandoff` by the Games and Collection
 /// lists and grids, whose games change form (#769, #711),
-/// `handFocusOnAfterFrame` and `focusAndShow` by the 13 post-frame hand-offs
+/// `handFocusOnAfterFrame` and `focusAndShow` by the 14 post-frame hand-offs
 /// and 5 direct ones of the admin dashboard, the staff households list,
 /// the household list and detail, the DataGateway list, detail and worklist,
 /// and the notifications list and row (#745),
