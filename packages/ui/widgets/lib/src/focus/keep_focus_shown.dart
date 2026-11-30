@@ -17,9 +17,7 @@ void keepFocusShownAfterFrame(FocusNode area) {
       if (FocusManager.instance.highlightMode !=
               FocusHighlightMode.traditional ||
           !area.hasFocus ||
-          // A request made after this frame has yet to move the focus, but is
-          // what the scope remembers already.
-          !area.descendants.contains(area.enclosingScope?.focusedChild)) {
+          !_remembered(area)) {
         return;
       }
       final control = FocusManager.instance.primaryFocus?.context;
@@ -28,4 +26,24 @@ void keepFocusShownAfterFrame(FocusNode area) {
       }
     })
     ..ensureVisualUpdate();
+}
+
+/// Whether focus under [area] is what every scope round it remembers.
+///
+/// A request made after this frame has yet to move the focus, but is what the
+/// scopes above its target remember already, up to the one that is round
+/// [area] too. Read, not applied: that would also move the focus of a control
+/// this frame turned off, and a hand-off still to run would find it moved.
+bool _remembered(FocusNode area) {
+  var scope = area.enclosingScope;
+  if (!area.descendants.contains(scope?.focusedChild)) return false;
+  for (
+    var above = scope?.enclosingScope;
+    above != null;
+    above = above.enclosingScope
+  ) {
+    if (above.focusedChild != scope) return false;
+    scope = above;
+  }
+  return true;
 }

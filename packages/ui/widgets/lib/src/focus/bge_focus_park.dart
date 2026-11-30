@@ -41,7 +41,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///   back to the scope it comes back to the stop, as it comes back to a
 ///   control that can take focus.
 ///
-/// When the control can take focus again, it gets it, on the stop it left:
+/// When the control can take focus again, it gets it, unless the frame it
+/// comes back in asked for focus elsewhere. It gets it on the stop it left:
 /// the second of three segments, not the first. If the control was replaced
 /// meanwhile, focus goes to the first stop in its place that can take it.
 /// While what replaced it can't take focus either, the park holds on. With
@@ -230,14 +231,17 @@ class _BgeFocusParkState extends State<BgeFocusPark> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _watching = false;
       if (!mounted) return;
-      _settle();
+      _settle(afterFrame: true);
       if (_node.hasFocus) _watch();
     });
   }
 
   /// Parks focus that a stop under the park can no longer hold, or gives
   /// parked focus back to a stop that can take it.
-  void _settle() {
+  ///
+  /// [afterFrame] is whether a frame has just been built, and so may have
+  /// asked for a move of the focus that has yet to land.
+  void _settle({bool afterFrame = false}) {
     final parkedFor = _parkedFor;
     if (parkedFor == null) {
       // Still the stop's until the frame is over, though it can't keep it.
@@ -248,17 +252,25 @@ class _BgeFocusParkState extends State<BgeFocusPark> {
       return;
     }
     if (!_node.hasPrimaryFocus) return;
+    final FocusNode? back;
     if (_node.descendants.contains(parkedFor)) {
-      if (parkedFor.canRequestFocus) _close(backTo: parkedFor);
-      return;
+      if (!parkedFor.canRequestFocus) return;
+      back = parkedFor;
+    } else {
+      // The control was replaced meanwhile, and its node went with it. While
+      // what replaced it can't take focus either, the park holds on. With no
+      // stop left under it, there is no place to hold.
+      back = _firstStop(_node, open: true);
+      if (back == null && _firstStop(_node, open: false) != null) return;
     }
-    // The control was replaced meanwhile, and its node went with it. While
-    // what replaced it can't take focus either, the park holds on. With no
-    // stop left under it, there is no place to hold.
-    final back = _firstStop(_node, open: true);
-    if (back != null || _firstStop(_node, open: false) == null) {
-      _close(backTo: back);
+    // A move the frame asked for, as a control that arrives in it can, would
+    // be lost to the request made here. Landed first, it ends the park, or
+    // leaves the stop as its scope's place.
+    if (afterFrame) {
+      FocusManager.instance.applyFocusChangesIfNeeded();
+      if (_parkedFor == null || !_node.hasPrimaryFocus) return;
     }
+    _close(backTo: back);
   }
 
   /// The first stop under [node], a stop before the stops inside it: a row

@@ -32,6 +32,7 @@ void main() {
     WidgetTester tester, {
     bool withArea = true,
     bool scoped = false,
+    bool on = true,
   }) {
     final other = TextButton(
       focusNode: outside,
@@ -56,7 +57,7 @@ void main() {
                         children: [
                           TextButton(
                             focusNode: inside,
-                            onPressed: () {},
+                            onPressed: on ? () {} : null,
                             child: const Text('inside'),
                           ),
                           TextButton(
@@ -146,25 +147,26 @@ void main() {
     });
   }
 
-  testWidgets('leaves focus, and the view, to a hand-off set off before it', (
-    tester,
-  ) async {
-    useHighlight(FocusHighlightStrategy.alwaysTraditional);
-    await pumpPage(tester);
-    await focus(tester, inside);
+  for (final scoped in const [false, true]) {
+    testWidgets('leaves focus, and the view, to a hand-off set off before it'
+        '${scoped ? ', to a scope beside the area' : ''}', (tester) async {
+      useHighlight(FocusHighlightStrategy.alwaysTraditional);
+      await pumpPage(tester, scoped: scoped);
+      await focus(tester, inside);
 
-    handFocusOnAfterFrame(
-      tester.element(find.byType(Scaffold)),
-      untouched: inside,
-      to: () => outside,
-    );
-    keepFocusShownAfterFrame(area);
-    await tester.pump();
-    await tester.pump();
+      handFocusOnAfterFrame(
+        tester.element(find.byType(Scaffold)),
+        untouched: inside,
+        to: () => outside,
+      );
+      keepFocusShownAfterFrame(area);
+      await tester.pump();
+      await tester.pump();
 
-    expect(outside.hasPrimaryFocus, isTrue);
-    expect(scroll.offset, 0);
-  });
+      expect(outside.hasPrimaryFocus, isTrue);
+      expect(scroll.offset, 0);
+    });
+  }
 
   testWidgets('leaves the view to a hand-off set off after it', (tester) async {
     useHighlight(FocusHighlightStrategy.alwaysTraditional);
@@ -182,6 +184,25 @@ void main() {
 
     expect(outside.hasPrimaryFocus, isTrue);
     expect(shown(tester, 'outside'), isTrue);
+  });
+
+  testWidgets('leaves focus to a hand-off set off after it for a control the '
+      'frame turns off', (tester) async {
+    useHighlight(FocusHighlightStrategy.alwaysTraditional);
+    await pumpPage(tester);
+    await focus(tester, second);
+    await focus(tester, inside);
+
+    keepFocusShownAfterFrame(area);
+    handFocusOnAfterFrame(
+      tester.element(find.byType(Scaffold)),
+      untouched: inside,
+      to: () => outside,
+    );
+    await pumpPage(tester, on: false);
+    await tester.pump();
+
+    expect(outside.hasPrimaryFocus, isTrue);
   });
 
   testWidgets('shows the control that has focus now where another under the '

@@ -1434,6 +1434,102 @@ void main() {
       expect(stop.hasPrimaryFocus, isTrue);
     });
 
+    for (final (where, scoped) in const [
+      ('its scope', false),
+      ('a scope beside it', true),
+    ]) {
+      testWidgets('a control that comes back in the frame that another, in '
+          '$where, asks for focus leaves it that', (tester) async {
+        final arrival = FocusNode(debugLabel: 'arrival');
+        addTearDown(arrival.dispose);
+        // It comes with the control's return, not with its first build.
+        var arrives = false;
+        await tester.pumpWidget(
+          hostAtSize(
+            tester,
+            Scaffold(
+              body: ValueListenableBuilder<bool>(
+                valueListenable: on,
+                builder: (context, on, _) => Column(
+                  children: [
+                    FocusScope(
+                      child: Column(
+                        children: [
+                          MergeSemantics(
+                            child: BgeFocusPark(child: _goButton(on: on)),
+                          ),
+                          if (arrives && !scoped)
+                            _TakesFocusOnArrival(focusNode: arrival),
+                        ],
+                      ),
+                    ),
+                    if (arrives && scoped)
+                      _TakesFocusOnArrival(focusNode: arrival),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        final stop = await park(tester);
+
+        arrives = true;
+        on.value = true;
+        await tester.pumpAndSettle();
+
+        expect(arrival.hasPrimaryFocus, isTrue);
+
+        // In its own scope the user has moved on. From a scope beside it,
+        // the scope they come back to gives the control its focus.
+        _stopAt(tester, find.text('Go')).enclosingScope!.requestFocus();
+        await tester.pumpAndSettle();
+
+        expect((scoped ? stop : arrival).hasPrimaryFocus, isTrue);
+        expect(_parkNode(tester).canRequestFocus, isFalse);
+      });
+    }
+
+    testWidgets('its child gone in the frame that a control in a scope beside '
+        'it asks for focus, it leaves that the focus', (tester) async {
+      final arrival = FocusNode(debugLabel: 'arrival');
+      addTearDown(arrival.dispose);
+      final gone = ValueNotifier(false);
+      addTearDown(gone.dispose);
+      await tester.pumpWidget(
+        hostAtSize(
+          tester,
+          Scaffold(
+            body: ListenableBuilder(
+              listenable: Listenable.merge([on, gone]),
+              builder: (context, _) => Column(
+                children: [
+                  FocusScope(
+                    child: _between(
+                      MergeSemantics(
+                        child: BgeFocusPark(
+                          child: gone.value
+                              ? const SizedBox.shrink()
+                              : _goButton(on: on.value),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (gone.value) _TakesFocusOnArrival(focusNode: arrival),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await _focus(tester, find.text('Before'));
+      await park(tester);
+
+      gone.value = true;
+      await tester.pumpAndSettle();
+
+      expect(arrival.hasPrimaryFocus, isTrue);
+    });
+
     testWidgets('a control that comes back with a new focus node gets the '
         'focus', (tester) async {
       final generation = ValueNotifier(0);

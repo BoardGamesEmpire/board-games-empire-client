@@ -21,6 +21,25 @@ JSObject? get _active => _document['activeElement'] as JSObject?;
 String? _attribute(JSObject? element, String name) =>
     (element?.callMethod('getAttribute'.toJS, name.toJS) as JSString?)?.toDart;
 
+/// Counts the times an element of the page loses the browser's focus, from
+/// now until the test ends. `activeElement` says only where focus is now: not
+/// that it left in between and came back.
+int Function() _countBlurs() {
+  var blurs = 0;
+  final listener = ((JSObject _) {
+    blurs++;
+  }).toJS;
+  _document.callMethod('addEventListener'.toJS, 'focusout'.toJS, listener);
+  addTearDown(
+    () => _document.callMethod(
+      'removeEventListener'.toJS,
+      'focusout'.toJS,
+      listener,
+    ),
+  );
+  return () => blurs;
+}
+
 /// The park's own focus node: the nearest one above its child.
 FocusNode _parkNode(WidgetTester tester) => Focus.of(
   tester.element(
@@ -214,8 +233,9 @@ void main() {
         tester,
         _page(on, control, saysDisabled: saysDisabled),
       );
-      final id = _attribute(_active, 'id');
-      expect(id, startsWith('flt-semantic-node-'));
+      final element = _active;
+      expect(_attribute(element, 'id'), startsWith('flt-semantic-node-'));
+      final blurs = _countBlurs();
       expect(_attribute(_active, 'role'), role);
       expect(_attribute(_active, 'aria-disabled'), isNot('true'));
 
@@ -223,7 +243,8 @@ void main() {
       await _turn(tester);
 
       expect(_parkNode(tester).hasPrimaryFocus, isTrue);
-      expect(_attribute(_active, 'id'), id);
+      expect(_active, same(element));
+      expect(blurs(), 0);
       expect(_attribute(_active, 'role'), role);
       expect(_attribute(_active, 'aria-disabled'), 'true');
 
@@ -231,7 +252,8 @@ void main() {
       await _turn(tester);
 
       expect(stop.hasPrimaryFocus, isTrue);
-      expect(_attribute(_active, 'id'), id);
+      expect(_active, same(element));
+      expect(blurs(), 0);
       expect(_attribute(_active, 'aria-disabled'), isNot('true'));
     });
   }
@@ -243,14 +265,16 @@ void main() {
       tester,
       _page(on, _segments, parkedLabel: _groupLabel),
     );
-    final id = _attribute(_active, 'id');
-    expect(id, startsWith('flt-semantic-node-'));
+    final element = _active;
+    expect(_attribute(element, 'id'), startsWith('flt-semantic-node-'));
+    final blurs = _countBlurs();
 
     on.value = false;
     await _turn(tester);
 
     expect(_parkNode(tester).hasPrimaryFocus, isTrue);
-    expect(_attribute(_active, 'id'), id);
+    expect(_active, same(element));
+    expect(blurs(), 0);
     expect(_attribute(_active, 'aria-disabled'), 'true');
     // The park's node, named while parked, is the element round it.
     final group = _active!['parentElement'] as JSObject?;
@@ -261,7 +285,8 @@ void main() {
     await _turn(tester);
 
     expect(stop.hasPrimaryFocus, isTrue);
-    expect(_attribute(_active, 'id'), id);
+    expect(_active, same(element));
+    expect(blurs(), 0);
     expect(_attribute(_active, 'aria-disabled'), isNot('true'));
   });
 }
