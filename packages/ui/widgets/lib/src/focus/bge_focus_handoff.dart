@@ -39,14 +39,13 @@ import 'package:ui/src/routes/bge_outer_route.dart';
 /// banner's retry does once a sync succeeds, and the pop then puts focus on
 /// the control focused before that one. The user can't move focus on a
 /// covered page, so focus where the pop put it is focus the user hasn't
-/// moved, and the note is taken again as the pop begins, in the frame after
-/// nothing covers the page again (#813). Only then: while the control noted is
-/// still on the page, the note stands, so focus the route's caller moves as
-/// the route closes, as from the future the push returned, counts as moved.
-/// Focus moved during a page route's exit still counts as moved too. The
-/// control noted can also go during the exit, while it holds the focus the
-/// pop gave it, and the framework then puts focus on the control focused
-/// before it: the note follows that move, and only that one, so the
+/// moved, and the note is taken again in the frame that control goes in
+/// (#813). Only then: otherwise the note stands, so focus the route's caller
+/// moves as the route closes, as from the future the push returned, counts
+/// as moved. Focus moved during a page route's exit still counts as moved
+/// too. The control noted can also go during the exit, while it holds the
+/// focus the pop gave it, and the framework then puts focus on the control
+/// focused before it: the note follows that move, and only that one, so the
 /// replacement still takes focus once the route has gone.
 ///
 /// A page route has gone when this route's secondary animation is dismissed.
@@ -238,8 +237,12 @@ class _Pending {
 
   /// Where the pop will put focus instead: the control focused before, or
   /// null for the page itself. Noted once the item's nodes have left the
-  /// page's focus history, and again as the pop begins (#813).
+  /// page's focus history, and again if that control goes (#813).
   FocusNode? restoredTo;
+
+  /// Whether [restoredTo] is watched while the page is covered
+  /// (_watchCover).
+  bool watched = false;
 }
 
 /// What takes a game's focus: an item, and which of its controls.
@@ -283,35 +286,34 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
     _outerAbove = _listenTo(outer?.above, instead: _outerAbove);
     final current =
         (ModalRoute.isCurrentOf(context) ?? true) && (outer?.current ?? true);
-    if (current == _current) return;
+    if (current == _current) {
+      // An animation that held the hand-off back may no longer be listened
+      // to, as when the outer route stops being published during its
+      // cover's exit, and reports no end.
+      if (_gone) _restoreAfterFrame();
+      return;
+    }
     _current = current;
     final pending = _pending;
     if (!current) {
       // Covered again while the last cover's exit ran. Focus the user moved
       // meanwhile is what this cover's pop gives back, to be kept in its turn
       // if its item leaves.
-      if (pending != null && pending.page.focusedChild != pending.restoredTo) {
-        _letGo(pending);
+      if (pending != null) {
+        if (pending.page.focusedChild != pending.restoredTo) {
+          _letGo(pending);
+        } else {
+          _watchCover(pending);
+        }
       }
       return;
     }
     // The pop has begun, and has given focus back to the control the page
-    // focused last. The control noted may have gone meanwhile, as a refresh
-    // banner's retry does once a sync succeeds, and focus is then on the
-    // one before it: that is still focus the user hasn't moved (#813). A
-    // control noted that is still there stays noted, so focus the caller
-    // moves as the route closes isn't taken for the pop's.
-    final noted = pending?.restoredTo;
-    // A node keeps its ancestors cached once it leaves, so the page is
-    // asked.
-    if (pending != null &&
-        noted != null &&
-        !pending.page.descendants.contains(noted)) {
-      _noteAfterFrame(pending);
-    }
+    // focused last, which is the one noted: one that went under the cover
+    // was noted again then (_watchCover). The note stands, so focus the
+    // caller moves as the route closes isn't taken for the pop's.
     if (pending != null) _watchExit();
-    // A pop-up has gone, as no page route's exit is running. Its restore
-    // runs after the note, in the same frame.
+    // A pop-up has gone, as no page route's exit is running.
     if (_gone) _restoreAfterFrame();
   }
 
@@ -443,12 +445,42 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
         if (!mounted) return;
         final noted = pending.page.focusedChild;
         pending.restoredTo = noted;
-        if (noted == pending.remembered && pending == _pending) {
+        if (pending != _pending) return;
+        if (noted == pending.remembered) {
           _letGo(pending);
+        } else {
+          _watchCover(pending);
         }
       })
       // A post-frame callback doesn't ask for a frame.
       ..ensureVisualUpdate();
+  }
+
+  /// Watches, at the end of each frame built while the page is covered, for
+  /// the control noted to go, as a refresh banner's retry does once a sync
+  /// succeeds, and notes again where the pop will put focus (#813). Seen as
+  /// it goes, before the pop can begin: by the first frame of the pop, the
+  /// caller may have moved focus, which would be taken for the pop's.
+  ///
+  /// It asks for no frame of its own: a control goes in one.
+  void _watchCover(_Pending pending) {
+    if (pending.watched) return;
+    pending.watched = true;
+    void check(Duration _) {
+      if (!mounted || pending != _pending || _current) {
+        pending.watched = false;
+        return;
+      }
+      final noted = pending.restoredTo;
+      // A node keeps its ancestors cached once it leaves, so the page is
+      // asked.
+      if (noted != null && !pending.page.descendants.contains(noted)) {
+        pending.restoredTo = pending.page.focusedChild;
+      }
+      WidgetsBinding.instance.addPostFrameCallback(check);
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback(check);
   }
 
   /// Ends [pending], the hand-off kept, with no focus handed on.

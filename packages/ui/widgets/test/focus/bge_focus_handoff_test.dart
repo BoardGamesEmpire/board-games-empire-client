@@ -955,6 +955,82 @@ void main() {
       }
     });
 
+    for (final popUp in [false, true]) {
+      testWidgets('a noted fallback that leaves as the pop begins, with no '
+          'frame between, still lets the replacement take the pop, under a '
+          '${popUp ? 'pop-up' : 'page'}', (tester) async {
+        await show(tester, [_button('retry'), _row('row-g', 'Wingspan')]);
+        other.requestFocus();
+        await tester.pump();
+        control(tester, 'retry').requestFocus();
+        await tester.pump();
+        control(tester, 'Wingspan').requestFocus();
+        await tester.pump();
+        final above = await cover(tester, popUp: popUp);
+        items.value = [_button('retry'), _stack('stack-g', 'Wingspan copies')];
+        await tester.pump();
+
+        items.value = [_stack('stack-g', 'Wingspan copies')];
+        Navigator.of(above).pop();
+        await tester.pumpAndSettle();
+
+        expect(control(tester, 'Wingspan copies').hasPrimaryFocus, isTrue);
+      });
+    }
+
+    for (final moves in [false, true]) {
+      testWidgets(
+        'a noted fallback that leaves under a second cover, opened '
+        "during the first one's exit, "
+        '${moves ? 'leaves the focus the caller moves' : 'hands on the pop'}',
+        (
+          tester,
+        ) async {
+          await show(tester, [_button('retry'), _row('row-g', 'Wingspan')]);
+          other.requestFocus();
+          await tester.pump();
+          control(tester, 'retry').requestFocus();
+          await tester.pump();
+          control(tester, 'Wingspan').requestFocus();
+          await tester.pump();
+          final first = await cover(tester);
+          items.value = [
+            _button('retry'),
+            _stack('stack-g', 'Wingspan copies'),
+          ];
+          await tester.pump();
+          Navigator.of(first).pop();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(control(tester, 'retry').hasPrimaryFocus, isTrue);
+
+          late BuildContext second;
+          unawaited(
+            Navigator.of(pageContext(tester))
+                .push(
+                  MaterialPageRoute<void>(
+                    builder: (context) {
+                      second = context;
+                      return const Text('second');
+                    },
+                  ),
+                )
+                .then((_) {
+                  if (moves) elsewhere.requestFocus();
+                }),
+          );
+          await tester.pumpAndSettle();
+          items.value = [_stack('stack-g', 'Wingspan copies')];
+          await tester.pump();
+          Navigator.of(second).pop();
+          await tester.pumpAndSettle();
+
+          expect(elsewhere.hasPrimaryFocus, moves);
+          expect(control(tester, 'Wingspan copies').hasPrimaryFocus, !moves);
+        },
+      );
+    }
+
     testWidgets('focus the user moves during the exit stays where it is', (
       tester,
     ) async {
@@ -1442,6 +1518,40 @@ void main() {
                 expect(control(tester, 'Wingspan copies').hasFocus, isFalse);
               },
             );
+
+            testWidgets('focus the opener moves as it closes stays where it '
+                'is, though the noted fallback left under it', (tester) async {
+              await showNested(tester, [
+                _button('retry'),
+                _row('row-g', 'Wingspan'),
+              ]);
+              // The page's history: other, then the retry, then Wingspan.
+              other.requestFocus();
+              await tester.pump();
+              control(tester, 'retry').requestFocus();
+              await tester.pump();
+              control(tester, 'Wingspan').requestFocus();
+              await tester.pump();
+              final above = await coverWith(
+                tester,
+                cover,
+                onClosed: elsewhere.requestFocus,
+              );
+
+              items.value = [
+                _button('retry'),
+                _stack('stack-g', 'Wingspan copies'),
+              ];
+              await tester.pump();
+              items.value = [_stack('stack-g', 'Wingspan copies')];
+              await tester.pump();
+              pop(above);
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(elsewhere.hasPrimaryFocus, isTrue);
+              expect(control(tester, 'Wingspan copies').hasFocus, isFalse);
+            });
           });
         }
 
@@ -1919,6 +2029,38 @@ void main() {
         }
       });
     }
+
+    testWidgets('hands focus on when the outer route stops being published '
+        "during its cover's exit", (tester) async {
+      final published = ValueNotifier(true);
+      addTearDown(published.dispose);
+      final shell = KeyedSubtree(
+        key: GlobalKey(),
+        child: onNavigator(page(isShown: shown)),
+      );
+      items.value = [_line('a'), _row('row-g', 'Wingspan')];
+      await pumpHome(
+        tester,
+        ValueListenableBuilder(
+          valueListenable: published,
+          builder: (_, published, _) =>
+              published ? BgeOuterRoute(child: shell) : shell,
+        ),
+      );
+
+      await focus(tester, 'Wingspan');
+      final above = await coverWith(tester, _Cover.rootPage);
+      items.value = [_line('a'), _stack('stack-g', 'Wingspan copies')];
+      await tester.pump();
+      pop(above);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(other.hasPrimaryFocus, isTrue);
+      published.value = false;
+      await tester.pumpAndSettle();
+
+      expect(control(tester, 'Wingspan copies').hasPrimaryFocus, isTrue);
+    });
 
     testWidgets('follows the outer route when another is published above it', (
       tester,
