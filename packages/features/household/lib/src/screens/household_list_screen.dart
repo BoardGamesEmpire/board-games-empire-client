@@ -361,7 +361,7 @@ class _HouseholdListViewState extends State<_HouseholdListView> {
     // Focus on nothing, as it is when the row went in this frame and the
     // framework has yet to hand focus on, counts as free.
     if (!focusIsFree(context, untouched: handedBack)) return;
-    _heading.requestFocus();
+    focusAndShow(_heading, reveal: FocusReveal.never);
   }
 
   void _endHandOff() {

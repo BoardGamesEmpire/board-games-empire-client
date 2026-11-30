@@ -76,20 +76,19 @@ class NotificationRowFocus {
     // Once the frame has taken the button away: focus is on nothing then,
     // and a request made there wins over Flutter's own fall-back, which
     // lands after it.
-    WidgetsBinding.instance
-      ..addPostFrameCallback((_) {
-        if (!context.mounted || !focusIsFree(context, untouched: left)) return;
+    handFocusOnAfterFrame(
+      context,
+      untouched: left,
+      reveal: FocusReveal.always,
+      to: () {
         final ids = order();
         final at = ids.indexOf(id);
         final after = at < 0
             ? null
             : ids.skip(at + 1).map(firstIn).nonNulls.firstOrNull;
-        (firstIn(id) ?? after ?? heading)
-          ..requestFocus()
-          ..context?.findRenderObject()?.showOnScreen();
-      })
-      // A post-frame callback does not ask for a frame.
-      ..ensureVisualUpdate();
+        return firstIn(id) ?? after ?? heading;
+      },
+    );
   }
 }
 

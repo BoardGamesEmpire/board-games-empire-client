@@ -377,19 +377,17 @@ class _NotificationsViewState extends State<_NotificationsView> {
         ? state.items[_shownBeforeMore].id
         : null;
     final focused = FocusManager.instance.primaryFocus;
-    WidgetsBinding.instance
-      ..addPostFrameCallback((_) {
-        if (!mounted || !focusIsFree(context, untouched: focused)) return;
+    handFocusOnAfterFrame(
+      context,
+      untouched: focused,
+      reveal: FocusReveal.always,
+      to: () {
         final row = first == null ? null : _rows.firstIn(first);
-        if (row == null) {
-          _heading.requestFocus();
-          return;
-        }
-        row.requestFocus();
-        row.context?.findRenderObject()?.showOnScreen();
-      })
-      // A post-frame callback does not ask for a frame.
-      ..ensureVisualUpdate();
+        if (row != null) return row;
+        focusAndShow(_heading, reveal: FocusReveal.never);
+        return null;
+      },
+    );
   }
 
   /// The banner takes room from the foot of the view as it arrives, which

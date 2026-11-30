@@ -77,6 +77,16 @@ String adminHouseholdsTitle(HouseholdLocalizations l10n) =>
 /// places. Focus the user has moved meanwhile is left where it is. Retry,
 /// which goes with the failure as the read starts, and Dismiss, which goes
 /// with the banner, hand their focus to the heading.
+///
+/// The row opened hands focus on too, when the list comes back without it
+/// (#833): no row has focus while the detail covers the list, and a screen
+/// reader's double tap opens a row without focusing it. Focus goes on once
+/// the detail has gone, as from a live row that goes. A row that went and is
+/// listed live again by then takes focus itself if it had focus as it opened,
+/// or if focus is on no control, and otherwise takes none. The row can also
+/// go after that: the list reads again as it comes back, and the answer lands
+/// later. So the list watches for the row until the user moves focus, changes
+/// what the list shows, or opens another route, whichever is first.
 class AdminHouseholdListScreen extends StatelessWidget {
   const AdminHouseholdListScreen({
     required this.remote,
@@ -182,6 +192,45 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
   /// The ids of the rows listed, as the last state had them.
   List<String> _listed = const [];
 
+  /// The query the last state carried.
+  AdminHouseholdQuery? _shownQuery;
+
+  /// This page's route.
+  ModalRoute<Object?>? _route;
+
+  /// Whether [_route] was the navigator's top one when last built. False
+  /// while a detail, or anything else, covers the list.
+  bool _current = true;
+
+  /// [_route]'s secondary animation, which runs as a route above it comes in
+  /// and goes.
+  Animation<double>? _above;
+
+  /// The household whose row opened a detail, until focus has been handed on
+  /// from it or no longer needs to be: it outlasts the return, as the read
+  /// that takes the row can land after it. A screen reader's double tap moves
+  /// no input focus, so the page's focus can't tell which row that was.
+  String? _opened;
+
+  /// Whether [_opened]'s row had keyboard focus as it opened.
+  bool _openedFocused = false;
+
+  /// Once [_opened]'s row has left the list, it and the rows to try in its
+  /// place, as [_around] gives them.
+  List<String>? _owed;
+
+  /// Where the pop puts focus: the page's last focus that is still attached,
+  /// read while the page is covered, or as it uncovers if that can no longer
+  /// take focus. Null for none, and then the pop puts it on the page itself.
+  FocusNode? _restored;
+
+  /// Whether the page has been uncovered since [_opened]'s detail covered it:
+  /// the detail is going, or gone.
+  bool _uncovered = false;
+
+  /// Whether the page is back from [_opened]'s detail, and the detail gone.
+  bool _back = false;
+
   /// How many restores have answered, to make each answer's banner new.
   int _answers = 0;
 
@@ -199,7 +248,54 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_onFocusMoved);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = _route = ModalRoute.of(context);
+    final above = route?.secondaryAnimation;
+    if (!identical(above, _above)) {
+      _above?.removeStatusListener(_onAboveChanged);
+      _above = above?..addStatusListener(_onAboveChanged);
+    }
+    final current = route?.isCurrent ?? true;
+    if (current == _current) return;
+    _current = current;
+    if (!current) {
+      // Covered again: another route opened, if while the detail still went.
+      if (_uncovered) _forgetOpened();
+      _noteRestoredAfterFrame();
+      return;
+    }
+    if (_opened != null) _onUncovered();
+    // A pop-up above runs no secondary animation, so it has gone once the
+    // page is the top route again.
+    if (above?.isDismissed ?? true) _returnAfterFrame();
+  }
+
+  /// The pop of [_opened]'s detail has begun. It has passed over a control
+  /// that can no longer take focus, as a row turned deleted keeps its tile,
+  /// for the one that had focus before.
+  void _onUncovered() {
+    _uncovered = true;
+    if (_restored?.canRequestFocus ?? true) return;
+    _restored = FocusScope.of(context, createDependency: false).focusedChild;
+  }
+
+  /// A page above has gone once the animation it ran here is dismissed. The
+  /// page is the top route again as soon as the pop begins.
+  void _onAboveChanged(AnimationStatus status) {
+    if (status.isDismissed) _returnAfterFrame();
+  }
+
+  @override
   void dispose() {
+    FocusManager.instance.removeListener(_onFocusMoved);
+    _above?.removeStatusListener(_onAboveChanged);
     _heading.dispose();
     _search.dispose();
     _dismiss.dispose();
@@ -230,22 +326,15 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
       ? _dismiss
       : _heading;
 
-  /// Puts focus on [target], bringing it into view for a user who can see
-  /// focus: the footer's Dismiss within the footer, the heading at the top.
-  void _focus(FocusNode target) {
-    target.requestFocus();
-    if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
-      target.context?.findRenderObject()?.showOnScreen();
-    }
-  }
-
   void _onState(BuildContext context, AdminHouseholdListState state) {
     _handOffFocus(context, state);
+    _followOpened(state);
     _forgetRowsGone(state);
     _listed = [
       if (state is AdminHouseholdListReady)
         for (final row in state.rows) row.id,
     ];
+    _shownQuery = state.query;
   }
 
   /// When [state] takes away a control with keyboard focus, hands it on.
@@ -283,27 +372,149 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
     final around = rowGoes == null ? const <String>[] : _around(rowGoes);
     final focused = FocusManager.instance.primaryFocus;
     final bloc = context.read<AdminHouseholdListBloc>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !focusIsFree(this.context, untouched: focused)) return;
-      // A tile turned deleted still holds focus here: it lets go only in a
-      // microtask after this frame. It keeps focus only if listed live again.
-      final kept = rowGoes != null
-          ? _listsLive(bloc.state, rowGoes) &&
-                (_rows[rowGoes]?.hasFocus ?? false)
-          : restoreGoes == null
-          ? _more.hasFocus
-          : _restores[restoreGoes]?.hasFocus ?? false;
-      if (kept) return;
-      // Looked up now, as that frame built it: a row that is not built has
-      // nothing to take focus.
-      final next = [
-        ?firstNew,
-        ...around,
-      ].map(_firstControlIn).nonNulls.firstOrNull;
-      _focus(next ?? _fallbackIn(bloc.state));
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    handFocusOnAfterFrame(
+      this.context,
+      untouched: focused,
+      to: () {
+        // A tile turned deleted still holds focus here: it lets go only in a
+        // microtask after this frame. It keeps focus only if listed live
+        // again.
+        final kept = rowGoes != null
+            ? _listsLive(bloc.state, rowGoes) &&
+                  (_rows[rowGoes]?.hasFocus ?? false)
+            : restoreGoes == null
+            ? _more.hasFocus
+            : _restores[restoreGoes]?.hasFocus ?? false;
+        if (kept) return null;
+        return _firstBuilt([?firstNew, ...around], bloc.state);
+      },
+    );
   }
+
+  /// Opens [id]'s detail, and keeps watch on its row.
+  void _open(BuildContext context, String id) {
+    _forgetOpened();
+    _opened = id;
+    _openedFocused = _rows[id]?.hasFocus ?? false;
+    widget.onOpen?.call(context, id);
+  }
+
+  void _forgetOpened() {
+    _opened = null;
+    _openedFocused = false;
+    _owed = null;
+    _restored = null;
+    _uncovered = false;
+    _back = false;
+  }
+
+  /// Notes [_opened]'s row leaving in [state], and once the page is back,
+  /// hands focus on from it. A row that goes with focus has [_handOffFocus]'s
+  /// hand-off as well, which goes to the same place.
+  void _followOpened(AdminHouseholdListState state) {
+    final opened = _opened;
+    if (opened == null) return;
+    // Noted from the last state to list it: later states may list nothing, as
+    // while a failed read is tried again. One that lists it again and goes has
+    // its neighbours noted anew.
+    if (!_listsLive(state, opened) &&
+        (_owed == null || _listed.contains(opened))) {
+      _owed = _around(opened);
+    }
+    if (!(_route?.isCurrent ?? true)) {
+      _noteRestoredAfterFrame();
+      return;
+    }
+    if (!_back) return;
+    // The user changed what the list shows, which is why the row went. A
+    // search from before the row was opened can settle while the page is
+    // covered, and its rows are tried as any read's.
+    if (state.query != _shownQuery) {
+      _forgetOpened();
+    } else {
+      _settleReturn(state);
+    }
+  }
+
+  /// Reads where the pop will put focus, once the next frame has taken down
+  /// the rows that go in it: one of them may be what was read before.
+  void _noteRestoredAfterFrame() {
+    if (_opened == null) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted || _opened == null) return;
+        _restored = FocusScope.of(
+          context,
+          createDependency: false,
+        ).focusedChild;
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// After the next frame, by when the pop has given focus back to the page,
+  /// hands focus on from a row that has gone, or watches on for one that may
+  /// still go.
+  void _returnAfterFrame() {
+    if (_opened == null) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted || _opened == null || !(_route?.isCurrent ?? true)) return;
+        _back = true;
+        // Focus may have moved as the page above went.
+        _onFocusMoved();
+        _settleReturn(context.read<AdminHouseholdListBloc>().state);
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// Back on the page, focus the user has moved ends the watch on [_opened]'s
+  /// row. So does another route opening, on any navigator: it takes focus.
+  void _onFocusMoved() {
+    if (!_back || !mounted) return;
+    if (!focusIsFree(context, untouched: _restored)) _forgetOpened();
+  }
+
+  /// Back on the page, hands focus on from [_opened]'s row if it has gone. Not
+  /// over the spinner or a failed read, which say nothing of the row: an
+  /// answer follows the one, and Retry takes focus that is free in the other.
+  void _settleReturn(AdminHouseholdListState state) {
+    final opened = _opened;
+    final owed = _owed;
+    if (opened == null ||
+        owed == null ||
+        state is AdminHouseholdListLoading ||
+        state is AdminHouseholdListFailed) {
+      return;
+    }
+    final focusedRow = _openedFocused;
+    final restored = _restored;
+    final bloc = context.read<AdminHouseholdListBloc>();
+    _forgetOpened();
+    // A state that takes the row needs the frame. The return is after its own
+    // already, and shares the one path at the cost of another.
+    handFocusOnAfterFrame(
+      context,
+      untouched: restored,
+      to: () {
+        final now = bloc.state;
+        // Listed live again, a row that had focus as it opened takes it back.
+        // Another takes only focus that is on no control: one the pop gave
+        // focus back to keeps it.
+        if (!focusedRow && _listsLive(now, opened) && !focusIsFree(context)) {
+          return null;
+        }
+        return _firstBuilt(owed, now);
+      },
+    );
+  }
+
+  /// The first control in the first of [ids]' rows that is built and has one,
+  /// else the fallback in [state]. For a post-frame callback: a row that the
+  /// frame did not build has nothing to take focus.
+  FocusNode _firstBuilt(
+    Iterable<String> ids,
+    AdminHouseholdListState state,
+  ) => ids.map(_firstControlIn).nonNulls.firstOrNull ?? _fallbackIn(state);
 
   /// [id] then the ids listed around it, as the last state had them: those
   /// after it, nearest first, then those before it.
@@ -436,22 +647,27 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
           focusIsFree(context) ||
           FocusScope.of(context, createDependency: false).hasFocus;
       if (!onPage) return;
-      _focus(_fallbackIn(bloc.state));
+      focusAndShow(_fallbackIn(bloc.state));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _dismissOutcome() {
     // Dismiss goes with the banner, and would take focus with it.
-    if (_dismiss.hasFocus) _focus(_heading);
+    if (_dismiss.hasFocus) focusAndShow(_heading);
     context.read<AdminHouseholdListBloc>().add(
       const AdminHouseholdListOutcomeDismissed(),
     );
   }
 
-  void _searchChanged(String text) => context
-      .read<AdminHouseholdListBloc>()
-      .add(AdminHouseholdListSearchChanged(text));
+  void _searchChanged(String text) {
+    // Typing moves no focus in a field the return gave it back to, and the
+    // query changes only once a pause has ended it.
+    _forgetOpened();
+    context.read<AdminHouseholdListBloc>().add(
+      AdminHouseholdListSearchChanged(text),
+    );
+  }
 
   void _clearSearch() {
     _query.clear();
@@ -465,7 +681,6 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
     final l10n = HouseholdLocalizations.of(context);
     final tokens = BgeTokens.of(context);
     final inset = tokens.spaceLg;
-    final open = widget.onOpen;
 
     return MultiBlocListener(
       listeners: [
@@ -584,7 +799,9 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
                       restoreFocusNode: row.isDeleted
                           ? _restoreNode(row.id)
                           : null,
-                      onOpen: open == null ? null : () => open(context, row.id),
+                      onOpen: widget.onOpen == null
+                          ? null
+                          : () => _open(context, row.id),
                       onRestore: () => unawaited(_confirmRestore(row)),
                     ),
                   ),
