@@ -199,6 +199,10 @@ holds after a click too: the picker gives focus back to whatever had it last
 as it closes, such as the app bar's Back, and that isn't the admin's choice. When
 a read takes away the worklist control that had focus, focus goes to the
 selected filter, or to refresh where a refused read takes the filters too.
+Show more is the exception while rows stay listed: gone with the last page, it
+hands focus to the menu of the row above it. The banner's Dismiss, pressed or
+taken with the rows, gives focus back to the menu of the row it came from if
+that is still listed, else to the selected filter, else to refresh.
 
 ### The language picker
 
