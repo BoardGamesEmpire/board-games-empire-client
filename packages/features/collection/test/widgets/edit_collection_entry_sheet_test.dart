@@ -29,7 +29,6 @@ const _updateOp = UpdateCollectionOperation(
 );
 
 const _openKey = Key('test.open_sheet');
-const _cantClear = "A comment can't be removed yet. Change it instead.";
 const _failedTitle = "Couldn't save your changes";
 
 void main() {
@@ -40,6 +39,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
+    registerFallbackValue(<ClearableEntryField>{});
     registerFallbackValue(StackTrace.empty);
   });
 
@@ -59,6 +59,7 @@ void main() {
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenAnswer(
       (_) async => (
@@ -74,16 +75,15 @@ void main() {
   GameCollectionListItem row({
     int? rating = 7,
     String? comment = 'ok',
-    int quantity = 2,
   }) {
-    final base = listItem('gc_1', quantity: quantity);
+    final base = listItem('gc_1');
     return GameCollectionListItem(
       entry: GameCollection(
         id: base.entry.id,
         userId: base.entry.userId,
         platformGameId: base.entry.platformGameId,
         medium: base.entry.medium,
-        quantity: quantity,
+        quantity: base.entry.quantity,
         rating: rating,
         comment: comment,
         playAgain: true,
@@ -105,6 +105,7 @@ void main() {
       playAgain: any(named: 'playAgain'),
       favorite: any(named: 'favorite'),
       comment: any(named: 'comment'),
+      clear: any(named: 'clear'),
     ),
   );
 
@@ -233,25 +234,74 @@ void main() {
     );
   });
 
-  testWidgets('a rated entry offers no "No rating"', (tester) async {
+  testWidgets('"No rating" on a rated entry clears it', (tester) async {
     await open(tester);
 
+    await pick(tester, EditCollectionEntrySheet.ratingKey, 'No rating');
+    expect(
+      within(EditCollectionEntrySheet.ratingKey, find.text('No rating')),
+      findsOneWidget,
+    );
+    await submit(tester);
+
+    verify(
+      () => repository.updateCollectionEntry(
+        id: 'gc_1',
+        clear: {ClearableEntryField.rating},
+      ),
+    ).called(1);
+    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
+  });
+
+  testWidgets('a rating is cleared from the keyboard alone', (tester) async {
+    await open(tester, item: row(rating: 1));
+    Focus.of(
+      tester.element(
+        within(EditCollectionEntrySheet.ratingKey, find.byType(InkWell)),
+      ),
+    ).requestFocus();
+    await tester.pumpAndSettle();
+
+    // The menu opens on the rating held; "No rating" is the choice above 1.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await submit(tester);
+
+    verify(
+      () => repository.updateCollectionEntry(
+        id: 'gc_1',
+        clear: {ClearableEntryField.rating},
+      ),
+    ).called(1);
+  });
+
+  testWidgets('a screen reader is offered "No rating" on a rated entry, '
+      'unchosen', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
     await tapInView(tester, find.byKey(EditCollectionEntrySheet.ratingKey));
 
     expect(
-      find.descendant(
-        of: find.byType(MenuItemButton),
-        matching: find.text('No rating'),
-      ),
-      findsNothing,
+      nodeFor('No rating'),
+      isSemantics(hasTapAction: true, isSelected: false),
     );
-    expect(
-      find.descendant(
-        of: find.byType(MenuItemButton),
-        matching: find.text('1 out of 10'),
-      ),
-      findsOneWidget,
-    );
+    expect(nodeFor('7 out of 10'), isSemantics(isSelected: true));
+    semantics.dispose();
+  });
+
+  testWidgets('a rating cleared and put back saves nothing', (tester) async {
+    await open(tester);
+
+    await pick(tester, EditCollectionEntrySheet.ratingKey, 'No rating');
+    await pick(tester, EditCollectionEntrySheet.ratingKey, '7 out of 10');
+    await submit(tester);
+
+    verifyNoUpdate();
+    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
   });
 
   testWidgets('an unrated entry starts at and offers "No rating"', (
@@ -273,27 +323,52 @@ void main() {
     );
   });
 
-  testWidgets("emptying a set comment is refused with the can't-clear "
-      'message, and nothing is sent', (tester) async {
-    await open(tester);
+  for (final (what, typed) in [
+    ('an emptied comment', ''),
+    ('a comment of only whitespace', '   '),
+  ]) {
+    testWidgets('$what clears it', (tester) async {
+      await open(tester);
 
-    await type(tester, EditCollectionEntrySheet.commentKey, '   ');
-    await submit(tester);
+      await type(tester, EditCollectionEntrySheet.commentKey, typed);
+      await submit(tester);
 
-    expect(find.text(_cantClear), findsOneWidget);
-    verifyNoUpdate();
-    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
-  });
+      verify(
+        () => repository.updateCollectionEntry(
+          id: 'gc_1',
+          clear: {ClearableEntryField.comment},
+        ),
+      ).called(1);
+      expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
+    });
+  }
 
-  testWidgets('a blank comment on an entry with none is fine', (tester) async {
-    await open(tester, item: row(comment: null));
+  testWidgets('clearing what was never set saves nothing', (tester) async {
+    await open(tester, item: row(rating: null, comment: null));
 
+    await pick(tester, EditCollectionEntrySheet.ratingKey, 'No rating');
     await type(tester, EditCollectionEntrySheet.commentKey, '  ');
     await submit(tester);
 
-    expect(find.text(_cantClear), findsNothing);
     verifyNoUpdate();
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
+  });
+
+  testWidgets('setting a rating and emptying the comment queues one change '
+      'with both', (tester) async {
+    await open(tester);
+
+    await pick(tester, EditCollectionEntrySheet.ratingKey, '9 out of 10');
+    await type(tester, EditCollectionEntrySheet.commentKey, '');
+    await submit(tester);
+
+    verify(
+      () => repository.updateCollectionEntry(
+        id: 'gc_1',
+        rating: 9,
+        clear: {ClearableEntryField.comment},
+      ),
+    ).called(1);
   });
 
   // Each copy is added and removed on its own (#1134).
@@ -368,6 +443,7 @@ void main() {
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenThrow(StateError('disposed'));
     await open(tester);
@@ -396,6 +472,7 @@ void main() {
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenThrow(StateError('disposed'));
     await open(tester);
@@ -459,6 +536,7 @@ void main() {
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenAnswer((_) => held.future);
     await open(tester);

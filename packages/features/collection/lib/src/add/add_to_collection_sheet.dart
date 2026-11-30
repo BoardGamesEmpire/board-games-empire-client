@@ -633,7 +633,6 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
             formControlName: _rating,
             fieldKey: AddToCollectionSheet.ratingKey,
             busy: busy,
-            offerNone: true,
           ),
           const BgeGap.md(),
           BgeTextField(

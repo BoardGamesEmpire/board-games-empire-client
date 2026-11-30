@@ -63,6 +63,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
+    registerFallbackValue(<ClearableEntryField>{});
   });
 
   setUp(() {
@@ -81,6 +82,7 @@ void main() {
         playAgain: any(named: 'playAgain'),
         favorite: any(named: 'favorite'),
         comment: any(named: 'comment'),
+        clear: any(named: 'clear'),
       ),
     ).thenAnswer(
       (_) async => (
@@ -105,6 +107,7 @@ void main() {
     playAgain: any(named: 'playAgain'),
     favorite: any(named: 'favorite'),
     comment: any(named: 'comment'),
+    clear: any(named: 'clear'),
   );
 
   /// Wingspan with every field set.
@@ -1316,18 +1319,6 @@ void main() {
       expect(find.text(_saveFailedCopy), findsOneWidget);
     }
 
-    /// Opens the sheet, empties the comment and submits: the form refuses it.
-    Future<void> submitInvalid(WidgetTester tester) async {
-      await openSheet(tester);
-      await type(tester, EditCollectionEntrySheet.commentKey, '');
-      await submit(tester);
-      verifyNever(callUpdate);
-      expect(
-        find.text("A comment can't be removed yet. Change it instead."),
-        findsOneWidget,
-      );
-    }
-
     Future<void> openDialog(WidgetTester tester) async {
       await tester.tap(find.byKey(CollectionEntryScreen.removeKey));
       await tester.pumpAndSettle();
@@ -1511,12 +1502,6 @@ void main() {
     );
 
     auditScreen(
-      'edit sheet, a rejected submit, whole page',
-      pump: pushed(),
-      arrange: (tester) => openWhole(tester, sheet, submitInvalid),
-    );
-
-    auditScreen(
       'edit sheet, save failed, whole page',
       pump: pushed(),
       arrange: (tester) => openWhole(tester, sheet, submitFailing),
@@ -1524,8 +1509,8 @@ void main() {
 
     final ratingItem = find.widgetWithText(MenuItemButton, '1 out of 10');
 
-    /// Opens the sheet and its rating menu. Over [bareRow], unrated, the
-    /// menu offers "No rating" beside 1 to 10.
+    /// Opens the sheet and its rating menu, which offers "No rating" beside 1
+    /// to 10, on a rated entry too.
     Future<void> openRatingMenu(WidgetTester tester) async {
       await openSheet(tester);
       await tapInView(tester, find.byKey(EditCollectionEntrySheet.ratingKey));
@@ -1536,6 +1521,12 @@ void main() {
     auditScreen(
       'edit sheet, rating menu open',
       pump: pushed(item: bareRow()),
+      arrange: openRatingMenu,
+    );
+
+    auditScreen(
+      'edit sheet, rating menu open on a rated entry',
+      pump: pushed(),
       arrange: openRatingMenu,
     );
 

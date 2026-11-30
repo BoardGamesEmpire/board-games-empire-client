@@ -58,12 +58,12 @@ Future<void> showEditCollectionEntrySheet(
 /// never disabled: each keeps its place in the focus order and its value.
 /// The in-flight signal is the submit button's.
 ///
-/// ## What can't be undone
+/// ## Clearing (#679)
 ///
-/// A rating can't be cleared (#679), so an entry that has one offers 1 to 10
-/// only, and starts at its rating. An entry without one starts at, and offers,
-/// "No rating". For the same reason a comment that was set can't be emptied:
-/// the field says so rather than sending a blank the server would ignore.
+/// The rating offers "No rating" as well as 1 to 10, and an entry without one
+/// starts there. Picked on a rated entry, it clears the rating. A comment
+/// emptied, or left with only whitespace, clears the one that was set. The
+/// form has nothing to refuse, so every submit is sent.
 ///
 /// ## A failed save
 ///
@@ -109,10 +109,8 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
   static const String _favorite = 'favorite';
   static const String _playAgain = 'playAgain';
 
-  static const String _commentCantClear = 'commentCantClear';
-
-  /// The entry the sheet opened on, which the form starts from, the comment's
-  /// check reads, and the submit sends as the edit's base.
+  /// The entry the sheet opened on, which the form starts from and the submit
+  /// sends as the edit's base.
   late final GameCollection _opened = context
       .read<CollectionEntryBloc>()
       .state
@@ -128,10 +126,7 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
 
   late final FormGroup _form = FormGroup({
     _rating: FormControl<int>(value: _opened.rating),
-    _comment: FormControl<String>(
-      value: _opened.comment,
-      validators: [Validators.delegate(_validateComment)],
-    ),
+    _comment: FormControl<String>(value: _opened.comment),
     _favorite: FormControl<bool>(value: _opened.favorite ?? false),
     _playAgain: FormControl<bool>(value: _opened.playAgain ?? false),
   });
@@ -165,15 +160,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
     super.dispose();
   }
 
-  /// A comment that was set can't be emptied (#679): a blank is "unchanged"
-  /// to the server, so it would look saved and not be.
-  Map<String, dynamic>? _validateComment(AbstractControl<dynamic> control) {
-    final typed = control.value;
-    final hadComment = _opened.comment?.trim().isNotEmpty ?? false;
-    final blank = typed is! String || typed.trim().isEmpty;
-    return hadComment && blank ? {_commentCantClear: true} : null;
-  }
-
   bool get _busy {
     final action = _bloc.state.action;
     return action == CollectionEntryAction.saving ||
@@ -182,8 +168,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
 
   void _submit() {
     if (_busy) return;
-    if (!_form.valid) return _form.rejectSubmit();
-
     setState(() => _submitted = true);
     _bloc.add(
       CollectionEntryEditSubmitted(
@@ -254,7 +238,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
             formControlName: _rating,
             fieldKey: EditCollectionEntrySheet.ratingKey,
             busy: busy,
-            offerNone: _opened.rating == null,
           ),
           const BgeGap.md(),
           BgeTextField(
@@ -266,9 +249,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
             minLines: 1,
             maxLines: 4,
             onSubmitted: _submit,
-            validationMessages: {
-              _commentCantClear: (_) => l10n.editCollectionCommentCantClear,
-            },
           ),
           const BgeGap.sm(),
           BgeSwitchField(

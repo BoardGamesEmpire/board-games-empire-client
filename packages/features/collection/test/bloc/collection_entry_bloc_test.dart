@@ -39,6 +39,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
+    registerFallbackValue(<ClearableEntryField>{});
     registerFallbackValue(StackTrace.empty);
   });
 
@@ -96,6 +97,7 @@ void main() {
           playAgain: any(named: 'playAgain'),
           favorite: any(named: 'favorite'),
           comment: any(named: 'comment'),
+          clear: any(named: 'clear'),
         ),
       ).thenAnswer(
         (_) async =>
@@ -115,6 +117,7 @@ void main() {
     playAgain: any(named: 'playAgain'),
     favorite: any(named: 'favorite'),
     comment: any(named: 'comment'),
+    clear: any(named: 'clear'),
   );
 
   void verifyNoUpdate() => verifyNever(callUpdate);
@@ -281,7 +284,7 @@ void main() {
       build: build,
       act: (bloc) async {
         await show(bloc, row());
-        bloc.add(edit(comment: 'ok  ', rating: null));
+        bloc.add(edit(comment: 'ok  '));
       },
       skip: 1,
       expect: () => [
@@ -291,6 +294,132 @@ void main() {
         verifyNoUpdate();
         verifyNoSend();
       },
+    );
+
+    for (final (what, submitted, clear)
+        in <(String, CollectionEntryEditSubmitted, Set<ClearableEntryField>)>[
+          (
+            'no rating on a rated entry clears the rating',
+            edit(rating: null),
+            {ClearableEntryField.rating},
+          ),
+          (
+            'an emptied comment clears the comment',
+            edit(comment: ''),
+            {ClearableEntryField.comment},
+          ),
+          (
+            'a null comment clears the comment',
+            edit(comment: null),
+            {ClearableEntryField.comment},
+          ),
+          (
+            'a comment of only whitespace clears the comment',
+            edit(comment: ' \n '),
+            {ClearableEntryField.comment},
+          ),
+          (
+            'both emptied clears both',
+            edit(rating: null, comment: ''),
+            {ClearableEntryField.rating, ClearableEntryField.comment},
+          ),
+        ]) {
+      blocTest<CollectionEntryBloc, CollectionEntryState>(
+        '$what, in one change (#679)',
+        setUp: answerUpdate,
+        build: build,
+        act: (bloc) async {
+          await show(bloc, row());
+          bloc.add(submitted);
+        },
+        skip: 2,
+        expect: () => [
+          ready(
+            row(),
+            action: CollectionEntryAction.saved,
+            sync: CollectionSync.synced,
+          ),
+        ],
+        verify: (_) {
+          verify(
+            () => repository.updateCollectionEntry(id: 'gc_1', clear: clear),
+          ).called(1);
+          verify(() => sender.deliver(any(), any())).called(1);
+        },
+      );
+    }
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'that sets a rating and empties the comment queues one change with '
+      'both',
+      setUp: answerUpdate,
+      build: build,
+      act: (bloc) async {
+        await show(bloc, row());
+        bloc.add(edit(rating: 9, comment: ''));
+      },
+      verify: (_) {
+        verify(
+          () => repository.updateCollectionEntry(
+            id: 'gc_1',
+            rating: 9,
+            clear: {ClearableEntryField.comment},
+          ),
+        ).called(1);
+        // And no other.
+        verifyNever(callUpdate);
+      },
+    );
+
+    // The base is what the user saw: a rating another device set since isn't
+    // one this save clears.
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'with no rating on an entry opened without one clears nothing, even when '
+      'one was set since',
+      build: build,
+      act: (bloc) async {
+        final opened = listItem('gc_1');
+        await show(bloc, opened);
+        await show(bloc, row());
+        bloc.add(
+          CollectionEntryEditSubmitted(
+            base: opened.entry,
+            favorite: false,
+            playAgain: false,
+          ),
+        );
+      },
+      skip: 2,
+      expect: () => [
+        ready(row(), action: CollectionEntryAction.saved, changed: false),
+      ],
+      verify: (_) {
+        verifyNoUpdate();
+        verifyNoSend();
+      },
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'that empties a comment of only whitespace changes nothing',
+      build: build,
+      act: (bloc) async {
+        final base = listItem('gc_1').entry.copyWith(comment: '  ');
+        bloc.add(
+          CollectionEntryEditSubmitted(
+            base: base,
+            comment: '',
+            favorite: false,
+            playAgain: false,
+          ),
+        );
+      },
+      expect: () => [
+        const CollectionEntryState(
+          action: CollectionEntryAction.saved,
+          changed: false,
+        ),
+      ],
+      verify: (_) => verifyNoUpdate(),
     );
 
     blocTest<CollectionEntryBloc, CollectionEntryState>(
@@ -1460,6 +1589,7 @@ void main() {
             playAgain: any(named: 'playAgain'),
             favorite: any(named: 'favorite'),
             comment: any(named: 'comment'),
+            clear: any(named: 'clear'),
           ),
         ).called(1);
         verify(() => sender.deliver('sq_1', _updateOp)).called(1);
@@ -1623,6 +1753,7 @@ void main() {
             playAgain: any(named: 'playAgain'),
             favorite: any(named: 'favorite'),
             comment: any(named: 'comment'),
+            clear: any(named: 'clear'),
           ),
         ).thenAnswer((_) async {
           await _gate.future;

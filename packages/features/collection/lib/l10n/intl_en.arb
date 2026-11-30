@@ -316,11 +316,11 @@
   },
   "addToCollectionRatingLabel": "Your rating (optional)",
   "@addToCollectionRatingLabel": {
-    "description": "Label of the optional rating, a whole number from 1 to 10, shared by the add sheet and the edit sheet. On the edit sheet a rating already set can be changed but not removed."
+    "description": "Label of the optional rating, a whole number from 1 to 10, shared by the add sheet and the edit sheet. On the edit sheet a rating already set can be changed or removed."
   },
   "addToCollectionRatingNone": "No rating",
   "@addToCollectionRatingNone": {
-    "description": "The add sheet's rating choice that leaves the game unrated, and its default. Also the edit sheet's starting choice for an entry with no rating, and what a collection entry's detail shows for one."
+    "description": "The rating choice for none, on the add sheet and the edit sheet: the add sheet's default and the edit sheet's for an entry with no rating. Picking it on a rated entry removes the rating when the edit is saved. Also what a collection entry's detail shows for an entry with no rating."
   },
   "addToCollectionRatingValue": "{rating} out of 10",
   "@addToCollectionRatingValue": {
@@ -334,7 +334,7 @@
   },
   "addToCollectionCommentLabel": "Comment (optional)",
   "@addToCollectionCommentLabel": {
-    "description": "Label of the optional free-text comment about the game, shared by the add sheet and the edit sheet. On the edit sheet a comment already set can be changed but not emptied."
+    "description": "Label of the optional free-text comment about the game, shared by the add sheet and the edit sheet. On the edit sheet, emptying a comment removes it when the edit is saved."
   },
   "addToCollectionHavePhysical": "{count, plural, =1{You have 1 physical copy.} other{You have {count} physical copies.}}",
   "@addToCollectionHavePhysical": {
@@ -451,10 +451,6 @@
   "editCollectionPlayAgain": "Would play again",
   "@editCollectionPlayAgain": {
     "description": "Label of the switch in the edit sheet that says the user would play the game again."
-  },
-  "editCollectionCommentCantClear": "A comment can't be removed yet. Change it instead.",
-  "@editCollectionCommentCantClear": {
-    "description": "Error under the edit sheet's comment field when the entry has a comment and the user emptied it. The server can't clear a comment yet, so the sheet asks for a different one."
   },
   "editCollectionSubmit": "Save",
   "@editCollectionSubmit": {

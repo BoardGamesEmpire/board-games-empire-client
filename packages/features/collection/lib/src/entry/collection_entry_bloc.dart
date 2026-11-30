@@ -78,9 +78,9 @@ import 'package:observability/observability.dart';
 /// not from the row on screen now, which may have changed while the sheet
 /// was open:
 ///
-/// - `rating`, if set and different. A null rating is unchanged (#679).
-/// - `comment`, trimmed, if not blank and different. A blank one is
-///   unchanged.
+/// - `rating`, if it differs, cleared if it is none now (#679).
+/// - `comment`, trimmed, if it differs, cleared if it is blank now. One of
+///   only whitespace is blank, the base's too.
 /// - `favorite` and `playAgain`, if they differ with null read as false.
 ///
 /// So a field nobody touched is never sent, and never writes the value the
@@ -337,16 +337,17 @@ class CollectionEntryBloc
     if (_busy) return;
 
     final base = event.base;
-    final rating = event.rating != null && event.rating != base.rating
-        ? event.rating
-        : null;
-    final trimmed = event.comment?.trim();
-    // Against the base trimmed too: a comment another client saved with a
-    // trailing space is untouched when the form still holds it.
-    final comment =
-        trimmed != null && trimmed.isNotEmpty && trimmed != base.comment?.trim()
-        ? trimmed
-        : null;
+    final rating = event.rating != base.rating ? event.rating : null;
+    // Both trimmed: a comment another client saved with a trailing space is
+    // untouched when the form still holds it.
+    final typed = event.comment?.trim() ?? '';
+    final held = base.comment?.trim() ?? '';
+    final comment = typed.isNotEmpty && typed != held ? typed : null;
+    final clear = {
+      if (event.rating == null && base.rating != null)
+        ClearableEntryField.rating,
+      if (typed.isEmpty && held.isNotEmpty) ClearableEntryField.comment,
+    };
     final favorite = event.favorite != (base.favorite ?? false)
         ? event.favorite
         : null;
@@ -357,7 +358,8 @@ class CollectionEntryBloc
     if (rating == null &&
         comment == null &&
         favorite == null &&
-        playAgain == null) {
+        playAgain == null &&
+        clear.isEmpty) {
       return emit(
         state.withAction(CollectionEntryAction.saved, changed: false),
       );
@@ -378,6 +380,7 @@ class CollectionEntryBloc
         playAgain: playAgain,
         favorite: favorite,
         comment: comment,
+        clear: clear,
       );
     } on Object catch (error, stackTrace) {
       _logger.warn(
