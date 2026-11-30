@@ -160,8 +160,9 @@ import 'package:ui/src/routes/bge_outer_route.dart';
 /// ink fixes its tint's strength from the colour it was last built with when
 /// focus arrives, so focus waits on the page while the replacement rebuilds.
 /// If the game changes form again meanwhile, focus waits for the newest
-/// replacement in turn. Focus the keyboard gave, onto a replacement built for
-/// it, moves at once.
+/// replacement in turn. If a route covers the page meanwhile, the replacement
+/// gets the focus once that route has gone. Focus the keyboard gave, onto a
+/// replacement built for it, moves at once.
 ///
 /// The scope builds no render object of its own, so it can stand among
 /// slivers as well as boxes.
@@ -589,7 +590,9 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
   /// before the rebuild the state asks for. So focus waits a frame on the
   /// page, where the framework puts nothing else, and goes on to the item
   /// once its controls are built for the state. Focus the user has moved
-  /// meanwhile stays where it is.
+  /// meanwhile stays where it is. A route that covers the page in that frame
+  /// moves focus too: the game is kept for its pop, as one whose item left
+  /// under it is.
   ///
   /// The item is looked up again after the wait, as the game can change
   /// form again in that frame. The state goes on as the waiting item
@@ -614,11 +617,27 @@ class _BgeFocusHandoffScopeState extends State<BgeFocusHandoffScope> {
       return;
     }
     item._pointerFocus.value = pointerFocus;
-    final page = FocusScope.of(context, createDependency: false)
-      ..requestScopeFocus();
+    final page = FocusScope.of(context, createDependency: false);
+    final before = page.focusedChild;
+    page.requestScopeFocus();
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
         if (!mounted || !_active) return;
+        // Covered while focus waited. The push gave the page's focus back to
+        // the control it focused before, so focus there is focus the user
+        // hasn't moved, and the cover's pop is to give it on.
+        if (!_current && _pending == null && page.focusedChild == before) {
+          final pending = _pending = _Pending(
+            identity,
+            place,
+            page: page,
+            remembered: node,
+            control: control,
+            pointerFocus: item._pointerFocus.value,
+          )..restoredTo = before;
+          _watchCover(pending);
+          return;
+        }
         if (FocusManager.instance.primaryFocus != page) return;
         _focusItemOf(
           identity,

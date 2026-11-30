@@ -2112,8 +2112,9 @@ void main() {
     tearDown(() => form.dispose());
 
     /// The game's cover, a stack of two or one entry's, under the button
-    /// above the list, which has had focus.
-    Future<void> showCover(WidgetTester tester) async {
+    /// above the list, which has had focus. [first] comes before it in the
+    /// list.
+    Future<void> showCover(WidgetTester tester, {Widget? first}) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: BgeTheme.light(),
@@ -2130,6 +2131,7 @@ void main() {
                 BgeFocusHandoffScope(
                   child: SliverMainAxisGroup(
                     slivers: [
+                      if (first != null) SliverToBoxAdapter(child: first),
                       ValueListenableBuilder<String?>(
                         valueListenable: form,
                         builder: (_, form, _) => BgeKeyedSliverList<String>(
@@ -2381,6 +2383,209 @@ void main() {
       ));
       expect(ring(tester, 'third').suppressed, isTrue);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    /// Covers the page with a page or a pop-up, and runs [onClosed] as it
+    /// closes. Call the result to close it, once it is built.
+    VoidCallback open(
+      WidgetTester tester, {
+      required bool popUp,
+      VoidCallback? onClosed,
+    }) {
+      BuildContext? above;
+      Widget build(BuildContext context) {
+        above = context;
+        return const Text('above');
+      }
+
+      final context = tester.element(
+        find.text('other', skipOffstage: false),
+      );
+      unawaited(
+        (popUp
+                ? showDialog<void>(context: context, builder: build)
+                : Navigator.of(
+                    context,
+                  ).push(MaterialPageRoute<void>(builder: build)))
+            .then((_) => onClosed?.call()),
+      );
+      return () => Navigator.of(above!).pop();
+    }
+
+    /// Pumps until focus waits on the page for a replacement to rebuild.
+    Future<void> pumpToWait(WidgetTester tester) async {
+      for (var frame = 0; frame < 60; frame++) {
+        if (FocusManager.instance.primaryFocus == page(tester)) break;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(FocusManager.instance.primaryFocus, page(tester));
+    }
+
+    for (final popUp in [false, true]) {
+      group('a ${popUp ? 'pop-up' : 'page'} opened while focus waits', () {
+        testWidgets('keeps the hand-off of an item that left', (tester) async {
+          await showCover(tester);
+          await click(tester, 'stack');
+          form.value = 'single';
+          await tester.pump();
+          await pumpToWait(tester);
+
+          final close = open(tester, popUp: popUp);
+          await tester.pumpAndSettle();
+          expect(find.text('above'), findsOneWidget);
+          close();
+          await tester.pumpAndSettle();
+
+          expect(find.text('above'), findsNothing);
+          expect(state(tester, 'single'), (
+            focused: true,
+            ringed: false,
+            tinted: false,
+          ));
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        for (final sameFrame in [false, true]) {
+          testWidgets(
+            "keeps a pop-up's restore, opened "
+            '${sameFrame ? 'in the frame that uncovers the page' : 'next'}',
+            (tester) async {
+              await showCover(tester);
+              await click(tester, 'stack');
+              late VoidCallback closeSecond;
+              void openSecond() => closeSecond = open(tester, popUp: popUp);
+              // Added as the pop-up closes, so it runs in the frame that
+              // uncovers the page, before that frame's restore.
+              final closeFirst = open(
+                tester,
+                popUp: true,
+                onClosed: sameFrame
+                    ? () => WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => openSecond(),
+                      )
+                    : null,
+              );
+              await tester.pumpAndSettle();
+              form.value = 'single';
+              await tester.pump();
+
+              closeFirst();
+              if (!sameFrame) {
+                await tester.pump();
+                await pumpToWait(tester);
+                openSecond();
+              }
+              await tester.pumpAndSettle();
+              expect(find.text('above'), findsOneWidget);
+              closeSecond();
+              await tester.pumpAndSettle();
+
+              expect(find.text('above'), findsNothing);
+              expect(state(tester, 'single'), (
+                focused: true,
+                ringed: false,
+                tinted: false,
+              ));
+            },
+            variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+          );
+        }
+
+        testWidgets('draws the focus if a key is pressed on it', (
+          tester,
+        ) async {
+          await showCover(tester);
+          await click(tester, 'stack');
+          form.value = 'single';
+          await tester.pump();
+          await pumpToWait(tester);
+
+          final close = open(tester, popUp: popUp);
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          close();
+          await tester.pumpAndSettle();
+
+          expect(state(tester, 'single').focused, isTrue);
+          expect(state(tester, 'single').ringed, isTrue);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        testWidgets('keeps the hand-off though the control it would give '
+            'focus back to goes under it', (tester) async {
+          final retry = FocusNode(debugLabel: 'retry');
+          addTearDown(retry.dispose);
+          final shown = ValueNotifier(true);
+          addTearDown(shown.dispose);
+          await showCover(
+            tester,
+            first: ValueListenableBuilder(
+              valueListenable: shown,
+              builder: (_, shown, _) => shown
+                  ? TextButton(
+                      focusNode: retry,
+                      onPressed: () {},
+                      child: const Text('retry'),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          );
+          retry.requestFocus();
+          await tester.pump();
+          await click(tester, 'stack');
+          form.value = 'single';
+          await tester.pump();
+          await pumpToWait(tester);
+
+          final close = open(tester, popUp: popUp);
+          await tester.pumpAndSettle();
+          shown.value = false;
+          await tester.pump();
+          close();
+          await tester.pumpAndSettle();
+
+          expect(state(tester, 'single').focused, isTrue);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+        testWidgets("gives way to another game's item the user moved to "
+            'before it opened', (tester) async {
+          final node = FocusNode(debugLabel: 'another');
+          addTearDown(node.dispose);
+          final replacement = FocusNode(debugLabel: 'another, replaced');
+          addTearDown(replacement.dispose);
+          final replaced = ValueNotifier(false);
+          addTearDown(replaced.dispose);
+          await showCover(
+            tester,
+            first: ValueListenableBuilder(
+              valueListenable: replaced,
+              builder: (_, replaced, _) => BgeFocusHandoff(
+                key: ValueKey(replaced),
+                identity: 'another',
+                child: TextButton(
+                  focusNode: replaced ? replacement : node,
+                  onPressed: () {},
+                  child: const Text('another'),
+                ),
+              ),
+            ),
+          );
+          await click(tester, 'stack');
+          form.value = 'single';
+          await tester.pump();
+          await pumpToWait(tester);
+
+          node.requestFocus();
+          final close = open(tester, popUp: popUp);
+          await tester.pumpAndSettle();
+          replaced.value = true;
+          await tester.pump();
+          close();
+          await tester.pumpAndSettle();
+
+          expect(replacement.hasPrimaryFocus, isTrue);
+          expect(state(tester, 'single').focused, isFalse);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      });
+    }
 
     testWidgets("a keyboard's focus stays drawn, and moves at once", (
       tester,
