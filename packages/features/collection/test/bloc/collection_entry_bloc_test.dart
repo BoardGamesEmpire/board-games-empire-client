@@ -124,7 +124,6 @@ void main() {
   /// The edit sheet's submit, from a sheet opened on [base] (the entry
   /// [row] gives, by default).
   CollectionEntryEditSubmitted edit({
-    int quantity = 2,
     int? rating = 7,
     String? comment = 'ok',
     bool favorite = false,
@@ -132,7 +131,6 @@ void main() {
     GameCollection? base,
   }) => CollectionEntryEditSubmitted(
     base: base ?? row().entry,
-    quantity: quantity,
     rating: rating,
     comment: comment,
     favorite: favorite,
@@ -304,7 +302,6 @@ void main() {
         bloc.add(
           CollectionEntryEditSubmitted(
             base: base.entry,
-            quantity: 1,
             comment: '   ',
             favorite: false,
             playAgain: false,
@@ -408,33 +405,6 @@ void main() {
       skip: 2,
       expect: () => [ready(row(), action: CollectionEntryAction.saveFailed)],
       verify: (_) => verifyNoSend(),
-    );
-
-    blocTest<CollectionEntryBloc, CollectionEntryState>(
-      'an edit refused at the limit ends saveQuantityTooMany, sends nothing '
-      'and is no failure',
-      setUp: () => when(callUpdate).thenThrow(
-        const CollectionCopyLimitExceeded(requested: 3),
-      ),
-      build: build,
-      act: (bloc) async {
-        await show(bloc, row());
-        bloc.add(edit(rating: 9));
-      },
-      skip: 2,
-      expect: () => [
-        ready(row(), action: CollectionEntryAction.saveQuantityTooMany),
-      ],
-      verify: (_) {
-        verifyNoSend();
-        verifyNever(
-          () => logger.warn(
-            any(),
-            error: any(named: 'error'),
-            stackTrace: any(named: 'stackTrace'),
-          ),
-        );
-      },
     );
 
     // The sheet's form is frozen when it opens, so a row that changed under
@@ -730,22 +700,6 @@ void main() {
   });
 
   group('clearing the action', () {
-    blocTest<CollectionEntryBloc, CollectionEntryState>(
-      'saveQuantityTooMany goes idle',
-      setUp: () => when(callUpdate).thenThrow(
-        const CollectionCopyLimitExceeded(requested: 3),
-      ),
-      build: build,
-      act: (bloc) async {
-        await show(bloc, row());
-        bloc.add(edit(rating: 9));
-        await pumpEventQueue();
-        bloc.add(const CollectionEntryActionCleared());
-      },
-      skip: 3,
-      expect: () => [ready(row())],
-    );
-
     for (final failed in [
       CollectionEntryAction.saveFailed,
       CollectionEntryAction.removeFailed,

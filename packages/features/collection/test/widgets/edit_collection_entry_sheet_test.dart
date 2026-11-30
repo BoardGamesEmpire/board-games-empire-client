@@ -29,13 +29,8 @@ const _updateOp = UpdateCollectionOperation(
 );
 
 const _openKey = Key('test.open_sheet');
-const _quantityInvalid = 'Enter a whole number, 1 or more.';
-const _quantityTooMany = "That's more copies than can be stored.";
 const _cantClear = "A comment can't be removed yet. Change it instead.";
 const _failedTitle = "Couldn't save your changes";
-
-/// The most copies an entry can own.
-const _storedMax = 100;
 
 void main() {
   late _MockGameCollectionRepository repository;
@@ -74,8 +69,8 @@ void main() {
     );
   });
 
-  /// The entry the sheet starts from: quantity 2, rating 7, comment 'ok',
-  /// favorite off, play again on. [rating] and [comment] can be unset.
+  /// The entry the sheet starts from: rating 7, comment 'ok', favorite off,
+  /// play again on. [rating] and [comment] can be unset.
   GameCollectionListItem row({
     int? rating = 7,
     String? comment = 'ok',
@@ -217,10 +212,6 @@ void main() {
 
     expect(find.text('Edit Wingspan'), findsOneWidget);
     expect(
-      within(EditCollectionEntrySheet.quantityKey, find.text('2')),
-      findsOneWidget,
-    );
-    expect(
       within(EditCollectionEntrySheet.ratingKey, find.text('7 out of 10')),
       findsOneWidget,
     );
@@ -305,27 +296,18 @@ void main() {
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsNothing);
   });
 
-  testWidgets('the copies stop at the most an entry can own', (tester) async {
+  // Each copy is added and removed on its own (#1134).
+  testWidgets('has no copies field', (tester) async {
     await open(tester);
 
-    await type(
-      tester,
-      EditCollectionEntrySheet.quantityKey,
-      '${_storedMax + 1}',
+    expect(find.text('Copies'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(EditCollectionEntrySheet.sheetKey),
+        matching: find.byType(TextField),
+      ),
+      findsOne,
     );
-    await submit(tester);
-    expect(find.text(_quantityTooMany), findsOneWidget);
-    verifyNoUpdate();
-
-    await type(tester, EditCollectionEntrySheet.quantityKey, '0');
-    await submit(tester);
-    expect(find.text(_quantityInvalid), findsOneWidget);
-    verifyNoUpdate();
-
-    await type(tester, EditCollectionEntrySheet.quantityKey, '$_storedMax');
-    await submit(tester);
-    expect(find.text(_quantityTooMany), findsNothing);
-    expect(find.text(_quantityInvalid), findsNothing);
   });
 
   testWidgets('save submits the whole form and closes on saved', (
@@ -390,18 +372,18 @@ void main() {
     ).thenThrow(StateError('disposed'));
     await open(tester);
 
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
 
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
     expect(find.text(_failedTitle), findsOneWidget);
     expect(
-      within(EditCollectionEntrySheet.quantityKey, find.text('3')),
+      within(EditCollectionEntrySheet.commentKey, find.text('better')),
       findsOneWidget,
     );
 
     // Editing retires the failure: it was about what was there before.
-    await type(tester, EditCollectionEntrySheet.quantityKey, '4');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better yet');
     expect(find.text(_failedTitle), findsNothing);
   });
 
@@ -417,7 +399,7 @@ void main() {
       ),
     ).thenThrow(StateError('disposed'));
     await open(tester);
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await submit(tester);
     expect(find.text(_failedTitle), findsOneWidget);
     expect(bloc.state.action, CollectionEntryAction.saveFailed);
@@ -432,60 +414,6 @@ void main() {
 
     expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
     expect(find.text(_failedTitle), findsNothing);
-  });
-
-  testWidgets('an edit refused at the limit shows the copies error', (
-    tester,
-  ) async {
-    when(
-      () => repository.updateCollectionEntry(
-        id: any(named: 'id'),
-        rating: any(named: 'rating'),
-        playAgain: any(named: 'playAgain'),
-        favorite: any(named: 'favorite'),
-        comment: any(named: 'comment'),
-      ),
-    ).thenThrow(const CollectionCopyLimitExceeded(requested: 3));
-    await open(tester);
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
-
-    await submit(tester);
-
-    expect(bloc.state.action, CollectionEntryAction.saveQuantityTooMany);
-    expect(find.text(_quantityTooMany), findsOneWidget);
-    expect(find.text(_failedTitle), findsNothing);
-    expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
-    expect(
-      within(EditCollectionEntrySheet.quantityKey, find.text('3')),
-      findsOneWidget,
-    );
-    expect(
-      tester
-          .widget<EditableText>(
-            find.descendant(
-              of: find.byKey(EditCollectionEntrySheet.quantityKey),
-              matching: find.byType(EditableText),
-            ),
-          )
-          .focusNode
-          .hasFocus,
-      isTrue,
-    );
-
-    // Editable again, and editing the copies retires the error.
-    await type(tester, EditCollectionEntrySheet.quantityKey, '4');
-    expect(find.text(_quantityTooMany), findsNothing);
-
-    await submit(tester);
-    verify(
-      () => repository.updateCollectionEntry(
-        id: any(named: 'id'),
-        rating: any(named: 'rating'),
-        playAgain: any(named: 'playAgain'),
-        favorite: any(named: 'favorite'),
-        comment: any(named: 'comment'),
-      ),
-    ).called(2);
   });
 
   testWidgets('one save carries a changed rating, favorite and play again', (

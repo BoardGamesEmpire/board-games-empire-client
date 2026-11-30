@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
@@ -29,9 +31,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// does. Without it, a lone option is chosen, and among several the user
 /// picks.
 ///
-/// Resolves to what became of the add's send, or null when the sheet closed
-/// without an add. On an add the sheet closes, and a SnackBar on [context]'s
-/// `ScaffoldMessenger` says what happened, so the screen beneath says so.
+/// Resolves to what became of the add, the worst of its sends, or null when
+/// the sheet closed without an add. On an add the sheet closes, and a SnackBar
+/// on [context]'s `ScaffoldMessenger` says what happened, so the screen beneath
+/// says so.
 /// It resolves to the outcome rather than the entry: a send the server
 /// confirms moves the entry to the server's id, so the one written here is
 /// gone by then.
@@ -105,8 +108,14 @@ Future<CollectionSync?> showAddToCollectionSheet(
     // A failure the sheet showed was seen before it was dismissed. One that
     // came after has no banner left to show it, so it is said here.
     final message = switch (sync) {
-      CollectionSync.queued => l10n.addToCollectionQueued(title),
-      CollectionSync.refused => l10n.addToCollectionRefused(title),
+      CollectionSync.queued => l10n.addToCollectionQueued(
+        title,
+        settled.changes,
+      ),
+      CollectionSync.refused => l10n.addToCollectionRefused(
+        title,
+        settled.changes,
+      ),
       CollectionSync.synced => l10n.addToCollectionAdded(title),
       null when dismissedMidAdd => l10n.addToCollectionDismissedFailed(title),
       null => null,
@@ -147,21 +156,31 @@ Future<CollectionSync?> showAddToCollectionSheet(
 /// add makes: an add on a medium already owned raises its quantity. The
 /// sheet offers only the mediums free when it opened, so the note is for an
 /// entry added since. It is a live region, so a screen reader hears it
-/// change. An entry removed earlier gets no note.
+/// change. An entry removed earlier gets no note. The note follows the stored
+/// entry, which a sync can change under the open sheet (#1134).
 ///
 /// ## Copies
 ///
 /// A whole number from 1, typed or stepped with the minus and plus buttons
-/// either side of the field. Minus stops at 1, since the server takes only a
-/// positive quantity. The only upper bound is storage, not product: the
-/// server keeps the quantity in a Postgres `Int`, so the copies already there
-/// and the copies added together can't pass 2147483647, and plus stops there.
-/// The form counts the copies from the medium's lookup, which a quick submit
-/// can beat; the repository checks the total against the entry as stored,
-/// and an add past it shows the copies field's error, as the form's own check
-/// does, with focus on the field and what was typed kept (#676). The entry is
-/// then looked up again, so the copies, the plus button's limit and the note
-/// count the entry the refusal counted.
+/// either side of the field. Minus stops at 1, and plus at the copies the
+/// entry has room for: it owns at most [GameCollectionRepository.maxCopies],
+/// so the bound is what is left of those, and follows the stored entry too.
+/// The form counts the watched entry, which a quick submit can beat; the
+/// repository checks the total against the entry as stored, and an add past it
+/// shows the copies field's error, as the form's own check does, with focus on
+/// the field and what was typed kept (#676). The form then counts what the
+/// refusal counted.
+///
+/// ## A full entry (#1134)
+///
+/// With no room for another copy, a line under the field says why as soon as
+/// that is known, in place of the note. It is a live region. The field stays
+/// in its place, read-only, with what it held and neither button stepping, as
+/// a field with nothing to choose does (STYLE_GUIDE, "In-flight forms"). The
+/// submit stays enabled, and is refused: the line becomes the field's error,
+/// which is announced as it appears, with focus on the field. The error is set
+/// by the submit, not by the form's validator, which would show it as soon as
+/// the field lost focus, and leave the submit with nothing new to announce.
 ///
 /// A button at its limit stays enabled and does nothing, so one pressed down
 /// to its limit keeps the focus. Its semantics say it is disabled. After a
@@ -188,6 +207,7 @@ abstract final class AddToCollectionSheet {
   static const Key commentKey = Key('collection_add.comment');
   static const Key mediumSetKey = Key('collection_add.medium_set');
   static const Key existingKey = Key('collection_add.existing');
+  static const Key fullKey = Key('collection_add.full');
   static const Key submitKey = Key('collection_add.submit');
 }
 
@@ -207,8 +227,9 @@ class _AddToCollectionSheet extends StatefulWidget {
 }
 
 class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
-  /// The most copies an entry can own, which the repository enforces too.
-  static const int _storedMax = GameCollectionRepository.maxCopies;
+  /// The copies an entry owning [owned] has room for.
+  static int _roomFor(int owned) =>
+      math.max(0, GameCollectionRepository.maxCopies - owned);
 
   static const String _platform = 'platform';
   static const String _medium = 'medium';
@@ -217,11 +238,12 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
   static const String _comment = 'comment';
 
   static const String _quantityInvalid = 'quantityInvalid';
+
+  /// Its value is the copies there is room for, which the message says.
   static const String _quantityTooMany = 'quantityTooMany';
 
-  /// The copies already in the collection on the medium chosen, which the
-  /// quantity's bound counts.
-  int _existing = 0;
+  /// Set by a submit on an entry with no room, never by the validator.
+  static const String _quantityFull = 'quantityFull';
 
   /// The option chosen, or null until one is. Set with the medium it starts,
   /// so the medium field is never built with one option's items and the
@@ -246,9 +268,16 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
 
   late final FormGroup _form;
 
+  /// What the form last held, so a change is told from the copies only being
+  /// checked again.
+  late Map<String, Object?> _values;
+
   final List<StreamSubscription<Object?>> _subscriptions = [];
 
   AddToCollectionBloc get _bloc => context.read<AddToCollectionBloc>();
+
+  /// The copies the entry on the medium chosen has room for.
+  int get _room => _roomFor(_bloc.state.owned);
 
   FormControl<String> get _platformControl =>
       _form.control(_platform) as FormControl<String>;
@@ -283,6 +312,7 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
       _rating: FormControl<int>(),
       _comment: FormControl<String>(),
     });
+    _values = _form.value;
     if (option != null) {
       // So a start already owned, since the caller looked, gets its note.
       _bloc.add(
@@ -297,10 +327,13 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
       ..add(_platformControl.valueChanges.listen(_onPlatformPicked))
       ..add(_mediumControl.valueChanges.listen(_onMediumPicked))
       // Every change, the bloc keeping only the one that retires a failure,
-      // as `CreateHouseholdForm` does.
+      // as `CreateHouseholdForm` does. Checking the copies again is reported
+      // too, and is no change the user made.
       ..add(
         _form.valueChanges.listen((_) {
-          if (mounted) _bloc.add(const AddToCollectionFailureCleared());
+          if (!mounted || mapEquals(_form.value, _values)) return;
+          _values = _form.value;
+          _bloc.add(const AddToCollectionFailureCleared());
         }),
       );
   }
@@ -321,9 +354,9 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
   GameMedium? _startFor(CollectionAddOption option) =>
       startingMedium(option.platformGame.platformType, option.freeMediums);
 
-  /// Drops a limit error the repository put on the copies (#676): it was
-  /// about the entry before this choice, and the validators decide afresh.
-  /// The field's touched state is left as it is, so an untouched field shows
+  /// Checks the copies against the room there is now, and drops an error a
+  /// refused submit put on them, which was about the entry as it was then. The
+  /// field's touched state is left as it is, so an untouched field shows
   /// nothing.
   void _revalidateCopies() => _form.control(_quantity).updateValueAndValidity();
 
@@ -378,10 +411,21 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
   }
 
   Map<String, dynamic>? _validateQuantity(AbstractControl<dynamic> control) {
+    final room = _room;
+    // The line under the field says so, and a submit is refused for it.
+    if (room == 0) return null;
     final adding = CollectionQuantityField.parseCopies(control.value);
     if (adding == null) return {_quantityInvalid: true};
-    if (adding > _storedMax - _existing) return {_quantityTooMany: true};
+    if (adding > room) return {_quantityTooMany: room};
     return null;
+  }
+
+  /// Refuses a submit, on a full entry with that as the copies' error.
+  /// `rejectSubmit` doesn't run the validators again, so the error stays until
+  /// the copies are next checked.
+  void _reject() {
+    if (_room == 0) _form.control(_quantity).setErrors({_quantityFull: true});
+    _form.rejectSubmit();
   }
 
   void _submit() {
@@ -390,7 +434,7 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
         status == AddToCollectionStatus.added) {
       return;
     }
-    if (!_form.valid) return _form.rejectSubmit();
+    if (_room == 0 || !_form.valid) return _reject();
 
     final comment = (_form.control(_comment).value as String?)?.trim();
     _bloc.add(
@@ -415,25 +459,20 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
     return MultiBlocListener(
       listeners: [
         BlocListener<AddToCollectionBloc, AddToCollectionState>(
-          listenWhen: (previous, current) =>
-              previous.existing != current.existing,
-          listener: (context, state) {
-            _existing = state.existing?.quantity ?? 0;
-            _revalidateCopies();
-          },
+          listenWhen: (previous, current) => previous.owned != current.owned,
+          listener: (_, _) => _revalidateCopies(),
         ),
-        // The repository refused the copies. `setErrors` leaves the error to
-        // the field, and `rejectSubmit` doesn't run the validators again, so
-        // it survives until the copies are edited, or the entry looked up
-        // again after the refusal is counted, when the form's own check takes
-        // it over.
+        // The repository refused the copies, and said what is owned, so the
+        // form's own check refuses them too.
         BlocListener<AddToCollectionBloc, AddToCollectionState>(
           listenWhen: (previous, current) =>
               previous.status != current.status &&
               current.status == AddToCollectionStatus.quantityTooMany,
-          listener: (context, _) {
-            _form.control(_quantity).setErrors({_quantityTooMany: true});
-            _form.rejectSubmit();
+          listener: (_, _) {
+            // Here too, so the refusal doesn't hang on which listener runs
+            // first.
+            _revalidateCopies();
+            _reject();
           },
         ),
         // [showAddToCollectionSheet] says what became of the add.
@@ -481,6 +520,7 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
         state.status == AddToCollectionStatus.added;
     final existing = state.existing;
     final option = _option;
+    final full = _roomFor(state.owned) == 0;
 
     return ReactiveForm(
       formGroup: _form,
@@ -563,24 +603,31 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
                 );
               },
             ),
-          if (existing != null) ...[
+          // A full entry's line says what is owned.
+          if (existing != null && !full) ...[
             const BgeGap.sm(),
-            _ExistingNote(existing: existing),
+            _ExistingNote(have: state.owned, medium: existing.medium),
           ],
           const BgeGap.md(),
           CollectionQuantityField(
             formControlName: _quantity,
-            max: _storedMax - _existing,
-            busy: busy,
+            max: _roomFor(state.owned),
+            readOnly: busy || full,
             fieldKey: AddToCollectionSheet.quantityKey,
             decreaseKey: AddToCollectionSheet.quantityDecreaseKey,
             increaseKey: AddToCollectionSheet.quantityIncreaseKey,
             label: l10n.addToCollectionQuantityLabel,
             validationMessages: {
               _quantityInvalid: (_) => l10n.addToCollectionQuantityInvalid,
-              _quantityTooMany: (_) => l10n.addToCollectionQuantityTooMany,
+              _quantityTooMany: (room) =>
+                  l10n.addToCollectionQuantityTooMany(room as int),
+              _quantityFull: (_) => l10n.addToCollectionCopiesFull,
             },
           ),
+          // Always in its place, drawing nothing unless full: a sibling that
+          // came as the note above went would have the field built anew
+          // between them, and lose its focus.
+          _FullNote(full: full),
           const BgeGap.md(),
           CollectionRatingField(
             formControlName: _rating,
@@ -621,18 +668,22 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
   }
 }
 
-/// How many copies on the chosen medium are already in the collection, and,
+/// How many copies on the chosen [medium] are already in the collection, and,
 /// while the copies typed are a number, what the add makes.
+///
+/// It says the copies the form counts ([AddToCollectionState.owned]), which
+/// after a refusal can be newer than the entry read, so it never contradicts
+/// the copies field's own error.
 class _ExistingNote extends StatelessWidget {
-  const _ExistingNote({required this.existing});
+  const _ExistingNote({required this.have, required this.medium});
 
-  final GameCollection existing;
+  final int have;
+  final GameMedium medium;
 
   @override
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
-    final have = existing.quantity;
-    final haveText = switch (existing.medium) {
+    final haveText = switch (medium) {
       GameMedium.physical => l10n.addToCollectionHavePhysical(have),
       GameMedium.digital => l10n.addToCollectionHaveDigital(have),
     };
@@ -641,10 +692,9 @@ class _ExistingNote extends StatelessWidget {
       formControlName: _AddToCollectionSheetState._quantity,
       builder: (context, control, _) {
         final adding = CollectionQuantityField.parseCopies(control.value);
-        // A total past what can be stored is the field's error to say.
+        // A total past the most an entry owns is the field's error to say.
         final makes =
-            adding == null ||
-                adding > _AddToCollectionSheetState._storedMax - have
+            adding == null || adding > _AddToCollectionSheetState._roomFor(have)
             ? null
             : l10n.addToCollectionMakes(adding, have + adding);
         // Its own node, so the sentence is announced whole when it changes.
@@ -655,6 +705,33 @@ class _ExistingNote extends StatelessWidget {
           child: Text(makes == null ? haveText : '$haveText $makes'),
         );
       },
+    );
+  }
+}
+
+/// Why no copy can be added to a [full] entry, under the copies field, until a
+/// refused submit makes it the field's error. Nothing while it isn't full.
+class _FullNote extends StatelessWidget {
+  const _FullNote({required this.full});
+
+  final bool full;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = GameCollectionLocalizations.of(
+      context,
+    ).addToCollectionCopiesFull;
+
+    return ReactiveStatusListenableBuilder(
+      formControlName: _AddToCollectionSheetState._quantity,
+      builder: (context, control, _) => BgeFieldNote<String>(
+        formControlName: _AddToCollectionSheetState._quantity,
+        textKey: AddToCollectionSheet.fullKey,
+        noteFor: (_) =>
+            !full || control.hasError(_AddToCollectionSheetState._quantityFull)
+            ? null
+            : message,
+      ),
     );
   }
 }

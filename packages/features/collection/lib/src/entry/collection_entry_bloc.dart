@@ -78,7 +78,6 @@ import 'package:observability/observability.dart';
 /// not from the row on screen now, which may have changed while the sheet
 /// was open:
 ///
-/// - `quantity`, if it differs.
 /// - `rating`, if set and different. A null rating is unchanged (#679).
 /// - `comment`, trimmed, if not blank and different. A blank one is
 ///   unchanged.
@@ -105,9 +104,8 @@ import 'package:observability/observability.dart';
 /// ## What it never throws
 ///
 /// A write that throws (the session ended, or the entry was removed
-/// elsewhere) is logged and ends `saveFailed` or `removeFailed`, except an
-/// edit past the most copies an entry holds, which ends `saveQuantityTooMany`
-/// (#676); nothing is thrown out of the bloc. A removal that throws once the
+/// elsewhere) is logged and ends `saveFailed` or `removeFailed`; nothing is
+/// thrown out of the bloc. A removal that throws once the
 /// watch has answered null, before the removal (`gone`) or while it was under
 /// way, ends `removed` instead, with no sync: the entry is not in the
 /// collection, which is what was asked.
@@ -339,7 +337,6 @@ class CollectionEntryBloc
     if (_busy) return;
 
     final base = event.base;
-    final quantity = event.quantity != base.quantity ? event.quantity : null;
     final rating = event.rating != null && event.rating != base.rating
         ? event.rating
         : null;
@@ -357,8 +354,7 @@ class CollectionEntryBloc
         ? event.playAgain
         : null;
 
-    if (quantity == null &&
-        rating == null &&
+    if (rating == null &&
         comment == null &&
         favorite == null &&
         playAgain == null) {
@@ -383,12 +379,6 @@ class CollectionEntryBloc
         favorite: favorite,
         comment: comment,
       );
-    } on CollectionCopyLimitExceeded catch (error) {
-      _logger.info(
-        'The edit passes the most copies an entry holds',
-        error: error,
-      );
-      return emit(state.withAction(CollectionEntryAction.saveQuantityTooMany));
     } on Object catch (error, stackTrace) {
       _logger.warn(
         'Updating the collection entry failed',
@@ -462,7 +452,6 @@ class CollectionEntryBloc
     switch (state.action) {
       case CollectionEntryAction.saved ||
           CollectionEntryAction.saveFailed ||
-          CollectionEntryAction.saveQuantityTooMany ||
           CollectionEntryAction.removeFailed:
         emit(state.withAction(CollectionEntryAction.idle));
       case CollectionEntryAction.removed:

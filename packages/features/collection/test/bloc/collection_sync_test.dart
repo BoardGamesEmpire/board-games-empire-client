@@ -23,4 +23,25 @@ void main() {
       );
     });
   });
+
+  group('CollectionSync.worstOf', () {
+    const delivered = SyncDelivered();
+    const waiting = SyncNotClaimed();
+    const refused = SyncParked('400');
+
+    for (final (deliveries, worst) in <(List<SyncDelivery>, CollectionSync)>[
+      ([delivered], CollectionSync.synced),
+      ([delivered, delivered], CollectionSync.synced),
+      ([waiting, delivered], CollectionSync.queued),
+      ([delivered, waiting], CollectionSync.queued),
+      ([refused, waiting], CollectionSync.refused),
+      ([waiting, refused], CollectionSync.refused),
+      ([delivered, refused, delivered], CollectionSync.refused),
+    ]) {
+      test('of ${deliveries.map((d) => d.runtimeType).join(', ')} is '
+          '${worst.name}', () {
+        expect(CollectionSync.worstOf(deliveries), worst);
+      });
+    }
+  });
 }

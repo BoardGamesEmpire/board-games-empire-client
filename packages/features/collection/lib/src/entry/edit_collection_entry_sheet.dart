@@ -6,9 +6,7 @@ import 'package:game_collection/l10n/game_collection_localizations.dart';
 import 'package:game_collection/src/entry/collection_entry_bloc.dart';
 import 'package:game_collection/src/entry/collection_entry_event.dart';
 import 'package:game_collection/src/entry/collection_entry_state.dart';
-import 'package:game_collection/src/form/collection_quantity_field.dart';
 import 'package:game_collection/src/form/collection_rating_field.dart';
-import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:reactive_forms/reactive_forms.dart';
 import 'package:ui/ui.dart';
@@ -47,8 +45,9 @@ Future<void> showEditCollectionEntrySheet(
 ///
 /// ## What the sheet asks
 ///
-/// The entry's five editable fields (#46): copies, rating, comment, favorite
-/// and would-play-again. Plays and the last played date aren't edited here.
+/// The entry's four editable fields (#46): rating, comment, favorite and
+/// would-play-again. Copies aren't edited here, each being added and removed on
+/// its own (#1134), nor are plays and the last played date.
 /// The sheet sends the form's whole state with the entry it opened on, and
 /// the bloc works out what changed against that entry, so a save with
 /// nothing changed makes no call and closes. A row changed elsewhere while
@@ -66,11 +65,6 @@ Future<void> showEditCollectionEntrySheet(
 /// "No rating". For the same reason a comment that was set can't be emptied:
 /// the field says so rather than sending a blank the server would ignore.
 ///
-/// ## Copies
-///
-/// As on the add sheet: a whole number from 1, typed or stepped, whose upper
-/// bound is [GameCollectionRepository.maxCopies].
-///
 /// ## A failed save
 ///
 /// The sheet stays open with what was entered and a banner above the button,
@@ -81,8 +75,8 @@ Future<void> showEditCollectionEntrySheet(
 ///
 /// ## A leftover outcome
 ///
-/// On opening, a `saved`, `saveFailed` or `saveQuantityTooMany` the bloc
-/// still holds (an outcome nobody cleared) is cleared once. Otherwise a
+/// On opening, a `saved` or `saveFailed` the bloc still holds (an outcome
+/// nobody cleared) is cleared once. Otherwise a
 /// no-change save, which emits `saved` with no `saving` before it, would equal
 /// the leftover state and never reach the sheet's listener. The sheet adds no
 /// other clear: the screen clears the outcome it reports.
@@ -94,13 +88,6 @@ Future<void> showEditCollectionEntrySheet(
 /// view.
 abstract final class EditCollectionEntrySheet {
   static const Key sheetKey = Key('collection_edit.sheet');
-  static const Key quantityKey = Key('collection_edit.quantity');
-  static const Key quantityDecreaseKey = Key(
-    'collection_edit.quantity.decrease',
-  );
-  static const Key quantityIncreaseKey = Key(
-    'collection_edit.quantity.increase',
-  );
   static const Key ratingKey = Key('collection_edit.rating');
   static const Key commentKey = Key('collection_edit.comment');
   static const Key favoriteKey = Key('collection_edit.favorite');
@@ -117,16 +104,11 @@ class _EditCollectionEntrySheet extends StatefulWidget {
 }
 
 class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
-  static const int _storedMax = GameCollectionRepository.maxCopies;
-
-  static const String _quantity = 'quantity';
   static const String _rating = 'rating';
   static const String _comment = 'comment';
   static const String _favorite = 'favorite';
   static const String _playAgain = 'playAgain';
 
-  static const String _quantityInvalid = 'quantityInvalid';
-  static const String _quantityTooMany = 'quantityTooMany';
   static const String _commentCantClear = 'commentCantClear';
 
   /// The entry the sheet opened on, which the form starts from, the comment's
@@ -145,10 +127,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
       .title;
 
   late final FormGroup _form = FormGroup({
-    _quantity: FormControl<String>(
-      value: '${_opened.quantity}',
-      validators: [Validators.delegate(_validateQuantity)],
-    ),
     _rating: FormControl<int>(value: _opened.rating),
     _comment: FormControl<String>(
       value: _opened.comment,
@@ -171,7 +149,8 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
   void initState() {
     super.initState();
     final action = _bloc.state.action;
-    if (action == CollectionEntryAction.saved || action.isSaveFailure) {
+    if (action == CollectionEntryAction.saved ||
+        action == CollectionEntryAction.saveFailed) {
       _bloc.add(const CollectionEntryActionCleared());
     }
     _subscription = _form.valueChanges.listen((_) {
@@ -184,13 +163,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
     unawaited(_subscription?.cancel());
     _form.dispose();
     super.dispose();
-  }
-
-  Map<String, dynamic>? _validateQuantity(AbstractControl<dynamic> control) {
-    final copies = CollectionQuantityField.parseCopies(control.value);
-    if (copies == null) return {_quantityInvalid: true};
-    if (copies > _storedMax) return {_quantityTooMany: true};
-    return null;
   }
 
   /// A comment that was set can't be emptied (#679): a blank is "unchanged"
@@ -216,9 +188,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
     _bloc.add(
       CollectionEntryEditSubmitted(
         base: _opened,
-        quantity: CollectionQuantityField.parseCopies(
-          _form.control(_quantity).value,
-        )!,
         rating: _form.control(_rating).value as int?,
         comment: _form.control(_comment).value as String?,
         favorite: _form.control(_favorite).value! as bool,
@@ -234,30 +203,15 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
     // A sheet dismissed during the save stays mounted through its exit, and
     // pop takes whichever route is on top, so a sheet that is no longer
     // current would pop the screen beneath it.
-    return MultiBlocListener(
-      listeners: [
-        BlocListener<CollectionEntryBloc, CollectionEntryState>(
-          listenWhen: (previous, current) =>
-              previous.action != current.action &&
-              current.action == CollectionEntryAction.saved,
-          listener: (context, _) {
-            if (ModalRoute.isCurrentOf(context) ?? true) {
-              Navigator.of(context).pop();
-            }
-          },
-        ),
-        // The repository refused the copies (#676): the field says so, with
-        // focus on it, and the sheet stays editable.
-        BlocListener<CollectionEntryBloc, CollectionEntryState>(
-          listenWhen: (previous, current) =>
-              previous.action != current.action &&
-              current.action == CollectionEntryAction.saveQuantityTooMany,
-          listener: (context, _) {
-            _form.control(_quantity).setErrors({_quantityTooMany: true});
-            _form.rejectSubmit();
-          },
-        ),
-      ],
+    return BlocListener<CollectionEntryBloc, CollectionEntryState>(
+      listenWhen: (previous, current) =>
+          previous.action != current.action &&
+          current.action == CollectionEntryAction.saved,
+      listener: (context, _) {
+        if (ModalRoute.isCurrentOf(context) ?? true) {
+          Navigator.of(context).pop();
+        }
+      },
       child: Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(context).bottom,
@@ -294,20 +248,6 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
               l10n.editCollectionTitle(_title),
               style: Theme.of(context).textTheme.titleLarge,
             ),
-          ),
-          const BgeGap.md(),
-          CollectionQuantityField(
-            formControlName: _quantity,
-            max: _storedMax,
-            busy: busy,
-            fieldKey: EditCollectionEntrySheet.quantityKey,
-            decreaseKey: EditCollectionEntrySheet.quantityDecreaseKey,
-            increaseKey: EditCollectionEntrySheet.quantityIncreaseKey,
-            label: l10n.addToCollectionQuantityLabel,
-            validationMessages: {
-              _quantityInvalid: (_) => l10n.addToCollectionQuantityInvalid,
-              _quantityTooMany: (_) => l10n.addToCollectionQuantityTooMany,
-            },
           ),
           const BgeGap.md(),
           CollectionRatingField(

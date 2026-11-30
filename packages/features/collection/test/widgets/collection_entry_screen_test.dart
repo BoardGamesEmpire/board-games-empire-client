@@ -273,14 +273,14 @@ void main() {
   Future<void> submit(WidgetTester tester) =>
       tapInView(tester, find.byKey(EditCollectionEntrySheet.submitKey));
 
-  /// Opens the sheet and submits a change to the copies, with the update held
+  /// Opens the sheet and submits a change to the comment, with the update held
   /// open until the returned completer completes. Pumps rather than settles:
   /// the submit spins while the save is out.
   Future<Completer<_Updated>> submitHeld(WidgetTester tester) async {
     final held = Completer<_Updated>();
     when(callUpdate).thenAnswer((_) => held.future);
     await openSheet(tester);
-    await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+    await type(tester, EditCollectionEntrySheet.commentKey, 'better');
     await tester.ensureVisible(find.byKey(EditCollectionEntrySheet.submitKey));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(EditCollectionEntrySheet.submitKey));
@@ -290,7 +290,7 @@ void main() {
     return held;
   }
 
-  /// Submits a change to the copies from the open sheet, with the update
+  /// Submits a change to the comment from the open sheet, with the update
   /// held open, and dismisses the sheet by its barrier.
   Future<Completer<_Updated>> submitHeldThenDismiss(WidgetTester tester) async {
     final held = await submitHeld(tester);
@@ -459,7 +459,7 @@ void main() {
 
       watch.add(null);
       await tester.pumpAndSettle();
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
 
       expect(tester.takeException(), isNull);
@@ -550,7 +550,7 @@ void main() {
         await show(tester);
         await openSheet(tester);
 
-        await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+        await type(tester, EditCollectionEntrySheet.commentKey, 'better');
         await submit(tester);
 
         expect(snackBarText(copy), findsOneWidget);
@@ -576,7 +576,7 @@ void main() {
       await show(tester);
       await openSheet(tester);
 
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
 
       expect(find.byKey(EditCollectionEntrySheet.sheetKey), findsOneWidget);
@@ -1307,22 +1307,25 @@ void main() {
       expectWholePage(tester, within: of);
     }
 
-    /// Opens the sheet, changes the copies and submits a save that fails.
+    /// Opens the sheet, changes the comment and submits a save that fails.
     Future<void> submitFailing(WidgetTester tester) async {
       when(callUpdate).thenThrow(StateError('disposed'));
       await openSheet(tester);
-      await type(tester, EditCollectionEntrySheet.quantityKey, '3');
+      await type(tester, EditCollectionEntrySheet.commentKey, 'better');
       await submit(tester);
       expect(find.text(_saveFailedCopy), findsOneWidget);
     }
 
-    /// Opens the sheet, empties the copies and submits: the form refuses it.
+    /// Opens the sheet, empties the comment and submits: the form refuses it.
     Future<void> submitInvalid(WidgetTester tester) async {
       await openSheet(tester);
-      await type(tester, EditCollectionEntrySheet.quantityKey, '');
+      await type(tester, EditCollectionEntrySheet.commentKey, '');
       await submit(tester);
       verifyNever(callUpdate);
-      expect(find.text('Enter a whole number, 1 or more.'), findsOneWidget);
+      expect(
+        find.text("A comment can't be removed yet. Change it instead."),
+        findsOneWidget,
+      );
     }
 
     Future<void> openDialog(WidgetTester tester) async {

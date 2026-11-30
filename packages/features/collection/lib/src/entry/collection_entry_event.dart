@@ -15,7 +15,6 @@ sealed class CollectionEntryEvent {
 final class CollectionEntryEditSubmitted extends CollectionEntryEvent {
   const CollectionEntryEditSubmitted({
     required this.base,
-    required this.quantity,
     required this.favorite,
     required this.playAgain,
     this.rating,
@@ -30,7 +29,6 @@ final class CollectionEntryEditSubmitted extends CollectionEntryEvent {
   /// changed, and the save would write the old value back over the new one.
   final GameCollection base;
 
-  final int quantity;
   final int? rating;
   final String? comment;
   final bool favorite;
@@ -50,9 +48,8 @@ final class CollectionEntryRemoveConfirmed extends CollectionEntryEvent {
 }
 
 /// The screen has shown a failed or finished save or removal and is done with
-/// it. Takes `saved`, `saveFailed`, `saveQuantityTooMany`, `removeFailed`
-/// and `removed` back to `idle`; does nothing while a save or a removal is
-/// under way.
+/// it. Takes `saved`, `saveFailed`, `removeFailed` and `removed` back to
+/// `idle`; does nothing while a save or a removal is under way.
 ///
 /// A screen clears `removed` only when it couldn't close on it, because
 /// another route covered it. The view is then `gone` once the row is absent,
