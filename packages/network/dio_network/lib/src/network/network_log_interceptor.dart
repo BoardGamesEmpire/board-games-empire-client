@@ -102,8 +102,10 @@ class NetworkLogInterceptor extends Interceptor {
       // the DioException itself: it carries RequestOptions — headers
       // (including the bearer token) and body — which a verbose sink could
       // serialise, breaching the redaction contract. The failure kind is
-      // surfaced via dio_error_type.
-      error: err.error,
+      // surfaced via dio_error_type. The error's own text may name the
+      // request URI with its query (`HttpException` does), so it is logged
+      // as its type and its text with every URI reduced by [redactUri].
+      error: _redactedError(err.error),
       stackTrace: err.stackTrace,
       context: {
         'method': err.requestOptions.method,
@@ -114,4 +116,66 @@ class NetworkLogInterceptor extends Interceptor {
     );
     handler.next(err);
   }
+}
+
+/// A URI inside an error's text: a scheme, `://`, and everything up to the
+/// next separator the text puts after one.
+final RegExp _uriInText = RegExp(r'[A-Za-z][A-Za-z0-9+.\-]*://[^\s,;)"<>]+');
+
+/// [error] as something a sink can print without the query, fragment or
+/// userInfo of any URI its text names, or null when there is no error.
+///
+/// `dart:io`'s `HttpException` prints `uri = <the whole request URI>`, query
+/// included, and a request's query can carry what the caller keeps private (a
+/// copy removal's date and reason, #1134). Nothing here imports `dart:io`,
+/// because this file is compiled for the web too: the text is read, whatever
+/// type produced it, and `runtimeType` names the type.
+Object? _redactedError(Object? error) {
+  if (error == null) return null;
+  // A FormatException prints a snippet of its `source` beside its message,
+  // and on a decode failure the source is the response body, which can hold
+  // what the owner keeps private. Only its message is read.
+  final text = error is FormatException ? error.message : '$error';
+  return _RedactedTransportError(
+    // The type is the diagnosis a transport error offers beside its text.
+    '${error.runtimeType}',
+    text.replaceAllMapped(_uriInText, (match) {
+      final found = match.group(0)!;
+      // Text that wraps a URI in brackets or ends a sentence on it leaves the
+      // wrapper's closing mark and the full stop inside the match: they are
+      // not the URI's, so they stay out of it, and in the text. A bracket the
+      // URI opened itself, an IPv6 host's, stays.
+      var end = found.length;
+      while (end > 0 && _isClosingMark(found, end)) {
+        end--;
+      }
+      final uri = Uri.tryParse(found.substring(0, end));
+      final redacted = uri == null ? '<uri>' : redactUri(uri);
+      return '$redacted${found.substring(end)}';
+    }),
+  );
+}
+
+/// Whether the last character of `text.substring(0, end)` is a mark that
+/// closes a wrapper or ends a sentence, rather than part of the URI.
+bool _isClosingMark(String text, int end) {
+  final mark = text[end - 1];
+  if (mark == '.' || mark == '!' || mark == '?' || mark == ':') return true;
+  if (mark != ']' && mark != '}') return false;
+  final opener = mark == ']' ? '[' : '{';
+  final head = text.substring(0, end);
+  return mark.allMatches(head).length > opener.allMatches(head).length;
+}
+
+/// What [_redactedError] logs: a transport error's type and its redacted text.
+final class _RedactedTransportError {
+  const _RedactedTransportError(this.type, this.text);
+
+  final String type;
+  final String text;
+
+  /// The text already starts with the type for a `toString` that names it, as
+  /// `HttpException` does; it is not repeated then.
+  @override
+  String toString() => text.startsWith(type) ? text : '$type: $text';
 }

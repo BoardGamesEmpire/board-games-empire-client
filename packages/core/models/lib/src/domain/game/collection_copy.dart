@@ -28,13 +28,13 @@ abstract class CopyRelease with _$CopyRelease {
 /// A copy is [isOwned] while it is neither removed nor taken back. An entry is
 /// removed with its last owned copy.
 ///
-/// Also the shape of the wire: the same JSON reads a copy the server sends and
-/// one stored locally. What the server sends depends on whose entry it is.
-/// The owner reads every field. Anyone else reads only [id], [release] and
-/// [condition], so every other field is null or defaulted. The price paid,
-/// current value, where and when the copy was acquired and the [note] are the
-/// owner's alone, whatever the entry's reach, which is why [toString] leaves
-/// them out.
+/// Its JSON is the local one: the remote data source maps the server's rows by
+/// hand, reading a value it cannot make sense of as none. What the server
+/// sends depends on whose entry it is. The owner reads every field. Anyone
+/// else reads only [id], [release] and [condition], so every other field is
+/// null or defaulted. The price paid, current value, where and when the copy
+/// was acquired and the [note] are the owner's alone, whatever the entry's
+/// reach, which is why [toString] leaves them out.
 ///
 /// A [condition] or [removeReason] a newer server adds, and a date this build
 /// cannot read, read as null instead of failing the read.

@@ -2,18 +2,19 @@ import 'package:models/domain.dart';
 
 import 'package:network_interface/src/paginated_result.dart';
 
-/// One collection entry from a read, with the platform game summary it embeds
-/// (#259).
+/// One collection entry from a read, with the copies it holds and the platform
+/// game summary it embeds (#259, #1134).
 ///
-/// The two travel together because the server sends them together, and they
-/// stay **separate values** for the reason `HouseholdWithMembers` gives: they
-/// are cached through separate writers into separate tables
+/// The entry and its copies are one [CollectionEntrySnapshot], because the
+/// server sends them as one row. The summary stays a **separate value** for
+/// the reason `HouseholdWithMembers` gives: it is cached through a separate
+/// writer into a separate table
 /// (`GameRepository.cachePlatformGameSummaries` for the summary,
 /// `GameCollectionRepository` for the entry). The summary is written first,
 /// because the local collection row has a foreign key onto the platform game
 /// it names.
 typedef GameCollectionWithSummary = ({
-  GameCollection entry,
+  CollectionEntrySnapshot snapshot,
   PlatformGameSummary summary,
 });
 
@@ -22,7 +23,8 @@ typedef GameCollectionWithSummary = ({
 /// The network seam the collection slice had none of: the collection hydrate
 /// (#259) reads through [fetchCollectionPage], and the sync-queue drain worker
 /// (#121) pushes queued collection operations through [addToCollection],
-/// [updateEntry] and [removeEntry]. A hydrate merges what it reads with
+/// [updateEntry], [removeEntry], [addCopy] and [removeCopy]. A hydrate merges
+/// what it reads with
 /// `GameCollectionRepository.mergeFromServer`; a drain acknowledges each
 /// mutation with `GameCollectionRepository.reconcileFromServer`.
 ///
@@ -42,9 +44,28 @@ typedef GameCollectionWithSummary = ({
 /// | [addToCollection] | `POST /api/game-collections` | 201 | `{ collection, message }` |
 /// | [updateEntry] | `PATCH /api/game-collections/:id` | 200 | `{ collection, message }` |
 /// | [removeEntry] | `DELETE /api/game-collections/:id` | 200 | `{ collection, message }` |
+/// | [addCopy] | `POST /api/game-collections/:id/copies` | 201 | `{ copy, message }` |
+/// | [removeCopy] | `DELETE /api/game-collections/:id/copies/:copyId` | 200 | `{ copy, message }` |
 ///
-/// Every returned [GameCollection] is server-confirmed state: `isDirty` and
-/// `isLocalOnly` are `false`.
+/// Every returned [GameCollection] and [CollectionCopy] is server-confirmed
+/// state: `isDirty` and `isLocalOnly` are `false`.
+///
+/// ## Copies (#1134)
+///
+/// A collection row carries the copies its owner still has, as `copies`, on
+/// every read and every entry write, and the entry's `quantity` is the count of
+/// them. Both reads and writes return the entry and its copies together as a
+/// [CollectionEntrySnapshot]. What a row's copies say depends on whose entry it
+/// is (see [CollectionCopy]). A copy route answers the copy only, not the entry
+/// it belongs to: the caller reads the entry again when it needs the new
+/// `quantity`.
+///
+/// A copy row's value this build cannot read (a condition or removal reason a
+/// newer server adds, a date, a price of another shape, a release without an
+/// id) reads as none, and never fails the read. Only a copy with no id does.
+///
+/// An entry the owner removed is still readable by its owner through
+/// [fetchEntry], with `deletedAt` set.
 ///
 /// ## The embedded summary (#259)
 ///
@@ -59,16 +80,15 @@ typedef GameCollectionWithSummary = ({
 /// source cannot map. The entry cannot be stored without the platform game and
 /// game ids, so there is nothing useful to return in its place.
 ///
-/// The three **writes** return a bare [GameCollection] and ignore the summary.
-/// A drain reconciles their result onto a local row that already references a
-/// cached platform game, since the local add could not have been made without
-/// one.
+/// The three **entry writes** return a [CollectionEntrySnapshot] and ignore the
+/// summary. A drain reconciles their result onto a local row that already
+/// references a cached platform game, since the local add could not have been
+/// made without one.
 ///
 /// ## What the mapping drops (#253)
 ///
 /// Still dropped: `visibility` and `deleteReason`, which the domain model has
-/// no field for (#264); the `release` summary, which has no local table yet
-/// (#404); and the platform `slug`, which nothing reads.
+/// no field for (#264), and the platform `slug`, which nothing reads.
 ///
 /// ## What the request bodies deliberately cannot carry
 ///
@@ -82,26 +102,26 @@ typedef GameCollectionWithSummary = ({
 ///
 /// Likewise absent: `platformGameId` and `medium` on [updateEntry] — they are
 /// the row's identity server-side, and changing a game's medium means adding a
-/// second entry.
+/// second entry. And `quantity` and `releaseId`, which no entry request sends
+/// (#1134): the entry's quantity is the number of copies it still has, and
+/// each copy holds its own edition.
 ///
-/// ## Null means "leave unchanged", never "clear" (#253)
+/// ## Null means "leave unchanged"; a clear is named (#253, #1134)
 ///
 /// The backend PATCH follows standard REST semantics: an omitted field is
 /// preserved, an explicit `null` **clears** it. The client's own contract is
-/// the opposite — `null` means leave-unchanged (see `TODO(clear-fields)` on
-/// `GameCollectionRepository.updateCollectionEntry`).
+/// that `null` means leave-unchanged.
 ///
-/// Implementations MUST therefore **omit** null parameters from the request
-/// body rather than serialize them. No method on this interface can express a
-/// deliberate clear; that needs the `clearFields` operation the
-/// repository's TODO describes.
+/// Implementations therefore **omit** null parameters from the request body
+/// rather than serialize them. A deliberate clear is named in [updateEntry]'s
+/// `clear` set, and only that sends an explicit `null`.
 ///
 /// ## Failure classification
 ///
 /// Every **transport** failure is wrapped as a [GameCollectionRemoteException]
-/// — callers never see a raw `DioException`. Four variants, mirroring
+/// — callers never see a raw `DioException`. Five variants, mirroring
 /// `HouseholdRemoteException`'s transient/permanent split plus the 404 contexts
-/// this API has (#253):
+/// this API has (#253, #1134):
 ///
 /// - [GameCollectionRemoteTransientException] (**retryable**): connection
 ///   errors, timeouts, 401 (a session can expire mid-flight), 407, 408, 429,
@@ -147,7 +167,12 @@ typedef GameCollectionWithSummary = ({
 ///   404, not a 403, so no per-call-site reading is needed here (#365).
 /// - [GameCollectionNotFoundException]: a 404 from [fetchEntry], [updateEntry]
 ///   or [addToCollection] — the row (or, for an add, the platform game or
-///   release) does not exist for this actor. Permanent.
+///   release) does not exist for this actor. Permanent. From [addCopy] or
+///   [removeCopy] it is a 404 with the code
+///   [CollectionErrorCode.entryNotFound], the same statement about the entry.
+/// - [GameCollectionCopyNotFoundException]: a 404 from [addCopy] or
+///   [removeCopy] with the code [CollectionErrorCode.copyNotFound]: the copy
+///   is not on the entry, or is removed or taken back already. Permanent.
 /// - [GameCollectionAlreadyRemovedException]: a 404 from [removeEntry] that
 ///   carries the API's error envelope (see below). **Not a failure to retry.**
 ///   The backend's delete filter includes `deletedAt: null`, so a re-sent
@@ -208,11 +233,26 @@ typedef GameCollectionWithSummary = ({
 /// unconditionally, so a missing module shows up as a hydrate that never
 /// succeeds.
 ///
+/// ### Codes (#1134)
+///
+/// A 400 or 409 from the collection routes names its refusal with a `code`
+/// (see [CollectionErrorCode]). The code is read off the body whether or not
+/// the body is the whole error envelope, and a
+/// [GameCollectionRemotePermanentException] carries it as `code`. A code this
+/// build does not know is null. A coded 404 on a copy route is read by its
+/// code: the two rows above, or a permanent failure carrying the code for any
+/// other of the API's row codes, such as a release that is gone.
+///
+/// A copy route is told apart from an entry route by the request, not by the
+/// body: the 404 rules of the entry routes stay as they are, and read an
+/// enveloped 404 as the row whatever its code.
+///
 /// ### Argument violations are not part of that taxonomy
 ///
 /// A call that cannot produce a valid request throws [ArgumentError],
-/// unwrapped — an out-of-range page, a non-positive quantity, an empty patch,
-/// an entry id that isn't one path segment of URL-safe characters. These are
+/// unwrapped — an out-of-range page, an empty patch, a field both set and
+/// cleared, an entry or copy id that isn't one path segment of URL-safe
+/// characters, a key the server would refuse. These are
 /// caller bugs, not server answers, and a drain that catches
 /// [GameCollectionRemoteException] will not catch them.
 ///
@@ -233,6 +273,9 @@ abstract class GameCollectionRemoteDataSource {
   /// is a hardening bound on how deep a page can reach, not a deep-pagination
   /// story; a collection hydrate will never approach it.
   static const int maxPageDepth = 100000;
+
+  /// The server's length ceiling for [addCopy]'s `clientRequestId`.
+  static const int maxClientRequestIdLength = 128;
 
   /// Fetches **one page** of the acting user's collection, newest-updated
   /// first (`updatedAt desc, id desc`).
@@ -307,46 +350,51 @@ abstract class GameCollectionRemoteDataSource {
   /// a duplicate row — which is why no idempotency key is needed here, unlike
   /// household create (see the correction on #121).
   ///
-  /// [quantity] is an **absolute** value, not an increment; the server
-  /// overwrites. Callers draining an `AddToCollectionOperation` pass its
-  /// final post-write quantity, which is what that operation records.
+  /// [copy] is the copy the add acquires: the one copy of a new entry, or the
+  /// new copy of an entry that was removed. An entry still owned gets no copy
+  /// from an add, so [copy] is not read there; [addCopy] adds another. It is
+  /// sent as `copy` and null is left out. The request never carries a
+  /// quantity or a release: the entry's quantity is its copies' count, and
+  /// the copy's edition is not chosen yet (#678).
   ///
   /// The server assigns the id — the create DTO has no id field — so the
   /// returned entry carries the canonical id the caller reconciles onto its
   /// optimistic row (via the triplet lookup and
   /// `SyncQueueRepository.remapCollectionId`).
   ///
-  /// A missing platform game or release is a 404 mapped to
-  /// [GameCollectionNotFoundException]; a release that belongs to a different
-  /// platform game is a 400.
-  Future<GameCollection> addToCollection({
+  /// A missing platform game is a 404 mapped to
+  /// [GameCollectionNotFoundException]; a condition on a digital copy, a date
+  /// on a day that has begun nowhere on Earth yet (a day after today at
+  /// UTC+14) and a price in an unknown currency are 400s carrying their
+  /// [CollectionErrorCode].
+  Future<CollectionEntrySnapshot> addToCollection({
     required String platformGameId,
     required GameMedium medium,
-    String? releaseId,
-    int? quantity,
     int? rating,
     String? comment,
     bool? favorite,
     bool? playAgain,
+    CopyDraft? copy,
   });
 
   /// Patches the mutable fields of an entry.
   ///
   /// Null parameters are omitted from the body, not sent as `null` — see the
-  /// null-handling section on this class. At least one field must be non-null:
-  /// the server rejects an empty patch with a 400, so implementations throw
-  /// [ArgumentError] before the request instead.
+  /// null-handling section on this class. A field in [clear] is sent as an
+  /// explicit `null`, which the server reads as "no value". A field both set
+  /// and in [clear] is a contradiction, and at least one field must be set or
+  /// cleared: the server rejects an empty patch with a 400. Implementations
+  /// throw [ArgumentError] before the request for both.
   ///
   /// Throws [GameCollectionNotFoundException] on a 404. An [id] that isn't
   /// one path segment throws [ArgumentError] before the request.
-  Future<GameCollection> updateEntry({
+  Future<CollectionEntrySnapshot> updateEntry({
     required String id,
-    int? quantity,
     int? rating,
     String? comment,
     bool? favorite,
     bool? playAgain,
-    String? releaseId,
+    Set<ClearableEntryField> clear = const {},
   });
 
   /// Removes an entry — a **soft delete**. The server tombstones the row so
@@ -354,11 +402,11 @@ abstract class GameCollectionRemoteDataSource {
   /// with `deletedAt` set, which is exactly the shape
   /// `reconcileFromServer` treats as a removal confirmation.
   ///
-  /// [reason] is an optional `GameRemovalReason` enum name (`Destroyed`,
-  /// `Gifted`, `Lost`, `Other`, `Sold`, `Stolen`, `Traded`). The domain model
-  /// has no field for it, so it round-trips nowhere today; it is carried
-  /// because the endpoint accepts it and a confirm-on-remove UX (#46) may want
-  /// to ask.
+  /// [reason] and [removedOn] say why and when the game left; they are sent as
+  /// the `reason` and `removedOn` query parameters, and each is left out when
+  /// null. The server dates each copy's removal by [removedOn]. Left out, it
+  /// dates each copy today in UTC, or the copy's acquisition day when that is
+  /// later.
   ///
   /// Throws [GameCollectionAlreadyRemovedException] on a 404 **that came from
   /// the application** — the row is already tombstoned (or unreachable to this
@@ -368,7 +416,142 @@ abstract class GameCollectionRemoteDataSource {
   /// on this class. An [id] that isn't one path segment throws
   /// [ArgumentError] before the request, since an unmatched route's 404 would
   /// read as this one.
-  Future<GameCollection> removeEntry(String id, {String? reason});
+  Future<CollectionEntrySnapshot> removeEntry(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  });
+
+  /// Adds a copy to an entry the acting user owns, or removed.
+  ///
+  /// [clientRequestId] makes the add safe to repeat (#252): the server keeps
+  /// it per entry, and a repeat answers the copy the first request added, as it
+  /// stands now, even one removed since. It never meets the most copies an
+  /// entry holds, and its payload is ignored. A caller retrying a queued add
+  /// sends the same key and the same [draft].
+  ///
+  /// [draft] says what the person said: each field they left null is sent as
+  /// nothing. The body is `{ clientRequestId, condition?, acquiredOn?,
+  /// acquiredFrom?, pricePaid?, currentValue?, note? }`, a date in its own
+  /// precision (`2019-03`) and a price as `{ amount, currency }`. It names no
+  /// release (#678).
+  ///
+  /// Answers the copy only, not the entry: a caller wanting the entry's new
+  /// `quantity` reads it again. Adding to a removed entry adds the game back.
+  ///
+  /// Throws [ArgumentError] before the request for a [clientRequestId] the
+  /// server would refuse (empty after trimming, or over
+  /// [maxClientRequestIdLength]), and an [entryId] that isn't one path
+  /// segment.
+  ///
+  /// Failures a 4xx carries by code, on
+  /// [GameCollectionRemotePermanentException.code]:
+  /// [CollectionErrorCode.copyLimitReached] (409),
+  /// [CollectionErrorCode.conditionDigital],
+  /// [CollectionErrorCode.dateInFuture],
+  /// [CollectionErrorCode.currencyUnknown] and
+  /// [CollectionErrorCode.releasePlatformMismatch] (400). A 404 is
+  /// [GameCollectionNotFoundException] for the entry, or permanent with its
+  /// code for a release.
+  Future<CollectionCopy> addCopy(
+    String entryId, {
+    required String clientRequestId,
+    CopyDraft draft = CopyDraft.empty,
+  });
+
+  /// Removes one copy from an entry the acting user owns.
+  ///
+  /// [reason] and [removedOn] go as the `reason` and `removedOn` query
+  /// parameters. [removedOn] is required: it is the date the copy left, as
+  /// exactly as the person knows it. The server refuses one on a day that has
+  /// begun nowhere on Earth yet, a day after today at UTC+14
+  /// ([CollectionErrorCode.dateInFuture]), or before the copy was acquired
+  /// ([CollectionErrorCode.dateOrder]), both 400.
+  ///
+  /// Removing the last copy the user owns removes the entry too. Answers the
+  /// copy as removed, and not the entry.
+  ///
+  /// A 404 with [CollectionErrorCode.copyNotFound] is
+  /// [GameCollectionCopyNotFoundException]: the copy is not on the entry, or
+  /// is removed or taken back already. An [entryId] or [copyId] that isn't one
+  /// path segment throws [ArgumentError] before the request.
+  Future<CollectionCopy> removeCopy(
+    String entryId,
+    String copyId, {
+    required PartialDate removedOn,
+    GameRemovalReason? reason,
+  });
+}
+
+/// A refusal the collection routes name with a `code` beside their message
+/// (#1134), by the code's own name on the wire.
+///
+/// Only a code this client acts on is here; one a newer server adds reads as
+/// null from [fromWire], and a refusal carrying it is the same permanent
+/// failure without a code.
+enum CollectionErrorCode {
+  /// 404: the collection entry is missing, already removed, or not the
+  /// actor's, which the 404 never tells apart.
+  entryNotFound('COLLECTION_ENTRY_NOT_FOUND'),
+
+  /// 404: the copy is not on the entry, or is removed or taken back already.
+  copyNotFound('COLLECTION_COPY_NOT_FOUND'),
+
+  /// 409: the entry already holds the most copies it can. The cap counts the
+  /// copies the user owns, and not removed or taken back ones.
+  copyLimitReached('COLLECTION_COPY_LIMIT_REACHED'),
+
+  /// 409: a removal's date or reason was edited on a copy not removed.
+  copyNotRemoved('COLLECTION_COPY_NOT_REMOVED'),
+
+  /// 400: a condition on a digital copy, which has none.
+  conditionDigital('COLLECTION_CONDITION_DIGITAL'),
+
+  /// 400: a date on a day that has not begun anywhere on Earth.
+  dateInFuture('COLLECTION_DATE_IN_FUTURE'),
+
+  /// 400: a removal dated before the copy was acquired.
+  dateOrder('COLLECTION_DATE_ORDER'),
+
+  /// 400: a price in a currency ISO 4217 does not list.
+  currencyUnknown('COLLECTION_CURRENCY_UNKNOWN'),
+
+  /// 400: an edition that is a release of another platform game.
+  releasePlatformMismatch('COLLECTION_RELEASE_PLATFORM_MISMATCH'),
+
+  /// 404: the release a copy names is missing.
+  releaseNotFound('GAME_RELEASE_NOT_FOUND'),
+
+  /// 404: the platform game an add names is missing.
+  platformGameNotFound('PLATFORM_GAME_NOT_FOUND'),
+
+  /// 404: the revision of a copy or a rating change is missing.
+  revisionNotFound('COLLECTION_REVISION_NOT_FOUND'),
+
+  /// 409: taking back the last copy the user owns.
+  lastCopy('COLLECTION_LAST_COPY'),
+
+  /// 404: the rating change is missing.
+  ratingChangeNotFound('COLLECTION_RATING_CHANGE_NOT_FOUND');
+
+  const CollectionErrorCode(this.wire);
+
+  /// The code as the server writes it.
+  final String wire;
+
+  /// The code [value] names, or null when it is null or none this build
+  /// knows.
+  ///
+  /// The data source reads [value] off an error body with `apiErrorField`
+  /// (`dio_network`), which this package cannot import, so it passes the
+  /// field rather than the body.
+  static CollectionErrorCode? fromWire(String? value) {
+    if (value == null) return null;
+    for (final code in values) {
+      if (code.wire == value) return code;
+    }
+    return null;
+  }
 }
 
 /// Base class for all collection remote-call failures.
@@ -434,7 +617,12 @@ final class GameCollectionRemotePermanentException
     super.message, {
     super.statusCode,
     super.cause,
+    this.code,
   });
+
+  /// The refusal the body names, when it names one this build knows (#1134).
+  /// Null for a refusal with no code, and for a code a newer server adds.
+  final CollectionErrorCode? code;
 }
 
 /// A 404 on a read or a patch: the row does not exist for this actor.
@@ -444,6 +632,21 @@ final class GameCollectionRemotePermanentException
 final class GameCollectionNotFoundException
     extends GameCollectionRemoteException {
   const GameCollectionNotFoundException(
+    super.message, {
+    super.statusCode,
+    super.cause,
+  });
+}
+
+/// A 404 on a copy route naming the copy: it is not on the entry, or it is
+/// removed or taken back already (#1134).
+///
+/// Permanent. A re-sent removal of a copy the server already removed gets this,
+/// so a drain reads it as the work done. The 404 never says which of the cases
+/// it is.
+final class GameCollectionCopyNotFoundException
+    extends GameCollectionRemoteException {
+  const GameCollectionCopyNotFoundException(
     super.message, {
     super.statusCode,
     super.cause,

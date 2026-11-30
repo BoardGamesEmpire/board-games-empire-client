@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -120,6 +121,110 @@ void main() {
       LogRecordFormatter.contextOf(errors.single)?['dio_error_type'],
       'connectionError',
     );
+  });
+
+  group('a transport error that names the request URI is logged without '
+      'its query', () {
+    const query = 'removedOn=2019-03&reason=Sold&token=SECRET-q';
+    final uri = Uri.parse('https://api.test/api/game-collections/gc_1?$query');
+
+    Future<LogRecord> failWith(Object error) async {
+      final adapter = _StubAdapter();
+      final dio = buildDio(adapter);
+      adapter.error = DioException(
+        requestOptions: RequestOptions(path: '/session'),
+        type: DioExceptionType.connectionError,
+        error: error,
+      );
+
+      await expectLater(
+        dio.get<dynamic>('/session'),
+        throwsA(isA<DioException>()),
+      );
+      return records.singleWhere((r) => r.level == Level.SEVERE);
+    }
+
+    void expectNoQuery(LogRecord record) {
+      final text = '${record.error} ${record.message}';
+      expect(text, isNot(contains('removedOn')));
+      expect(text, isNot(contains('SECRET-q')));
+      expect(text, isNot(contains('?')));
+    }
+
+    test('dart:io HttpException, which prints its uri', () async {
+      final record = await failWith(
+        HttpException('Connection closed before full header', uri: uri),
+      );
+
+      expectNoQuery(record);
+      expect(
+        '${record.error}',
+        allOf(
+          contains('HttpException'),
+          contains('Connection closed before full header'),
+          contains('https://api.test/api/game-collections/gc_1'),
+        ),
+      );
+    });
+
+    test('any other error that embeds a URI in its text', () async {
+      final record = await failWith(FormatException('bad $uri#frag'));
+
+      expectNoQuery(record);
+      expect('${record.error}', isNot(contains('#frag')));
+    });
+
+    test(
+      'a FormatException contributes its message, never its source',
+      () async {
+        final record = await failWith(
+          const FormatException(
+            'Unexpected end of input',
+            '{"note":"SECRET-body","pricePaid":{"amount":123',
+            20,
+          ),
+        );
+
+        final text = '${record.error}';
+        expect(text, contains('FormatException'));
+        expect(text, contains('Unexpected end of input'));
+        expect(text, isNot(contains('SECRET-body')));
+        expect(text, isNot(contains('pricePaid')));
+        expect(text, isNot(contains('amount')));
+      },
+    );
+
+    test('a URI in parentheses or brackets is cut at the query and keeps '
+        'its surroundings', () async {
+      final record = await failWith(
+        Exception(
+          'failed (see https://api.test/a?q=SECRET-q) and '
+          '[https://api.test/b?q=SECRET-q] and https://[::1]:8080/c?q=SECRET-q.',
+        ),
+      );
+
+      final text = '${record.error}';
+      expect(text, isNot(contains('SECRET-q')));
+      expect(
+        text,
+        allOf(
+          contains('(see https://api.test/a)'),
+          contains('[https://api.test/b]'),
+          contains('https://[::1]:8080/c.'),
+        ),
+      );
+    });
+
+    test('an error with no URI keeps its type and message', () async {
+      final record = await failWith(
+        const SocketException('Connection refused'),
+      );
+
+      expect(
+        '${record.error}',
+        allOf(contains('SocketException'), contains('Connection refused')),
+      );
+    });
   });
 
   test(
