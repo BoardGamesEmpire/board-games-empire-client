@@ -695,6 +695,14 @@ class AuthRepositoryImpl implements AuthRepository, Disposable {
     }
   }
 
+  /// Signs out: this process holds the only session there is to end, as its
+  /// token is nobody else's (#541).
+  @override
+  Future<SessionEndScope> endSessionHere() async {
+    await signOut();
+    return SessionEndScope.everywhere;
+  }
+
   /// Fire-and-forget sign-out POST carrying [token] as an explicit bearer
   /// credential. It opts out of the [TokenInterceptor] with
   /// [TokenInterceptor.skipAuthKey], so the credential does not depend on

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
+import 'package:web_network/src/auth/session_channel.dart';
 import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 
 class MockDio extends Mock implements Dio {}
@@ -386,6 +387,112 @@ void main() {
 
       // Only the replayed current state, no fresh transition.
       expect(emissions, hasLength(1));
+    });
+  });
+
+  // A session that failed to start in this tab may be in use in another, over
+  // the same cookie (#541).
+  group('endSessionHere() (web)', () {
+    void stubSession() {
+      when(
+        () => mockDio.get<String>(
+          '$testAuthBasePath/get-session',
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer(
+        (_) async => Response(
+          data: jsonEncode(_sessionJson()),
+          statusCode: 200,
+          requestOptions: RequestOptions(),
+        ),
+      );
+    }
+
+    Future<void> signedIn() async {
+      stubSession();
+      await repo.getSession();
+      clearInteractions(mockDio);
+    }
+
+    test('ends the session here with no request and no announcement', () async {
+      await signedIn();
+      final announced = <SessionChange>[];
+      final sub = repo.localChanges.listen(announced.add);
+
+      final ended = repo.endSessionHere();
+
+      expect(
+        repo.currentAuthState,
+        const AuthStateUnauthenticated(),
+        reason: 'the state moves before the call first awaits',
+      );
+      expect(await ended, SessionEndScope.here);
+      await pumpEventQueue();
+      await sub.cancel();
+
+      verifyZeroInteractions(mockDio);
+      expect(announced, isEmpty);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('one already over is not published again', () async {
+      await signedIn();
+      await repo.endSessionHere();
+      final states = <AuthState>[];
+      final sub = repo.watchAuthState().listen(states.add);
+
+      expect(await repo.endSessionHere(), SessionEndScope.here);
+      await pumpEventQueue();
+      await sub.cancel();
+
+      expect(states, [const AuthStateUnauthenticated()]);
+    });
+
+    test('refuses later session reads until a grant', () async {
+      await signedIn();
+
+      await repo.endSessionHere();
+
+      expect(repo.refusesSessionReads, isTrue);
+      expect(await repo.getSession(), isNull);
+      await repo.rereadSession();
+      verifyZeroInteractions(mockDio);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a session read already out does not restore it', () async {
+      await signedIn();
+      final gate = Completer<Response<String>>();
+      when(
+        () => mockDio.get<String>(
+          '$testAuthBasePath/get-session',
+          options: any(named: 'options'),
+        ),
+      ).thenAnswer((_) => gate.future);
+
+      final inFlight = repo.getSession();
+      await pumpEventQueue();
+      await repo.endSessionHere();
+      gate.complete(
+        Response(
+          data: jsonEncode(_sessionJson()),
+          statusCode: 200,
+          requestOptions: RequestOptions(),
+        ),
+      );
+
+      expect(await inFlight, isNull);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('another tab signing in releases it', () async {
+      await signedIn();
+      await repo.endSessionHere();
+
+      repo.signedInInAnotherTab();
+
+      expect((await repo.getSession())?.user.id, 'user-1');
+      expect(repo.currentAuthState, isA<AuthStateAuthenticated>());
     });
   });
 }

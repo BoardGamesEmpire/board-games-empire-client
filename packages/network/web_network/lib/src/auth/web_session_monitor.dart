@@ -30,7 +30,10 @@ import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 ///   latch refuses every read until a grant, so a tab that then misses the
 ///   sign-in broadcast stays on the sign-in form over the new session. That
 ///   fails closed, and the alternative is a re-read adopting a cookie the
-///   other tab's revocation may have failed to end.
+///   other tab's revocation may have failed to end. Nor past a session ended
+///   in this tab only ([WebAuthRepositoryImpl.endSessionHere], #541), whose
+///   cookie is live and which this tab could not start, unless a sign-in
+///   heard since, which the cookie may now be, is still to be read.
 /// - **[confirm]**, asked by work about to send as the session.
 ///
 /// A re-read moves the repository to whatever the cookie says. `AuthBloc`

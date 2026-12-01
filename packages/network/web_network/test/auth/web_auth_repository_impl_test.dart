@@ -2188,6 +2188,40 @@ void main() {
           () => mockDio.get<String>(any(), options: any(named: 'options')),
         );
       });
+
+      // And over a session ended in this tab only, whose cookie is live: no
+      // revocation was sent to end it (#541).
+      test('a 2xx grant that carries no session does not adopt the cookie a '
+          'session ended here left live (#541)', () async {
+        when(
+          () => mockDio.post<String>(
+            '$testAuthBasePath/sign-up/email',
+            data: any(named: 'data'),
+            options: any(named: 'options'),
+          ),
+        ).thenAnswer((_) async => _ok({..._grantJson(), 'token': null}));
+        when(() => mockDio.get<String>(any(), options: any(named: 'options')))
+            .thenAnswer((_) async => _ok(_sessionJson()));
+        await repo.getSession();
+        expect(repo.currentAuthState, isA<AuthStateAuthenticated>());
+        await repo.endSessionHere();
+        clearInteractions(mockDio);
+
+        await expectLater(
+          repo.signUp(email: 'next@b.com', password: 'p', username: 'u'),
+          throwsA(isA<AuthSessionNotGrantedException>()),
+        );
+
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+        verifyNever(
+          () => mockDio.get<String>(any(), options: any(named: 'options')),
+        );
+        // Nor did it release the latch.
+        expect(await repo.getSession(), isNull);
+        verifyNever(
+          () => mockDio.get<String>(any(), options: any(named: 'options')),
+        );
+      });
     });
 
     // Pins the premise that bounds `_reconcileCredentialGrant`'s success

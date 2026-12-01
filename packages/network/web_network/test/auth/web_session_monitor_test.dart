@@ -80,7 +80,8 @@ Matcher isSessionOf(String userId) => isA<AuthStateAuthenticated>().having(
 /// The web session monitor (#432): what a tab does when another tab signs in
 /// or out or clears the cookie (#552), when the page regains attention, and
 /// when work asks whose session it is about to send as, with any of these
-/// heard while the repository has a session read of its own out (#552).
+/// heard while the repository has a session read of its own out (#552), or
+/// around a session ended in this tab only (#541).
 ///
 /// Driven against the real repository over a mocked Dio, because the
 /// behaviour that matters is the repository's — whether a read is refused,
@@ -918,6 +919,294 @@ void main() {
       await pumpEventQueue();
 
       expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+  });
+
+  // The session failed to start in this tab, and the cookie it could not use
+  // is still live (#541).
+  group('a session ended in this tab only', () {
+    test('is not announced to the other tabs', () async {
+      await signedInAs('user-a');
+
+      await repo.endSessionHere();
+      await pumpEventQueue();
+
+      expect(channel.posted, isEmpty);
+    });
+
+    test('a tab that ended its session here is not signed back in by '
+        'focus', () async {
+      await signedInAs('user-a');
+      await repo.endSessionHere();
+
+      attention.add(null);
+      await pumpEventQueue();
+
+      verifyZeroInteractions(dio);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a re-read already out from a focus does not restore it', () async {
+      await signedInAs('user-a');
+      final reread = Completer<Response<String>>();
+      stubSessionReads([reread.future]);
+      attention.add(null);
+      await pumpEventQueue();
+
+      await repo.endSessionHere();
+      reread.complete(_sessionFor('user-a'));
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('is not confirmed, and asking reads nothing', () async {
+      await signedInAs('user-a');
+      await repo.endSessionHere();
+
+      expect(await monitor.confirm('user-a'), SessionConfirmation.notThisUser);
+      verifyZeroInteractions(dio);
+    });
+
+    test('a cookie cleared in another tab does not restore it', () async {
+      await signedInAs('user-a');
+      await repo.endSessionHere();
+
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+
+      verifyZeroInteractions(dio);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a read owed from before it does not restore it', () async {
+      await signedInAs('user-a');
+      final revalidation = Completer<Response<String>>();
+      stubSessionReads([revalidation.future]);
+
+      final revalidating = repo.getSession();
+      attention.add(null);
+      await pumpEventQueue();
+      await repo.endSessionHere();
+      revalidation.complete(_sessionFor('user-a'));
+      expect(await revalidating, isNull);
+      await pumpEventQueue();
+
+      // The revalidation's alone: the read it made the focus owe is refused.
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(1);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a sign-in here releases it', () async {
+      await signedInAs('user-a');
+      await repo.endSessionHere();
+      stubSignIn(Future.value(_grantFor('user-a')));
+
+      await repo.signIn(email: 'a@example.com', password: 'secret');
+      attention.add(null);
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, isSessionOf('user-a'));
+      // The sign-in's own read and the focus's.
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(2);
+    });
+
+    test('a sign-in in another tab releases it, and is read', () async {
+      await signedInAs('user-a');
+      await repo.endSessionHere();
+      stubSession('user-b');
+
+      channel.deliver(SessionChange.signedIn);
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+
+    // The cookie may no longer be the session that failed to start, so its
+    // end does not hold this tab off the newer one.
+    group('while a newer sign-in is still to be read', () {
+      test("another tab's is read, and the tab settles on it", () async {
+        await signedInAs('user-a');
+        final reread = Completer<Response<String>>();
+        stubSessionReads([reread.future]);
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+
+        expect(await repo.endSessionHere(), SessionEndScope.here);
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+        expect(repo.refusesSessionReads, isFalse);
+        reread.complete(_sessionFor('user-b'));
+        await pumpEventQueue();
+
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+      });
+
+      test("another tab's whose read fails is read on the next "
+          'focus', () async {
+        await signedInAs('user-a');
+        final reread = Completer<Response<String>>();
+        stubSessionReads([reread.future]);
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+
+        await repo.endSessionHere();
+        reread.completeError(unreachable());
+        await pumpEventQueue();
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+
+        stubSession('user-b');
+        attention.add(null);
+        await pumpEventQueue();
+
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+      });
+
+      test('one heard during the startup check is read once the check has '
+          'settled', () async {
+        final check = Completer<Response<String>>();
+        final reread = Completer<Response<String>>();
+        stubSessionReads([check.future, reread.future]);
+        final checking = repo.getSession();
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+        check.complete(_sessionFor('user-a'));
+        expect((await checking)?.user.id, 'user-a');
+
+        await repo.endSessionHere();
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+        reread.complete(_sessionFor('user-b'));
+        await pumpEventQueue();
+
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+      });
+
+      test("this tab's own is settled, and the tab shows it", () async {
+        stubNoSession();
+        await repo.getSession();
+        final grant = Completer<Response<String>>();
+        stubSignIn(grant.future);
+        final signingIn = repo.signIn(
+          email: 'c@example.com',
+          password: 'secret',
+        );
+        stubSession('user-b');
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+
+        final reconcile = Completer<Response<String>>();
+        stubSessionReads([reconcile.future]);
+        grant.complete(_grantFor('user-c'));
+        await pumpEventQueue();
+        await repo.endSessionHere();
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+        reconcile.complete(_sessionFor('user-c'));
+
+        expect((await signingIn).user.id, 'user-c');
+        expect(repo.currentAuthState, isSessionOf('user-c'));
+        expect(repo.refusesSessionReads, isFalse);
+      });
+
+      test('a read that left before that sign-in does not restore the session '
+          'that ended', () async {
+        await signedInAs('user-a');
+        final revalidation = Completer<Response<String>>();
+        final reread = Completer<Response<String>>();
+        stubSessionReads([revalidation.future, reread.future]);
+        final revalidating = repo.getSession();
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+
+        await repo.endSessionHere();
+        revalidation.complete(_sessionFor('user-a'));
+        expect(await revalidating, isNull);
+        await pumpEventQueue();
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+
+        reread.complete(_sessionFor('user-b'));
+        await pumpEventQueue();
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+      });
+
+      // What was heard can be the very sign-in this session came from, and
+      // that session fails again. It must not start over without end.
+      test('one that turns out to be the session that ended is tried once '
+          'more, and a second end latches', () async {
+        await signedInAs('user-a');
+        final reread = Completer<Response<String>>();
+        stubSessionReads([reread.future]);
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+
+        await repo.endSessionHere();
+        reread.complete(_sessionFor('user-a'));
+        await pumpEventQueue();
+        expect(repo.currentAuthState, isSessionOf('user-a'));
+
+        await repo.endSessionHere();
+        expect(repo.refusesSessionReads, isTrue);
+        stubSession('user-a');
+        attention.add(null);
+        await pumpEventQueue();
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+      });
+
+      test('a sign-out in another tab after it discards that read and '
+          'latches', () async {
+        await signedInAs('user-a');
+        final reread = Completer<Response<String>>();
+        stubSessionReads([reread.future]);
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+
+        await repo.endSessionHere();
+        channel.deliver(SessionChange.signedOut);
+        await pumpEventQueue();
+        reread.complete(_sessionFor('user-b'));
+        await pumpEventQueue();
+
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+        expect(repo.refusesSessionReads, isTrue);
+      });
+    });
+
+    // Nothing newer is left to read in these, so the latch goes up.
+    group('once the newest sign-in has been read', () {
+      test("another tab's is ended with the latch up", () async {
+        await signedInAs('user-a');
+        stubSession('user-b');
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+
+        await repo.endSessionHere();
+
+        expect(repo.refusesSessionReads, isTrue);
+      });
+
+      test("this tab's own is ended with the latch up", () async {
+        stubSignIn(Future.value(_grantFor('user-c')));
+        stubSession('user-c');
+        await repo.signIn(email: 'c@example.com', password: 'secret');
+
+        await repo.endSessionHere();
+
+        expect(repo.refusesSessionReads, isTrue);
+      });
+
+      test("this tab's own, kept though its read could not be answered, is "
+          'ended with the latch up', () async {
+        stubSignIn(Future.value(_grantFor('user-c')));
+        failSessionRead();
+        await repo.signIn(email: 'c@example.com', password: 'secret');
+        expect(repo.currentAuthState, isSessionOf('user-c'));
+
+        await repo.endSessionHere();
+
+        expect(repo.refusesSessionReads, isTrue);
+      });
     });
   });
 }

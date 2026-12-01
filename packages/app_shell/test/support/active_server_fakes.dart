@@ -63,6 +63,16 @@ class FakeAuthRepository implements AuthRepository {
     _setState(const AuthStateUnauthenticated());
   }
 
+  /// How far [endSessionHere] answers that it ended the session (#541).
+  SessionEndScope endScope = SessionEndScope.everywhere;
+
+  @override
+  Future<SessionEndScope> endSessionHere() async {
+    _session = null;
+    _setState(const AuthStateUnauthenticated());
+    return endScope;
+  }
+
   @override
   Future<AuthResponse> signIn({
     required String email,

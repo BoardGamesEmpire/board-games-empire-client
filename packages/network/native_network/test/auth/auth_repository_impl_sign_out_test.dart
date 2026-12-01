@@ -254,4 +254,46 @@ void main() {
       expect(afterSignOut.whereType<AuthStateAuthenticated>(), isEmpty);
     });
   });
+
+  // Native has one session per process and no other client of its credential,
+  // so there is no smaller end than a sign-out (#541).
+  group('endSessionHere()', () {
+    test('endSessionHere signs out', () async {
+      stubSignOutPostOk();
+      when(() => mockStorage.clear()).thenAnswer((_) async {});
+
+      expect(await repo.endSessionHere(), SessionEndScope.everywhere);
+      // The POST is fire-and-forget (unawaited); let it run.
+      await pumpEventQueue();
+
+      verify(
+        () => mockDio.post<String>(
+          '$testAuthBasePath/sign-out',
+          options: any(named: 'options'),
+        ),
+      ).called(1);
+      verify(() => mockStorage.clear()).called(1);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a failed storage clear throws what signOut throws, with the state '
+        'already unauthenticated', () async {
+      stubSignOutPostOk();
+      final storageFault = StateError('keychain unavailable');
+      when(() => mockStorage.clear()).thenThrow(storageFault);
+
+      await expectLater(
+        repo.endSessionHere(),
+        throwsA(
+          isA<AuthSignOutPersistenceException>().having(
+            (e) => e.cause,
+            'cause',
+            same(storageFault),
+          ),
+        ),
+      );
+
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+  });
 }
