@@ -217,7 +217,8 @@ _Avoid_: severity, sensitivity
 A message inside the app to one user about something that concerns them, such as an
 invite, an RSVP, a nomination's outcome or a finished import, which they mark as read.
 It stays on the Notifications page once read, so the user can go back to it. A kind the
-client doesn't know yet still shows there, as a plain row. Email and push delivery are
-planned.
+client doesn't know yet still shows there, in the server's words and opening what the
+server says it's about where the client can, or as a plain row when the server sends
+neither. Email and push delivery are planned.
 _Avoid_: alert, notice; notification for a webhook delivery; inbox (that is the invite
 inbox at `/invites`)

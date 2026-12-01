@@ -115,6 +115,10 @@ class _Games implements GamesRemoteDataSource {
   }) async => const [];
 
   @override
+  Future<GameWithPlatformGames> fetchGame(String id) async =>
+      throw const GameNotFoundException('404');
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');
 }
@@ -626,6 +630,41 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(NotificationsScreen), findsOneWidget);
+    });
+
+    testWidgets('a game the server no longer has opens its page, and Back '
+        'returns to the list', (tester) async {
+      final notifications = _Notifications(
+        unread: 1,
+        items: [
+          UserNotification(
+            id: 'n1',
+            type: 'SomethingNew',
+            payload: const {},
+            read: false,
+            createdAt: DateTime.utc(2026, 11, 27),
+            message: const NotificationMessage(title: 'Something new happened'),
+            target: const ServerGameTarget('g_gone'),
+          ),
+        ],
+      );
+      final router = await pumpApp(tester, notifications: notifications);
+      await openMenuEntry(tester, 'notifications');
+
+      await tester.tap(find.byKey(NotificationsScreen.rowKey('n1')));
+      await tester.pumpAndSettle();
+
+      expect(router.state.uri.path, AppRoutes.gameDetailOf('g_gone'));
+      expect(find.byKey(GameDetailScreen.unavailableKey), findsOneWidget);
+      expect(notifications.marked, [
+        ['n1'],
+      ]);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(NotificationsScreen), findsOneWidget);
+      expect(find.byType(GameDetailScreen), findsNothing);
+      expect(find.text('Something new happened'), findsOneWidget);
     });
 
     testWidgets("a declined invite opens the household's invites on Declined "

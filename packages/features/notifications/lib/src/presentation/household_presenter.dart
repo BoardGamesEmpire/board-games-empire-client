@@ -7,7 +7,8 @@ import 'package:notifications/src/presentation/payload_fields.dart';
 // The household notifications (#475). Every payload carries `householdId`
 // and `householdName`. Each function returns null when a field its wording
 // or target needs is missing or isn't a string, and `presentNotification`
-// then shows a plain row. Names and addresses go in as the server sent them.
+// then falls back to the server's text and target, or the plain row (#1159).
+// Names and addresses go in as the server sent them.
 
 /// `HouseholdInviteReceived`, sent to the invitee: opens their invites.
 NotificationPresentation? presentHouseholdInviteReceived(

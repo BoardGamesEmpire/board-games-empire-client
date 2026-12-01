@@ -7,8 +7,9 @@ import 'package:notifications/src/presentation/payload_fields.dart';
 // The DataGateway notifications (#475), sent to server admins. Both carry
 // `gatewayId` and `gatewayName`. Each function returns null when a field its
 // wording or target needs is missing or isn't a string, and
-// `presentNotification` then shows a plain row. The gateway's name and the
-// upstream's error go in as the server sent them.
+// `presentNotification` then falls back to the server's text and target, or
+// the plain row (#1159). The gateway's name and the upstream's error go in as
+// the server sent them.
 
 /// `DataGatewayAutoDisabled`: repeated failures switched a DataGateway off.
 /// Opens it. The `reason` code is worded; `lastError` is the upstream's own

@@ -571,7 +571,9 @@ void main() {
       expect(copyButton(), findsNothing);
     });
 
-    testWidgets('on a plain unread row, sits above Mark read', (tester) async {
+    testWidgets('on an unread row that opens nothing, sits above Mark read', (
+      tester,
+    ) async {
       await pump(
         tester,
         presentation: const NotificationPresentation(

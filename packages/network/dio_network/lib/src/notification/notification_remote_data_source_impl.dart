@@ -312,11 +312,11 @@ class NotificationRemoteDataSourceImpl implements NotificationRemoteDataSource {
   /// The fields both lists read from [entry], or null for one left out.
   ///
   /// One bad entry doesn't fail the read (#475). A `payload` that isn't an
-  /// object reads as `{}`, which presents as a plain row. An entry that isn't
-  /// an object, or whose `id`, `type` or `createdAt` can't be read, is left
-  /// out: it could be neither shown nor marked read. It goes in [leftOut] by
-  /// its [position] and the first reason that applies (#1157), and by nothing
-  /// the server sent, which can hold names and email addresses.
+  /// object reads as `{}`, and the entry is kept. An entry that isn't an
+  /// object, or whose `id`, `type` or `createdAt` can't be read, is left out:
+  /// it could be neither shown nor marked read. It goes in [leftOut] by its
+  /// [position] and the first reason that applies (#1157), and by nothing the
+  /// server sent, which can hold names and email addresses.
   static _EntryFields? _readFields(
     Object? entry,
     int position,

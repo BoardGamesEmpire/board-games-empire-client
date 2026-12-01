@@ -8,9 +8,9 @@ import 'package:notifications/src/presentation/payload_fields.dart';
 // nominations and its lineup (#504, #475). Every payload carries `eventId`,
 // and all but a nomination's outcome carry `eventTitle`. Each function
 // returns null when a field its wording or target needs is missing or isn't
-// a string, and `presentNotification` then shows a plain row. Event titles,
-// game titles and subtitles, people's names and the host's reason go in as
-// the server sent them.
+// a string, and `presentNotification` then falls back to the server's text and
+// target, or the plain row (#1159). Event titles, game titles and subtitles,
+// people's names and the host's reason go in as the server sent them.
 
 /// `EventCreated`, sent to a household's members: opens the event.
 NotificationPresentation? presentEventCreated(
@@ -90,7 +90,7 @@ NotificationPresentation? presentEventAttendeeRemoved(
 /// `EventRsvpReceived`, sent to the event's hosts and co-hosts: opens the
 /// event. A null or blank `attendeeName` is an attendee without an account,
 /// whom the row calls "someone without an account", not a guest; one that
-/// isn't a string is a malformed payload and gives a plain row.
+/// isn't a string is a malformed payload, which isn't worded.
 NotificationPresentation? presentEventRsvpReceived(
   NotificationsLocalizations l10n,
   Map<String, Object?> payload,
@@ -110,8 +110,8 @@ NotificationPresentation? presentEventRsvpReceived(
 
 /// `EventRsvpChanged`, sent to an attendee whose RSVP someone else changed:
 /// opens the event. A null or blank `changedByName` is a change that didn't
-/// come from a user; one that isn't a string is a malformed payload and gives
-/// a plain row. The detail gives the new answer, and is left out for a status
+/// come from a user; one that isn't a string is a malformed payload, which
+/// isn't worded. The detail gives the new answer, and is left out for a status
 /// this version doesn't know.
 NotificationPresentation? presentEventRsvpChanged(
   NotificationsLocalizations l10n,
@@ -299,7 +299,7 @@ NotificationPresentation? presentNominationOutcome(
 
 /// `GameAddedToEvent`, sent to the event's attendees: opens the event on its
 /// lineup. The game's name carries its subtitle when it has one; a subtitle
-/// that isn't a string is a malformed payload and gives a plain row.
+/// that isn't a string is a malformed payload, which isn't worded.
 NotificationPresentation? presentGameAddedToEvent(
   NotificationsLocalizations l10n,
   Map<String, Object?> payload,
@@ -326,7 +326,7 @@ NotificationPresentation? presentGameAddedToEvent(
 /// admin of the event's household. A reason this version doesn't know gets
 /// the generic wording with no detail, because the server adds reasons. A
 /// missing or blank `reason`, or a subtitle or `occurrenceId` that isn't a
-/// string, is a malformed payload and gives a plain row.
+/// string, is a malformed payload, which isn't worded.
 NotificationPresentation? presentGameRemovedFromEvent(
   NotificationsLocalizations l10n,
   Map<String, Object?> payload,

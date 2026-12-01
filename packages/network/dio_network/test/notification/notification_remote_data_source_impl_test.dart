@@ -444,9 +444,9 @@ void main() {
       },
     );
 
-    // One entry the client can't read must not fail the list (#475): a
-    // payload it can't read is a plain row, and an entry it can neither show
-    // nor mark is left out. Only a broken envelope fails the page.
+    // One entry the client can't read must not fail the list (#475): one
+    // whose payload it can't read is kept, and one it can neither show nor
+    // mark is left out. Only a broken envelope fails the page.
     test(
       'a payload that is not an object reads as an empty payload',
       () async {

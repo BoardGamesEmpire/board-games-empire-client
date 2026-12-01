@@ -6,7 +6,7 @@
   },
   "notificationUnknownTitle": "A notification this version of the app can't show",
   "@notificationUnknownTitle": {
-    "description": "Title of a notification's row, on the Notifications page and in the preview the bell in the header opens, for a notification the app can't word: the server sent a kind of notification this version doesn't know, or one whose details it can't read. The row opens nothing; the user can only mark it read."
+    "description": "Title of a notification's row, on the Notifications page and in the preview the bell in the header opens, for a notification the app can't word: the server sent a kind of notification this version doesn't know, or one whose details it can't read. Shown only when the server sent no text of its own for the notification. The row opens what the server says the notification is about, where the app can; otherwise the user can only mark it read."
   },
   "notificationHouseholdInviteReceivedTitle": "{inviterName} invited you to {householdName}",
   "@notificationHouseholdInviteReceivedTitle": {
