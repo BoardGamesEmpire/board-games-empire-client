@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:bge_test_support/domain.dart';
 import 'package:bge_test_support/network.dart';
+import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/waits.dart';
 import 'package:di/di.dart';
 import 'package:dio/dio.dart';
@@ -24,7 +25,6 @@ import 'package:web_network/web_network.dart' show SessionRemotesInstaller;
 import '../support/counting_adapter.dart';
 import '../support/fake_session_channel.dart';
 import '../support/recording_container.dart';
-import '../support/scripted_session_guard.dart';
 
 /// Where the repository reads the session: the shared identity's endpoint.
 final String _sessionEndpoint = testServerIdentity().sessionEndpoint;

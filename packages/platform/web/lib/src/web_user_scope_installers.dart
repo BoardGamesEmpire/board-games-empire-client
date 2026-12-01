@@ -62,7 +62,9 @@ import 'package:web_platform/src/storage/persistent_storage_request.dart';
 /// REST. It never throws or waits, and connects nothing until a screen takes
 /// a lease. It needs only that endpoint, which the user scope falls through
 /// to, so it can sit this early, ahead of every installer that might one day
-/// lease the socket.
+/// lease the socket. A search over the socket passes no Dio, so on web the
+/// source asks the server scope's `SessionIdentityGuard` itself, before a
+/// search and before each of its answers (#666).
 ///
 /// The resources these installers need — the `ServerDatabase` (#288), the
 /// skew-corrected `ClockService` (#118) and the `AuthRepository` — live in

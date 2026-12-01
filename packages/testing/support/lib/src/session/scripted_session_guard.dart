@@ -3,8 +3,8 @@ import 'package:interfaces/orchestration.dart';
 /// A [SessionIdentityGuard] that gives its answers in order, and its last
 /// one for every question after that (#587).
 ///
-/// Shared by the session gate's suite and its installer's, which both need to
-/// say what the guard answers before a request and again before its answer.
+/// For suites of whatever asks the guard. Each needs to say what the guard
+/// answers before something is sent and again before what comes back is used.
 class ScriptedSessionGuard implements SessionIdentityGuard {
   /// Answers with each of [answers] in turn, then goes on giving the last.
   ScriptedSessionGuard(List<SessionConfirmation> answers)

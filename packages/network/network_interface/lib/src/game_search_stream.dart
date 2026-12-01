@@ -40,7 +40,8 @@ final class GameSearchProgress {
   ///
   /// Set from the server's report that its search of the DataGateways failed
   /// as a whole, and on the last answer of a search that ended early: the
-  /// connection dropped, or nothing came for too long.
+  /// connection dropped, nothing came for too long, or, on web, whose session
+  /// it is could not be asked (#666).
   final bool cutShort;
 
   @override
@@ -112,7 +113,11 @@ abstract interface class GameSearchChannel {
   ///   401 is, and so is a search that hears nothing for as long as a REST
   ///   search waits before this server's half has finished, as REST's
   ///   timeout is. An answer this client can't read is permanent, as an
-  ///   unreadable REST body is.
+  ///   unreadable REST body is. A session that can't be confirmed as this
+  ///   user's, which only web asks about, is transient: the search isn't
+  ///   sent, or what it found since is dropped (#666). Once this server's
+  ///   half has finished, only a session found to be another's fails it. One
+  ///   that could not be asked about ends it early, as above.
   Stream<GameSearchProgress> search(
     String query, {
     int limit = GamesRemoteDataSource.searchPageSize,

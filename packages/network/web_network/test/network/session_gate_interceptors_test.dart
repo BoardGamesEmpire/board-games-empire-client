@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bge_test_support/network.dart';
+import 'package:bge_test_support/session.dart';
 import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +12,6 @@ import 'package:web_network/src/auth/web_session_monitor.dart';
 import 'package:web_network/src/network/session_gate_interceptors.dart';
 
 import '../support/counting_adapter.dart';
-import '../support/scripted_session_guard.dart';
 
 const _userId = 'user-a';
 

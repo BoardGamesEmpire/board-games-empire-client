@@ -6,6 +6,11 @@ import 'package:network_interface/network_interface.dart';
 // search and the `games/search` socket both go through these, so the two
 // transports map and validate alike (#473).
 
+/// The socket namespace a streamed search rides (#473). Backend `a691328f`:
+/// `GameSearchGateway`'s, in
+/// `apps/api/src/app/gateways/game/search.gateway.ts`.
+const String gameSearchNamespace = 'games/search';
+
 /// Maps one search hit, which is how a row of the REST search's body and a
 /// `search:result` frame's result both become a [GameSearchHit].
 ///

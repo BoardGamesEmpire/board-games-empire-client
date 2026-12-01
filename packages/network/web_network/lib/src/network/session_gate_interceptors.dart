@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:dio_network/dio_network.dart' show redactUri;
+import 'package:dio_network/dio_network.dart' show askSessionGuard, redactUri;
 import 'package:interfaces/orchestration.dart';
 import 'package:observability/observability.dart' show BgeLogger;
 
@@ -53,17 +53,13 @@ class SessionRequestGate extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    final answer = await _ask(_guard, _userId);
-    if (answer == SessionConfirmation.confirmed) {
-      handler.next(options);
-      return;
-    }
-    handler.reject(
-      _refusal(
-        options,
-        answer,
-        'Session not confirmed; the request was not sent',
-      ),
+    await _passOrRefuse(
+      _guard,
+      _userId,
+      options,
+      pass: () => handler.next(options),
+      refuse: handler.reject,
+      refused: 'Session not confirmed; the request was not sent',
     );
   }
 }
@@ -105,14 +101,16 @@ class SessionRequestGate extends Interceptor {
 ///
 /// ## What stays open
 ///
-/// Two windows. The guard answers from what this tab last heard, so a
+/// Three windows. The guard answers from what this tab last heard, so a
 /// cookie that moved since, whose broadcast has not arrived, still passes
 /// both halves. And a request does not leave in the turn
 /// [SessionRequestGate] is answered in: the interceptors behind it run
 /// first, each in a turn of its own. A change this tab hears of in that gap
 /// does not stop the request, which is sent on the moved cookie, and only
-/// its answer is dropped. Only the server can close either, by refusing a
-/// request whose session is not the user the client meant (backend#793).
+/// its answer is dropped. And each half asks whose the session is now, so a
+/// cookie that moved away and back while a request was out passes both. Only
+/// the server can close these, by refusing a request whose session is not the
+/// user the client meant (backend#793).
 class SessionAnswerGate extends Interceptor {
   /// A gate that asks `guard` whether the session is `userId`'s, and, for a
   /// write's answer, again after each of `asksAgain` while it has not answered.
@@ -195,11 +193,11 @@ Future<void> _passOrRefuse(
   required String refused,
   List<Duration> asksAgain = const [],
 }) async {
-  var answer = await _ask(guard, userId);
+  var answer = await askSessionGuard(guard, userId, log: _log);
   for (final wait in asksAgain) {
     if (answer != SessionConfirmation.unanswered) break;
     await Future<void>.delayed(wait);
-    answer = await _ask(guard, userId);
+    answer = await askSessionGuard(guard, userId, log: _log);
   }
   if (answer == SessionConfirmation.confirmed) {
     pass();
@@ -261,24 +259,4 @@ DioException _refusal(
     type: DioExceptionType.unknown,
     error: SessionNotConfirmedException(answer),
   );
-}
-
-/// What [guard] says of [userId]. The guard promises never to throw; one
-/// that does has not answered.
-///
-/// The throw is logged by its type alone: what a broken guard says of itself
-/// is not known to leave the user out.
-Future<SessionConfirmation> _ask(
-  SessionIdentityGuard guard,
-  String userId,
-) async {
-  try {
-    return await guard.confirm(userId);
-  } on Object catch (error) {
-    _log.warn(
-      'The session guard threw; the session reads as unanswered',
-      context: {'cause': error.runtimeType.toString()},
-    );
-    return SessionConfirmation.unanswered;
-  }
 }
