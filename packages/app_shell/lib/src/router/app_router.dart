@@ -206,6 +206,23 @@ abstract final class AppRoutes {
   static String collectionEntryOf(String entryId) =>
       '$collection/${Uri.encodeComponent(entryId)}';
 
+  /// One copy of a [collectionEntry] (#1134), beneath it, so a location
+  /// straight to a copy still builds its entry under it. Build a concrete
+  /// location with [collectionCopyOf].
+  static const collectionCopy = '$collectionEntry/$_collectionCopySegment';
+
+  /// The id segment of [collectionCopy].
+  static const collectionCopyIdParam = 'copyId';
+
+  static const _collectionCopiesSegment = 'copies';
+  static const _collectionCopySegment =
+      '$_collectionCopiesSegment/:$collectionCopyIdParam';
+
+  /// The location of one copy's page.
+  static String collectionCopyOf(String entryId, String copyId) =>
+      '${collectionEntryOf(entryId)}/$_collectionCopiesSegment/'
+      '${Uri.encodeComponent(copyId)}';
+
   /// The server's games, to browse (#42). Plural, unlike [household] and
   /// [collection]: it lists the catalog, not one thing the user has. Not the
   /// reserved `/server/:serverId/game/:gameId` deep link, which names a
@@ -844,6 +861,15 @@ typedef CollectionEntryScreenBuilder = Widget? Function(
   String entryId,
 );
 
+/// Builds the page of one copy of a collection entry (#1134) for the
+/// [AppRoutes.collectionCopy] route. Same null contract as
+/// [CollectionEntryScreenBuilder].
+typedef CollectionCopyScreenBuilder = Widget? Function(
+  BuildContext context,
+  String entryId,
+  String copyId,
+);
+
 /// Builds the game browse screen (#42) for the [AppRoutes.games] route.
 /// Supplied by `BgeApp`; returns null at navigation time when no active
 /// server is resolvable or its container carries no `GamesRemoteDataSource`,
@@ -1146,6 +1172,7 @@ GoRouter buildAppRouter({
   SentInvitesScreenBuilder? sentInvitesBuilder,
   CollectionListScreenBuilder? collectionListBuilder,
   CollectionEntryScreenBuilder? collectionEntryBuilder,
+  CollectionCopyScreenBuilder? collectionCopyBuilder,
   GameBrowseScreenBuilder? gameBrowseBuilder,
   GameSearchScreenBuilder? gameSearchBuilder,
   GameDetailScreenBuilder? gameDetailBuilder,
@@ -1738,6 +1765,32 @@ GoRouter buildAppRouter({
                             const NotYetAvailableScreen(),
                       );
                     },
+                    routes: [
+                      // #1134: a child of its entry, so a `go` straight to a
+                      // copy builds the entry beneath it.
+                      GoRoute(
+                        path: AppRoutes._collectionCopySegment,
+                        pageBuilder: (context, state) {
+                          final entryId =
+                              state.pathParameters[AppRoutes
+                                  .collectionEntryIdParam] ??
+                              '';
+                          final copyId =
+                              state.pathParameters[AppRoutes
+                                  .collectionCopyIdParam] ??
+                              '';
+                          return _materialPage(
+                            state,
+                            collectionCopyBuilder?.call(
+                                  context,
+                                  entryId,
+                                  copyId,
+                                ) ??
+                                const NotYetAvailableScreen(),
+                          );
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),

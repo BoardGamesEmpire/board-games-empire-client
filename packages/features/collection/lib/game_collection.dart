@@ -7,6 +7,7 @@ export 'src/add/add_to_collection_state.dart';
 export 'src/bloc/game_collection_list_bloc.dart';
 export 'src/bloc/game_collection_list_event.dart';
 export 'src/bloc/game_collection_list_state.dart';
+export 'src/copies/copy_screen.dart';
 export 'src/entry/collection_entry_bloc.dart';
 export 'src/entry/collection_entry_event.dart'
     hide

@@ -741,6 +741,106 @@
       }
     }
   },
+  "collectionCopyTitle": "Your copy",
+  "@collectionCopyTitle": {
+    "description": "App bar title of the page about one of the user's copies of a game. The game's title is the heading under it."
+  },
+  "collectionCopyLoading": "Loading this copy…",
+  "@collectionCopyLoading": {
+    "description": "Screen-reader name of the spinner shown on a copy's page until the copy has been read from this device."
+  },
+  "collectionCopyError": "Couldn't load this copy.",
+  "@collectionCopyError": {
+    "description": "Title on a copy's page when the copy couldn't be read from this device."
+  },
+  "collectionCopyErrorBody": "Try again, or go back to your copies.",
+  "@collectionCopyErrorBody": {
+    "description": "Body under collectionCopyError. The button below it reads the copy again."
+  },
+  "collectionCopyRetry": "Try again",
+  "@collectionCopyRetry": {
+    "description": "Button on a copy's page when the copy couldn't be read from this device: reads it from this device again."
+  },
+  "collectionCopyGoneTitle": "This copy is no longer here",
+  "@collectionCopyGoneTitle": {
+    "description": "Title on a copy's page when there is no such copy: it was removed, perhaps while the page was open, or the link names it by the id it had before it synced. Announced to screen readers as it appears, with collectionCopyGoneBody."
+  },
+  "collectionCopyGoneBody": "It may have been removed, perhaps on another device, or listed again once it synced.",
+  "@collectionCopyGoneBody": {
+    "description": "Body under collectionCopyGoneTitle. The app can't tell which happened, so it says 'may' and 'perhaps'. Listed again: a copy added on this device can be in the list of copies under another id once the server has it, so the user may find it there."
+  },
+  "collectionCopyGoneBack": "Back to your copies",
+  "@collectionCopyGoneBack": {
+    "description": "Button under collectionCopyGoneBody: closes the copy's page and returns to the game's entry in the user's collection, which lists the user's copies of it."
+  },
+  "collectionCopyEditionLabel": "Edition",
+  "@collectionCopyEditionLabel": {
+    "description": "Label over the edition of a copy, on its page. Its value is collectionCopyEditionWithYear, collectionCopyEditionYearOnly, the edition's own name, or collectionCopyEditionNone."
+  },
+  "collectionCopyEditionNone": "Unknown edition",
+  "@collectionCopyEditionNone": {
+    "description": "Shown under collectionCopyEditionLabel for a copy whose edition isn't known."
+  },
+  "collectionCopyConditionLabel": "Condition",
+  "@collectionCopyConditionLabel": {
+    "description": "Label over the condition of a physical copy, on its page. Its value is one of the collectionConditionBrandNew to collectionConditionPoor strings, or collectionCopyConditionNone."
+  },
+  "collectionCopyConditionNone": "No condition",
+  "@collectionCopyConditionNone": {
+    "description": "Shown under collectionCopyConditionLabel for a copy with no condition recorded."
+  },
+  "collectionCopyAcquiredLabel": "Acquired",
+  "@collectionCopyAcquiredLabel": {
+    "description": "Label over the date a copy was acquired, on its page. The date can be a year, a month or a day, as exactly as it is known."
+  },
+  "collectionCopyAcquiredNone": "Unknown date",
+  "@collectionCopyAcquiredNone": {
+    "description": "Shown under collectionCopyAcquiredLabel for a copy with no acquisition date."
+  },
+  "collectionCopyFromLabel": "From",
+  "@collectionCopyFromLabel": {
+    "description": "Label over where a copy came from, in the user's own words, on its page: a shop, a person, a market."
+  },
+  "collectionCopyFromNone": "Unknown",
+  "@collectionCopyFromNone": {
+    "description": "Shown under collectionCopyFromLabel for a copy with nothing recorded about where it came from."
+  },
+  "collectionCopyPricePaidLabel": "Price paid",
+  "@collectionCopyPricePaidLabel": {
+    "description": "Label over what the user paid for a copy, on its page."
+  },
+  "collectionCopyPricePaidNone": "No price",
+  "@collectionCopyPricePaidNone": {
+    "description": "Shown under collectionCopyPricePaidLabel for a copy with no price recorded. Not a price of zero."
+  },
+  "collectionCopyCurrentValueLabel": "Current value",
+  "@collectionCopyCurrentValueLabel": {
+    "description": "Label over what the user says a copy is worth now, on its page."
+  },
+  "collectionCopyCurrentValueNone": "No value",
+  "@collectionCopyCurrentValueNone": {
+    "description": "Shown under collectionCopyCurrentValueLabel for a copy with no current value recorded. Not a value of zero."
+  },
+  "collectionCopyNoteLabel": "Note",
+  "@collectionCopyNoteLabel": {
+    "description": "Label over the user's own note about a copy, on its page."
+  },
+  "collectionCopyNoteNone": "No note",
+  "@collectionCopyNoteNone": {
+    "description": "Shown under collectionCopyNoteLabel for a copy with no note."
+  },
+  "collectionCopyEdit": "Edit",
+  "@collectionCopyEdit": {
+    "description": "Button on a copy's page: edits what is recorded about the copy."
+  },
+  "collectionCopyEditUnsynced": "You can edit this copy once it has synced.",
+  "@collectionCopyEditUnsynced": {
+    "description": "Why a copy's Edit is unavailable while the server doesn't have the copy yet. Drawn under the button, and said by a screen reader as its hint."
+  },
+  "collectionCopyRemove": "Remove",
+  "@collectionCopyRemove": {
+    "description": "Button on a copy's page: removes this one copy from the user's collection."
+  },
   "collectionConditionBrandNew": "New",
   "@collectionConditionBrandNew": {
     "description": "The condition of a physical copy of a game: new, never used. The best of six, from this one down to collectionConditionPoor."

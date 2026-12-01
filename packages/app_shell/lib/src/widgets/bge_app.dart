@@ -523,6 +523,7 @@ class _BgeAppState extends State<BgeApp> {
       createHouseholdBuilder: _buildCreateHouseholdRoute,
       collectionListBuilder: _buildCollectionListRoute,
       collectionEntryBuilder: _buildCollectionEntryRoute,
+      collectionCopyBuilder: _buildCollectionCopyRoute,
       gameBrowseBuilder: _buildGameBrowseRoute,
       gameSearchBuilder: _buildGameSearchRoute,
       gameDetailBuilder: _buildGameDetailRoute,
@@ -2099,6 +2100,36 @@ class _BgeAppState extends State<BgeApp> {
           ? container.get<GameCollectionHydrationStatus>().watch()
           : null,
       onOpenGame: _catalogContainer() == null ? null : _openGame,
+      // Named by the id the entry was opened on. The copy's page finds an
+      // entry that has moved since, as this one does.
+      onOpenCopy: (ctx, copyId) => unawaited(
+        ctx.push<void>(AppRoutes.collectionCopyOf(entryId, copyId)),
+      ),
+    );
+  }
+
+  /// The page of one copy of a collection entry (#1134), wired and gated as
+  /// the entry's is ([_buildCollectionEntryRoute]).
+  Widget? _buildCollectionCopyRoute(
+    BuildContext context,
+    String entryId,
+    String copyId,
+  ) {
+    final container =
+        widget.bootstrapCubit.activeServerScope?.active?.container;
+    if (container == null || !_canWriteCollection(container)) return null;
+
+    return CopyScreen(
+      // A new copy is a new bloc, as a new entry is.
+      key: ValueKey<(String, String)>((entryId, copyId)),
+      repository: container.get<GameCollectionRepository>(),
+      sender: container.get<SyncOperationSender>(),
+      session: _sessionLease(container),
+      entryId: entryId,
+      copyId: copyId,
+      hydration: container.isRegistered<GameCollectionHydrationStatus>()
+          ? container.get<GameCollectionHydrationStatus>().watch()
+          : null,
     );
   }
 

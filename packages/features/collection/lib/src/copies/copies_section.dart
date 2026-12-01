@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
 import 'package:game_collection/src/copies/condition_label.dart';
+import 'package:game_collection/src/copies/edition_label.dart';
 import 'package:game_collection/src/entry/collection_entry_state.dart';
 import 'package:game_collection/src/entry/held_button.dart';
 import 'package:game_collection/src/sync_label.dart';
@@ -194,27 +195,6 @@ class _CopyRowState extends State<_CopyRow> {
     super.dispose();
   }
 
-  /// The copy's edition and its year, as far as the release says, else null.
-  static String? _edition(
-    GameCollectionLocalizations l10n,
-    CopyRelease? release,
-  ) {
-    // A blank name is none.
-    final name = switch (release?.editionName?.trim()) {
-      final name? when name.isNotEmpty => name,
-      _ => null,
-    };
-    return switch ((name, release?.releaseYear)) {
-      (final name?, final year?) => l10n.collectionCopyEditionWithYear(
-        name,
-        '$year',
-      ),
-      (final name?, null) => name,
-      (null, final year?) => l10n.collectionCopyEditionYearOnly('$year'),
-      (null, null) => null,
-    };
-  }
-
   /// Where the copy stands on its way to the server, or null once it has it.
   ///
   /// Looked up under the copy's own id, which a stuck add names beside its
@@ -235,7 +215,7 @@ class _CopyRowState extends State<_CopyRow> {
     final open = widget.onOpen;
     final opens = open != null;
     final held = opens && widget.held;
-    final edition = _edition(l10n, copy.release);
+    final edition = editionLabel(l10n, copy.release);
     // The server takes one for a physical copy only.
     final condition = switch (widget.entry.medium) {
       GameMedium.physical => copy.condition,

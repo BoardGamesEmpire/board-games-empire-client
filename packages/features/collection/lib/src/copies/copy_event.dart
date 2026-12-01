@@ -1,0 +1,78 @@
+import 'package:equatable/equatable.dart';
+import 'package:hydration/hydration.dart';
+import 'package:models/domain.dart';
+
+/// What happens to a copy's page (#1134).
+sealed class CopyEvent extends Equatable {
+  const CopyEvent();
+
+  @override
+  List<Object?> get props => [];
+}
+
+/// The user asked to read a copy that couldn't be read again.
+final class CopyRetried extends CopyEvent {
+  const CopyRetried();
+}
+
+/// The entry's watch answered, under [entryId]: its row, or null for none.
+final class CopyEntryChanged extends CopyEvent {
+  const CopyEntryChanged(this.item, {required this.entryId});
+
+  final GameCollectionListItem? item;
+  final String entryId;
+
+  @override
+  List<Object?> get props => [item, entryId];
+}
+
+/// The watch on the entry's copies answered.
+final class CopyCopiesChanged extends CopyEvent {
+  const CopyCopiesChanged(this.copies);
+
+  final List<CollectionCopy> copies;
+
+  @override
+  List<Object?> get props => [copies];
+}
+
+/// The entry's watch failed, under [entryId].
+final class CopyEntryWatchFailed extends CopyEvent {
+  const CopyEntryWatchFailed({required this.entryId});
+
+  final String entryId;
+
+  @override
+  List<Object?> get props => [entryId];
+}
+
+/// The watch on the entry's copies failed.
+final class CopyCopiesWatchFailed extends CopyEvent {
+  const CopyCopiesWatchFailed();
+}
+
+/// A watch closed: the one on the entry under [entryId], or with none the one
+/// on its copies.
+final class CopyWatchEnded extends CopyEvent {
+  const CopyWatchEnded({this.entryId});
+
+  final String? entryId;
+
+  @override
+  List<Object?> get props => [entryId];
+}
+
+/// The collection hydrate's status said something.
+final class CopyHydrationUpdated extends CopyEvent {
+  const CopyHydrationUpdated(this.hydration);
+
+  final Hydration hydration;
+
+  @override
+  List<Object?> get props => [hydration];
+}
+
+/// The collection hydrate's status closed.
+final class CopyHydrationEnded extends CopyEvent {
+  const CopyHydrationEnded();
+}

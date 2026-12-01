@@ -11,6 +11,7 @@ class _MockAppBootstrapCubit extends MockCubit<AppBootstrapState>
 /// builder's screen from the [NotYetAvailableScreen] fallback.
 const _listMarkerKey = Key('collection_list_route_marker');
 const _entryMarkerKey = Key('collection_entry_route_marker');
+const _copyMarkerKey = Key('collection_copy_route_marker');
 
 void main() {
   late _MockAppBootstrapCubit cubit;
@@ -21,6 +22,7 @@ void main() {
     WidgetTester tester, {
     CollectionListScreenBuilder? collectionListBuilder,
     CollectionEntryScreenBuilder? collectionEntryBuilder,
+    CollectionCopyScreenBuilder? collectionCopyBuilder,
   }) async {
     whenListen(
       cubit,
@@ -33,6 +35,7 @@ void main() {
       refreshListenable: listenable,
       collectionListBuilder: collectionListBuilder,
       collectionEntryBuilder: collectionEntryBuilder,
+      collectionCopyBuilder: collectionCopyBuilder,
     );
     addTearDown(() {
       router.dispose();
@@ -123,6 +126,67 @@ void main() {
       final router = await pumpRouter(tester);
 
       router.go(AppRoutes.collectionEntryOf('gc-1'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+    });
+  });
+
+  group('buildAppRouter — collection-copy route (#1134)', () {
+    testWidgets('builds the copy over its entry, with both ids', (
+      tester,
+    ) async {
+      (String, String)? seen;
+      final router = await pumpRouter(
+        tester,
+        collectionListBuilder: (_) =>
+            const Scaffold(body: SizedBox(key: _listMarkerKey)),
+        collectionEntryBuilder: (_, id) =>
+            Scaffold(body: Text('entry $id', key: _entryMarkerKey)),
+        collectionCopyBuilder: (_, entryId, copyId) {
+          seen = (entryId, copyId);
+          return const Scaffold(body: SizedBox(key: _copyMarkerKey));
+        },
+      );
+
+      router.go(AppRoutes.collectionCopyOf('gc-1', 'c-1'));
+      await tester.pumpAndSettle();
+
+      expect(seen, ('gc-1', 'c-1'));
+      expect(find.byKey(_copyMarkerKey), findsOneWidget);
+      // A go straight to the copy still builds its entry beneath it, and the
+      // list beneath that.
+      expect(find.text('entry gc-1', skipOffstage: false), findsOneWidget);
+      expect(find.byKey(_listMarkerKey, skipOffstage: false), findsOneWidget);
+
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(find.byKey(_copyMarkerKey), findsNothing);
+      expect(find.byKey(_entryMarkerKey), findsOneWidget);
+    });
+
+    testWidgets('ids that need encoding round-trip', (tester) async {
+      (String, String)? seen;
+      final router = await pumpRouter(
+        tester,
+        collectionCopyBuilder: (_, entryId, copyId) {
+          seen = (entryId, copyId);
+          return const Scaffold(body: SizedBox(key: _copyMarkerKey));
+        },
+      );
+
+      router.go(AppRoutes.collectionCopyOf('a b/c?d', 'e/f#g'));
+      await tester.pumpAndSettle();
+
+      expect(seen, ('a b/c?d', 'e/f#g'));
+    });
+
+    testWidgets('falls back to NotYetAvailable when no builder is supplied', (
+      tester,
+    ) async {
+      final router = await pumpRouter(tester);
+
+      router.go(AppRoutes.collectionCopyOf('gc-1', 'c-1'));
       await tester.pumpAndSettle();
 
       expect(find.byType(NotYetAvailableScreen), findsOneWidget);
