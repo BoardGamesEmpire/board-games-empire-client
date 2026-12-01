@@ -1,5 +1,8 @@
 import 'package:equatable/equatable.dart';
 
+import 'package:models/src/domain/notification/notification_message.dart';
+import 'package:models/src/domain/notification/server_notification_target.dart';
+
 /// A notification the server holds for the caller, read or not (#475).
 /// [type] says how to read [payload].
 ///
@@ -13,6 +16,8 @@ final class UserNotification extends Equatable {
     required this.read,
     required this.createdAt,
     this.readAt,
+    this.message,
+    this.target,
   });
 
   final String id;
@@ -24,6 +29,14 @@ final class UserNotification extends Equatable {
   final DateTime? readAt;
   final DateTime createdAt;
 
+  /// The server's own text, or null when it sent none this client can read
+  /// (#1159).
+  final NotificationMessage? message;
+
+  /// What the server says this is about, or null when there is nothing to
+  /// open or this client doesn't know how (#1159).
+  final ServerNotificationTarget? target;
+
   /// This notification, read at [at]. Nothing else changes.
   UserNotification markedRead(DateTime at) => UserNotification(
     id: id,
@@ -32,10 +45,21 @@ final class UserNotification extends Equatable {
     read: true,
     readAt: at,
     createdAt: createdAt,
+    message: message,
+    target: target,
   );
 
   @override
-  List<Object?> get props => [id, type, payload, read, readAt, createdAt];
+  List<Object?> get props => [
+    id,
+    type,
+    payload,
+    read,
+    readAt,
+    createdAt,
+    message,
+    target,
+  ];
 }
 
 /// One page of the caller's notifications, newest first (#475).

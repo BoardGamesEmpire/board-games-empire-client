@@ -12,8 +12,8 @@ import 'package:models/domain.dart';
 ///
 /// | Method | Path | Body |
 /// |---|---|---|
-/// | [fetchUnread] | `GET /api/notifications/unread` | a bare array of `{ id, type, payload, read, createdAt }`, newest first |
-/// | [fetchPage] | `GET /api/notifications?limit=<n>[&cursor=<c>]` | `{ notifications: [{ id, type, payload, read, readAt, createdAt }], pagination: { limit, hasMore, nextCursor } }`, newest first; `nextCursor` is null on the last page |
+/// | [fetchUnread] | `GET /api/notifications/unread` | a bare array of `{ id, type, payload, read, createdAt, message?, target? }`, newest first; `message` and `target` aren't read (#1159) |
+/// | [fetchPage] | `GET /api/notifications?limit=<n>[&cursor=<c>]` | `{ notifications: [{ id, type, payload, read, readAt, createdAt, message?, target? }], pagination: { limit, hasMore, nextCursor } }`, newest first; `nextCursor` is null on the last page |
 /// | [fetchUnreadCount] | `GET /api/notifications/unread/count` | `{ count }` |
 /// | [markRead] | `POST /api/notifications/mark-read` | `{ notificationIds: [...] }`, at most [maxIds] |
 /// | [markAllRead] | `POST /api/notifications/mark-all-read` | none |
@@ -46,7 +46,8 @@ abstract class NotificationRemoteDataSource {
   ///
   /// One malformed entry doesn't fail the page (#475): a payload that isn't
   /// an object reads as empty, and an entry with no readable id, type or
-  /// creation time is left out. Only a broken page envelope fails it.
+  /// creation time is left out. A malformed message or target drops only
+  /// that field (#1159). Only a broken page envelope fails it.
   ///
   /// Throws [ArgumentError] for a [limit] outside 1 to [maxPageSize], before
   /// any request.

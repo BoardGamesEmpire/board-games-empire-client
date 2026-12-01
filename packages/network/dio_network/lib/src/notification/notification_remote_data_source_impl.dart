@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:dio_network/src/network/decode_json_body.dart';
 import 'package:dio_network/src/network/remote_failure.dart';
+import 'package:dio_network/src/notification/notification_row_wire.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
@@ -235,12 +236,14 @@ class NotificationRemoteDataSourceImpl implements NotificationRemoteDataSource {
     },
   );
 
-  /// One `{ id, type, payload, read, readAt, createdAt }` entry, or null
-  /// for one the page can't show.
+  /// One `{ id, type, payload, read, readAt, createdAt, message?, target? }`
+  /// entry, or null for one the page can't show.
   ///
   /// One bad entry doesn't fail the page (#475). A `payload` that isn't an
   /// object reads as `{}`, which presents as a plain row; a `read` that
   /// isn't a bool follows `readAt`; a `readAt` that can't be parsed is null.
+  /// A `message` or `target` that can't be read is null, and neither affects
+  /// the other (#1159).
   /// An entry that isn't an object, or whose `id`, `type` or `createdAt`
   /// can't be read, is left out: it could be neither shown nor marked read.
   static UserNotification? _mapUserEntry(Object? entry) {
@@ -261,6 +264,8 @@ class NotificationRemoteDataSourceImpl implements NotificationRemoteDataSource {
       read: read is bool ? read : readAt != null,
       readAt: readAt,
       createdAt: createdAt,
+      message: notificationMessageFromWire(entry['message']),
+      target: notificationTargetFromWire(entry['target']),
     );
   }
 

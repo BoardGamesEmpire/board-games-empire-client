@@ -527,6 +527,302 @@ void main() {
       expect(result.items.map((n) => n.id), ['n1', 'n3']);
     });
 
+    group('message and target', () {
+      const message = {'title': 'T', 'body': 'B'};
+      const target = {'kind': 'game', 'gameId': 'g1'};
+
+      /// The one row of a page whose entry also holds [fields].
+      Future<UserNotification> row(Map<String, Object?> fields) async {
+        final remote = answering(
+          jsonEncode(
+            page([
+              {..._entry('n1'), ...fields},
+            ]),
+          ),
+        );
+        return (await remote.fetchPage()).items.single;
+      }
+
+      test('reads message and target', () async {
+        final result = await row({'message': message, 'target': target});
+
+        expect(
+          result.message,
+          const NotificationMessage(title: 'T', body: 'B'),
+        );
+        expect(result.target, const ServerGameTarget('g1'));
+      });
+
+      test('with neither, both are null', () async {
+        final result = await row({});
+
+        expect(result.id, 'n1');
+        expect(result.message, isNull);
+        expect(result.target, isNull);
+      });
+
+      test("a message that can't be read is dropped", () async {
+        for (final value in <Object?>[
+          null,
+          'T',
+          <Object?>[],
+          <String, Object?>{},
+          {'title': null},
+          {'title': 4},
+          {'title': ''},
+          {'title': ' '},
+          {'body': 'B'},
+        ]) {
+          final result = await row({'message': value, 'target': target});
+
+          expect(result.message, isNull, reason: '$value');
+          expect(
+            result.target,
+            const ServerGameTarget('g1'),
+            reason: '$value',
+          );
+        }
+      });
+
+      test("a body that can't be read drops only the body", () async {
+        for (final body in <Object?>[null, 4, '', ' ', <String, Object?>{}]) {
+          final result = await row({
+            'message': {'title': 'T', 'body': body},
+          });
+
+          expect(
+            result.message,
+            const NotificationMessage(title: 'T'),
+            reason: '$body',
+          );
+        }
+      });
+
+      test('server text is read unchanged', () async {
+        final result = await row({
+          'message': {'title': ' <b>{x}</b> ', 'body': 'a\nb'},
+        });
+
+        expect(result.message?.title, ' <b>{x}</b> ');
+        expect(result.message?.body, 'a\nb');
+      });
+
+      test("a target that can't be read is dropped", () async {
+        for (final value in <Object?>[
+          null,
+          'game',
+          <Object?>[],
+          <String, Object?>{},
+          {'kind': 4},
+          {'kind': 'spaceship', 'id': '1'},
+          {'kind': 'importBatch', 'batchId': 'b1'},
+        ]) {
+          final result = await row({'message': message, 'target': value});
+
+          expect(result.target, isNull, reason: '$value');
+          expect(
+            result.message,
+            const NotificationMessage(title: 'T', body: 'B'),
+            reason: '$value',
+          );
+        }
+      });
+
+      test('reads a game', () async {
+        final result = await row({
+          'target': {'kind': 'game', 'gameId': 'g1'},
+        });
+
+        expect(result.target, const ServerGameTarget('g1'));
+      });
+
+      test('reads an event', () async {
+        final result = await row({
+          'target': {
+            'kind': 'event',
+            'eventId': 'e1',
+            'occurrenceId': 'o1',
+            'nominationId': 'm1',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerEventTarget(
+            'e1',
+            occurrenceId: 'o1',
+            nominationId: 'm1',
+          ),
+        );
+      });
+
+      test('reads a household', () async {
+        final result = await row({
+          'target': {'kind': 'household', 'householdId': 'h1'},
+        });
+
+        expect(result.target, const ServerHouseholdTarget('h1'));
+      });
+
+      test("reads a household's invites", () async {
+        final result = await row({
+          'target': {
+            'kind': 'householdInvites',
+            'householdId': 'h1',
+            'inviteId': 'i1',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerHouseholdInvitesTarget('h1', inviteId: 'i1'),
+        );
+      });
+
+      test('reads a received invite', () async {
+        final result = await row({
+          'target': {
+            'kind': 'receivedInvite',
+            'inviteId': 'i1',
+            'eventId': 'e1',
+            'householdId': 'h1',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerReceivedInviteTarget(
+            'i1',
+            eventId: 'e1',
+            householdId: 'h1',
+          ),
+        );
+      });
+
+      test('reads a DataGateway', () async {
+        final result = await row({
+          'target': {'kind': 'dataGateway', 'gatewayId': 'd1'},
+        });
+
+        expect(result.target, const ServerDataGatewayTarget('d1'));
+      });
+
+      test('an id is read unchanged', () async {
+        final result = await row({
+          'target': {
+            'kind': 'event',
+            'eventId': ' e1 ',
+            'occurrenceId': ' o1 ',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerEventTarget(' e1 ', occurrenceId: ' o1 '),
+        );
+      });
+
+      const required = [
+        {'kind': 'game', 'gameId': 'g1'},
+        {'kind': 'event', 'eventId': 'e1'},
+        {'kind': 'household', 'householdId': 'h1'},
+        {'kind': 'householdInvites', 'householdId': 'h1', 'inviteId': 'i1'},
+        {'kind': 'receivedInvite', 'inviteId': 'i1'},
+        {'kind': 'dataGateway', 'gatewayId': 'd1'},
+      ];
+
+      for (final complete in required) {
+        for (final id in complete.keys.where((key) => key != 'kind')) {
+          test(
+            'a target without a required id is dropped: '
+            '${complete['kind']} $id',
+            () async {
+              // Whole, it reads, so what drops it below is the id alone.
+              expect((await row({'target': complete})).target, isNotNull);
+
+              for (final bad in <Map<String, Object?>>[
+                {...complete}..remove(id),
+                for (final value in <Object?>[null, '', '  ', 4])
+                  {...complete, id: value},
+              ]) {
+                final result = await row({'message': message, 'target': bad});
+
+                expect(result.id, 'n1', reason: '$bad');
+                expect(result.target, isNull, reason: '$bad');
+                expect(result.message, isNotNull, reason: '$bad');
+              }
+            },
+          );
+        }
+      }
+
+      test("an optional id that can't be read is left out", () async {
+        for (final value in <Object?>[null, '', '  ', 4]) {
+          final noOccurrence = await row({
+            'target': {
+              'kind': 'event',
+              'eventId': 'e1',
+              'occurrenceId': value,
+              'nominationId': 'm1',
+            },
+          });
+          final noNomination = await row({
+            'target': {
+              'kind': 'event',
+              'eventId': 'e1',
+              'occurrenceId': 'o1',
+              'nominationId': value,
+            },
+          });
+          final noEvent = await row({
+            'target': {
+              'kind': 'receivedInvite',
+              'inviteId': 'i1',
+              'eventId': value,
+              'householdId': 'h1',
+            },
+          });
+          final noHousehold = await row({
+            'target': {
+              'kind': 'receivedInvite',
+              'inviteId': 'i1',
+              'eventId': 'e1',
+              'householdId': value,
+            },
+          });
+
+          expect(
+            noOccurrence.target,
+            const ServerEventTarget('e1', nominationId: 'm1'),
+            reason: '$value',
+          );
+          expect(
+            noNomination.target,
+            const ServerEventTarget('e1', occurrenceId: 'o1'),
+            reason: '$value',
+          );
+          expect(
+            noEvent.target,
+            const ServerReceivedInviteTarget('i1', householdId: 'h1'),
+            reason: '$value',
+          );
+          expect(
+            noHousehold.target,
+            const ServerReceivedInviteTarget('i1', eventId: 'e1'),
+            reason: '$value',
+          );
+        }
+      });
+
+      test("a field it doesn't know is ignored", () async {
+        final result = await row({
+          'target': {'kind': 'game', 'gameId': 'g1', 'tab': 'x'},
+        });
+
+        expect(result.target, const ServerGameTarget('g1'));
+      });
+    });
+
     test(
       'a nextCursor that is not a string fails the page as '
       'NotificationPermanentException',
