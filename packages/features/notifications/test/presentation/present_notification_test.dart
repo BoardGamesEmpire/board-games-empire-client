@@ -1408,6 +1408,9 @@ void main() {
         isNot(const HouseholdTarget('h1')),
       );
       expect(const InviteInboxTarget(), const InviteInboxTarget());
+      expect(const GameTarget('g1'), const GameTarget('g1'));
+      expect(const GameTarget('g1'), isNot(const GameTarget('g2')));
+      expect(const GameTarget('g1'), isNot(const HouseholdTarget('g1')));
       expect(const DataGatewayTarget('g1'), const DataGatewayTarget('g1'));
       expect(
         const DataGatewayTarget('g1'),

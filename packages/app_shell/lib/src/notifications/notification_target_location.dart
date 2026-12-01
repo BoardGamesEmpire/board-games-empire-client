@@ -22,6 +22,7 @@ Future<String> notificationTargetLocation(
   required HouseholdRepository? households,
 }) async => switch (target) {
   InviteInboxTarget() => AppRoutes.invites,
+  GameTarget(:final gameId) => AppRoutes.gameDetailOf(gameId),
   HouseholdTarget(:final householdId) => AppRoutes.householdDetailOf(
     householdId,
   ),

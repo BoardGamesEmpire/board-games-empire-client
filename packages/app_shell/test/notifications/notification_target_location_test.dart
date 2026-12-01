@@ -44,6 +44,17 @@ void main() {
     );
   });
 
+  test("a game notification opens the game's own page", () async {
+    expect(
+      await notificationTargetLocation(
+        const GameTarget('g 1'),
+        households: households,
+      ),
+      AppRoutes.gameDetailOf('g 1'),
+    );
+    expect(AppRoutes.gameDetailOf('g 1'), '/games/g%201');
+  });
+
   test("a DataGateway notification opens the DataGateway's own page", () async {
     expect(
       await notificationTargetLocation(

@@ -228,7 +228,11 @@ NotificationPresentation? presentEventDateChange(
     detail: label == null
         ? null
         : l10n.notificationEventOccurrenceDetail(label),
-    target: EventTarget(event.id, tab: _lineupTab, date: occurrenceId),
+    target: EventTarget(
+      event.id,
+      tab: EventTarget.lineupTab,
+      date: occurrenceId,
+    ),
   );
 }
 
@@ -244,7 +248,7 @@ NotificationPresentation? presentGameNominated(
   return NotificationPresentation(
     icon: Icons.how_to_vote_outlined,
     title: l10n.notificationGameNominatedTitle(gameTitle, event.title),
-    target: EventTarget(event.id, tab: _nominationsTab),
+    target: EventTarget(event.id, tab: EventTarget.nominationsTab),
   );
 }
 
@@ -289,7 +293,7 @@ NotificationPresentation? presentNominationOutcome(
       NominationOutcome.quorumNotMet =>
         l10n.notificationGameNominationQuorumNotMetTitle(gameTitle),
     },
-    target: EventTarget(eventId, tab: _nominationsTab),
+    target: EventTarget(eventId, tab: EventTarget.nominationsTab),
   );
 }
 
@@ -311,7 +315,7 @@ NotificationPresentation? presentGameAddedToEvent(
   return NotificationPresentation(
     icon: Icons.playlist_add_outlined,
     title: l10n.notificationGameAddedToEventTitle(gameName, event.title),
-    target: EventTarget(event.id, tab: _lineupTab),
+    target: EventTarget(event.id, tab: EventTarget.lineupTab),
   );
 }
 
@@ -351,15 +355,11 @@ NotificationPresentation? presentGameRemovedFromEvent(
     },
     target: EventTarget(
       event.id,
-      tab: _lineupTab,
+      tab: EventTarget.lineupTab,
       date: nonBlankString(payload, 'occurrenceId'),
     ),
   );
 }
-
-/// The `tab` values of the event screen's Games sub-tabs (#504, #475).
-const _nominationsTab = 'nominations';
-const _lineupTab = 'lineup';
 
 /// The game's name for a title: [titleKey]'s title, and [subtitleKey]'s
 /// subtitle after it when there is one. Null when the title is missing or the
