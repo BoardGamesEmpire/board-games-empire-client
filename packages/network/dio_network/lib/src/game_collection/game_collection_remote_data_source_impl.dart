@@ -166,7 +166,15 @@ class GameCollectionRemoteDataSourceImpl
     bool? favorite,
     bool? playAgain,
     CopyDraft? copy,
+    String? clientRequestId,
   }) async {
+    if (clientRequestId != null) {
+      checkClientRequestId(
+        clientRequestId,
+        maxLength: GameCollectionRemoteDataSource.maxClientRequestIdLength,
+      );
+    }
+
     const action = 'Collection add';
     const failures = _CollectionFailures(_NotFoundMeaning.missingRow);
     final response = await sendForJson(
@@ -181,7 +189,11 @@ class GameCollectionRemoteDataSourceImpl
           'comment': ?comment,
           'favorite': ?favorite,
           'playAgain': ?playAgain,
-          'copy': ?(copy == null ? null : _draftBody(copy)),
+          if (copy != null || clientRequestId != null)
+            'copy': {
+              'clientRequestId': ?clientRequestId,
+              if (copy != null) ..._draftBody(copy),
+            },
         },
       ),
       action: action,
@@ -500,6 +512,7 @@ class GameCollectionRemoteDataSourceImpl
     ),
     retractedAt: _timestampOrNull(json['retractedAt']),
     createdAt: _timestampOrNull(json['createdAt']),
+    clientRequestId: _textOrNull(json['clientRequestId']),
   );
 
   /// The body key of an entry field an update clears, spelled by the wire's

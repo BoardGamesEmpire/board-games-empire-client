@@ -101,14 +101,17 @@ final class CollectionCopiesDao {
     );
   }
 
-  /// Whether [stored] is exactly [owned], in any order.
+  /// Whether [stored] is exactly [owned], in any order, as it would be read
+  /// back: a stored copy keeps no key of the add that made it.
   static bool _holdsExactly(
     List<CollectionCopy> stored,
     List<CollectionCopy> owned,
   ) {
     if (stored.length != owned.length) return false;
     final byId = {for (final copy in stored) copy.id: copy};
-    return owned.every((copy) => byId[copy.id] == copy);
+    return owned.every(
+      (copy) => byId[copy.id] == copy.copyWith(clientRequestId: null),
+    );
   }
 
   /// Deletes the copy [copyId] of [entryId], if it is stored.
@@ -204,7 +207,8 @@ final class CollectionCopiesDao {
   }
 
   /// The copy a stored row holds. A condition or date this build can't read,
-  /// and an amount with no currency, read as none.
+  /// and an amount with no currency, read as none. It holds no
+  /// [CollectionCopy.clientRequestId]: the table has no column for one.
   static CollectionCopy fromRow(CollectionCopiesTableData row) {
     final acquiredOn = row.acquiredOn;
     return CollectionCopy(

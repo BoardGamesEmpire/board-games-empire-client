@@ -19,10 +19,11 @@ import 'package:observability/observability.dart';
 ///   same way, and leaves no event;
 /// - a collection add, update or remove is acknowledged with
 ///   [GameCollectionRepository.reconcileFromServer], which replays the ops
-///   still queued behind it (#429). A removal the server reports as already
-///   done is acknowledged with [GameCollectionRepository.confirmRemoved], and
-///   one it refuses for a date the user never gave is sent again without it,
-///   in the same attempt;
+///   still queued behind it (#429). An add goes out keyed by its `copyId`, and
+///   the copy its answer lists under that key is the one it made (#1134). A
+///   removal the server reports as already done is acknowledged with
+///   [GameCollectionRepository.confirmRemoved], and one it refuses for a date
+///   the user never gave is sent again without it, in the same attempt;
 /// - a copy add or removal is acknowledged the same way, with the entry read
 ///   again after it (#1134): its own answer is the copy alone. The two
 ///   requests are one attempt, under one claim and judged once. A copy add
@@ -57,10 +58,6 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   final EventRepository _events;
   final EventRemoteDataSource _eventRemote;
   final BgeLogger _log;
-
-  /// The ids of the copies this session's copy adds were answered with
-  /// (#1134). Each was made by its own add, so none is an entry add's.
-  final Set<String> _madeByCopyAdds = {};
 
   @override
   Future<SyncDelivery> deliver(String entryId, SyncOperation operation) async {
@@ -254,14 +251,6 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     AddToCollectionOperation op,
   ) async {
     final copyId = op.copyId;
-    // Read before the request, so that a copy stored while it is out, with a
-    // late answer to an earlier op, can still be the one it made.
-    final Set<String> shown;
-    try {
-      shown = copyId == null ? const {} : await _shownCopies(op.localId);
-    } on Object catch (error) {
-      return _record(entryId, SyncFailed(SyncFailure.localFault, error));
-    }
     final CollectionEntrySnapshot added;
     try {
       added = await _collectionRemote.addToCollection(
@@ -271,85 +260,42 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         medium: GameMedium.fromWire(op.medium),
         rating: op.rating,
         comment: op.comment,
+        // The same key on every attempt at this add, so once one made its
+        // copy, a retry after a lost response makes no other, doesn't acquire
+        // again an entry removed since, and is answered with that copy under
+        // the key (#1134). An attempt that found the entry owned made none and
+        // left no key, so its retry is an ordinary add.
+        clientRequestId: copyId,
       );
     } on Object catch (error) {
       return _failedRequest(entryId, error);
     }
-    return _acknowledge(entryId, () async {
-      // The entry moved while the request was out: another op of the same
-      // game, queued under the server's id, was acknowledged meanwhile.
-      final movedTo = _collection.reconciledCollectionEntryId(op.localId);
-      await _collection.reconcileFromServer(
-        added,
-        completedSyncQueueId: entryId,
-        copyMove: copyId == null
-            ? null
-            : (
-                localId: copyId,
-                serverId: _madeCopyId(
-                  added,
-                  others: {
-                    ..._madeByCopyAdds,
-                    ...shown,
-                    if (movedTo != null) ...await _shownCopies(movedTo),
-                  },
-                ),
-              ),
-      );
-      return const SyncDelivered();
-    });
+    return _reconcile(
+      entryId,
+      added,
+      copyMove: copyId == null
+          ? null
+          : (localId: copyId, serverId: _madeCopyId(added, key: copyId)),
+    );
   }
 
-  /// The ids of the copies the entry [collectionId] shows as owned. A copy the
-  /// server has yet to see is among them under an id the server never gives.
-  Future<Set<String>> _shownCopies(String collectionId) async => {
-    for (final copy in await _collection.watchCopies(collectionId).first)
-      copy.id,
-  };
-
-  /// The id of the copy an entry add made, when [answer] says which it is.
+  /// The id of the copy an entry add sent under [key] made, as [answer] lists
+  /// it: the owned copy that holds the key. Null when there is none.
   ///
-  /// It does when the entry owns exactly one copy, made by this request, and
-  /// that is none of [others]: the copies the entry showed as owned before the
-  /// add was sent, and the ones copy adds made. An add of a game the user
-  /// already owns there makes none, and the answer lists the copies it found;
-  /// with several listed, none can be told to be the add's. The server lists
-  /// only the copies still owned, so an add over a removed entry answers the
-  /// one it made, without those removed before it.
-  ///
-  /// **The dates tell a copy made from one found.** Every entry add stamps the
-  /// entry's `lastUpdated` with the moment the server took it, whether or not
-  /// it makes a copy, and a copy it makes is dated after that. So a copy dated
-  /// before it was there already, such as one added on another device that
-  /// this one has yet to read. Both dates are the server's, so this device's
-  /// clock has no part in it. With either missing nothing is known.
-  ///
-  /// **[others] are the copies this device knows of.** Adding a game again
-  /// clears the copies stored for its entry, so one shown by the time the add
-  /// is sent came with another op's answer, or with a read made while the add
-  /// was stuck, and the user may have kept it.
-  ///
-  /// A removal queued against the add's own copy must take neither. Where the
-  /// copy is the add's after all, because an earlier attempt landed and its
-  /// answer was lost, that removal is completed unsent. The copy stays, shown,
-  /// to be removed again, which a copy deleted by mistake could not be.
+  /// The add then made no copy, since the user already owned the game there,
+  /// or the copy it made was removed or taken back since. Either way there is
+  /// nothing of the add's to remove. A removal queued against its copy must
+  /// not take another, such as one another device added: it is completed
+  /// unsent, and what the answer lists stays, shown. A removal can be made
+  /// again, and a copy deleted by mistake could not be.
   static String? _madeCopyId(
     CollectionEntrySnapshot answer, {
-    required Set<String> others,
-  }) => switch ([
-    for (final copy in answer.copies)
-      if (copy.isOwned) copy,
-  ]) {
-    [CollectionCopy(:final id, :final createdAt?)]
-        when !others.contains(id) && _madeBy(answer.entry, createdAt) =>
-      id,
-    _ => null,
-  };
-
-  /// Whether [createdAt] is no earlier than the request [entry] answers.
-  static bool _madeBy(GameCollection entry, DateTime createdAt) {
-    final taken = entry.lastUpdated;
-    return taken != null && !createdAt.isBefore(taken);
+    required String key,
+  }) {
+    for (final copy in answer.copies) {
+      if (copy.isOwned && copy.clientRequestId == key) return copy.id;
+    }
+    return null;
   }
 
   Future<SyncDelivery> _updateCollectionEntry(
@@ -436,7 +382,6 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       // for its owner to discard.
       return _failedRequest(entryId, error);
     }
-    _madeByCopyAdds.add(added.id);
     return _acknowledgeReadBack(
       entryId,
       op.collectionId,
@@ -568,9 +513,11 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   /// If it throws, the attempt is counted rather than handed back. A fault
   /// here may recur on every attempt, and an uncounted one would then be
   /// retried forever. The retry is safe: the server's half is replayed, not
-  /// repeated, since a household or event create and a copy add are keyed
-  /// (#131, #499, #1134) and every other collection write is an upsert, an
-  /// absolute update or a removal.
+  /// repeated, since a household or event create, an entry add and a copy add
+  /// are keyed (#131, #499, #1134), and every other collection write is an
+  /// absolute update or a removal. The exception is an entry add that found
+  /// its entry owned: it made no copy and keeps no key, so its retry is an
+  /// ordinary add.
   Future<SyncDelivery> _acknowledge(
     String entryId,
     Future<SyncDelivery> Function() confirm,

@@ -56,9 +56,10 @@ remote that owns it, and records what happened:
   entry that is gone by its re-read, are settled the same way. A removal the
   server answers with its entry not found is read back too: the server says
   that of an entry the user may not change, and the removal is then refused. An
-  entry add's answer doesn't say which copy it made. It is taken to be the only
-  one listed, when the server made it no earlier than it took the request, and
-  unless the entry already showed that one or a copy add made it.
+  entry add goes out keyed as well, by the id of the copy it made here, and the
+  copy its answer lists under that key is the one it made there. With none
+  listed under it, a removal queued against its copy is completed unsent, so it
+  never takes a copy another device added.
 - **Refused as it stands** (a permanent or not-found answer that isn't a
   success): the entry is **parked**. It is kept with its error, its rows stay
   dirty, and nothing sends it again until someone retries or discards it by
@@ -138,9 +139,9 @@ home screen while anything is stuck.
   Without Web Locks, with two tabs open, an op can be delivered twice, one
   entry's ops can reach the server out of order, and a row can be left marked
   clean that disagrees with the server. The creates carry `clientRequestId`,
-  as a copy add does, and a collection add is an idempotent upsert, which
-  covers the double delivery only. A browser without Web Locks (a plain-http
-  origin) drains without the lock and logs one warning, and a pass whose
-  lock request fails before it is granted runs without it and warns (#447).
+  as both collection adds do, which covers the double delivery only. A browser
+  without Web Locks (a plain-http origin) drains without the lock and logs one
+  warning, and a pass whose lock request fails before it is granted runs
+  without it and warns (#447).
 
 The class docs carry the rest.

@@ -456,7 +456,8 @@ void main() {
             serverCopy('t1'),
           ]),
           f.server(id: 'gc-3').copyWith(platformGameId: 'pg-3').withCopies([
-            serverCopy('u1'),
+            // Added under a key, as the owner reads it.
+            serverCopy('u1').copyWith(clientRequestId: 'key-u1'),
           ]),
         ];
       }

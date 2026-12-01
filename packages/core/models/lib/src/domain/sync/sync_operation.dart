@@ -119,10 +119,15 @@ final class AddToCollectionOperation extends SyncOperation {
   final String platformGameId;
   final String medium;
 
-  /// The local id of the copy this add makes along with the entry (#1134), so
-  /// the server's answer can replace that copy's local row. Null on an add
-  /// queued before copies, and on one that makes none. Client-internal, like
-  /// [localId]: never sent.
+  /// The local id of the copy this add makes along with the entry (#1134), and
+  /// the add's idempotency key: it goes to the server as the copy's
+  /// `clientRequestId`. The server keeps it on the copy the add makes, so the
+  /// answer says which of the copies it lists that is, and that copy can take
+  /// the local one's place. A repeat under it makes no second copy. That works
+  /// only because it never changes for the life of the op, so every retry
+  /// carries the same key. Never re-mint it.
+  ///
+  /// Null on an add queued before copies, which is sent with no key.
   final String? copyId;
   final int? rating;
   final String? comment;

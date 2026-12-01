@@ -228,6 +228,8 @@ void main() {
               currentValue: const Money(amount: 6000, currency: 'EUR'),
               note: '**Signed**',
               createdAt: DateTime.utc(2026, 2, 3, 4, 5, 6).toLocal(),
+              // The device's own, and not the user's data: not exported.
+              clientRequestId: 'key-1',
             ),
             const CollectionCopy(id: 'c-2'),
             // The repository's watch does not list these; an exporter that

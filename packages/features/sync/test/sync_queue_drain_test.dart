@@ -1597,8 +1597,12 @@ void main() {
         add.op.copyId!,
         collectionId: add.local.id,
       );
-      h.collectionRemote.respondRead = (_) =>
-          serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3));
+      h.collectionRemote
+        ..respond = ((_) => serverSnapshot(
+          keys: {'copy-first': add.op.copyId},
+        ))
+        ..respondRead = (_) =>
+            serverSnapshot(deletedAt: DateTime.utc(2026, 10, 3));
 
       await drain.drain();
 
@@ -1672,8 +1676,8 @@ void main() {
       );
     });
 
-    test('but not the game added again: its copy would be taken for the one '
-        'the stuck add made', () async {
+    test('but not the game added again: it would make no copy of its own '
+        'beside the one the stuck add made', () async {
       await h.confirmedEntry();
       final stuck = await h.queuedCopyAdd();
       // It landed, and every answer was lost: the server has the copy.

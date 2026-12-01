@@ -39,6 +39,22 @@ void main() {
       expect(round, copy);
     });
 
+    test('leaves the key of the add that made it out of its JSON, as out of '
+        'storage', () {
+      final copy = _owned().copyWith(clientRequestId: 'key_1');
+
+      final json = jsonDecode(jsonEncode(copy.toJson()));
+
+      expect(json, isNot(contains('clientRequestId')));
+      expect(
+        CollectionCopy.fromJson({
+          ...json as Map<String, dynamic>,
+          'clientRequestId': 'key_1',
+        }),
+        _owned(),
+      );
+    });
+
     test('writes dates and prices in their wire forms', () {
       final json = _owned().toJson();
 
@@ -141,7 +157,10 @@ void main() {
 
     test("toString leaves out what is the owner's alone", () {
       final text = _owned()
-          .copyWith(removedOn: PartialDate.day(2024, 6, 1))
+          .copyWith(
+            removedOn: PartialDate.day(2024, 6, 1),
+            clientRequestId: 'key_1',
+          )
           .toString();
 
       for (final private in [
@@ -152,6 +171,7 @@ void main() {
         '2019',
         'Signed',
         '2024-06',
+        'key_1',
       ]) {
         expect(text, isNot(contains(private)), reason: private);
       }

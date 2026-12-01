@@ -281,7 +281,8 @@ abstract class GameCollectionRemoteDataSource {
   /// story; a collection hydrate will never approach it.
   static const int maxPageDepth = 100000;
 
-  /// The server's length ceiling for [addCopy]'s `clientRequestId`.
+  /// The server's length ceiling for the `clientRequestId` of
+  /// [addToCollection] and [addCopy].
   static const int maxClientRequestIdLength = 128;
 
   /// Fetches **one page** of the acting user's collection, newest-updated
@@ -355,8 +356,7 @@ abstract class GameCollectionRemoteDataSource {
   /// `(userId, platformGameId, medium)`: re-adding a live entry updates the
   /// supplied fields, and re-adding a tombstoned one resurrects it with
   /// `playCount` / `lastPlayed` intact. A re-sent add therefore cannot create
-  /// a duplicate row — which is why no idempotency key is needed here, unlike
-  /// household create (see the correction on #121).
+  /// a duplicate row, keyed or not (see the correction on #121).
   ///
   /// [copy] is the copy the add acquires: the one copy of a new entry, or the
   /// new copy of an entry that was removed. An entry still owned gets no copy
@@ -365,10 +365,31 @@ abstract class GameCollectionRemoteDataSource {
   /// quantity or a release: the entry's quantity is its copies' count, and
   /// the copy's edition is not chosen yet (#678).
   ///
+  /// [clientRequestId] is the key of the copy the add makes (#1134), and
+  /// [CollectionCopy.clientRequestId] gives it back on that copy: it tells the
+  /// add's own copy from any other the answer lists. It is sent inside `copy`,
+  /// with what [copy] says or alone, and null is left out. A caller retrying a
+  /// queued add sends the same key.
+  ///
+  /// - **A repeat under a key the entry holds makes no copy**, whatever became
+  ///   of the copy under it. It doesn't acquire a removed entry again, and
+  ///   writes none of the fields it carries. It answers the entry as it
+  ///   stands, which may be removed: `deletedAt` set, a `quantity` of 0 and no
+  ///   copies.
+  /// - **An add that makes no copy keeps no key**, since the entry was owned
+  ///   already. Its repeat is an ordinary add: it writes its fields again, and
+  ///   acquires the entry again if it was removed in between.
+  /// - **A key is the entry's**, shared with [addCopy], so each queued add has
+  ///   one of its own.
+  ///
   /// The server assigns the id — the create DTO has no id field — so the
   /// returned entry carries the canonical id the caller reconciles onto its
   /// optimistic row (via the triplet lookup and
   /// `SyncQueueRepository.remapCollectionId`).
+  ///
+  /// Throws [ArgumentError] before the request for a [clientRequestId] the
+  /// server would refuse (empty after trimming, or over
+  /// [maxClientRequestIdLength]).
   ///
   /// A missing platform game is a 404 mapped to
   /// [GameCollectionNotFoundException]; a condition on a digital copy, a date
@@ -383,6 +404,7 @@ abstract class GameCollectionRemoteDataSource {
     bool? favorite,
     bool? playAgain,
     CopyDraft? copy,
+    String? clientRequestId,
   });
 
   /// Patches the mutable fields of an entry.

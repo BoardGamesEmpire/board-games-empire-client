@@ -238,8 +238,8 @@ abstract class SyncQueueRepository {
   /// [collectionId] (#1134). Returns how many it completed.
   ///
   /// For removals queued against a copy added here that the server turned
-  /// out not to make: there is nothing for them to remove, and the id they
-  /// name is one the server never had.
+  /// out not to make, or that the user no longer owns there: there is nothing
+  /// for them to remove, and the id they name is one the server never had.
   ///
   /// Each is left [SyncStatus.completed] with no attempt time, since none
   /// delivered it. [lastDeliveredOpFor] therefore ranks it behind every op

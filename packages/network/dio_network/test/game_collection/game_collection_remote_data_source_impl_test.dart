@@ -175,6 +175,7 @@ Map<String, dynamic> _copyJson({
   Object? removeReason,
   Object? retractedAt,
   Object? createdAt = '2026-01-15T10:30:00.000Z',
+  Object? clientRequestId,
 }) => {
   'id': id,
   'release': release,
@@ -189,6 +190,7 @@ Map<String, dynamic> _copyJson({
   'removeReason': removeReason,
   'retractedAt': retractedAt,
   'createdAt': createdAt,
+  'clientRequestId': clientRequestId,
 };
 
 /// What another reader gets of a copy: its id, edition and condition only.
@@ -1628,6 +1630,38 @@ void main() {
         expect(copy.isLocalOnly, isFalse);
       });
 
+      test("an owner's copy reads its key, and a missing, null or non-string "
+          'one reads null without failing the read', () async {
+        final keyless = _copyJson(id: 'copy_missing')
+          ..remove('clientRequestId');
+        stubGet(
+          _resp({
+            'collection': _entryJson(
+              copies: [
+                _copyJson(id: 'copy_keyed', clientRequestId: 'key_1'),
+                keyless,
+                _copyJson(id: 'copy_null'),
+                _copyJson(id: 'copy_number', clientRequestId: 7),
+                _copyJson(id: 'copy_object', clientRequestId: {'key': 'k'}),
+              ],
+            ),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        expect(
+          {for (final copy in snapshot.copies) copy.id: copy.clientRequestId},
+          {
+            'copy_keyed': 'key_1',
+            'copy_missing': null,
+            'copy_null': null,
+            'copy_number': null,
+            'copy_object': null,
+          },
+        );
+      });
+
       test('with only the public fields', () async {
         stubGet(
           _resp({
@@ -1649,6 +1683,7 @@ void main() {
         expect(copy.note, isNull);
         expect(copy.removedAt, isNull);
         expect(copy.createdAt, isNull);
+        expect(copy.clientRequestId, isNull);
         expect(copy.isOwned, isTrue);
       });
 
@@ -1858,8 +1893,8 @@ void main() {
       });
     });
 
-    group('an add with a copy', () {
-      test('sends the draft as copy, unset keys absent', () async {
+    group('an add', () {
+      test('sends a draft as copy, unset keys absent', () async {
         stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
 
         await remote.addToCollection(
@@ -1886,7 +1921,47 @@ void main() {
         );
       });
 
-      test('with no copy sends none', () async {
+      test('sends its key inside copy, with and without a draft', () async {
+        stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          copy: CopyDraft(
+            condition: GameCondition.brandNew,
+            acquiredOn: PartialDate.year(2019),
+          ),
+          clientRequestId: 'key_1',
+        );
+        expect(
+          capturedPostBody(),
+          equals({
+            'platformGameId': 'pg_1',
+            'medium': 'Physical',
+            'copy': {
+              'clientRequestId': 'key_1',
+              'condition': 'New',
+              'acquiredOn': '2019',
+            },
+          }),
+        );
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          clientRequestId: 'key_2',
+        );
+        expect(
+          capturedPostBody(),
+          equals({
+            'platformGameId': 'pg_1',
+            'medium': 'Physical',
+            'copy': {'clientRequestId': 'key_2'},
+          }),
+        );
+      });
+
+      test('with neither sends no copy', () async {
         stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
 
         await remote.addToCollection(
@@ -1895,6 +1970,58 @@ void main() {
         );
 
         expect(capturedPostBody().containsKey('copy'), isFalse);
+      });
+
+      test('with a key empty after trimming or over 128 is refused before the '
+          'request', () {
+        for (final key in ['', '   ', 'k' * 129]) {
+          expect(
+            () => remote.addToCollection(
+              platformGameId: 'pg_1',
+              medium: GameMedium.physical,
+              clientRequestId: key,
+            ),
+            throwsArgumentError,
+            reason: 'key of ${key.length} characters',
+          );
+        }
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('with a key of 128 goes out', () async {
+        stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          clientRequestId: 'k' * 128,
+        );
+
+        expect(capturedPostBody()['copy'], {'clientRequestId': 'k' * 128});
+      });
+
+      test('reads the key of each copy it is answered', () async {
+        stubPost(
+          _resp({
+            'collection': _entryJson(
+              copies: [
+                _copyJson(id: 'copy_theirs', clientRequestId: 'key_theirs'),
+                _copyJson(id: 'copy_mine', clientRequestId: 'key_1'),
+              ],
+            ),
+          }, statusCode: 201),
+        );
+
+        final added = await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          clientRequestId: 'key_1',
+        );
+
+        expect(
+          {for (final copy in added.copies) copy.clientRequestId: copy.id},
+          {'key_theirs': 'copy_theirs', 'key_1': 'copy_mine'},
+        );
       });
     });
 

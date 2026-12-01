@@ -8,9 +8,10 @@ typedef QueuedCollectionOp = ({String syncQueueId, SyncOperation operation});
 /// What the server made of a copy an acknowledged add made here (#1134): the
 /// copy's local id, and the id the server gave it.
 ///
-/// A null `serverId` says the server made no such copy, or that its answer
-/// doesn't tell which it made. An entry add for a game the user already owns
-/// there adds none, so the local copy stands for nothing.
+/// A null `serverId` says the server's answer lists no copy that add made. An
+/// entry add for a game the user already owns there makes none, and the one it
+/// made may have been removed or taken back since: either way the local copy
+/// stands for nothing.
 typedef CopyMove = ({String localId, String? serverId});
 
 /// Read-write repository for the current user's [GameCollection] entries.
@@ -369,9 +370,10 @@ abstract class GameCollectionRepository {
   /// - **With a server id**, every removal still queued against the local copy
   ///   is rewritten to name the server's, so none reaches the server under an
   ///   id it doesn't know, and [reconciledCopyId] answers the move.
-  /// - **With none**, the server made no such copy, or none that can be told
-  ///   from the ones the entry owned already, so there is nothing for those
-  ///   removals to remove: they are completed without being sent.
+  /// - **With none**, the server made no such copy, or the user no longer owns
+  ///   it there, so there is nothing for those removals to remove: they are
+  ///   completed without being sent, and never take a copy another device
+  ///   added.
   ///
   /// [confirmRemoved] takes one too, and settles it the same way.
   ///
@@ -423,9 +425,12 @@ abstract class GameCollectionRepository {
   /// The server acquires a removed entry again when a copy is added to it,
   /// and an entry add acquires one too. So an add still queued for the entry
   /// (a copy add, or an entry add that creates) stands whoever removed it:
-  /// another device, or this one before the game was added again (#1134).
-  /// The entry is then not purged. The ops queued after the acknowledged one
-  /// are replayed over the removed entry as below, and:
+  /// another device, or this one before the game was added again (#1134). One
+  /// that made its copy before the removal, its answer lost, acquires nothing
+  /// again under its key. An entry add that found the entry owned made none
+  /// and keeps no key, so it does. Nothing here tells either from one that
+  /// never arrived. The entry is then not purged. The ops queued after the
+  /// acknowledged one are replayed over the removed entry as below, and:
   ///
   /// - **when they leave it owned**, it is left live and `isLocalOnly`, under
   ///   the server's id, holding only the copies those ops make;
@@ -452,7 +457,7 @@ abstract class GameCollectionRepository {
   ///
   /// When the op acknowledged is itself an add, and no other add is queued,
   /// a live row that add held is deleted too: the add landed, and the entry
-  /// was removed again before it was read back.
+  /// was removed again before it was answered or read back.
   ///
   /// ### An answer for an entry purged since
   ///
