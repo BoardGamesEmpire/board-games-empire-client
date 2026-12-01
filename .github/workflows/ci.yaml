@@ -281,6 +281,20 @@ jobs:
             build-runner-${{ runner.os }}-
       - name: Resolve workspace
         run: flutter pub get
+      # The sqlite3 package's build hook downloads its library from a GitHub
+      # release, with no retry, in every job that tests or builds against
+      # it, and one error page fails that job. So the files are fetched here
+      # once, with retries and checked, and travel in the artifact below to
+      # where the hook looks first. The cache makes a run without a
+      # dependency change need no download at all; the script checks every
+      # restored file, so a bad entry is only fetched again.
+      - name: Restore the SQLite libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*
+          key: sqlite-libraries-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+      - name: Fetch the SQLite libraries
+        run: dart run tool/fetch_sqlite_libraries.dart
       # The bug agent's setup action runs the same script (#849).
       - name: Generate localizations (gen-l10n stage, before build_runner)
         run: tool/generate_l10n.sh
@@ -311,13 +325,17 @@ jobs:
             done
           done
           exit "$fail"
-      - name: Bundle generated sources
+      - name: Bundle generated sources and SQLite libraries
         run: |
-          find . \( -name '*.g.dart' -o -name '*.freezed.dart' \
-                    -o -name '*.config.dart' -o -name '*.mocks.dart' \
-                    -o -name '*_localizations*.dart' \) \
-            -not -path '*/.dart_tool/*' -print0 \
-            | tar --null -czf "$RUNNER_TEMP/generated.tar.gz" -T -
+          set -euo pipefail
+          {
+            find . \( -name '*.g.dart' -o -name '*.freezed.dart' \
+                      -o -name '*.config.dart' -o -name '*.mocks.dart' \
+                      -o -name '*_localizations*.dart' \) \
+              -not -path '*/.dart_tool/*' -print0
+            find .dart_tool/hooks_runner/shared/sqlite3/build \
+              -path '*/download-*/libsqlite3mc.so' -print0
+          } | tar --null -czf "$RUNNER_TEMP/generated.tar.gz" -T -
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-sources
