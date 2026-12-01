@@ -237,17 +237,17 @@ NotificationPresentation? presentEventDateChange(
 }
 
 /// `GameNominated`, sent to the event's attendees: opens the event on its
-/// nominations, where the game can be voted on. The payload has no subtitle.
+/// nominations, where the game can be voted on.
 NotificationPresentation? presentGameNominated(
   NotificationsLocalizations l10n,
   Map<String, Object?> payload,
 ) {
   final event = _event(payload);
-  final gameTitle = nonBlankString(payload, 'nominatedGameTitle');
-  if (event == null || gameTitle == null) return null;
+  final gameName = _nominatedGameName(l10n, payload);
+  if (event == null || gameName == null) return null;
   return NotificationPresentation(
     icon: Icons.how_to_vote_outlined,
-    title: l10n.notificationGameNominatedTitle(gameTitle, event.title),
+    title: l10n.notificationGameNominatedTitle(gameName, event.title),
     target: EventTarget(event.id, tab: EventTarget.nominationsTab),
   );
 }
@@ -265,8 +265,8 @@ NotificationPresentation? presentNominationOutcome(
   NominationOutcome outcome,
 ) {
   final eventId = nonBlankString(payload, 'eventId');
-  final gameTitle = nonBlankString(payload, 'nominatedGameTitle');
-  if (eventId == null || gameTitle == null) return null;
+  final gameName = _nominatedGameName(l10n, payload);
+  if (eventId == null || gameName == null) return null;
   return NotificationPresentation(
     icon: switch (outcome) {
       NominationOutcome.approved => Icons.check_circle_outline,
@@ -277,40 +277,30 @@ NotificationPresentation? presentNominationOutcome(
     },
     title: switch (outcome) {
       NominationOutcome.approved =>
-        l10n.notificationGameNominationApprovedTitle(
-          gameTitle,
-        ),
+        l10n.notificationGameNominationApprovedTitle(gameName),
       NominationOutcome.rejected =>
-        l10n.notificationGameNominationRejectedTitle(
-          gameTitle,
-        ),
+        l10n.notificationGameNominationRejectedTitle(gameName),
       NominationOutcome.passed => l10n.notificationGameNominationPassedTitle(
-        gameTitle,
+        gameName,
       ),
       NominationOutcome.failed => l10n.notificationGameNominationFailedTitle(
-        gameTitle,
+        gameName,
       ),
       NominationOutcome.quorumNotMet =>
-        l10n.notificationGameNominationQuorumNotMetTitle(gameTitle),
+        l10n.notificationGameNominationQuorumNotMetTitle(gameName),
     },
     target: EventTarget(eventId, tab: EventTarget.nominationsTab),
   );
 }
 
 /// `GameAddedToEvent`, sent to the event's attendees: opens the event on its
-/// lineup. The game's name carries its subtitle when it has one; a subtitle
-/// that isn't a string is a malformed payload, which isn't worded.
+/// lineup.
 NotificationPresentation? presentGameAddedToEvent(
   NotificationsLocalizations l10n,
   Map<String, Object?> payload,
 ) {
   final event = _event(payload);
-  final gameName = _gameName(
-    l10n,
-    payload,
-    titleKey: 'nominatedGameTitle',
-    subtitleKey: 'nominatedGameSubtitle',
-  );
+  final gameName = _nominatedGameName(l10n, payload);
   if (event == null || gameName == null) return null;
   return NotificationPresentation(
     icon: Icons.playlist_add_outlined,
@@ -360,6 +350,19 @@ NotificationPresentation? presentGameRemovedFromEvent(
     ),
   );
 }
+
+/// The nominated game's name for a title, with its subtitle when it has one.
+/// Null when the game's title is missing, or when its subtitle is neither null
+/// nor a string: that is a malformed payload, which isn't worded.
+String? _nominatedGameName(
+  NotificationsLocalizations l10n,
+  Map<String, Object?> payload,
+) => _gameName(
+  l10n,
+  payload,
+  titleKey: 'nominatedGameTitle',
+  subtitleKey: 'nominatedGameSubtitle',
+);
 
 /// The game's name for a title: [titleKey]'s title, and [subtitleKey]'s
 /// subtitle after it when there is one. Null when the title is missing or the

@@ -37,11 +37,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// Tapping a row that opens something marks it read and calls [onOpen] with
 /// its target; until that completes, other rows open nothing. A row that
 /// opens nothing has a "Mark read", which marks it read, and goes, so one
-/// pressed from the keyboard hands focus on to the next row with a control,
-/// or else to the title ([NotificationRowFocus]). The row stays on the page
-/// either way, shown read. A mark-read that fails says nothing, and the
-/// next refresh tells the truth. Offline a row still opens and shows read;
-/// "Mark read" waits for a connection.
+/// pressed from the keyboard hands focus on to the row's own Copy error, if
+/// it has one, else to the next row with a control, or else to the title
+/// ([NotificationRowFocus]). The row stays on the page either way, shown
+/// read. A mark-read that fails says nothing, and the next refresh tells the
+/// truth. Offline a row still opens and shows read; "Mark read" waits for a
+/// connection.
 ///
 /// "Mark all read" sits in a row of its own above the list, at its end, at
 /// every width, while a row loaded is unread. It asks for no confirmation,

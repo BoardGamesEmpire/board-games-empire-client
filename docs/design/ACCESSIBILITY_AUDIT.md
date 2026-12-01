@@ -923,7 +923,7 @@ count them; they are listed after the audited screens.
 | `HouseholdInviteListScreen` | `packages/features/household/test/widgets/household_invite_list_screen_test.dart` | audited |
 | `HouseholdListScreen` | `packages/features/household/test/widgets/household_list_screen_test.dart` | audited |
 | `InviteInboxScreen` | `packages/features/household/test/widgets/invite_inbox_screen_test.dart` | audited |
-| `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |
+| `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a failed import's row with a long error, at the top and scrolled to its Copy error and Mark read, which the test finds tappable there (#1158), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |
 | `NotYetAvailableScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `OfferGamesScreen` | `packages/features/events/test/widgets/offer_games_screen_test.dart` | audited |
 | `RouteNotFoundScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |

@@ -120,6 +120,7 @@ void main() {
   String? primaryFocusLabel() => FocusManager.instance.primaryFocus?.debugLabel;
 
   Finder markAll() => find.byKey(NotificationsScreen.markAllKey);
+  Finder markRead() => find.widgetWithText(TextButton, 'Mark read');
 
   /// The [T] inside what [finder] finds: a shared part, keyed by the
   /// surface, draws it.
@@ -466,8 +467,8 @@ void main() {
     expect(find.widgetWithText(TextButton, 'Mark read'), findsNothing);
   });
 
-  group("a plain row's Mark read pressed from the keyboard goes with the row "
-      'turned read, and hands focus on (#475)', () {
+  group('the Mark read of a row that opens nothing, pressed from the keyboard, '
+      'goes as the row turns read, and hands focus on (#475)', () {
     /// The node of the control nearest above [finder].
     FocusNode focusOf(WidgetTester tester, Finder finder) =>
         Focus.of(tester.element(finder));
@@ -518,13 +519,31 @@ void main() {
       expect(tileOf(tester, 'odd').read, isTrue);
       expect(primaryFocusLabel(), 'Notifications heading');
     });
+
+    testWidgets("to the row's own Copy error, which stays (#1158)", (
+      tester,
+    ) async {
+      remote
+        ..scriptPages([
+          page([failedImport('f'), joined('c')]),
+        ])
+        ..scriptMarkRead([null]);
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+
+      await markReadByKeyboard(tester);
+
+      expect(tileOf(tester, 'f').read, isTrue);
+      expect(find.text('Mark read'), findsNothing);
+      expect(find.text('Copy error'), findsOneWidget);
+      expect(focusOf(tester, find.text('Copy error')).hasPrimaryFocus, isTrue);
+    });
   });
 
   group("a row in the server's text (#1159)", () {
     final title = serverMessage.title;
     final body = serverMessage.body!;
 
-    Finder markRead() => find.widgetWithText(TextButton, 'Mark read');
     RenderParagraph paragraphOf(WidgetTester tester, String text) =>
         tester.renderObject<RenderParagraph>(find.text(text));
 
@@ -680,6 +699,72 @@ void main() {
       final paragraph = paragraphOf(tester, words);
       expect(paragraph.maxLines, isNull);
       expect(paragraph.didExceedMaxLines, isFalse);
+    });
+  });
+
+  group('a failed import (#1158)', () {
+    const error = 'BoardGameGeek did not answer,\nso nothing was imported.';
+
+    Finder copyError() => find.widgetWithText(TextButton, 'Copy error');
+
+    testWidgets('offers Mark read and Copy error, which copies all of the '
+        'error', (tester) async {
+      remote
+        ..scriptPages([
+          page([failedImport('f', error: error)]),
+        ])
+        ..scriptMarkRead([null]);
+      final copies = captureClipboardCopies();
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+
+      expect(find.text('An import failed'), findsOneWidget);
+      expect(find.text(error), findsOneWidget);
+      expect(tileOf(tester, 'f').offersCopy, isTrue);
+      expect(markRead(), findsOneWidget);
+      expect(copyError(), findsOneWidget);
+
+      await tester.tap(copyError());
+      await tester.pumpAndSettle();
+
+      expect(copies, [error]);
+      expect(find.text('Error copied'), findsOneWidget);
+      // It opens nothing and marks nothing read.
+      expect(opened, isEmpty);
+      expect(remote.markReadCalls, isEmpty);
+      expect(tileOf(tester, 'f').read, isFalse);
+
+      await tester.tap(markRead());
+      await tester.pumpAndSettle();
+
+      expect(remote.markReadCalls, [
+        ['f'],
+      ]);
+      expect(opened, isEmpty);
+      expect(tileOf(tester, 'f').read, isTrue);
+    });
+
+    testWidgets('offline, disables Mark read and says why, and still copies '
+        'the error', (tester) async {
+      remote.scriptPages([
+        page([failedImport('f', error: error)]),
+      ]);
+      final copies = captureClipboardCopies();
+      await tester.pumpWidget(screen(offline: true));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TextButton>(markRead()).onPressed, isNull);
+      expect(
+        find.descendant(of: row('f'), matching: find.text(onlineOnlyCopy)),
+        findsOneWidget,
+      );
+      expect(tester.widget<TextButton>(copyError()).onPressed, isNotNull);
+
+      await tester.tap(copyError());
+      await tester.pumpAndSettle();
+
+      expect(copies, [error]);
+      expect(find.text('Error copied'), findsOneWidget);
     });
   });
 
@@ -1902,6 +1987,50 @@ void main() {
           find.widgetWithText(TextButton, 'Mark read').hitTestable(),
           findsOneWidget,
         );
+      },
+    );
+
+    // The first row with both Copy error and Mark read (#1158): a failed
+    // import, whose error has nowhere to break.
+    void failedImportRow() => remote.scriptPages([
+      page([failedImport('f', error: unbrokenBody)]),
+    ]);
+
+    /// Expects the whole error on the failed import's row.
+    void expectWholeError() {
+      expect(
+        find.descendant(of: row('f'), matching: find.text(unbrokenBody)),
+        findsOneWidget,
+      );
+    }
+
+    auditScreen(
+      "a failed import's row, at the top",
+      build: screenWith(failedImportRow),
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        expectWholeError();
+      },
+    );
+
+    // The error, as long as the server's text above, can leave the buttons
+    // below the fold at 320dp and 200% text.
+    auditScreen(
+      'a failed import, scrolled to Copy error and Mark read',
+      build: screenWith(failedImportRow),
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        await scrollListToEnd(
+          tester,
+          find.widgetWithText(TextButton, 'Copy error'),
+          mustScroll: false,
+        );
+        expectWholeError();
+        expect(
+          find.widgetWithText(TextButton, 'Copy error').hitTestable(),
+          findsOneWidget,
+        );
+        expect(markRead().hitTestable(), findsOneWidget);
       },
     );
 

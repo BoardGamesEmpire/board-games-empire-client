@@ -4,6 +4,8 @@ import 'package:models/domain.dart';
 import 'package:notifications/l10n/notifications_localizations_en.dart';
 import 'package:notifications/notifications.dart';
 
+import '../support/harness.dart';
+
 void main() {
   final l10n = NotificationsLocalizationsEn();
 
@@ -1013,20 +1015,25 @@ void main() {
       'nominationId': 'n9',
       'nominatedGameTitle': 'Catan',
     };
-    const outcomes = {
-      'GameNominationApproved': 'Your nomination of Catan was approved',
-      'GameNominationRejected': 'Your nomination of Catan was turned down',
-      'GameNominationPassed': 'Your nomination of Catan passed the vote',
-      'GameNominationFailed': "Your nomination of Catan didn't pass the vote",
-      'GameNominationQuorumNotMet':
-          'Too few people voted on your nomination of Catan',
+    // Each outcome, with the title it words for a game name.
+    final outcomes = <String, String Function(String)>{
+      'GameNominationApproved': (name) =>
+          'Your nomination of $name was approved',
+      'GameNominationRejected': (name) =>
+          'Your nomination of $name was turned down',
+      'GameNominationPassed': (name) =>
+          'Your nomination of $name passed the vote',
+      'GameNominationFailed': (name) =>
+          "Your nomination of $name didn't pass the vote",
+      'GameNominationQuorumNotMet': (name) =>
+          'Too few people voted on your nomination of $name',
     };
 
-    for (final MapEntry(:key, :value) in outcomes.entries) {
+    for (final MapEntry(:key, value: title) in outcomes.entries) {
       test('$key words the outcome and opens the nominations', () {
         final presentation = present(key, outcomePayload);
 
-        expect(presentation.title, value);
+        expect(presentation.title, title('Catan'));
         expect(presentation.detail, isNull);
         expect(presentation.quote, isNull);
         expect(presentation.target, target);
@@ -1059,6 +1066,77 @@ void main() {
       expect(titles, hasLength(outcomes.length));
       expect(icons, hasLength(outcomes.length));
     });
+
+    // Each of the six types, with the payload it comes with and the title it
+    // words for a game name.
+    final nominations =
+        <String, (Map<String, Object?>, String Function(String))>{
+          'GameNominated': (
+            eventPayload,
+            (name) => '$name was nominated for Friday Night Games',
+          ),
+          for (final MapEntry(:key, :value) in outcomes.entries)
+            key: (outcomePayload, value),
+        };
+
+    for (final MapEntry(:key, value: (payload, title)) in nominations.entries) {
+      Map<String, Object?> withSubtitle(Object? subtitle) => {
+        ...payload,
+        'nominatedGameSubtitle': subtitle,
+      };
+
+      test('$key with a subtitle names the game with it', () {
+        final presentation = present(key, withSubtitle('Seafarers'));
+
+        expect(presentation.title, title('Catan: Seafarers'));
+        expect(presentation.target, target);
+      });
+
+      test('$key with a null, blank or missing subtitle names the title '
+          'alone', () {
+        for (final subtitle in <Object?>[null, '', '  ']) {
+          expect(
+            present(key, withSubtitle(subtitle)).title,
+            title('Catan'),
+            reason: '$subtitle',
+          );
+        }
+        expect(present(key, payload).title, title('Catan'));
+      });
+
+      test('$key puts the subtitle in unchanged', () {
+        final presentation = present(key, withSubtitle(' {2nd} <i>ed.</i> '));
+
+        expect(presentation.title, title('Catan:  {2nd} <i>ed.</i> '));
+      });
+
+      test('$key with a subtitle that is not a string is a plain row, or '
+          "the server's text", () {
+        const message = NotificationMessage(
+          title: 'Server title',
+          body: 'Server body',
+        );
+        for (final subtitle in <Object?>[
+          4,
+          true,
+          ['a'],
+          {'a': 1},
+        ]) {
+          expect(
+            present(key, withSubtitle(subtitle)),
+            plain,
+            reason: '$subtitle',
+          );
+          final worded = present(
+            key,
+            withSubtitle(subtitle),
+            message: message,
+          );
+          expect(worded.title, 'Server title', reason: '$subtitle');
+          expect(worded.quote, 'Server body', reason: '$subtitle');
+        }
+      });
+    }
   });
 
   group('lineup notifications', () {
@@ -1312,6 +1390,237 @@ void main() {
     });
   });
 
+  group('import and game share notifications (#1158, #1146)', () {
+    const names = <String, Object?>{
+      'gameId': 'g1',
+      'gameTitle': 'Catan',
+      'thumbnail': 'https://example.org/catan.png',
+    };
+    const imported = <String, Object?>{
+      ...names,
+      'jobId': 'j1',
+      'batchId': 'b1',
+    };
+    const watched = <String, Object?>{
+      ...names,
+      'baseGameId': 'base',
+      'baseGameTitle': 'Carcassonne',
+    };
+    const shared = <String, Object?>{
+      'gameId': 'g1',
+      'gameTitle': 'Catan',
+      'shareId': 's1',
+      'sharerName': 'Ana',
+    };
+    const failure = <String, Object?>{
+      'jobId': 'j1',
+      'batchId': 'b1',
+      'jobType': 'Import',
+      'errorCode': 'upstream_unavailable',
+      'error': 'BoardGameGeek did not answer.',
+      'externalId': '13',
+      'gatewayId': 'gw1',
+      'origin': 'Search',
+    };
+
+    /// What each of the worded types is: its payload, the fields its title
+    /// or target needs, and the row a full payload gives.
+    final rows = {
+      'GameImported': (
+        payload: imported,
+        needed: ['gameId', 'gameTitle'],
+        row: const NotificationPresentation(
+          icon: Icons.download_done_outlined,
+          title: 'Catan was imported',
+          target: GameTarget('g1'),
+        ),
+      ),
+      'ExpansionImported': (
+        payload: imported,
+        needed: ['gameId', 'gameTitle'],
+        row: const NotificationPresentation(
+          icon: Icons.extension_outlined,
+          title: 'The expansion Catan was imported',
+          target: GameTarget('g1'),
+        ),
+      ),
+      'WatchedExpansionImported': (
+        payload: watched,
+        needed: ['gameId', 'gameTitle', 'baseGameTitle'],
+        row: const NotificationPresentation(
+          icon: Icons.new_releases_outlined,
+          title: 'Carcassonne has a new expansion: Catan',
+          target: GameTarget('g1'),
+        ),
+      ),
+      'GameShareReceived': (
+        payload: shared,
+        needed: ['gameId', 'gameTitle', 'sharerName'],
+        row: const NotificationPresentation(
+          icon: Icons.share_outlined,
+          title: 'Ana shared Catan with you',
+          target: GameTarget('g1'),
+        ),
+      ),
+    };
+
+    for (final MapEntry(key: type, value: (:payload, :needed, :row))
+        in rows.entries) {
+      group(type, () {
+        test('words its title, icon and target, with no detail or quote', () {
+          expect(present(type, payload), row);
+        });
+
+        test('a field it needs that is missing, null, blank or not a string '
+            'is a plain row', () {
+          for (final key in needed) {
+            expect(
+              present(type, {...payload}..remove(key)),
+              plain,
+              reason: 'no $key',
+            );
+            for (final value in <Object?>[null, '', '  ', 4]) {
+              expect(
+                present(type, {...payload, key: value}),
+                plain,
+                reason: '$key: $value',
+              );
+            }
+          }
+          expect(present(type, const {}), plain);
+        });
+
+        test("with the server's text, a payload it can't read shows it", () {
+          final presentation = present(
+            type,
+            const {},
+            message: serverMessage,
+            target: const ServerGameTarget('g2'),
+          );
+
+          expect(presentation.title, serverMessage.title);
+          expect(presentation.quote, serverMessage.body);
+          expect(presentation.target, const GameTarget('g2'));
+        });
+
+        test("keeps its own wording and target over the server's", () {
+          expect(
+            present(
+              type,
+              payload,
+              message: serverMessage,
+              target: const ServerGameTarget('g2'),
+            ),
+            present(type, payload),
+          );
+          expect(present(type, payload).target, const GameTarget('g1'));
+        });
+
+        test('puts the names in as they came', () {
+          // Every field needed but the id is a name.
+          final literal = {
+            for (final key in needed)
+              if (key != 'gameId') key: ' <b>{$key}</b> ',
+          };
+          final presentation = present(type, {...payload, ...literal});
+
+          for (final name in literal.values) {
+            expect(presentation.title, contains(name));
+          }
+        });
+      });
+    }
+
+    test('a watched expansion opens the expansion, never its base game', () {
+      final presentation = present('WatchedExpansionImported', watched);
+
+      expect(presentation.target, const GameTarget('g1'));
+      // Not needed: the target and title don't read it.
+      expect(
+        present('WatchedExpansionImported', {...watched}..remove('baseGameId')),
+        present('WatchedExpansionImported', watched),
+      );
+    });
+
+    group('ImportFailed', () {
+      test('says an import failed, opens nothing and quotes the error as '
+          'an error', () {
+        expect(
+          present('ImportFailed', failure),
+          const NotificationPresentation(
+            icon: Icons.error_outline,
+            title: 'An import failed',
+            quote: 'BoardGameGeek did not answer.',
+            quoteIsError: true,
+          ),
+        );
+      });
+
+      test('quotes the error as it came', () {
+        const error = '  Verbindung verweigert:\n\t<b>{x}</b>  ';
+        final presentation = present('ImportFailed', {
+          ...failure,
+          'error': error,
+        });
+
+        expect(presentation.quote, error);
+        expect(presentation.quoteIsError, isTrue);
+        expect(presentation.title, 'An import failed');
+      });
+
+      test('with no readable error has the title and no quote', () {
+        final bare = present('ImportFailed', {...failure}..remove('error'));
+        expect(bare.title, 'An import failed');
+        expect(bare.icon, Icons.error_outline);
+        expect(bare.quote, isNull);
+        expect(bare.target, isNull);
+
+        for (final value in <Object?>[null, '', '  ', 4]) {
+          final presentation = present('ImportFailed', {
+            ...failure,
+            'error': value,
+          });
+
+          expect(presentation.title, 'An import failed', reason: '$value');
+          expect(presentation.quote, isNull, reason: '$value');
+          expect(presentation.target, isNull, reason: '$value');
+          expect(presentation, isNot(plain), reason: '$value');
+        }
+        expect(present('ImportFailed', const {}).title, 'An import failed');
+      });
+
+      test("keeps its own wording over the server's text and target", () {
+        expect(
+          present(
+            'ImportFailed',
+            failure,
+            message: serverMessage,
+            target: const ServerGameTarget('g2'),
+          ),
+          present('ImportFailed', failure),
+        );
+        expect(
+          present(
+            'ImportFailed',
+            const {},
+            message: serverMessage,
+            target: const ServerGameTarget('g2'),
+          ).title,
+          'An import failed',
+        );
+      });
+    });
+
+    // It stays unworded until it has somewhere to be approved (#1146); the
+    // server's own text and target for it are tested with the rest of them.
+    test('GameShareAwaitingApproval is a plain row', () {
+      expect(
+        present('GameShareAwaitingApproval', {...household, ...shared}),
+        plain,
+      );
+    });
+  });
+
   group('a plain row', () {
     test('unknown type is a plain row', () {
       final presentation = present('SomethingNew', {'anything': 1});
@@ -1402,10 +1711,6 @@ void main() {
   // Read only where the app can't word the notification: a type with no
   // presenter, or a payload its presenter can't read.
   group("the server's text and target (#1159)", () {
-    const message = NotificationMessage(
-      title: 'Something new happened',
-      body: 'More about it.',
-    );
     const created = {'eventId': 'e1', 'eventTitle': 'Friday Night Games'};
     const invited = {
       'eventId': 'e1',
@@ -1419,7 +1724,7 @@ void main() {
         present(
           'SomethingNew',
           const {},
-          message: message,
+          message: serverMessage,
           target: const ServerGameTarget('g1'),
         ),
         const NotificationPresentation(
@@ -1445,10 +1750,14 @@ void main() {
     });
 
     test('a message with no target opens nothing', () {
-      final presentation = present('SomethingNew', const {}, message: message);
+      final presentation = present(
+        'SomethingNew',
+        const {},
+        message: serverMessage,
+      );
 
-      expect(presentation.title, message.title);
-      expect(presentation.quote, message.body);
+      expect(presentation.title, serverMessage.title);
+      expect(presentation.quote, serverMessage.body);
       expect(presentation.target, isNull);
     });
 
@@ -1473,7 +1782,7 @@ void main() {
         present(
           'SomethingNew',
           const {},
-          message: message,
+          message: serverMessage,
           target: const ServerReceivedInviteTarget('i1', eventId: 'e1'),
         ),
         const NotificationPresentation(
@@ -1496,7 +1805,7 @@ void main() {
         present(
           'EventCreated',
           created,
-          message: message,
+          message: serverMessage,
           target: const ServerGameTarget('g1'),
         ),
         worded,
@@ -1510,7 +1819,7 @@ void main() {
       final presentation = present(
         'EventInviteReceived',
         invited,
-        message: message,
+        message: serverMessage,
         target: const ServerEventTarget('e1'),
       );
 
@@ -1522,12 +1831,12 @@ void main() {
       final presentation = present(
         'EventCreated',
         const {},
-        message: message,
+        message: serverMessage,
         target: const ServerEventTarget('e1'),
       );
 
-      expect(presentation.title, message.title);
-      expect(presentation.quote, message.body);
+      expect(presentation.title, serverMessage.title);
+      expect(presentation.quote, serverMessage.body);
       expect(presentation.target, const EventTarget('e1'));
       expect(presentation.icon, Icons.notifications_none);
     });
@@ -1551,11 +1860,11 @@ void main() {
       final presentation = present(
         'GameShareAwaitingApproval',
         {...household, 'gameId': 'g1', 'gameTitle': 'Catan'},
-        message: message,
+        message: serverMessage,
         target: const ServerHouseholdTarget('h1'),
       );
 
-      expect(presentation.title, message.title);
+      expect(presentation.title, serverMessage.title);
       expect(presentation.target, const HouseholdTarget('h1'));
     });
   });

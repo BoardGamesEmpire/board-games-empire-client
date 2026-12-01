@@ -22,17 +22,17 @@ final class NotificationPresentation extends Equatable {
   final String? detail;
 
   /// Text the server wrote, shown as it came and never translated: a host's
-  /// reason, a DataGateway's upstream error, or the body of the server's own
-  /// message (#1159).
+  /// reason, a DataGateway's upstream error, a failed import's error, or the
+  /// body of the server's own message (#1159).
   final String? quote;
 
   /// Whether [quote] is an error message, such as a DataGateway's upstream
-  /// error (#545). The Notifications page offers to copy one, so a server
-  /// admin can look it up or report it on any platform.
+  /// error (#545) or a failed import's (#1158). The Notifications page offers
+  /// to copy one, so the user can look it up or report it on any platform.
   final bool quoteIsError;
 
-  /// What the row opens. Null makes it a row that opens nothing, which the
-  /// user can only mark read.
+  /// What the row opens. Null makes it a row that opens nothing, with a Mark
+  /// read while unread.
   final NotificationTarget? target;
 
   @override
