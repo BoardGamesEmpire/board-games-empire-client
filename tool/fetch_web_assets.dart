@@ -50,8 +50,7 @@
 
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-
+import 'src/release_download.dart';
 import 'src/workspace_root.dart';
 
 /// Files to fetch from the drift release.
@@ -156,7 +155,16 @@ Future<void> main(List<String> args) async {
     for (final asset in _assets) {
       final target = File('${dir.path}/$asset');
       stdout.writeln('$destination: fetching $asset from $release');
-      await _download('$_baseUrl/$release/$asset', target, digests[asset]!);
+      try {
+        await downloadRelease(
+          Uri.parse('$_baseUrl/$release/$asset'),
+          target,
+          sha256Hex: digests[asset]!,
+        );
+      } on ReleaseDownloadException catch (e) {
+        stderr.writeln(e.message);
+        exit(1);
+      }
     }
     File('${dir.path}/$_stampFile').writeAsStringSync('$release\n');
   }
@@ -209,83 +217,6 @@ bool _isCurrent(Directory dir, String release, Map<String, String> digests) {
   if (stamp.readAsStringSync().trim() != release) return false;
   return _assets.every((a) {
     final file = File('${dir.path}/$a');
-    return file.existsSync() && _sha256Of(file) == digests[a];
+    return file.existsSync() && sha256Of(file) == digests[a];
   });
-}
-
-/// The SHA-256 of [file], as lowercase hex.
-///
-/// It hashes the bytes on disk, the ones that ship, for a file just
-/// downloaded and for one already in place alike. Both assets together are
-/// about a megabyte, so reading one whole is cheap.
-String _sha256Of(File file) =>
-    sha256.convert(file.readAsBytesSync()).toString();
-
-/// Downloads [url] to [target] via a staging file, so an interrupted
-/// transfer cannot leave a truncated asset that looks present, and a file
-/// whose SHA-256 is not [sha256Hex] never reaches [target] at all.
-///
-/// The staging file sits beside the target — the rename is then a
-/// same-filesystem move — and is removed on every failure path. It has to
-/// be: `flutter build web` copies whatever sits in `apps/browser/web/` into
-/// the build output, so an abandoned `.part` would ship as dead weight.
-Future<void> _download(String url, File target, String sha256Hex) async {
-  final partial = File('${target.path}.part');
-
-  // A run killed mid-transfer leaves one behind — `exit()` does not unwind
-  // `finally`, and a signal runs nothing at all — so clear it on the way in
-  // as well as on the way out.
-  _discard(partial);
-
-  final client = HttpClient();
-  try {
-    final request = await client.getUrl(Uri.parse(url));
-    final response = await request.close();
-    if (response.statusCode != HttpStatus.ok) {
-      _discard(partial);
-      stderr.writeln('GET $url failed with HTTP ${response.statusCode}.');
-      exit(1);
-    }
-    await response.pipe(partial.openWrite());
-    final actual = _sha256Of(partial);
-    if (actual != sha256Hex) {
-      _discard(partial);
-      stderr
-        ..writeln('$url does not match its committed checksum.')
-        ..writeln('  expected sha256 $sha256Hex')
-        ..writeln('  received sha256 $actual')
-        ..writeln(
-          'The release asset changed or the download was corrupted. Find out '
-          'which before changing the checksum.',
-        );
-      exit(1);
-    }
-    partial.renameSync(target.path);
-  } on SocketException catch (e) {
-    _discard(partial);
-    stderr.writeln('Could not reach $url: ${e.message}');
-    exit(1);
-  } on Object {
-    // A read error or a short write mid-`pipe`: same cleanup, but the error
-    // is not this function's to interpret.
-    _discard(partial);
-    rethrow;
-  } finally {
-    client.close();
-  }
-}
-
-/// Deletes [file] if it is there, ignoring a failure to do so.
-///
-/// A staging file left behind is litter, not corruption — the target is only
-/// ever renamed into place from a complete transfer — so failing the fetch
-/// over an undeletable one would be the worse outcome.
-void _discard(File file) {
-  try {
-    if (file.existsSync()) {
-      file.deleteSync();
-    }
-  } on FileSystemException {
-    // Intentionally ignored; see above.
-  }
 }
