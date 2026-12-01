@@ -39,6 +39,10 @@ ServerIdentity _identityWithTwoProviders() => testServerIdentity().copyWith(
   strategies: [testEmailAndPasswordStrategy(), kOidcStrategy, _keycloak],
 );
 
+/// A server that offers providers and no email form.
+ServerIdentity _providersOnly() =>
+    testServerIdentity().copyWith(strategies: const [kOidcStrategy]);
+
 /// A display name long enough to wrap at 320dp and 2.0 text.
 const _longName = OidcStrategy(
   providerId: 'corp-sso',
@@ -65,6 +69,10 @@ const _notLinkedAutomaticCopy =
 
 const _genericCopy =
     'Something went wrong signing in with the provider. Try again.';
+
+const _notStartedCopy =
+    "Couldn't start your session in this tab. Reload the page or sign in "
+    'again.';
 
 Widget _wrap(Widget child, AuthBloc bloc, {double textScale = 1}) => MediaQuery(
   // Above MaterialApp on purpose: `MediaQuery.fromView` is inserted by
@@ -326,9 +334,7 @@ void main() {
         'exists)', (tester) async {
       await pumpScreen(
         tester,
-        identity: testServerIdentity().copyWith(
-          strategies: const [kOidcStrategy],
-        ),
+        identity: _providersOnly(),
       );
       states.add(
         const AuthFailureProviderSignIn(ProviderSignInFailureReason.generic),
@@ -378,6 +384,74 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(BgeEmptyState), findsOneWidget);
+      expect(
+        tester.getRect(_banner).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(BgeEmptyState)).top),
+      );
+    });
+
+    // Where there is no email form, this section is where a session that
+    // ended in this tab only says why (#541).
+    testWidgets('an OIDC-only server shows that a session did not start '
+        '(#541)', (tester) async {
+      await pumpScreen(tester, identity: _providersOnly());
+      // As the bloc lands it: unauthenticated first.
+      states
+        ..add(const AuthLoading())
+        ..add(const AuthUnauthenticated())
+        ..add(const AuthFailureSessionNotStarted());
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: _banner, matching: find.text("Couldn't sign in")),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: _banner, matching: find.text(_notStartedCopy)),
+        findsOneWidget,
+      );
+      expect(find.byType(BgeInlineBanner), findsOneWidget);
+
+      states.add(const AuthUnauthenticated());
+      await tester.pumpAndSettle();
+      expect(_banner, findsNothing);
+    });
+
+    testWidgets('that message moves to this section when the server stops '
+        'offering an email form (#541)', (tester) async {
+      await pumpScreen(tester);
+      states
+        ..add(const AuthLoading())
+        ..add(const AuthUnauthenticated())
+        ..add(const AuthFailureSessionNotStarted());
+      await tester.pumpAndSettle();
+      expect(_banner, findsNothing, reason: 'sanity: on the form');
+
+      await tester.pumpWidget(_wrap(_screen(_providersOnly()), bloc));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: _banner, matching: find.text(_notStartedCopy)),
+        findsOneWidget,
+      );
+      expect(find.byType(BgeInlineBanner), findsOneWidget);
+    });
+
+    testWidgets('a server that lists no sign-in method now still shows that '
+        'a session did not start, above the no-methods message (#541)', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        identity: testServerIdentity().copyWith(strategies: const []),
+      );
+      states.add(const AuthFailureSessionNotStarted());
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: _banner, matching: find.text(_notStartedCopy)),
+        findsOneWidget,
+      );
       expect(
         tester.getRect(_banner).bottom,
         lessThanOrEqualTo(tester.getRect(find.byType(BgeEmptyState)).top),
@@ -813,6 +887,7 @@ void main() {
       when(repo.watchAuthState).thenAnswer((_) => const Stream.empty());
       when(() => repo.providerSignInAvailability)
           .thenReturn(const ProviderSignInAvailable());
+      when(repo.endSessionHere).thenAnswer((_) async => SessionEndScope.here);
     });
 
     /// Pumps the screen over a real bloc. Each attempt waits on [attempt]
@@ -821,6 +896,8 @@ void main() {
       WidgetTester tester, {
       bool failFast = false,
       double textScale = 1,
+      ServerIdentity? identity,
+      Future<int> Function()? unsentChangesCount,
     }) async {
       when(() => repo.signInWithProvider(any())).thenAnswer((_) {
         if (failFast) {
@@ -844,8 +921,10 @@ void main() {
             // bloc when the tree goes.
             home: BlocProvider<AuthBloc>(
               create: (_) => AuthBloc(authRepository: repo),
-              child: _screen(
-                testIdentityWithOidc(),
+              child: AuthScreen(
+                identity: identity ?? testIdentityWithOidc(),
+                serverDisplayName: 'Test BGE Server',
+                unsentChangesCount: unsentChangesCount,
               ),
             ),
           ),
@@ -900,6 +979,52 @@ void main() {
       await tester.pumpAndSettle();
       expect(_banner, findsOneWidget);
     });
+
+    // #541: the message answers no attempt, and the next one retires it like
+    // any other, whichever surface shows it and whatever is above it.
+    for (final (name, identity, key) in [
+      (
+        'the provider section',
+        _providersOnly(),
+        AuthScreen.providerFailureBannerKey,
+      ),
+      ('the form', testIdentityWithOidc(), AuthScreen.failureBannerKey),
+    ]) {
+      testWidgets('a provider sign-in retires that a session did not start, '
+          'on $name (#541)', (tester) async {
+        await pumpReal(
+          tester,
+          identity: identity,
+          unsentChangesCount: () async => 2,
+        );
+        tester
+            .element(_button('authentik'))
+            .read<AuthBloc>()
+            .add(const AuthSessionStartFailed());
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(key),
+            matching: find.text(_notStartedCopy),
+          ),
+          findsOneWidget,
+        );
+        final notice = find.byKey(AuthScreen.unsentChangesNoticeKey);
+        expect(notice, findsOneWidget);
+
+        await tester.ensureVisible(_material('authentik'));
+        await tester.tap(_material('authentik'));
+        await tester.pump();
+
+        expect(find.text('Waiting for Authentik\u{2026}'), findsOneWidget);
+        expect(find.text(_notStartedCopy), findsNothing);
+        expect(notice, findsOneWidget);
+
+        attempt.complete(const ProviderSignInCancelled());
+        await tester.pumpAndSettle();
+        expect(find.text(_notStartedCopy), findsNothing);
+      });
+    }
 
     // Web offline, or a platform channel that fails at once: the attempt
     // fails within the frame that started it, so "Waiting for…" never paints

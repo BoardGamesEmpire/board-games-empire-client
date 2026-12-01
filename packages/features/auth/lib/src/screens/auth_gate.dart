@@ -26,8 +26,8 @@ import 'package:ui/ui.dart';
 ///   restore is #98.
 /// - [AuthUnauthenticated] / [AuthLoading] / [AuthOperationFailure] →
 ///   [AuthScreen] — no session (or an interactive attempt in flight /
-///   failed); the screen owns its own inline progress and live-region
-///   error snack bar.
+///   failed, or a session that couldn't start, #541); the screen owns its
+///   own inline progress and live-region error banner.
 ///
 /// The splash is injected rather than imported: it lives in `app_shell`,
 /// which depends on this feature — never the reverse.

@@ -43,14 +43,14 @@ enum EventHydrateOutcome {
 ///
 /// ## It must never throw
 ///
-/// It runs from user-session activation, where a throw converges to a
-/// sign-out, for the reasons `HouseholdHydrator` records: an escaping error
-/// would turn *server unreachable* into *forced sign-out*. So [hydrate]
-/// reports failure in its return value and catches by [Object]: an
-/// [EventRemoteException], the [ArgumentError] the data source raises for
-/// paging it rejects locally, and the [StateError] the repository throws once
-/// the session has ended mid-drain. A [confirmSession] that throws is caught
-/// too, though `SessionIdentityGuard.confirm`, which backs it, never does.
+/// It runs from user-session activation, where a throw ends the session, for
+/// the reasons `HouseholdHydrator` records: an escaping error would turn
+/// *server unreachable* into *session ended*. So [hydrate] reports failure in
+/// its return value and catches by [Object]: an [EventRemoteException], the
+/// [ArgumentError] the data source raises for paging it rejects locally, and
+/// the [StateError] the repository throws once the session has ended
+/// mid-drain. A [confirmSession] that throws is caught too, though
+/// `SessionIdentityGuard.confirm`, which backs it, never does.
 ///
 /// ## The drain
 ///

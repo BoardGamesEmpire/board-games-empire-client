@@ -27,11 +27,11 @@ import 'package:sync_queue/src/sync_operation_sender_impl.dart';
 ///
 /// ## Nothing here may throw
 ///
-/// A throw from [install] aborts activation, and the shell converges that to
-/// a sign-out. A missing collaborator therefore registers nothing: the
-/// create routes then read as unavailable, which is the truth, rather than
-/// failing the sign-in. No shipping composition reaches that guard; a
-/// container assembled by hand, in a test, does.
+/// A throw from [install] aborts activation, and the shell ends the session.
+/// A missing collaborator therefore registers nothing: the create routes then
+/// read as unavailable, which is the truth, rather than failing the sign-in.
+/// No shipping composition reaches that guard; a container assembled by hand,
+/// in a test, does.
 ///
 /// ## Whose session it sends as (#432)
 ///

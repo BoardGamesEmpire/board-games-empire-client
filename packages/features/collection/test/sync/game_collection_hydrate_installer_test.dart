@@ -158,7 +158,7 @@ void main() {
     expect(remote.requests.length, 1);
   });
 
-  group('a missing collaborator is a no-op, not a sign-out', () {
+  group('a missing collaborator is a no-op, not a session end', () {
     for (final (label, registerAllBut) in <(String, void Function())>[
       ('the collection client', () => register(client: false)),
       ('the collection repository', () => register(collection: false)),
@@ -355,7 +355,7 @@ void main() {
     );
 
     test(
-      'a marker read that throws reads as unconfirmed, not a sign-out',
+      'a marker read that throws reads as unconfirmed, not a session end',
       () async {
         register();
         when(

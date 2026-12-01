@@ -9,8 +9,8 @@
 // runs the installer against a container assembled the way production
 // assembles one. That matters more here than it would elsewhere, because
 // `HouseholdHydrateInstaller.install` turns an unresolvable remote into a
-// `return` and a debug log (deliberately: a throw there converges to a
-// sign-out). So a regression in `WebServerScopeContainer`'s or
+// `return` and a debug log (deliberately: a throw there ends the
+// session). So a regression in `WebServerScopeContainer`'s or
 // `UserScopeHost`'s fall-through would not fail anything — it would ship as a
 // household list that is silently local-only forever.
 //

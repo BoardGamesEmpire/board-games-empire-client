@@ -4,6 +4,7 @@ import 'package:app_shell/app_shell.dart';
 import 'package:auth/auth.dart';
 import 'package:bge_test_support/access.dart';
 import 'package:bge_test_support/domain.dart';
+import 'package:bge_test_support/widgets.dart';
 import 'package:di/di.dart' show DependencyContainerImpl;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -13,6 +14,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:models/dto.dart';
 import 'package:network_interface/network_interface.dart';
+import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/active_server_fakes.dart';
 import '../support/fake_platform_bootstrap.dart';
@@ -102,6 +104,10 @@ void main() {
   final noticeText = find.text(
     'other signed in from another tab, so this tab switched to their account.',
   );
+
+  const notStarted =
+      "Couldn't start your session in this tab. Reload the page or sign in "
+      'again.';
 
   void switchToSecondUser() => repo.emitAuthState(
     AuthStateAuthenticated(session: _sessionOf('u2', 'other')),
@@ -356,12 +362,17 @@ void main() {
   });
 
   // The switch shows the splash until the second user's scope is live. A
-  // failed activation never gets there, so the recovery sign-out must not
-  // leave that splash behind for the next sign-in.
-  testWidgets('a second user whose session fails to start is signed out, and '
-      'a later sign-in reaches home', (tester) async {
+  // failed activation never gets there, so the recovery must not leave that
+  // splash behind for the next sign-in. Nor may it end the session in the tab
+  // the second user signed in from (#541).
+  testWidgets('a second user whose session fails to start is ended in this '
+      'tab, and a later sign-in reaches home', (tester) async {
+    final counting = SignOutCountingAuthRepository(
+      initialSession: testAuthResponse(),
+    )..endScope = SessionEndScope.here;
     await signedInAsFirstUser(
       tester,
+      repository: () => counting,
       holdActivation: (userId) =>
           userId == 'u2' ? Future.error(StateError('activation')) : null,
     );
@@ -372,12 +383,93 @@ void main() {
     expect(find.byType(AuthScreen), findsOneWidget);
     expect(cubit.state, isA<AppBootstrapNeedsAuth>());
     expect(noticeText, findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(AuthScreen.failureBannerKey),
+        matching: find.text(notStarted),
+      ),
+      findsOneWidget,
+    );
+    expect(counting.signOutCalls, 0);
+    expect(counting.endSessionHereCalls, 1);
+    // The first user's, as the switch began, then the second's.
+    expect(sessionScope.calls, [
+      'activate:u1',
+      'deactivate',
+      'activate:u2',
+      'deactivate',
+    ]);
 
     repo.emitAuthState(AuthStateAuthenticated(session: testAuthResponse()));
     await tester.pumpAndSettle();
 
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(SplashScreen), findsNothing);
+    expect(find.text(notStarted), findsNothing);
+  });
+
+  // The sign-in page arrives with the failure already landed, and its email
+  // field takes focus as it does, so the banner has to bring itself into view
+  // (#541).
+  testWidgets('the reason a session failed to start is heard and in view as '
+      'the sign-in page arrives, in a small window at 2.0 text', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await signedInAsFirstUser(
+      tester,
+      repository: () =>
+          FakeAuthRepository(initialSession: testAuthResponse())
+            ..endScope = SessionEndScope.here,
+      holdActivation: (userId) =>
+          userId == 'u2' ? Future.error(StateError('activation')) : null,
+    );
+    useViewSize(tester, const Size(320, 400));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+
+    switchToSecondUser();
+    await tester.pumpAndSettle();
+
+    // Through the message, as the banner's own suite does: the merge boundary
+    // sits below the banner's root.
+    expect(
+      tester.getSemantics(find.text(notStarted)),
+      isSemantics(
+        label: "Couldn't sign in\n$notStarted",
+        isLiveRegion: true,
+        isFocusable: false,
+      ),
+    );
+    // Its top edge, within a step of the page's: the copy can be taller than
+    // the window.
+    expect(
+      topInViewport(tester, find.byKey(AuthScreen.failureBannerKey)),
+      inInclusiveRange(0, BgeTokens.standard.spaceMd),
+    );
+    // And not because everything fits.
+    expect(pageScrollOf(tester).position.pixels, greaterThan(0));
+    handle.dispose();
+  });
+
+  testWidgets('a second user whose session fails to start, and ended '
+      'everywhere, is shown no reason (#541)', (tester) async {
+    await signedInAsFirstUser(
+      tester,
+      holdActivation: (userId) =>
+          userId == 'u2' ? Future.error(StateError('activation')) : null,
+    );
+
+    switchToSecondUser();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.byKey(AuthScreen.failureBannerKey), findsNothing);
+    expect(sessionScope.calls.where((call) => call == 'deactivate'), [
+      'deactivate',
+      'deactivate',
+    ], reason: "the first user's and the second's, once each");
   });
 }
 

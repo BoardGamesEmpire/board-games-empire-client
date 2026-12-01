@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:observability/observability.dart';
 
 import '../support/auth_test_fixtures.dart';
 
@@ -155,6 +156,24 @@ void main() {
         b.add(const AuthSignInRequested(email: 'a@b.co', password: 'x')),
     verify: (_) {
       expect(warns(), isNotEmpty);
+      expect(errors(), isEmpty);
+    },
+  );
+
+  blocTest<AuthBloc, AuthBlocState>(
+    'warns (not errors) when a session that failed to start ended here — the '
+    'shell has logged the fault itself (#541)',
+    build: () {
+      when(() => repo.endSessionHere())
+          .thenAnswer((_) async => SessionEndScope.here);
+      return AuthBloc(authRepository: repo);
+    },
+    act: (b) => b.add(const AuthSessionStartFailed()),
+    verify: (_) {
+      expect((warns().single.object! as ContextLogMessage).context, {
+        'event': 'AuthSessionStartFailed',
+        'failure': 'AuthFailureSessionNotStarted',
+      });
       expect(errors(), isEmpty);
     },
   );

@@ -33,8 +33,8 @@ import 'package:observability/observability.dart';
 /// ## Nothing here may throw
 ///
 /// A throw from [install] aborts user-session scope activation, and the
-/// shell converges that to a **sign-out** — the bootstrap gate does not
-/// advance and `AuthSignOutRequested` is dispatched. So:
+/// shell **ends the session** — the bootstrap gate does not advance and
+/// `AuthSessionStartFailed` is dispatched. So:
 ///
 /// - the drain is started **unawaited**, because awaiting it would put the
 ///   network on the sign-in path (#267). The household list renders
@@ -62,8 +62,8 @@ import 'package:observability/observability.dart';
 /// between sign-outs — has the remote and no repository, and never calls
 /// [install] at all.
 ///
-/// The guard stays regardless: a throw here converges to a sign-out, so the
-/// cost of being wrong about the above is a user who cannot sign in.
+/// The guard stays regardless: a throw here ends the session, so the cost of
+/// being wrong about the above is a user who cannot sign in.
 ///
 /// The hydrator swallows its own failures; the `unawaited` here is
 /// deliberate rather than incidental, and `HydratePass` keeps it that way

@@ -41,9 +41,8 @@ class SessionRehydratorImpl implements SessionRehydrator {
   }) {
     // Dropped rather than thrown: registration happens inside
     // `UserScopeInstaller.install`, where a throw aborts activation and
-    // the shell converges that to a sign-out. A closed registry means the
-    // session is already ending, which is not a wiring bug worth signing
-    // anyone out over.
+    // the shell ends the session. A closed registry means the session is
+    // already ending, which is not a wiring bug worth throwing over.
     if (_closed) return;
 
     if (_entries.containsKey(key)) {

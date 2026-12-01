@@ -60,9 +60,9 @@ import 'package:sync_queue/src/sync_queue_drain.dart';
 ///
 /// ## Nothing here may throw
 ///
-/// A throw from [install] aborts activation, which signs the user out. So
-/// the pass is unawaited, and a missing sender, queue or collection
-/// repository starts nothing.
+/// A throw from [install] aborts activation, which ends the session. So the
+/// pass is unawaited, and a missing sender, queue or collection repository
+/// starts nothing.
 class SyncQueueDrainInstaller implements UserScopeInstaller {
   /// [now] overrides the device clock the drain measures cooldowns on.
   /// Production leaves it null.

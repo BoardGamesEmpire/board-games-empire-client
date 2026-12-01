@@ -89,6 +89,10 @@ import 'package:observability/observability.dart';
 /// state lasts until the grant settles: the repository reporting no session
 /// again does not end it (see [_onRepositoryStateChanged]).
 ///
+/// The two ends of a session, the user's sign-out and a session that failed
+/// to start, are one registration (#541), so each drops the other as well as
+/// a repeat of itself.
+///
 /// ## i18n
 ///
 /// This bloc emits no display strings — failures are semantic kinds and
@@ -102,14 +106,14 @@ import 'package:observability/observability.dart';
 /// [onError] alone would see almost nothing; [onTransition] categorises the
 /// emitted failure states by the #100 severity buckets — warn for the
 /// modelled, recoverable outcomes (invalid credentials, network, local
-/// decode, session not granted, a session the device could not store, email
-/// taken, registration disabled), error for [AuthFailureServer] and for an
-/// [AuthSessionCheckFailed] whose cause is an unexpected non-auth fault.
-/// [onError] is the backstop for the genuinely unexpected: sign-out's
-/// `addError`, the credential handlers' `addError` for a throw they don't
-/// model (#726), or any future uncaught throw in a handler. The decision to
-/// enter on a cached session is logged by the repository, which owns the
-/// reasoning; this bloc does not duplicate it.
+/// decode, session not granted, a session the device could not store, a
+/// session this tab could not start, email taken, registration disabled),
+/// error for [AuthFailureServer] and for an [AuthSessionCheckFailed] whose
+/// cause is an unexpected non-auth fault. [onError] is the backstop for the
+/// genuinely unexpected: a session end's `addError`, the credential handlers'
+/// `addError` for a throw they don't model (#726), or any future uncaught
+/// throw in a handler. The decision to enter on a cached session is logged by
+/// the repository, which owns the reasoning; this bloc does not duplicate it.
 class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
   AuthBloc({
     required this._authRepository,
@@ -134,7 +138,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
       (event, emit) => _oneGrantAtATime(() => _onProviderSignIn(event, emit)),
       transformer: droppable(),
     );
-    on<AuthSignOutRequested>(_onSignOut, transformer: droppable());
+    on<AuthSessionEndEvent>(_onSessionEnd, transformer: droppable());
     on<AuthRepositoryStateChanged>(_onRepositoryStateChanged);
     on<AuthFailureCleared>(_onFailureCleared);
 
@@ -203,13 +207,17 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
   /// provider sign-in (#583). See [_oneGrantAtATime].
   bool _grantInFlight = false;
 
-  /// The cause of the sign-out in flight, if any (#142).
+  /// The cause of the session end in flight, if any (#142).
   ///
   /// The repository publishes unauthenticated before `signOut()` resolves
   /// (#280), so the mirror reaches the bloc in the middle of a sign-out. It
   /// takes the cause from here; otherwise it would label the user's own
   /// sign-out a lost session, and the shell would act on that first.
-  SignOutCause? _inFlightSignOutCause;
+  ///
+  /// `endSessionHere()` publishes it before it resolves too (#541). Its cause
+  /// is the mirror's default, a lost session, so it is recorded only to keep
+  /// both ends on one rule.
+  SignOutCause? _inFlightEndCause;
 
   late final StreamSubscription<AuthState> _authStateSubscription;
   StreamSubscription<ConnectivityState>? _connectivitySubscription;
@@ -384,7 +392,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
       // flight. On web another tab's sign-in reaches this bloc through the
       // repository, and this form's refusal settling after it would throw
       // that live session back to the sign-in screen. Only a live session is
-      // protected, as in `_onSignOut` (#280).
+      // protected, as in `_onSessionEnd` (#280).
       if (state is AuthAuthenticated) return;
       switch (e) {
         case AuthInvalidCredentialsException():
@@ -509,9 +517,9 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
     // reaches this bloc through the repository during the start request, or
     // during the grace after a page that did not leave, and a cancel or a
     // failure settling after it would throw that live session back to the
-    // sign-in screen. Only a live session is protected, as in `_onSignOut`
-    // (#280): an attempt that fails after another tab's sign-out still says
-    // why.
+    // sign-in screen. Only a live session is protected, as in
+    // `_onSessionEnd` (#280): an attempt that fails after another tab's
+    // sign-out still says why.
     final ProviderSignInOutcome outcome;
     try {
       outcome = await _authRepository.signInWithProvider(event.strategy);
@@ -585,27 +593,35 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
   ProviderSignInAvailability get providerSignInAvailability =>
       _authRepository.providerSignInAvailability;
 
-  Future<void> _onSignOut(
-    AuthSignOutRequested event,
+  Future<void> _onSessionEnd(
+    AuthSessionEndEvent event,
     Emitter<AuthBlocState> emit,
   ) async {
     emit(const AuthLoading());
-    _inFlightSignOutCause = event.cause;
+    _inFlightEndCause = event.cause;
+    var endedHereOnly = false;
     try {
-      await _authRepository.signOut();
+      switch (event) {
+        case AuthSignOutRequested():
+          await _authRepository.signOut();
+        case AuthSessionStartFailed():
+          final scope = await _authRepository.endSessionHere();
+          endedHereOnly = scope == SessionEndScope.here;
+      }
     } on Object catch (error, stackTrace) {
       // Sign-out is intent-to-leave: it must ALWAYS reach
       // AuthUnauthenticated so the gate flips, regardless of what failed.
       // (This deliberately differs from the sign-in/register handlers,
       // where a failure keeps the user on the form to retry — sign-out has
-      // nowhere better to land.) The repository already guarantees its
-      // in-memory state is unauthenticated before any throw
+      // nowhere better to land.) A session that can't start has nowhere
+      // better either. The repository already guarantees its in-memory
+      // state is unauthenticated before any throw
       // (AuthSignOutPersistenceException), so the mirror cannot resurrect
       // the session. Any error — typed or not — is surfaced via addError
       // for the crash channel, then we flip.
       addError(error, stackTrace);
     } finally {
-      _inFlightSignOutCause = null;
+      _inFlightEndCause = null;
     }
 
     // Conditional, not unconditional (#280). `_onSignIn` and this handler
@@ -624,6 +640,11 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
     if (state is AuthAuthenticated) return;
 
     emit(AuthUnauthenticated(cause: event.cause));
+    // Over the unauthenticated above rather than in its place: that is what
+    // the shell ends the session on, and what carries the cause its
+    // unsent-changes notice follows (#142). A mirror arriving later leaves
+    // the reason standing (see [_mirrorUnauthenticated]).
+    if (endedHereOnly) emit(const AuthFailureSessionNotStarted());
   }
 
   /// Drops a spent failure back to unauthenticated so its banner stops
@@ -711,9 +732,9 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
   /// repository says it on every session re-read while signed out, so a
   /// startup provider-return failure, or a password failure after a tab
   /// switch, would otherwise lose its banner. A sign-out flips a failure
-  /// state itself, in `_onSignOut`, not through here.
+  /// state itself, in `_onSessionEnd`, not through here.
   ///
-  /// Otherwise the cause is that of the bloc's own sign-out in flight.
+  /// Otherwise the cause is that of the bloc's own session end in flight.
   /// Failing that, the user didn't ask here: the server ended the session (a
   /// session read that found it over, or the sync drain's 401 check),
   /// another tab signed out on web (#432), or the repository signed out
@@ -722,7 +743,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
     if (state is AuthUnauthenticated || state is AuthOperationFailure) return;
     emit(
       AuthUnauthenticated(
-        cause: _inFlightSignOutCause ?? SignOutCause.sessionLost,
+        cause: _inFlightEndCause ?? SignOutCause.sessionLost,
       ),
     );
   }
@@ -839,6 +860,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
       case AuthFailureTwoFactorRequired():
       case AuthFailureEmailNotVerified():
       case AuthFailureRateLimited():
+      case AuthFailureSessionNotStarted():
         _log.warn(
           'Auth operation failed',
           context: {'event': event, 'failure': next.runtimeType.toString()},
@@ -897,7 +919,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
     }
   }
 
-  /// Backstop for the genuinely unexpected (#100): sign-out's `addError`,
+  /// Backstop for the genuinely unexpected (#100): a session end's `addError`,
   /// revalidation's non-auth faults, a credential handler's throw it does not
   /// model (#726), or any uncaught throw in a handler that is not modelled as
   /// a failure state. Modelled failures are logged in [onTransition]; this

@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
+import 'package:models/dto.dart' show AuthResponse;
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
@@ -33,6 +34,30 @@ Widget _wrap(Widget child, MockAuthBloc bloc, {ThemeData? theme}) =>
       supportedLocales: AuthLocalizations.supportedLocales,
       home: BlocProvider<AuthBloc>.value(value: bloc, child: child),
     );
+
+/// [child] over a real bloc, where what matters is what reaches the screen
+/// and when. `create`, as the router provides it: the provider closes the
+/// bloc when the tree goes, without the test awaiting a close that never
+/// settles under the fake-async zone.
+Widget _wrapReal(Widget child, AuthRepository repository) => MaterialApp(
+  theme: BgeTheme.light(),
+  localizationsDelegates: AuthLocalizations.localizationsDelegates,
+  supportedLocales: AuthLocalizations.supportedLocales,
+  home: BlocProvider<AuthBloc>(
+    create: (_) => AuthBloc(authRepository: repository),
+    child: child,
+  ),
+);
+
+/// A repository for [_wrapReal] whose session ends in this tab only (#541).
+MockAuthRepository _repository() {
+  final repo = MockAuthRepository();
+  when(repo.watchAuthState).thenAnswer((_) => const Stream.empty());
+  when(() => repo.providerSignInAvailability)
+      .thenReturn(const ProviderSignInAvailable());
+  when(repo.endSessionHere).thenAnswer((_) async => SessionEndScope.here);
+  return repo;
+}
 
 AuthScreen _screen(ServerIdentity identity) =>
     AuthScreen(identity: identity, serverDisplayName: 'Test BGE Server');
@@ -1043,6 +1068,164 @@ void main() {
       });
     });
 
+    // The session ended in this tab because it couldn't start here, and may be
+    // live in another (#541). It answers no submit, so it is titled as a
+    // sign-in whichever form is up.
+    group('a session that did not start (#541)', () {
+      const copy =
+          "Couldn't start your session in this tab. Reload the page or sign "
+          'in again.';
+      final banner = find.byKey(AuthScreen.failureBannerKey);
+      final providerBanner = find.byKey(AuthScreen.providerFailureBannerKey);
+
+      void expectTitledBanner() {
+        expect(
+          find.descendant(of: banner, matching: find.text("Couldn't sign in")),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: banner, matching: find.text(copy)),
+          findsOneWidget,
+        );
+        expect(find.byType(BgeInlineBanner), findsOneWidget);
+      }
+
+      Future<StreamController<AuthBlocState>> pumpListening(
+        WidgetTester tester, {
+        ServerIdentity? identity,
+      }) async {
+        final states = StreamController<AuthBlocState>();
+        addTearDown(states.close);
+        whenListen(
+          mockBloc,
+          states.stream,
+          initialState: const AuthUnauthenticated(),
+        );
+        await tester.pumpWidget(
+          _wrap(_screen(identity ?? testServerIdentity()), mockBloc),
+        );
+        await tester.pumpAndSettle();
+        return states;
+      }
+
+      testWidgets('says so on the sign-in form, in one live region', (
+        tester,
+      ) async {
+        final handle = tester.ensureSemantics();
+        final states = await pumpListening(tester);
+
+        states.add(const AuthFailureSessionNotStarted());
+        await tester.pumpAndSettle();
+
+        expectTitledBanner();
+        expect(
+          tester.getSemantics(find.text(copy)),
+          isSemantics(
+            label: "Couldn't sign in\n$copy",
+            isLiveRegion: true,
+            isFocusable: false,
+          ),
+        );
+        handle.dispose();
+      });
+
+      testWidgets('is titled as a sign-in on the register form too', (
+        tester,
+      ) async {
+        final states = await pumpListening(tester);
+        await tester.tap(find.text("Don't have an account? Register"));
+        await tester.pumpAndSettle();
+
+        states.add(const AuthFailureSessionNotStarted());
+        await tester.pumpAndSettle();
+
+        expect(find.byType(RegisterForm), findsOneWidget, reason: 'sanity');
+        expectTitledBanner();
+        expect(find.text("Couldn't finish signing up"), findsNothing);
+      });
+
+      testWidgets('shows one banner, on the form, where the server offers '
+          'providers as well', (tester) async {
+        final states = await pumpListening(
+          tester,
+          identity: testIdentityWithOidc(),
+        );
+
+        states.add(const AuthFailureSessionNotStarted());
+        await tester.pumpAndSettle();
+
+        expectTitledBanner();
+        expect(providerBanner, findsNothing);
+      });
+
+      testWidgets('shows below an unsent-changes notice, which stays when a '
+          'sign-in retires it', (tester) async {
+        final repo = _repository();
+        final signIn = Completer<AuthResponse>();
+        when(
+          () => repo.signIn(
+            email: any(named: 'email'),
+            password: any(named: 'password'),
+          ),
+        ).thenAnswer((_) => signIn.future);
+        await tester.pumpWidget(
+          _wrapReal(
+            AuthScreen(
+              identity: testServerIdentity(),
+              serverDisplayName: 'Test BGE Server',
+              unsentChangesCount: () async => 2,
+            ),
+            repo,
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Filled first: an edit would retire the failure by itself.
+        await tester.enterText(
+          find.byType(TextField).at(0),
+          'someone@example.com',
+        );
+        await tester.enterText(find.byType(TextField).at(1), 'password');
+        tester
+            .element(find.byType(LoginForm))
+            .read<AuthBloc>()
+            .add(const AuthSessionStartFailed());
+        await tester.pumpAndSettle();
+
+        final notice = find.byKey(AuthScreen.unsentChangesNoticeKey);
+        expect(
+          tester.getBottomLeft(notice).dy,
+          lessThan(tester.getTopLeft(banner).dy),
+        );
+
+        final submit = find.widgetWithText(FilledButton, 'Sign In');
+        await tester.ensureVisible(submit);
+        await tester.tap(submit);
+        await tester.pump();
+        await tester.pump();
+
+        expect(banner, findsNothing);
+        expect(notice, findsOneWidget);
+      });
+
+      testWidgets('retires when the user edits a field', (tester) async {
+        final repo = _repository();
+        await tester.pumpWidget(
+          _wrapReal(_screen(testServerIdentity()), repo),
+        );
+        tester
+            .element(find.byType(LoginForm))
+            .read<AuthBloc>()
+            .add(const AuthSessionStartFailed());
+        await tester.pumpAndSettle();
+        expect(banner, findsOneWidget);
+
+        await tester.enterText(find.byType(TextField).at(0), 's');
+        await tester.pumpAndSettle();
+
+        expect(banner, findsNothing);
+      });
+    });
+
     group('failure across a mode switch (#211)', () {
       testWidgets('a sign-in failure never renders in the registration form, '
           'not even for a frame', (tester) async {
@@ -1052,10 +1235,7 @@ void main() {
         // signing up", and announce itself as new. A real bloc, because the
         // mock only records that the clear was dispatched — what matters is
         // that it lands before the next frame.
-        final repo = MockAuthRepository();
-        when(repo.watchAuthState).thenAnswer((_) => const Stream.empty());
-        when(() => repo.providerSignInAvailability)
-            .thenReturn(const ProviderSignInAvailable());
+        final repo = _repository();
         when(
           () => repo.signIn(
             email: any(named: 'email'),
@@ -1063,18 +1243,7 @@ void main() {
           ),
         ).thenThrow(const AuthInvalidCredentialsException());
         await tester.pumpWidget(
-          MaterialApp(
-            theme: BgeTheme.light(),
-            localizationsDelegates: AuthLocalizations.localizationsDelegates,
-            supportedLocales: AuthLocalizations.supportedLocales,
-            // `create`, as the router provides it: the provider closes the
-            // bloc when the tree goes, without the test awaiting a close
-            // that never settles under the fake-async zone.
-            home: BlocProvider<AuthBloc>(
-              create: (_) => AuthBloc(authRepository: repo),
-              child: _screen(testServerIdentity()),
-            ),
-          ),
+          _wrapReal(_screen(testServerIdentity()), repo),
         );
         await tester.enterText(
           find.byType(TextField).at(0),
@@ -1238,7 +1407,7 @@ void main() {
       // The gate swaps this screen for its splash while a session is live.
       // A session that starts and ends before the next frame never shows
       // that splash, so the screen stays up through it: the shell's
-      // recovery sign-out after an activation that fails at once.
+      // recovery from an activation that fails at once.
       testWidgets('reads the count again when a session ends while the '
           'screen is still up', (tester) async {
         final states = StreamController<AuthBlocState>();
@@ -1390,6 +1559,24 @@ void main() {
         'sign-in failure, scrolled to the end',
         build: signInFailure,
         arrange: settleThenScrollToEnd,
+      );
+
+      auditScreen(
+        'session that did not start',
+        build: screenIn(
+          const AuthFailureSessionNotStarted(),
+          unsentChangesCount: () async => 2,
+        ),
+      );
+
+      auditScreen(
+        'session that did not start, providers only',
+        build: screenIn(
+          const AuthFailureSessionNotStarted(),
+          identity: testServerIdentity().copyWith(
+            strategies: const [kOidcStrategy],
+          ),
+        ),
       );
 
       // The banner reveals itself, which leaves the page at its end, so

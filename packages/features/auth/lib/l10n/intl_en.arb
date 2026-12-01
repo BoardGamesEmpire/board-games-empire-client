@@ -225,6 +225,10 @@
   "@authErrorServer": {
     "description": "Submission error: unexpected server failure"
   },
+  "authErrorSessionNotStarted": "Couldn't start your session in this tab. Reload the page or sign in again.",
+  "@authErrorSessionNotStarted": {
+    "description": "Shown on the sign-in screen, under the heading authSignInErrorTitle, on the web only: the user was signed in, but this browser tab could not start their session, so it ended the session in this tab. Other tabs may still be signed in with the same session, so the copy must not say the user was signed out everywhere. Reloading the page tries the same session again."
+  },
   "authErrorRateLimited": "Too many attempts. Try again in {seconds, plural, =1{1 second} other{{seconds} seconds}}.",
   "@authErrorRateLimited": {
     "description": "Submission error: the server refused a sign-in or sign-up for too many attempts and said how long to wait. Announced once when it appears, with no countdown: a ticking number would be re-announced every second. The submit button stays enabled during the wait.",
@@ -306,7 +310,7 @@
   },
   "authUnsentChangesNotice": "{count, plural, =1{1 change hasn't reached the server yet. Sign in with the same account to send it.} other{{count} changes haven't reached the server yet. Sign in with the same account to send them.}}",
   "@authUnsentChangesNotice": {
-    "description": "Notice on the sign-in screen after a session ended without the user signing out (the server rejected it, or the app had to sign out to recover) while changes made on this device were still waiting to be sent (#142). Counts the changes and never names the account: on a shared device, the next person may see it. Must not read as an error or say anything was lost. The changes are kept, and signing in with the account that made them sends them.",
+    "description": "Notice on the sign-in screen after a session ended without the user signing out (the server rejected it, or the app had to end it to recover) while changes made on this device were still waiting to be sent (#142). Counts the changes and never names the account: on a shared device, the next person may see it. Must not read as an error or say anything was lost. The changes are kept, and signing in with the account that made them sends them.",
     "placeholders": {
       "count": {
         "type": "int"

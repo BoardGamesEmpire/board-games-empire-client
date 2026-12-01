@@ -127,7 +127,7 @@ void main() {
 
   test('install completes when the drain fails', () async {
     // A throw out of install() aborts scope activation, and the shell
-    // responds by signing the user out. An unreachable server must not do
+    // responds by ending the session. An unreachable server must not do
     // that.
     when(
       () => remote.fetchHouseholds(

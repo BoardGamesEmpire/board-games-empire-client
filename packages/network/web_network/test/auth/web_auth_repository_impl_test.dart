@@ -1378,11 +1378,12 @@ void main() {
       // bool cannot express: the first completion clears it while a second
       // POST is still in flight, reopening the window it exists to close.
       //
-      // Not reachable through today's only caller — `AuthBloc._onSignOut` is
-      // `droppable()`, so a second `AuthSignOutRequested` is dropped while
-      // one is being handled. But `signOut()` is a public interface method
-      // and this class cannot see that property of its caller, which is the
-      // same shape of latent bug #285 itself was about.
+      // Not reachable through today's only caller —
+      // `AuthBloc._onSessionEnd` is `droppable()`, so a second
+      // `AuthSignOutRequested` is dropped while one is being handled. But
+      // `signOut()` is a public interface method and this class cannot see
+      // that property of its caller, which is the same shape of latent bug
+      // #285 itself was about.
       test('an overlapping sign-out keeps the latch raised until the last '
           'revocation settles (#285, raised in review)', () async {
         final first = Completer<Response<String>>();

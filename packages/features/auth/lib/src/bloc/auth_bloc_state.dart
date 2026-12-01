@@ -115,7 +115,7 @@ enum SignOutCause {
   user,
 
   /// Anything the user didn't ask for: the server rejected the session, at
-  /// startup, on revalidation or on any request; the app signed out to
+  /// startup, on revalidation or on any request; the app ended the session to
   /// recover from a failure; or there was no session to begin with.
   ///
   /// The default, because the two ways of getting it wrong differ in cost.
@@ -194,8 +194,10 @@ final class AuthSessionCheckFailed extends AuthBlocState {
   List<Object?> get props => [kind];
 }
 
-/// Why an interactive auth operation (sign-in / register) failed. Each
-/// kind maps to one localized message in the widget layer.
+/// Signed out, with a reason to show on the form: why an interactive auth
+/// operation (sign-in / register) failed, or why a session that was granted
+/// could not start ([AuthFailureSessionNotStarted]). Each kind maps to one
+/// localized message in the widget layer.
 sealed class AuthOperationFailure extends AuthBlocState {
   const AuthOperationFailure();
 }
@@ -297,6 +299,17 @@ final class AuthFailureProviderSignIn extends AuthOperationFailure {
 
   @override
   List<Object?> get props => [reason, retryAfter];
+}
+
+/// The session could not be started in this tab, and ended in this tab only
+/// (#541).
+///
+/// The one kind that answers no submit: the session was granted, here or in
+/// another tab, and what failed is this tab's own start of it. It may be live
+/// in another tab, so the copy must not say the user is signed out everywhere.
+/// A session that ended everywhere lands on [AuthUnauthenticated] alone.
+final class AuthFailureSessionNotStarted extends AuthOperationFailure {
+  const AuthFailureSessionNotStarted();
 }
 
 /// Anything unanticipated (unexpected status, malformed body, …). The

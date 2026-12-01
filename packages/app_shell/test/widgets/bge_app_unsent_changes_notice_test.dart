@@ -73,7 +73,7 @@ class _BoundValuesError implements Exception {
       '("user_id", "recorded_order") VALUES (?, ?), parameters: $userId, 1';
 }
 
-/// Activation always fails, so the shell signs out to recover.
+/// Activation always fails, so the shell ends the session to recover.
 class _ThrowingUserSessionScope implements UserSessionScope {
   @override
   String? get activeUserId => null;
@@ -256,28 +256,38 @@ void main() {
       expect(find.byKey(AuthScreen.unsentChangesNoticeKey), findsNothing);
     });
 
-    testWidgets('the recovery sign-out still leaves the notice, though the '
-        "session's record hadn't landed when it ran", (tester) async {
-      final repo = FakeAuthRepository(initialSession: testAuthResponse());
-      final record = Completer<void>();
-      final notice = _FakeUnsentChangesNotice(unsent: {'u1': 2})
-        ..holdWrites = record;
-      final cubit = buildCubit(
-        repo,
-        notice,
-        sessionScope: _ThrowingUserSessionScope(),
-      );
-      addTearDown(cubit.close);
+    // The session the shell could not start isn't one the user left, however
+    // far its end reached (#541).
+    for (final endScope in SessionEndScope.values) {
+      testWidgets('the recovery from a failed activation still leaves the '
+          "notice (${endScope.name}), though the session's record hadn't "
+          'landed when it ran', (tester) async {
+        final repo = FakeAuthRepository(initialSession: testAuthResponse())
+          ..endScope = endScope;
+        final record = Completer<void>();
+        final notice = _FakeUnsentChangesNotice(unsent: {'u1': 2})
+          ..holdWrites = record;
+        final cubit = buildCubit(
+          repo,
+          notice,
+          sessionScope: _ThrowingUserSessionScope(),
+        );
+        addTearDown(cubit.close);
 
-      await tester.pumpWidget(BgeApp(bootstrapCubit: cubit));
-      await cubit.initialize();
-      await settleRoute(tester);
-      record.complete();
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(BgeApp(bootstrapCubit: cubit));
+        await cubit.initialize();
+        await settleRoute(tester);
+        record.complete();
+        await tester.pumpAndSettle();
 
-      expect(find.byType(AuthScreen), findsOneWidget);
-      expect(find.text(_twoWaiting), findsOneWidget);
-    });
+        expect(find.byType(AuthScreen), findsOneWidget);
+        expect(find.text(_twoWaiting), findsOneWidget);
+        expect(
+          find.byKey(AuthScreen.failureBannerKey),
+          endScope == SessionEndScope.here ? findsOneWidget : findsNothing,
+        );
+      });
+    }
   });
 
   testWidgets('a count that never comes back holds the sign-in screen only '

@@ -865,7 +865,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the recovery sign-out never asks', (tester) async {
+    testWidgets('the recovery from a failed activation never asks', (
+      tester,
+    ) async {
       final auth = countingAuth();
       final queue = _Queue(waiting: 2);
       await pumpApp(
@@ -878,7 +880,8 @@ void main() {
         ),
       );
 
-      expect(auth.signOutCalls, 1);
+      expect(auth.endSessionHereCalls, 1);
+      expect(auth.signOutCalls, 0);
       expect(find.byType(AuthScreen), findsOneWidget);
       expect(dialog, findsNothing);
       expect(queue.reads, 0);

@@ -257,8 +257,8 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// while the second's POST was still in flight, reopening the window this
   /// exists to close. Raised in review on #347.
   ///
-  /// Not reachable through today's only caller — `AuthBloc._onSignOut` is a
-  /// `droppable()` handler, so a second `AuthSignOutRequested` is dropped
+  /// Not reachable through today's only caller — `AuthBloc._onSessionEnd` is
+  /// a `droppable()` handler, so a second `AuthSignOutRequested` is dropped
   /// while one is being handled. That is a property of the caller, though,
   /// and this class cannot see it: [signOut] is a public interface method,
   /// and a latch whose correctness rests on "no caller happens to overlap"
@@ -1827,17 +1827,16 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     // Captured before the reconcile await, mirroring native's capture in
     // `_finalizeCredentialGrant`. Like native, it does not cover the
     // credential POST that preceded it — a deliberate bound, not an
-    // oversight: every dispatcher of `AuthSignOutRequested` is either
+    // oversight: every dispatcher of an `AuthSessionEndEvent` is either
     // unreachable while that POST is in flight or causally downstream of
-    // it. The one UI dispatcher is the home menu's `sign_out` entry
-    // (`HomeMenuEntry` in `bge_app.dart`), reachable only from the
-    // authenticated shell — and `AuthBloc._onSignIn` holds the form on
-    // `AuthLoading` for the whole call, including the body decode #352
-    // added. The one programmatic dispatcher,
+    // it. The one UI dispatcher, of `AuthSignOutRequested`, is the home
+    // menu's `sign_out` entry (`HomeMenuEntry` in `bge_app.dart`), reachable
+    // only from the authenticated shell — and `AuthBloc._onSignIn` holds the
+    // form on `AuthLoading` for the whole call, including the body decode
+    // #352 added. The one programmatic dispatcher,
     // `_AuthScopeState._handleAuthenticated` (`bge_app.dart`), dispatches
-    // `AuthSignOutRequested(cause: SignOutCause.sessionLost)` when
-    // `UserSessionScope.activate` fails, which cannot happen until this
-    // reconcile has already emitted. (Web has
+    // `AuthSessionStartFailed` when `UserSessionScope.activate` fails, which
+    // cannot happen until this reconcile has already emitted. (Web has
     // registered a `UserSessionScope` since #137; the bound above is what
     // holds, not its absence.)
     //
