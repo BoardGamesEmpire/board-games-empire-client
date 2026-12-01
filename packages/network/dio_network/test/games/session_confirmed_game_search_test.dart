@@ -61,47 +61,6 @@ const _forbidden = GamesForbiddenException(
   apiMessage: 'Forbidden resource',
 );
 
-/// A guard whose every question waits for the test to answer it.
-class _HeldGuard implements SessionIdentityGuard {
-  final List<Completer<SessionConfirmation>> _out = [];
-
-  /// How many questions have been asked.
-  int asked = 0;
-
-  /// How many questions are still unanswered.
-  int get out => _out.length;
-
-  @override
-  Future<SessionConfirmation> confirm(String userId) {
-    asked += 1;
-    final question = Completer<SessionConfirmation>();
-    _out.add(question);
-    return question.future;
-  }
-
-  /// Answers the oldest question still out, and lets it be acted on.
-  Future<void> answer(SessionConfirmation answer) {
-    expect(_out, isNotEmpty, reason: 'the guard was not asked');
-    _out.removeAt(0).complete(answer);
-    return pumpEventQueue();
-  }
-}
-
-/// A guard that breaks its promise never to throw, at once or through its
-/// future.
-class _ThrowingGuard implements SessionIdentityGuard {
-  _ThrowingGuard({required this.atOnce});
-
-  final bool atOnce;
-
-  @override
-  Future<SessionConfirmation> confirm(String userId) {
-    final error = StateError('the guard broke');
-    if (atOnce) throw error;
-    return Future.error(error);
-  }
-}
-
 /// One search of a [_ScriptedChannel], whose answers the test gives. It
 /// counts what its listener does.
 class _ScriptedSearch {
@@ -263,11 +222,7 @@ Matcher _isRefusal(SessionConfirmation answer) =>
         .having(
           (e) => e.cause,
           'cause',
-          isA<SessionNotConfirmedException>().having(
-            (e) => e.answer,
-            'answer',
-            answer,
-          ),
+          isSessionNotConfirmed(answer),
         );
 
 /// #666: the session's games search source, which asks whose session it is
@@ -309,7 +264,7 @@ void main() {
 
     test('an answer is held until the guard confirms it, and those behind it '
         'wait their turn', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(channelWith(guard).search('catan'));
       await guard.answer(_confirmed);
 
@@ -326,7 +281,7 @@ void main() {
 
       await guard.answer(_confirmed);
       expect(heard.events, [_first, _second]);
-      expect(guard.asked, 3);
+      expect(guard.asked, hasLength(3));
     });
 
     test('a failure is passed on as it came, then the end', () async {
@@ -345,7 +300,7 @@ void main() {
     });
 
     test('the end passes without a question of its own', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(channelWith(guard).search('catan'));
       await guard.answer(_confirmed);
 
@@ -353,12 +308,12 @@ void main() {
       await pumpEventQueue();
 
       expect(heard.events, ['done']);
-      expect(guard.asked, 1);
+      expect(guard.asked, hasLength(1));
     });
 
     test('an end that comes while an answer is being asked about waits for '
         'it', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(channelWith(guard).search('catan'));
       await guard.answer(_confirmed);
 
@@ -374,7 +329,7 @@ void main() {
 
     test('an end that comes while a failure is being asked about waits for '
         'it', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(channelWith(guard).search('catan'));
       await guard.answer(_confirmed);
 
@@ -423,7 +378,7 @@ void main() {
     });
 
     test('the search is not listened to until the guard answers', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       channelWith(guard).search('catan').listen(null);
       await pumpEventQueue();
 
@@ -452,7 +407,7 @@ void main() {
       test('a guard that throws ${atOnce ? 'at once' : 'through its future'} '
           'has not answered', () async {
         final heard = _Heard(
-          channelWith(_ThrowingGuard(atOnce: atOnce)).search('catan'),
+          channelWith(ThrowingSessionGuard(atOnce: atOnce)).search('catan'),
         );
         await pumpEventQueue();
 
@@ -582,6 +537,20 @@ void main() {
       });
     }
 
+    test('a guard that throws keeps what was shown too', () async {
+      final heard = _Heard(
+        channelWith(ThrowingSessionGuard(confirmFirst: 2)).search('catan'),
+      );
+      await pumpEventQueue();
+
+      search().answers
+        ..add(_shown)
+        ..add(_last);
+      await pumpEventQueue();
+
+      expect(heard.events, [_shown, _shownCutShort, 'done']);
+    });
+
     test('what was shown is kept past an answer passed on after it', () async {
       const more = GameSearchProgress(
         results: GameSearchResults(failedDataGateways: {'bgg'}),
@@ -653,7 +622,7 @@ void main() {
     for (final answer in SessionConfirmation.values) {
       test('while the first question is out, the search is never listened to '
           'when the guard then says ${answer.name}', () async {
-        final guard = _HeldGuard();
+        final guard = HeldSessionGuard();
         final heard = _Heard(channelWith(guard).search('catan'));
         await pumpEventQueue();
 
@@ -667,7 +636,7 @@ void main() {
       test('while a later question is out, the search is cancelled at once '
           'and nothing follows when the guard then says '
           '${answer.name}', () async {
-        final guard = _HeldGuard();
+        final guard = HeldSessionGuard();
         final heard = _Heard(channelWith(guard).search('catan'));
         await guard.answer(_confirmed);
         search().answers
@@ -684,7 +653,11 @@ void main() {
         await guard.answer(answer);
 
         expect(heard.events, isEmpty);
-        expect(guard.asked, 2, reason: 'the second answer is not asked about');
+        expect(
+          guard.asked,
+          hasLength(2),
+          reason: 'the second answer is not asked about',
+        );
       });
     }
 
@@ -741,7 +714,7 @@ void main() {
 
     test('while a question is out, the search goes on once its listener '
         'resumes', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(channelWith(guard).search('catan'));
       await guard.answer(_confirmed);
       search().answers
@@ -754,7 +727,11 @@ void main() {
       await guard.answer(_confirmed);
 
       expect(heard.events, isEmpty);
-      expect(guard.asked, 2, reason: 'the next answer waits unasked');
+      expect(
+        guard.asked,
+        hasLength(2),
+        reason: 'the next answer waits unasked',
+      );
 
       heard.resume();
       await pumpEventQueue();
@@ -766,7 +743,7 @@ void main() {
 
     test('and resumed while a question is out, the search still waits for '
         'it', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(channelWith(guard).search('catan'));
       await guard.answer(_confirmed);
       search().answers
@@ -780,7 +757,7 @@ void main() {
       await pumpEventQueue();
 
       expect(heard.events, isEmpty);
-      expect(guard.asked, 2);
+      expect(guard.asked, hasLength(2));
 
       await guard.answer(_confirmed);
       await guard.answer(_confirmed);
@@ -790,13 +767,13 @@ void main() {
 
     test('while the first question is out, its answers wait for its listener '
         'to resume', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(channelWith(guard).search('catan'))..pause();
       await guard.answer(_confirmed);
       search().answers.add(_first);
       await pumpEventQueue();
 
-      expect(guard.asked, 1);
+      expect(guard.asked, hasLength(1));
 
       heard.resume();
       await pumpEventQueue();
@@ -837,7 +814,7 @@ void main() {
     test(
       'a refusal cancels the search at once, and waits to be heard',
       () async {
-        final guard = _HeldGuard();
+        final guard = HeldSessionGuard();
         final heard = _Heard(channelWith(guard).search('catan'));
         await guard.answer(_confirmed);
         search().answers.add(_first);
@@ -914,7 +891,7 @@ void main() {
 
     test('closed while the first question is out ends the search unheard, '
         'and never listens to it', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final channel = channelWith(guard);
       final heard = _Heard(channel.search('catan'));
       await pumpEventQueue();
@@ -931,7 +908,7 @@ void main() {
 
     test('closed while a later question is out ends the search with no '
         'further answer', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final channel = channelWith(guard);
       final heard = _Heard(channel.search('catan'));
       await guard.answer(_confirmed);
@@ -1082,7 +1059,7 @@ void main() {
 
     test('a search cancelled while a question is out is cancelled on the '
         'server at once', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final heard = _Heard(openOn(guard).search('catan'));
       await guard.answer(_confirmed);
       hear('search:source_done', {'source': 'local'});
@@ -1110,7 +1087,7 @@ void main() {
 
     test('closing cancels the running search, then lets go of the '
         'socket', () async {
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final channel = openOn(guard);
       final heard = _Heard(channel.search('catan'));
       await guard.answer(_confirmed);
@@ -1227,7 +1204,7 @@ void main() {
     }
 
     test('has a guard that throws as a warning, by its type alone', () async {
-      _Heard(channelWith(_ThrowingGuard(atOnce: false)).search('catan'));
+      _Heard(channelWith(ThrowingSessionGuard()).search('catan'));
       await pumpEventQueue();
 
       final [warning, refusal] = records;
@@ -1255,7 +1232,7 @@ void main() {
       expect(records, isEmpty);
 
       inner = _ScriptedChannel();
-      final guard = _HeldGuard();
+      final guard = HeldSessionGuard();
       final left = _Heard(channelWith(guard).search('catan'));
       await pumpEventQueue();
       await left.cancel();

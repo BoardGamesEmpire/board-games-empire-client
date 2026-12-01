@@ -15,45 +15,6 @@ import '../support/counting_adapter.dart';
 
 const _userId = 'user-a';
 
-/// A guard that breaks its promise never to throw.
-class _ThrowingGuard implements SessionIdentityGuard {
-  _ThrowingGuard({this.confirmFirst = 0});
-
-  /// How many questions it confirms before it starts throwing.
-  int confirmFirst;
-
-  @override
-  Future<SessionConfirmation> confirm(String userId) async {
-    if (confirmFirst > 0) {
-      confirmFirst -= 1;
-      return SessionConfirmation.confirmed;
-    }
-    throw StateError('the guard broke');
-  }
-}
-
-/// A guard that holds its answer until a suite releases it.
-class _HeldGuard implements SessionIdentityGuard {
-  _HeldGuard({this.confirmFirst = 0});
-
-  /// How many questions it confirms at once before it holds one.
-  int confirmFirst;
-
-  /// Completes when the held question arrives.
-  final asked = Completer<void>();
-  final answer = Completer<SessionConfirmation>();
-
-  @override
-  Future<SessionConfirmation> confirm(String userId) {
-    if (confirmFirst > 0) {
-      confirmFirst -= 1;
-      return Future.value(SessionConfirmation.confirmed);
-    }
-    asked.complete();
-    return answer.future;
-  }
-}
-
 /// A refusal the gate raised for [answer]: no response, not a timeout, and
 /// the guard's answer as its error.
 Matcher _isRefusal(SessionConfirmation answer) => isA<DioException>()
@@ -62,11 +23,7 @@ Matcher _isRefusal(SessionConfirmation answer) => isA<DioException>()
     .having(
       (e) => e.error,
       'error',
-      isA<SessionNotConfirmedException>().having(
-        (e) => e.answer,
-        'answer',
-        answer,
-      ),
+      isSessionNotConfirmed(answer),
     );
 
 /// The session gate (#587): the two interceptors a web user scope puts around
@@ -197,7 +154,7 @@ void main() {
         final adapter = answering(200);
 
         await expectLater(
-          send(gatedDio(_ThrowingGuard(), adapter)),
+          send(gatedDio(ThrowingSessionGuard(), adapter)),
           throwsA(_isRefusal(SessionConfirmation.unanswered)),
         );
 
@@ -209,7 +166,7 @@ void main() {
         final adapter = answering(200);
 
         await expectLater(
-          send(gatedDio(_ThrowingGuard(confirmFirst: 1), adapter)),
+          send(gatedDio(ThrowingSessionGuard(confirmFirst: 1), adapter)),
           throwsA(_isRefusal(SessionConfirmation.unanswered)),
         );
 
@@ -251,7 +208,7 @@ void main() {
       });
 
       test('cancelled while the guard is asked is never sent', () async {
-        final guard = _HeldGuard();
+        final guard = HeldSessionGuard();
         final adapter = answering(200);
         final cancelToken = CancelToken();
 
@@ -267,12 +224,12 @@ void main() {
             ),
           ),
         );
-        await guard.asked.future;
+        await pumpEventQueue();
+        expect(guard.out, 1);
         cancelToken.cancel();
         await outcome;
 
-        guard.answer.complete(SessionConfirmation.confirmed);
-        await pumpEventQueue();
+        await guard.answer(SessionConfirmation.confirmed);
 
         expect(adapter.calls, 0);
       });
@@ -283,7 +240,7 @@ void main() {
       ]) {
         test('cancelled while the guard is asked about its answer ends as '
             'cancelled, though the guard then says ${answer.name}', () async {
-          final guard = _HeldGuard(confirmFirst: 1);
+          final guard = HeldSessionGuard(confirmFirst: 1);
           final adapter = answering(200);
           final cancelToken = CancelToken();
 
@@ -299,7 +256,8 @@ void main() {
               ),
             ),
           );
-          await guard.asked.future;
+          await pumpEventQueue();
+          expect(guard.out, 1);
           expect(adapter.calls, 1);
           cancelToken.cancel();
           await outcome;
@@ -307,8 +265,7 @@ void main() {
           // The gate still ends its wait, with the caller gone. A refusal
           // nobody was left to hear would reach this test's zone as an
           // uncaught error, and fail it.
-          guard.answer.complete(answer);
-          await pumpEventQueue();
+          await guard.answer(answer);
 
           expect(adapter.calls, 1);
         });
@@ -389,7 +346,7 @@ void main() {
 
     test('and a guard that throws is logged as a warning, by its type '
         'alone', () async {
-      final dio = gatedDio(_ThrowingGuard(), answering(200));
+      final dio = gatedDio(ThrowingSessionGuard(), answering(200));
 
       await expectLater(
         dio.get<String>('/api/things'),

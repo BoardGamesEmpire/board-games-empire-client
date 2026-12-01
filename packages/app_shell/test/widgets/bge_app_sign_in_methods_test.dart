@@ -15,6 +15,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 
 import '../support/active_server_fakes.dart';
+import '../support/fake_user_session_scope.dart';
 import '../support/no_later_recoveries.dart';
 
 class _MockAppBootstrapCubit extends MockCubit<AppBootstrapState>
@@ -34,18 +35,6 @@ class _SwitchableScope implements ActiveServerScope {
 
   @override
   Stream<ActiveServer?> watchActive() => Stream.value(_read());
-}
-
-/// A user scope that holds whoever the shell last activated.
-class _UserSessionScope implements UserSessionScope {
-  @override
-  String? activeUserId;
-
-  @override
-  Future<void> activate(String userId) async => activeUserId = userId;
-
-  @override
-  Future<void> deactivate() async => activeUserId = null;
 }
 
 const _keycloak = OidcStrategy(
@@ -88,7 +77,7 @@ void main() {
   ActiveServer serverWithLease({SessionIdentityGuard? guard}) {
     final base = buildActiveServer(
       FakeAuthRepository(initialSession: testAuthResponse()),
-      userSessionScope: guard == null ? null : _UserSessionScope(),
+      userSessionScope: guard == null ? null : FakeUserSessionScope(),
       sessionIdentityGuard: guard,
     );
     base.container.registerFactory<SessionLease>(() => lease);
@@ -189,7 +178,7 @@ void main() {
       expect(guard.asked, ['u1', 'u1']);
 
       // Another user signs in on the same server container, in a new session.
-      (active.container.get<UserSessionScope>() as _UserSessionScope)
+      (active.container.get<UserSessionScope>() as FakeUserSessionScope)
               .activeUserId =
           'u2';
       lease = FakeSessionLease();
@@ -213,7 +202,7 @@ void main() {
       final guard = ScriptedSessionGuard([SessionConfirmation.confirmed]);
       final router = await pumpSettings(tester, guard: guard);
       final scope =
-          active.container.get<UserSessionScope>() as _UserSessionScope
+          active.container.get<UserSessionScope>() as FakeUserSessionScope
             // The scope holds its lease, and names its user once every
             // installer has run.
             ..activeUserId = null;
@@ -240,7 +229,7 @@ void main() {
       final guard = ScriptedSessionGuard([SessionConfirmation.confirmed]);
       final router = await pumpSettings(tester, guard: guard);
       final scope =
-          active.container.get<UserSessionScope>() as _UserSessionScope
+          active.container.get<UserSessionScope>() as FakeUserSessionScope
             ..activeUserId = null;
       router.go(AppRoutes.settingsSignInMethods);
       await tester.pumpAndSettle();

@@ -25,30 +25,13 @@ import 'package:web_network/web_network.dart' show SessionRemotesInstaller;
 import '../support/counting_adapter.dart';
 import '../support/fake_session_channel.dart';
 import '../support/recording_container.dart';
+import '../support/session_body.dart';
 
 /// Where the repository reads the session: the shared identity's endpoint.
 final String _sessionEndpoint = testServerIdentity().sessionEndpoint;
 
 const _games = '/api/games';
 const _dataGateways = '/api/data-gateways';
-
-/// The session endpoint's answer while the cookie is [userId]'s.
-Map<String, Object?> _sessionOf(String userId) => {
-  'session': {
-    'id': 'sess-$userId',
-    'token': 'tok-$userId',
-    'expiresAt': '2099-01-01T00:00:00.000Z',
-    'userId': userId,
-  },
-  'user': {
-    'id': userId,
-    'name': 'name-$userId',
-    'email': '$userId@example.com',
-    'emailVerified': true,
-    'createdAt': '2024-01-01T00:00:00.000Z',
-    'updatedAt': '2024-01-01T00:00:00.000Z',
-  },
-};
 
 /// A catalog page with nothing on it.
 const Map<String, Object?> _noGames = {
@@ -130,11 +113,7 @@ Matcher _causedByRefusal(SessionConfirmation answer) => isA<DioException>()
     .having(
       (e) => e.error,
       'error',
-      isA<SessionNotConfirmedException>().having(
-        (e) => e.answer,
-        'answer',
-        answer,
-      ),
+      isSessionNotConfirmed(answer),
     );
 
 /// Writes what it sees of each request to a shared list, in order.
@@ -236,7 +215,7 @@ void main() {
 
     /// Signs the tab in as [userId], the cookie its own.
     Future<void> signedInAs(String userId) async {
-      server.json('GET', _sessionEndpoint, _sessionOf(userId));
+      server.json('GET', _sessionEndpoint, sessionBodyOf(userId));
       await auth().getSession();
       expect(sessionIs(userId), isTrue);
     }
@@ -244,7 +223,7 @@ void main() {
     /// Another tab signs in as [userId]: the cookie moves, this tab hears of
     /// it, and its re-read finds the new user.
     Future<void> anotherTabSignsInAs(String userId) async {
-      server.json('GET', _sessionEndpoint, _sessionOf(userId));
+      server.json('GET', _sessionEndpoint, sessionBodyOf(userId));
       channel.deliver(SessionChange.signedIn);
       await pollUntil(
         () => sessionIs(userId),
@@ -334,7 +313,7 @@ void main() {
       await pumpEventQueue();
       expect(server.requestsTo('GET', _games), isEmpty);
 
-      read.complete(ScriptedResponse.json(_sessionOf('user-a')));
+      read.complete(ScriptedResponse.json(sessionBodyOf('user-a')));
       final page = await fetched;
 
       expect(page.items, isEmpty);
