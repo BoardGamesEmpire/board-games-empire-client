@@ -148,7 +148,7 @@ void main() {
   });
 
   test('install completes when the hydrate fails', () async {
-    // A throw out of install() aborts activation, which signs the user out.
+    // A throw out of install() aborts activation, which ends the session.
     register();
     remote.respond = (_) => _offline();
 

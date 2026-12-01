@@ -116,7 +116,8 @@ enum SignOutCause {
 
   /// Anything the user didn't ask for: the server rejected the session, at
   /// startup, on revalidation or on any request; the app ended the session to
-  /// recover from a failure; or there was no session to begin with.
+  /// recover from a failure; or there was no session to begin with. On web
+  /// that recovery ends the session in this tab only (#541).
   ///
   /// The default, because the two ways of getting it wrong differ in cost.
   /// An emit site that forgets to say keeps a notice the user can read

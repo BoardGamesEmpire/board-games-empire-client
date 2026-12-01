@@ -437,7 +437,7 @@ void main() {
       'a composition with no rehydrator still installs and drains',
       () async {
         // Nothing registers the seam on web (#137), and shell tests compose
-        // containers without it. A throw here would sign the user out.
+        // containers without it. A throw here would end the session.
         when(
           () => remote.fetchHouseholds(
             page: any(named: 'page'),

@@ -39,8 +39,26 @@ the browser build does not depend on.
 - **`WebDioFactory`** — enables `withCredentials` so the browser sends the
   session cookie, and passes no token interceptor. The base URL comes from
   the address bar via `Uri.base.origin`, not from `ServerConfig.serverUrl`.
-- **`WebAuthRepositoryImpl`** — cookie-only auth. `getCachedSession`
-  delegates to `getSession`, because an httpOnly cookie is opaque to Dart.
+- **`WebAuthRepositoryImpl`** — cookie-only auth. `getCachedSession` returns
+  the in-memory session alone, because an httpOnly cookie is opaque to Dart
+  and nothing else is persisted (#284). `endSessionHere()` (#541) ends the
+  session in this tab only: the sign-out latch goes up, with no revocation
+  and no broadcast. The shell uses it when a session fails to start, so one
+  tab's failure doesn't sign the others out. A sign-in newer than that
+  session is read rather than latched over.
+- **`WebSessionMonitor`** (#432) — keeps each tab in step with the cookie
+  every tab of the origin shares. It re-reads the session when the page
+  regains attention, and on what other tabs say over a `SessionChannel`:
+  - `signedIn`, from a sign-in: the tab reads the cookie.
+  - `signedOut`, from a sign-out: the tab ends its session and latches. Sent
+    again when a revocation succeeds after a newer grant.
+  - `cookieCleared` (#552), after every successful revocation: the tab reads
+    the cookie, unless it is latched already, when the read would only be
+    refused. It never latches, so it is right however late it arrives.
+
+  Each of these that asks for a read while the repository has a session read
+  of its own out is owed it, and paid once those reads settle, failed or not
+  (#552). A return to the page during the startup check asks for none.
 - **`WebActiveServerScope`** — a constant single-value `ActiveServerScope`:
   `active` is always non-null and `watchActive` replays that one value and
   never emits again. Deliberately not a degenerate orchestrator, and

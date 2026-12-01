@@ -63,9 +63,11 @@ import 'package:web_network/src/auth/session_channel.dart';
 /// Every tab holds its own copy of this class over one cookie, so a sign-in
 /// or sign-out in one tab changes the session under all the others. This
 /// class announces its own on [localChanges], and takes another tab's
-/// through [signedOutInAnotherTab] and [signedInInAnotherTab].
-/// `WebSessionMonitor` carries both between tabs and decides when to re-read
-/// the session.
+/// through [signedOutInAnotherTab], [signedInInAnotherTab] and
+/// [cookieClearedInAnotherTab] (a revocation that deleted the cookie, #552).
+/// `WebSessionMonitor` carries them between tabs and decides when to re-read
+/// the session. A session ended in this tab only ([endSessionHere], #541) is
+/// not announced: the cookie is still live for the other tabs.
 ///
 /// ## Provider sign-in (#583)
 ///
@@ -258,8 +260,9 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// exists to close. Raised in review on #347.
   ///
   /// Not reachable through today's only caller — `AuthBloc._onSessionEnd` is
-  /// a `droppable()` handler, so a second `AuthSignOutRequested` is dropped
-  /// while one is being handled. That is a property of the caller, though,
+  /// a `droppable()` handler, shared by `AuthSignOutRequested` and
+  /// `AuthSessionStartFailed`, so a second of either is dropped while one is
+  /// being handled. That is a property of the caller, though,
   /// and this class cannot see it: [signOut] is a public interface method,
   /// and a latch whose correctness rests on "no caller happens to overlap"
   /// is the same shape of latent bug this field was added to fix.
@@ -572,10 +575,12 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
 
   /// [getSession] without the #285 sign-out latch.
   ///
-  /// Only for `_reconcileCredentialGrant` and [_settleAfterLateRevocation] —
-  /// see the latch's rationale in [getSession]. The [_sessionEpoch] guards
-  /// below still apply, so a sign-out that lands *during* this read is still
-  /// honoured.
+  /// [getSession] (through `_readSession`) and [rereadSession] call it after
+  /// checking the latch themselves. Only `_reconcileRead`, for
+  /// `_reconcileCredentialGrant`, and [_settleAfterLateRevocation] call it
+  /// past the latch — see the latch's rationale in [_refusingSessionReads].
+  /// The [_sessionEpoch] guards below still apply, so a sign-out that lands
+  /// *during* this read is still honoured.
   ///
   /// [grantsAtEntry] adds the other half of that rule, for callers whose read
   /// a credential grant can outrun. [_sessionEpoch] counts session ends here
