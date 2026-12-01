@@ -544,7 +544,7 @@
   },
   "notificationGameNominatedTitle": "{gameName} was nominated for {eventTitle}",
   "@notificationGameNominatedTitle": {
-    "description": "Title of a notification telling the user that someone nominated a game for an event they are going to, so it can be voted on. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it. {eventTitle} is the event's title as the server gives it.",
+    "description": "Title of a notification telling the user that someone nominated a game for an event they are going to, so it can be voted on. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it, followed by its subtitle when it has one, which tells two editions of a game apart. {eventTitle} is the event's title as the server gives it.",
     "placeholders": {
       "gameName": {
         "type": "String",
@@ -558,7 +558,7 @@
   },
   "notificationGameNominationApprovedTitle": "Your nomination of {gameName} was approved",
   "@notificationGameNominationApprovedTitle": {
-    "description": "Title of a notification telling the user that a game they nominated for an event was approved by someone who runs the event, so the game is on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it. The server doesn't send the event's title with it.",
+    "description": "Title of a notification telling the user that a game they nominated for an event was approved by someone who runs the event, so the game is on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it, followed by its subtitle when it has one, which tells two editions of a game apart. The server doesn't send the event's title with it.",
     "placeholders": {
       "gameName": {
         "type": "String",
@@ -568,7 +568,7 @@
   },
   "notificationGameNominationRejectedTitle": "Your nomination of {gameName} was turned down",
   "@notificationGameNominationRejectedTitle": {
-    "description": "Title of a notification telling the user that a game they nominated for an event was turned down by someone who runs the event, so the game is not on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it. The server doesn't send the event's title with it.",
+    "description": "Title of a notification telling the user that a game they nominated for an event was turned down by someone who runs the event, so the game is not on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it, followed by its subtitle when it has one, which tells two editions of a game apart. The server doesn't send the event's title with it.",
     "placeholders": {
       "gameName": {
         "type": "String",
@@ -578,7 +578,7 @@
   },
   "notificationGameNominationPassedTitle": "Your nomination of {gameName} passed the vote",
   "@notificationGameNominationPassedTitle": {
-    "description": "Title of a notification telling the user that the attendees voted for a game they nominated for an event, so the game is on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it. The server doesn't send the event's title with it.",
+    "description": "Title of a notification telling the user that the attendees voted for a game they nominated for an event, so the game is on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it, followed by its subtitle when it has one, which tells two editions of a game apart. The server doesn't send the event's title with it.",
     "placeholders": {
       "gameName": {
         "type": "String",
@@ -588,7 +588,7 @@
   },
   "notificationGameNominationFailedTitle": "Your nomination of {gameName} didn't pass the vote",
   "@notificationGameNominationFailedTitle": {
-    "description": "Title of a notification telling the user that the attendees voted against a game they nominated for an event, so the game is not on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it. The server doesn't send the event's title with it.",
+    "description": "Title of a notification telling the user that the attendees voted against a game they nominated for an event, so the game is not on the lineup. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it, followed by its subtitle when it has one, which tells two editions of a game apart. The server doesn't send the event's title with it.",
     "placeholders": {
       "gameName": {
         "type": "String",
@@ -598,7 +598,7 @@
   },
   "notificationGameNominationQuorumNotMetTitle": "Too few people voted on your nomination of {gameName}",
   "@notificationGameNominationQuorumNotMetTitle": {
-    "description": "Title of a notification telling the user that voting on a game they nominated for an event ended without enough attendees voting, so the game is not on the lineup, whatever the votes said. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it. The server doesn't send the event's title with it.",
+    "description": "Title of a notification telling the user that voting on a game they nominated for an event ended without enough attendees voting, so the game is not on the lineup, whatever the votes said. Tapping it opens the event on the nominations of its Games tab. {gameName} is the game's title as the server gives it, followed by its subtitle when it has one, which tells two editions of a game apart. The server doesn't send the event's title with it.",
     "placeholders": {
       "gameName": {
         "type": "String",

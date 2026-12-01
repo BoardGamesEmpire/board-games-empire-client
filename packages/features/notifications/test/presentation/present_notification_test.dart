@@ -1013,20 +1013,25 @@ void main() {
       'nominationId': 'n9',
       'nominatedGameTitle': 'Catan',
     };
-    const outcomes = {
-      'GameNominationApproved': 'Your nomination of Catan was approved',
-      'GameNominationRejected': 'Your nomination of Catan was turned down',
-      'GameNominationPassed': 'Your nomination of Catan passed the vote',
-      'GameNominationFailed': "Your nomination of Catan didn't pass the vote",
-      'GameNominationQuorumNotMet':
-          'Too few people voted on your nomination of Catan',
+    // Each outcome, with the title it words for a game name.
+    final outcomes = <String, String Function(String)>{
+      'GameNominationApproved': (name) =>
+          'Your nomination of $name was approved',
+      'GameNominationRejected': (name) =>
+          'Your nomination of $name was turned down',
+      'GameNominationPassed': (name) =>
+          'Your nomination of $name passed the vote',
+      'GameNominationFailed': (name) =>
+          "Your nomination of $name didn't pass the vote",
+      'GameNominationQuorumNotMet': (name) =>
+          'Too few people voted on your nomination of $name',
     };
 
-    for (final MapEntry(:key, :value) in outcomes.entries) {
+    for (final MapEntry(:key, value: title) in outcomes.entries) {
       test('$key words the outcome and opens the nominations', () {
         final presentation = present(key, outcomePayload);
 
-        expect(presentation.title, value);
+        expect(presentation.title, title('Catan'));
         expect(presentation.detail, isNull);
         expect(presentation.quote, isNull);
         expect(presentation.target, target);
@@ -1059,6 +1064,77 @@ void main() {
       expect(titles, hasLength(outcomes.length));
       expect(icons, hasLength(outcomes.length));
     });
+
+    // Each of the six types, with the payload it comes with and the title it
+    // words for a game name.
+    final nominations =
+        <String, (Map<String, Object?>, String Function(String))>{
+          'GameNominated': (
+            eventPayload,
+            (name) => '$name was nominated for Friday Night Games',
+          ),
+          for (final MapEntry(:key, :value) in outcomes.entries)
+            key: (outcomePayload, value),
+        };
+
+    for (final MapEntry(:key, value: (payload, title)) in nominations.entries) {
+      Map<String, Object?> withSubtitle(Object? subtitle) => {
+        ...payload,
+        'nominatedGameSubtitle': subtitle,
+      };
+
+      test('$key with a subtitle names the game with it', () {
+        final presentation = present(key, withSubtitle('Seafarers'));
+
+        expect(presentation.title, title('Catan: Seafarers'));
+        expect(presentation.target, target);
+      });
+
+      test('$key with a null, blank or missing subtitle names the title '
+          'alone', () {
+        for (final subtitle in <Object?>[null, '', '  ']) {
+          expect(
+            present(key, withSubtitle(subtitle)).title,
+            title('Catan'),
+            reason: '$subtitle',
+          );
+        }
+        expect(present(key, payload).title, title('Catan'));
+      });
+
+      test('$key puts the subtitle in unchanged', () {
+        final presentation = present(key, withSubtitle(' {2nd} <i>ed.</i> '));
+
+        expect(presentation.title, title('Catan:  {2nd} <i>ed.</i> '));
+      });
+
+      test('$key with a subtitle that is not a string is a plain row, or '
+          "the server's text", () {
+        const message = NotificationMessage(
+          title: 'Server title',
+          body: 'Server body',
+        );
+        for (final subtitle in <Object?>[
+          4,
+          true,
+          ['a'],
+          {'a': 1},
+        ]) {
+          expect(
+            present(key, withSubtitle(subtitle)),
+            plain,
+            reason: '$subtitle',
+          );
+          final worded = present(
+            key,
+            withSubtitle(subtitle),
+            message: message,
+          );
+          expect(worded.title, 'Server title', reason: '$subtitle');
+          expect(worded.quote, 'Server body', reason: '$subtitle');
+        }
+      });
+    }
   });
 
   group('lineup notifications', () {
