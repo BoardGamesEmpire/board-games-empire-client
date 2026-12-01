@@ -40,10 +40,15 @@ void main() {
 
     sender
       ..post(SessionChange.signedOut)
+      ..post(SessionChange.cookieCleared)
       ..post(SessionChange.signedIn);
     await settle();
 
-    expect(heardByReceiver, [SessionChange.signedOut, SessionChange.signedIn]);
+    expect(heardByReceiver, [
+      SessionChange.signedOut,
+      SessionChange.cookieCleared,
+      SessionChange.signedIn,
+    ]);
     expect(heardBySender, isEmpty);
   });
 

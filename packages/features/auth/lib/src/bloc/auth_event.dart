@@ -89,18 +89,36 @@ final class AuthRegisterRequested extends AuthEvent {
   }
 }
 
-final class AuthSignOutRequested extends AuthEvent {
-  const AuthSignOutRequested({this.cause = SignOutCause.user});
+/// Ends this client's session.
+///
+/// One family, so one `droppable()` handler: whichever end is running, a
+/// second of either kind is dropped (#541).
+sealed class AuthSessionEndEvent extends AuthEvent {
+  const AuthSessionEndEvent();
 
   /// Carried through to the `AuthUnauthenticated` this produces (#142).
-  /// Defaults to [SignOutCause.user]: every dispatch but one is the user's
-  /// own. The exception is the shell's recovery from a failed user-scope
-  /// activation, which passes [SignOutCause.sessionLost]: the user didn't
-  /// ask for that one either (#142).
-  final SignOutCause cause;
+  SignOutCause get cause;
+}
+
+/// The user asked to sign out.
+final class AuthSignOutRequested extends AuthSessionEndEvent {
+  const AuthSignOutRequested();
 
   @override
-  List<Object?> get props => [cause];
+  SignOutCause get cause => SignOutCause.user;
+}
+
+/// The shell could not start the session this client was given: its
+/// user-scope activation failed (#541).
+///
+/// Ends the session without ending it in any other web tab, where it may have
+/// started fine. The user didn't ask for it, so the cause is
+/// [SignOutCause.sessionLost] (#142).
+final class AuthSessionStartFailed extends AuthSessionEndEvent {
+  const AuthSessionStartFailed();
+
+  @override
+  SignOutCause get cause => SignOutCause.sessionLost;
 }
 
 /// Internal — re-checks a session that was entered without server

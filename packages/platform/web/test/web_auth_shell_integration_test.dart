@@ -69,6 +69,13 @@ class _FakeAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<SessionEndScope> endSessionHere() async {
+    _session = null;
+    _setState(const AuthStateUnauthenticated());
+    return SessionEndScope.here;
+  }
+
+  @override
   Future<AuthResponse> signIn({
     required String email,
     required String password,

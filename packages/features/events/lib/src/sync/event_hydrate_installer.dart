@@ -40,10 +40,10 @@ import 'package:observability/observability.dart';
 ///
 /// ## Nothing here may throw
 ///
-/// A throw from [install] aborts activation, and the shell converges that to
-/// a sign-out. So the hydrate is started **unawaited**, keeping the network
-/// off the sign-in path; the screens render from the cache regardless. And a
-/// missing collaborator is a no-op rather than a resolution failure.
+/// A throw from [install] aborts activation, and the shell ends the session.
+/// So the hydrate is started **unawaited**, keeping the network off the
+/// sign-in path; the screens render from the cache regardless. And a missing
+/// collaborator is a no-op rather than a resolution failure.
 /// `HouseholdHydrateInstaller` records which compositions can reach that
 /// guard. Both network installers register the event remote unconditionally
 /// (#496), so no shipping one does.

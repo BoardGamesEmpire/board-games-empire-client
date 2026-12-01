@@ -13,14 +13,15 @@ import 'package:models/dto.dart';
 
 import '../support/auth_test_fixtures.dart';
 
-/// Lets a `blocTest` `build` hand its sign-out gate to `act` (#280).
-Completer<void>? _signOutGate;
+/// Lets a `blocTest` `build` hand the gate its session end waits on, a
+/// sign-out or a session that failed to start, to `act` (#280, #541).
+Completer<void>? _endGate;
 
 void main() {
   late MockAuthRepository mockRepo;
 
   setUp(() {
-    _signOutGate = null;
+    _endGate = null;
     mockRepo = MockAuthRepository();
     when(() => mockRepo.watchAuthState())
         .thenAnswer((_) => const Stream.empty());
@@ -840,7 +841,7 @@ void main() {
 
       // ── #280: the terminal emit must not clobber a live session ─────
       //
-      // `_onSignIn` and `_onSignOut` are separate droppable handlers, so
+      // `_onSignIn` and `_onSessionEnd` are separate droppable handlers, so
       // they interleave freely. Both repositories publish unauthenticated
       // BEFORE signOut() resolves, so the gate shows the sign-in form
       // while the sign-out is still in flight — on web, for as long as the
@@ -861,7 +862,7 @@ void main() {
             ),
           ).thenAnswer((_) async => testAuthResponse());
           // Handed to `act` through the closure below.
-          _signOutGate = signOutGate;
+          _endGate = signOutGate;
           return AuthBloc(authRepository: mockRepo);
         },
         act: (b) async {
@@ -877,7 +878,7 @@ void main() {
           );
           await Future<void>.delayed(Duration.zero);
           // Only now does the revocation POST come back.
-          _signOutGate!.complete();
+          _endGate!.complete();
           await Future<void>.delayed(Duration.zero);
         },
         verify: (b) => expect(b.state, isA<AuthAuthenticated>()),
@@ -889,14 +890,14 @@ void main() {
         build: () {
           final signOutGate = Completer<void>();
           when(() => mockRepo.signOut()).thenAnswer((_) => signOutGate.future);
-          _signOutGate = signOutGate;
+          _endGate = signOutGate;
           return AuthBloc(authRepository: mockRepo);
         },
         seed: () => AuthAuthenticated(session: testAuthResponse()),
         act: (b) async {
           b.add(const AuthSignOutRequested());
           await Future<void>.delayed(Duration.zero);
-          _signOutGate!.complete();
+          _endGate!.complete();
           await Future<void>.delayed(Duration.zero);
         },
         expect: () => [
@@ -917,7 +918,7 @@ void main() {
               password: any(named: 'password'),
             ),
           ).thenThrow(const AuthInvalidCredentialsException());
-          _signOutGate = signOutGate;
+          _endGate = signOutGate;
           return AuthBloc(authRepository: mockRepo);
         },
         act: (b) async {
@@ -927,13 +928,268 @@ void main() {
             const AuthSignInRequested(email: 'u1@example.com', password: 'x'),
           );
           await Future<void>.delayed(Duration.zero);
-          _signOutGate!.complete();
+          _endGate!.complete();
           await Future<void>.delayed(Duration.zero);
         },
         verify: (b) => expect(
           b.state,
           const AuthUnauthenticated(cause: SignOutCause.user),
         ),
+      );
+    });
+
+    // The shell's recovery from a session whose services could not be started
+    // (#541). On web it ends the session in this tab alone, and the form says
+    // why; on native the session ends everywhere, with no more said than a
+    // sign-out says.
+    group('AuthSessionStartFailed', () {
+      late StreamController<AuthState> repoStates;
+      // Not `blocTest`'s `errors:`, which would let a handler stranded on
+      // AuthLoading pass: see `recordBlocErrors`.
+      late List<Object> reported;
+
+      setUp(() {
+        reported = recordBlocErrors();
+        repoStates = StreamController<AuthState>.broadcast();
+        addTearDown(repoStates.close);
+        when(() => mockRepo.watchAuthState())
+            .thenAnswer((_) => repoStates.stream);
+      });
+
+      /// Ends as the web repository does: unauthenticated before the first
+      /// await, and [scope] once [gate], if any, opens.
+      void stubEnd(SessionEndScope scope, {Future<void>? gate}) =>
+          when(() => mockRepo.endSessionHere()).thenAnswer((_) async {
+            repoStates.add(const AuthStateUnauthenticated());
+            if (gate != null) await gate;
+            return scope;
+          });
+
+      AuthBloc build() => AuthBloc(authRepository: mockRepo);
+
+      AuthBlocState signedIn() =>
+          AuthAuthenticated(session: testAuthResponse());
+
+      // Pins the cause itself, not whatever the default is.
+      // ignore: avoid_redundant_argument_values
+      const lost = AuthUnauthenticated(cause: SignOutCause.sessionLost);
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'a session that fails to start ends here: unauthenticated, then the '
+        'reason',
+        build: () {
+          stubEnd(SessionEndScope.here);
+          return build();
+        },
+        seed: signedIn,
+        act: (b) => b.add(const AuthSessionStartFailed()),
+        expect: () => const [
+          AuthLoading(),
+          lost,
+          AuthFailureSessionNotStarted(),
+        ],
+        verify: (_) {
+          verify(() => mockRepo.endSessionHere()).called(1);
+          verifyNever(() => mockRepo.signOut());
+        },
+      );
+
+      // The mirror and the handler land in either order, and the states are
+      // the same.
+      blocTest<AuthBloc, AuthBlocState>(
+        "the repository's unauthenticated arriving before the end resolves "
+        'changes nothing that is seen',
+        build: () {
+          final gate = _endGate = Completer<void>();
+          stubEnd(SessionEndScope.here, gate: gate.future);
+          return build();
+        },
+        seed: signedIn,
+        act: (b) async {
+          b.add(const AuthSessionStartFailed());
+          await pumpEventQueue();
+          expect(b.state, lost, reason: 'the mirror landed first');
+          _endGate!.complete();
+        },
+        expect: () => const [
+          AuthLoading(),
+          lost,
+          AuthFailureSessionNotStarted(),
+        ],
+      );
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'one that ended everywhere gives no reason',
+        build: () {
+          stubEnd(SessionEndScope.everywhere);
+          return build();
+        },
+        seed: signedIn,
+        act: (b) => b.add(const AuthSessionStartFailed()),
+        expect: () => const [AuthLoading(), lost],
+        verify: (_) => verifyNever(() => mockRepo.signOut()),
+      );
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'one whose end throws still lands unauthenticated',
+        build: () {
+          when(() => mockRepo.endSessionHere()).thenAnswer((_) async {
+            repoStates.add(const AuthStateUnauthenticated());
+            throw const AuthSignOutPersistenceException(
+              cause: 'secure storage clear failed',
+            );
+          });
+          return build();
+        },
+        seed: signedIn,
+        act: (b) => b.add(const AuthSessionStartFailed()),
+        expect: () => const [AuthLoading(), lost],
+        verify: (_) =>
+            expect(reported, [isA<AuthSignOutPersistenceException>()]),
+      );
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'a sign-in that lands meanwhile is kept, with no reason over it',
+        build: () {
+          final gate = _endGate = Completer<void>();
+          stubEnd(SessionEndScope.here, gate: gate.future);
+          return build();
+        },
+        seed: signedIn,
+        act: (b) async {
+          b.add(const AuthSessionStartFailed());
+          await pumpEventQueue();
+          // Another tab's sign-in, which the repository reports.
+          repoStates.add(AuthStateAuthenticated(session: testAuthResponse()));
+          await pumpEventQueue();
+          _endGate!.complete();
+        },
+        expect: () => [const AuthLoading(), lost, signedIn()],
+      );
+
+      // A session read while signed out says it again: the web page regaining
+      // focus, or another tab clearing the cookie.
+      blocTest<AuthBloc, AuthBlocState>(
+        'a repository unauthenticated afterwards keeps the reason',
+        build: () {
+          stubEnd(SessionEndScope.here);
+          return build();
+        },
+        seed: signedIn,
+        act: (b) async {
+          b.add(const AuthSessionStartFailed());
+          await pumpEventQueue();
+          repoStates.add(const AuthStateUnauthenticated());
+        },
+        expect: () => const [
+          AuthLoading(),
+          lost,
+          AuthFailureSessionNotStarted(),
+        ],
+      );
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'a session another tab signs in afterwards replaces the reason',
+        build: () {
+          stubEnd(SessionEndScope.here);
+          return build();
+        },
+        seed: signedIn,
+        act: (b) async {
+          b.add(const AuthSessionStartFailed());
+          await pumpEventQueue();
+          repoStates.add(AuthStateAuthenticated(session: testAuthResponse()));
+        },
+        expect: () => [
+          const AuthLoading(),
+          lost,
+          const AuthFailureSessionNotStarted(),
+          signedIn(),
+        ],
+      );
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'a sign-out while it is ending is dropped',
+        build: () {
+          final gate = _endGate = Completer<void>();
+          stubEnd(SessionEndScope.here, gate: gate.future);
+          when(() => mockRepo.signOut()).thenAnswer((_) async {});
+          return build();
+        },
+        seed: signedIn,
+        act: (b) async {
+          b.add(const AuthSessionStartFailed());
+          await pumpEventQueue();
+          b.add(const AuthSignOutRequested());
+          await pumpEventQueue();
+          _endGate!.complete();
+        },
+        expect: () => const [
+          AuthLoading(),
+          lost,
+          AuthFailureSessionNotStarted(),
+        ],
+        verify: (_) => verifyNever(() => mockRepo.signOut()),
+      );
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'and one that fails to start during a sign-out is dropped',
+        build: () {
+          final gate = _endGate = Completer<void>();
+          stubEnd(SessionEndScope.here);
+          when(() => mockRepo.signOut()).thenAnswer((_) {
+            repoStates.add(const AuthStateUnauthenticated());
+            return gate.future;
+          });
+          return build();
+        },
+        seed: signedIn,
+        act: (b) async {
+          b.add(const AuthSignOutRequested());
+          await pumpEventQueue();
+          b.add(const AuthSessionStartFailed());
+          await pumpEventQueue();
+          _endGate!.complete();
+        },
+        expect: () => const [
+          AuthLoading(),
+          AuthUnauthenticated(cause: SignOutCause.user),
+        ],
+        verify: (_) => verifyNever(() => mockRepo.endSessionHere()),
+      );
+
+      // Droppable only while one runs: the end is over once it has landed.
+      blocTest<AuthBloc, AuthBlocState>(
+        'a session that fails to start again, after a sign-in, says so again',
+        build: () {
+          stubEnd(SessionEndScope.here);
+          return build();
+        },
+        seed: signedIn,
+        act: (b) async {
+          b.add(const AuthSessionStartFailed());
+          await pumpEventQueue();
+          repoStates.add(AuthStateAuthenticated(session: testAuthResponse()));
+          await pumpEventQueue();
+          b.add(const AuthSessionStartFailed());
+        },
+        expect: () => [
+          const AuthLoading(),
+          lost,
+          const AuthFailureSessionNotStarted(),
+          signedIn(),
+          const AuthLoading(),
+          lost,
+          const AuthFailureSessionNotStarted(),
+        ],
+      );
+
+      blocTest<AuthBloc, AuthBlocState>(
+        'the reason is retired like any other failure',
+        build: build,
+        seed: () => const AuthFailureSessionNotStarted(),
+        act: (b) => b.add(const AuthFailureCleared()),
+        expect: () => const [lost],
       );
     });
 
@@ -954,23 +1210,6 @@ void main() {
         ],
       );
 
-      blocTest<AuthBloc, AuthBlocState>(
-        'a sign-out the app runs to recover lands with cause sessionLost',
-        build: () {
-          when(() => mockRepo.signOut()).thenAnswer((_) async {});
-          return AuthBloc(authRepository: mockRepo);
-        },
-        seed: () => AuthAuthenticated(session: testAuthResponse()),
-        act: (b) =>
-            b.add(const AuthSignOutRequested(cause: SignOutCause.sessionLost)),
-        expect: () => [
-          const AuthLoading(),
-          // Pins the cause itself, not whatever the default is.
-          // ignore: avoid_redundant_argument_values
-          const AuthUnauthenticated(cause: SignOutCause.sessionLost),
-        ],
-      );
-
       // Both repositories publish unauthenticated BEFORE signOut() resolves
       // (#280), so the mirror reaches the bloc while the sign-out is still
       // in flight. Labelled a loss, it would reach the shell first.
@@ -987,14 +1226,14 @@ void main() {
             repoStates.add(const AuthStateUnauthenticated());
             return signOutGate.future;
           });
-          _signOutGate = signOutGate;
+          _endGate = signOutGate;
           return AuthBloc(authRepository: mockRepo);
         },
         seed: () => AuthAuthenticated(session: testAuthResponse()),
         act: (b) async {
           b.add(const AuthSignOutRequested());
           await Future<void>.delayed(Duration.zero);
-          _signOutGate!.complete();
+          _endGate!.complete();
           await Future<void>.delayed(Duration.zero);
         },
         expect: () => [
@@ -1017,7 +1256,7 @@ void main() {
             session.complete(null);
             return signOutGate.future;
           });
-          _signOutGate = signOutGate;
+          _endGate = signOutGate;
           return AuthBloc(authRepository: mockRepo, revalidationInterval: null);
         },
         seed: () => AuthAuthenticated(
@@ -1029,7 +1268,7 @@ void main() {
           await Future<void>.delayed(Duration.zero);
           b.add(const AuthSignOutRequested());
           await Future<void>.delayed(Duration.zero);
-          _signOutGate!.complete();
+          _endGate!.complete();
           await Future<void>.delayed(Duration.zero);
         },
         expect: () => [
@@ -1299,6 +1538,63 @@ void main() {
             // Pins the cause itself, not whatever the default is.
             // ignore: avoid_redundant_argument_values
             const AuthUnauthenticated(cause: SignOutCause.sessionLost),
+          ],
+        );
+
+        // On web the page regaining focus re-reads the session after a check
+        // that failed (#552), so the check's answer can come through here.
+        blocTest<AuthBloc, AuthBlocState>(
+          'a provider-return failure at startup outlives a check that failed, '
+          'for the repository unauthenticated that answers it',
+          build: () {
+            when(() => mockRepo.getSession())
+                .thenThrow(const AuthNetworkException(message: 'offline'));
+            when(() => mockRepo.restoreCachedSession())
+                .thenAnswer((_) async => null);
+            when(() => mockRepo.takeProviderSignInReturn()).thenReturn(
+              const AuthProviderSignInException(
+                ProviderSignInFailureReason.accountNotLinked,
+              ),
+            );
+            return AuthBloc(authRepository: mockRepo);
+          },
+          act: (b) async {
+            b.add(const AuthSessionCheckRequested());
+            await pumpEventQueue();
+            repoStates.add(const AuthStateUnauthenticated());
+          },
+          expect: () => [
+            const AuthSessionCheckInProgress(),
+            const AuthSessionCheckFailed(
+              kind: SessionCheckFailureKind.unreachable,
+            ),
+            const AuthFailureProviderSignIn(
+              ProviderSignInFailureReason.accountNotLinked,
+            ),
+          ],
+        );
+
+        blocTest<AuthBloc, AuthBlocState>(
+          'a check that failed is answered by the session the repository '
+          'finds later (#552)',
+          build: () {
+            when(() => mockRepo.getSession())
+                .thenThrow(const AuthNetworkException(message: 'offline'));
+            when(() => mockRepo.restoreCachedSession())
+                .thenAnswer((_) async => null);
+            return AuthBloc(authRepository: mockRepo);
+          },
+          act: (b) async {
+            b.add(const AuthSessionCheckRequested());
+            await pumpEventQueue();
+            repoStates.add(AuthStateAuthenticated(session: testAuthResponse()));
+          },
+          expect: () => [
+            const AuthSessionCheckInProgress(),
+            const AuthSessionCheckFailed(
+              kind: SessionCheckFailureKind.unreachable,
+            ),
+            AuthAuthenticated(session: testAuthResponse()),
           ],
         );
 

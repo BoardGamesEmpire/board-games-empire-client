@@ -841,7 +841,7 @@ void main() {
       // Scope deactivation disposes the repository; the next write throws
       // StateError from checkNotDisposed(). That must not escape into
       // scope activation, which treats a throw as a wiring failure and
-      // signs the user out.
+      // ends the session.
       when(() => remote.fetchHouseholds(limit: 2)).thenAnswer(
         (_) async =>
             _page(ids: ['h-1'], page: 1, limit: 2, total: 5, hasMore: true),

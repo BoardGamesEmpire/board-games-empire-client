@@ -38,9 +38,9 @@ enum HydrateOutcome {
 ///
 /// This runs from user-session scope activation, which is the bootstrap
 /// gate: a throw out of an installer aborts activation, and the shell
-/// responds by logging, dispatching `AuthSignOutRequested` and refusing to
+/// responds by logging, dispatching `AuthSessionStartFailed` and refusing to
 /// advance (see `_AuthScope._handleAuthenticated`). An escaping error would
-/// therefore turn *server unreachable* into *forced sign-out*, on the exact
+/// therefore turn *server unreachable* into *session ended*, on the exact
 /// path this issue exists to fix — a reinstall on a bad connection.
 ///
 /// So [hydrate] reports failure in its return value and swallows everything
@@ -48,8 +48,8 @@ enum HydrateOutcome {
 /// expects a [HouseholdRemoteException], the [ArgumentError] the data source
 /// raises for paging it can reject locally, and the [StateError] the
 /// repository throws once its scope has been torn down mid-drain — but it
-/// catches by [Object] rather than by that list, because the cost of missing
-/// one is a forced sign-out.
+/// catches by [Object] rather than by that list, because missing one ends the
+/// session.
 ///
 /// ## The drain
 ///

@@ -35,6 +35,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// - A provider sign-in's failure has its own banner, directly above the
 ///   provider buttons, so a server that offers only providers still has a
 ///   surface for it, and the email form never shows it (#583).
+/// - A session that ended because this tab couldn't start it says so in the
+///   form's banner, or in the provider one where there is no form (#541).
 /// - While a provider sign-in is open in the browser, the provider buttons
 ///   stay focusable and ignore presses, so a screen-reader user coming back
 ///   lands on the button they pressed (#583). Where this device or this
@@ -67,7 +69,7 @@ class AuthScreen extends StatefulWidget {
   /// Key on the operation-failure banner, for tests.
   static const Key failureBannerKey = Key('auth_failure_banner');
 
-  /// Key on the provider sign-in failure banner, for tests (#583).
+  /// Key on the provider section's failure banner, for tests (#583).
   static const Key providerFailureBannerKey = Key(
     'auth_provider_failure_banner',
   );
@@ -253,8 +255,11 @@ class _AuthScreenState extends State<AuthScreen> {
             if (!widget.identity.hasEmailAndPassword &&
                 !widget.identity.hasOidc) ...[
               // A web page back from a provider the server has since dropped,
-              // on a server with nothing else left, still says why (#583).
-              if (state case final AuthFailureProviderSignIn failure)
+              // on a server with nothing else left, still says why (#583). So
+              // does a session that couldn't start, which a reload may still
+              // start (#541).
+              if (state case final AuthOperationFailure failure
+                  when _isProviderSectionFailure(failure))
                 ..._buildProviderFailure(context, failure),
               _buildNoStrategiesMessage(context),
             ],
@@ -342,20 +347,24 @@ class _AuthScreenState extends State<AuthScreen> {
     final canRegister = !strategy.signUpDisabled && !_registrationClosed;
     final l10n = AuthLocalizations.of(context);
 
-    // Apart from a provider sign-in's, every operation failure answers
-    // sign-in or register, so the form that is showing is the one whose
-    // submit it answers. A provider sign-in's failure is the provider
-    // section's: exactly one surface shows a given failure (#583). Where the
-    // server lists no providers there is no such section, so the form shows
-    // it. A web page that comes back with a refusal from a provider the
-    // server has since dropped still says why.
+    // Apart from a provider sign-in's, and a session's that couldn't start,
+    // every operation failure answers sign-in or register, so the form that
+    // is showing is the one whose submit it answers. A provider sign-in's
+    // failure is the provider section's: exactly one surface shows a given
+    // failure (#583). Where the server lists no providers there is no such
+    // section, so the form shows it. A web page that comes back with a
+    // refusal from a provider the server has since dropped still says why. A
+    // session that couldn't start answers no submit, and is a failed sign-in
+    // whichever form is up (#541).
     BgeFormFailure? failureTitled(String title) => switch (state) {
       AuthFailureProviderSignIn() when widget.identity.hasOidc => null,
       final AuthOperationFailure kind => BgeFormFailure(
         key: AuthScreen.failureBannerKey,
         // Titled because some of the messages give only a cause: "Could not
         // reach the server" never says that signing in failed (#211).
-        title: title,
+        title: kind is AuthFailureSessionNotStarted
+            ? l10n.authSignInErrorTitle
+            : title,
         message: _localizedFailure(l10n, kind),
       ),
       _ => null,
@@ -377,20 +386,25 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   /// The provider buttons, with a provider sign-in's failure above them and,
-  /// where the server's address doesn't match, a note below (#583).
+  /// where the server's address doesn't match, a note below (#583). Where
+  /// there is no email form to say that a session couldn't start, it is said
+  /// here too (#541).
   Widget _buildOidcSection(BuildContext context) {
     final availability = _providerAvailability;
     final available = availability is ProviderSignInAvailable;
     final unavailableOnDevice = availability is ProviderSignInUnsupportedDevice;
 
+    // What this section shows: which sign-in is open, a provider failure, and
+    // a session that couldn't start. Every other change leaves it as it was.
+    // The last counts where the form shows it too, so this section has the
+    // state by the time a new identity leaves it the only surface.
+    bool shows(AuthBlocState state) =>
+        state is AuthLoading ||
+        state is AuthFailureProviderSignIn ||
+        state is AuthFailureSessionNotStarted;
+
     return BlocBuilder<AuthBloc, AuthBlocState>(
-      // What this section shows: which sign-in is open, and a provider
-      // failure. Every other change leaves it as it was.
-      buildWhen: (previous, current) =>
-          previous is AuthLoading ||
-          current is AuthLoading ||
-          previous is AuthFailureProviderSignIn ||
-          current is AuthFailureProviderSignIn,
+      buildWhen: (previous, current) => shows(previous) || shows(current),
       builder: (context, state) {
         final l10n = AuthLocalizations.of(context);
         // While a provider's sign-in is open, its button is busy and the
@@ -406,7 +420,8 @@ class _AuthScreenState extends State<AuthScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (state case final AuthFailureProviderSignIn failure)
+            if (state case final AuthOperationFailure failure
+                when _isProviderSectionFailure(failure))
               ..._buildProviderFailure(context, failure),
             for (final oidcStrategy in widget.identity.oidcStrategies) ...[
               OidcStrategyButton(
@@ -444,10 +459,20 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  /// A provider sign-in's failure, and the gap below it (#583).
+  /// Whether the provider section shows [failure]: a provider sign-in's
+  /// (#583), or, where there is no email form to show it, a session that
+  /// couldn't start (#541).
+  bool _isProviderSectionFailure(AuthOperationFailure failure) =>
+      switch (failure) {
+        AuthFailureProviderSignIn() => true,
+        AuthFailureSessionNotStarted() => !widget.identity.hasEmailAndPassword,
+        _ => false,
+      };
+
+  /// The provider section's failure, and the gap below it (#583).
   List<Widget> _buildProviderFailure(
     BuildContext context,
-    AuthFailureProviderSignIn failure,
+    AuthOperationFailure failure,
   ) {
     final l10n = AuthLocalizations.of(context);
     return [
@@ -511,6 +536,7 @@ class _AuthScreenState extends State<AuthScreen> {
     AuthFailureDeviceStorage() => l10n.authErrorDeviceStorage,
     AuthFailureTwoFactorRequired() => l10n.authErrorTwoFactorRequired,
     AuthFailureEmailNotVerified() => l10n.authErrorEmailNotVerified,
+    AuthFailureSessionNotStarted() => l10n.authErrorSessionNotStarted,
     AuthFailureServer() => l10n.authErrorServer,
     AuthFailureRateLimited(:final retryAfter) => rateLimitedMessage(
       l10n,

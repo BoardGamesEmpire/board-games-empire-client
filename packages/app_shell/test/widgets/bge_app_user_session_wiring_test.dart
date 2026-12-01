@@ -45,11 +45,13 @@ class _RecordingUserSessionScope implements UserSessionScope {
   }
 }
 
-/// A seam that always fails: activation failure must sign the user out
-/// (never strand an authenticated session without services), and
-/// deactivation failure must be logged without breaking the sign-out
-/// flow (#135 review).
+/// A seam that always fails: activation failure must end the session
+/// (never strand an authenticated one without services), and
+/// deactivation failure must be logged without breaking that end
+/// (#135 review).
 class _ThrowingUserSessionScope implements UserSessionScope {
+  int deactivations = 0;
+
   @override
   String? get activeUserId => null;
 
@@ -58,7 +60,10 @@ class _ThrowingUserSessionScope implements UserSessionScope {
       throw StateError('activation boom');
 
   @override
-  Future<void> deactivate() async => throw StateError('deactivation boom');
+  Future<void> deactivate() async {
+    deactivations++;
+    throw StateError('deactivation boom');
+  }
 }
 
 /// A seam whose [activate] completes only when the test releases it — the
@@ -133,7 +138,10 @@ class _GatedUserSessionScope implements UserSessionScope {
 /// A repository whose [signIn] never answers, so the bloc parks in
 /// [AuthLoading] — a state the shell's auth listener deliberately ignores,
 /// and therefore one that queues no session-scope teardown.
-class _HangingSignInAuthRepository extends FakeAuthRepository {
+///
+/// It counts session ends as well, so the failure leg can be raced against a
+/// bloc parked there.
+class _HangingSignInAuthRepository extends SignOutCountingAuthRepository {
   _HangingSignInAuthRepository({super.initialSession});
 
   @override
@@ -170,21 +178,6 @@ class _GatedFailingUserSessionScope implements UserSessionScope {
     final result = _ops.then((_) => op());
     _ops = result.then<void>((_) {}, onError: (Object _) {});
     return result;
-  }
-}
-
-/// Counts sign-outs *and* hangs sign-in, so the failure leg can be raced
-/// against a bloc sitting in [AuthLoading].
-class _HangingSignInSignOutCountingAuthRepository
-    extends _HangingSignInAuthRepository {
-  _HangingSignInSignOutCountingAuthRepository({super.initialSession});
-
-  int signOutCalls = 0;
-
-  @override
-  Future<void> signOut() {
-    signOutCalls++;
-    return super.signOut();
   }
 }
 
@@ -521,7 +514,7 @@ void main() {
   });
 
   testWidgets('an activation that fails after auth already ended drives no '
-      'second sign-out', (tester) async {
+      'second session end', (tester) async {
     final repo = SignOutCountingAuthRepository(
       initialSession: testAuthResponse(),
     );
@@ -542,12 +535,13 @@ void main() {
     sessionScope.activateGate.complete();
     await tester.pumpAndSettle();
 
-    // The recovery sign-out exists to stop an authenticated session being
+    // The recovery exists to stop an authenticated session being
     // stranded without services. There is no such session left to strand,
-    // and dispatching anyway costs a network round trip plus a second
-    // onSignedOut/deactivate pair for a session the server already
+    // and dispatching anyway costs a second onSignedOut/deactivate pair, and
+    // on native a network round trip, for a session the server already
     // rejected (#176).
     expect(repo.signOutCalls, 0);
+    expect(repo.endSessionHereCalls, 0);
     expect(sessionScope.calls, ['activate:u1', 'deactivate']);
     expect(cubit.state, const AppBootstrapNeedsAuth());
   });
@@ -578,9 +572,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // Server and user id both read live — for the *newer* session. Only
-    // the epoch distinguishes them, and without it this leg signs out a
+    // the epoch distinguishes them, and without it this leg ends a
     // session that activated successfully moments earlier (#383).
     expect(repo.signOutCalls, 0);
+    expect(repo.endSessionHereCalls, 0);
     expect(sessionScope.calls, [
       'activate#1:u1',
       'deactivate',
@@ -591,7 +586,7 @@ void main() {
 
   testWidgets('an activation that fails while a sign-in is in flight leaves '
       'the recovery to that sign-in', (tester) async {
-    final repo = _HangingSignInSignOutCountingAuthRepository(
+    final repo = _HangingSignInAuthRepository(
       initialSession: testAuthResponse(),
     );
     final sessionScope = _GatedFailingUserSessionScope();
@@ -621,13 +616,14 @@ void main() {
 
     // The sign-in will converge on its own — to authenticated, whose
     // handler activates afresh, or to unauthenticated, which has already
-    // converged. Either way a sign-out from here only cancels it.
+    // converged. Either way ending the session from here only cancels it.
     expect(repo.signOutCalls, 0);
+    expect(repo.endSessionHereCalls, 0);
     expect(cubit.state, const AppBootstrapNeedsAuth());
   });
 
   testWidgets('an activation that fails after a server switch drives no '
-      'sign-out into the departed bloc', (tester) async {
+      'session end into the departed bloc', (tester) async {
     final repoA = SignOutCountingAuthRepository(
       initialSession: testAuthResponse(),
     );
@@ -665,6 +661,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(repoA.signOutCalls, 0);
+    expect(repoA.endSessionHereCalls, 0);
     expect(cubit.state, const AppBootstrapNeedsAuth());
   });
 
@@ -719,22 +716,73 @@ void main() {
     expect(find.byType(AuthScreen), findsOneWidget);
   });
 
-  testWidgets('a failed activation signs the user out instead of stranding '
-      'an authenticated session without services', (tester) async {
-    final repo = FakeAuthRepository(initialSession: testAuthResponse());
-    final cubit = buildCubit(repo, sessionScope: _ThrowingUserSessionScope());
-    addTearDown(cubit.close);
+  group('a failed activation', () {
+    // Whichever way the session ends: here on web, everywhere on native
+    // (#541).
+    for (final endScope in SessionEndScope.values) {
+      testWidgets('ends the session (${endScope.name}) instead of stranding '
+          'an authenticated one without services', (tester) async {
+        final repo = SignOutCountingAuthRepository(
+          initialSession: testAuthResponse(),
+        )..endScope = endScope;
+        final sessionScope = _ThrowingUserSessionScope();
+        final cubit = buildCubit(repo, sessionScope: sessionScope);
+        addTearDown(cubit.close);
 
-    await tester.pumpWidget(BgeApp(bootstrapCubit: cubit));
-    await cubit.initialize();
-    await tester.pumpAndSettle();
+        await tester.pumpWidget(BgeApp(bootstrapCubit: cubit));
+        await cubit.initialize();
+        await tester.pumpAndSettle();
 
-    // Activation threw → the gate never advanced; the dispatched sign-out
-    // converged the session to unauthenticated. The deactivation on that
-    // sign-out transition also threw and was logged — the flow survives
-    // both.
-    expect(find.byType(HomeScreen), findsNothing);
-    expect(find.byType(AuthScreen), findsOneWidget);
+        // Activation threw → the gate never advanced; the dispatched end
+        // converged the session to unauthenticated, through the one call
+        // that may end it here. The deactivation on that transition also
+        // threw and was logged — the flow survives both.
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(find.byType(AuthScreen), findsOneWidget);
+        expect(repo.endSessionHereCalls, 1);
+        expect(repo.signOutCalls, 0);
+        // Once: the reason that follows unauthenticated is no second end.
+        expect(sessionScope.deactivations, 1);
+      });
+    }
+
+    testWidgets('says why on the sign-in form when the session ended here '
+        'only (#541)', (tester) async {
+      final repo = FakeAuthRepository(initialSession: testAuthResponse())
+        ..endScope = SessionEndScope.here;
+      final cubit = buildCubit(repo, sessionScope: _ThrowingUserSessionScope());
+      addTearDown(cubit.close);
+
+      await tester.pumpWidget(BgeApp(bootstrapCubit: cubit));
+      await cubit.initialize();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byKey(AuthScreen.failureBannerKey),
+          matching: find.text(
+            "Couldn't start your session in this tab. Reload the page or "
+            'sign in again.',
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('says nothing more when the session ended everywhere (#541)', (
+      tester,
+    ) async {
+      final repo = FakeAuthRepository(initialSession: testAuthResponse());
+      final cubit = buildCubit(repo, sessionScope: _ThrowingUserSessionScope());
+      addTearDown(cubit.close);
+
+      await tester.pumpWidget(BgeApp(bootstrapCubit: cubit));
+      await cubit.initialize();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AuthScreen), findsOneWidget);
+      expect(find.byKey(AuthScreen.failureBannerKey), findsNothing);
+    });
   });
 
   testWidgets('a registered UserSessionScope whose factory throws fails '
@@ -758,7 +806,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Read as absent, the session would go live with none of its per-user
-    // services. As a failed activation, the shell signs out to recover.
+    // services. As a failed activation, the shell ends the session.
     expect(tester.takeException(), isNull);
     expect(find.byType(HomeScreen), findsNothing);
     expect(find.byType(AuthScreen), findsOneWidget);

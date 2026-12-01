@@ -131,6 +131,29 @@ abstract class AuthRepository {
   /// that would (#390).
   Future<void> signOut();
 
+  /// Ends the session in this client, and leaves it to any other client of
+  /// the same credential (#541).
+  ///
+  /// For a session this client was given and could not start. It is the same
+  /// session another web tab may be working in, so ending it there too would
+  /// answer one tab's failure by signing the user out of all of them.
+  ///
+  /// Where the credential is a cookie several tabs share (web): sends no
+  /// request and tells no other tab, and answers [SessionEndScope.here]. The
+  /// state is [AuthStateUnauthenticated] before this first awaits. The cookie
+  /// is still live, so session reads are refused, and one already out is
+  /// discarded, until a credential grant here or in another tab. One this
+  /// client has heard of since it read the session that ended is that
+  /// already: the cookie may be that grant's, so it is read, and the client
+  /// moves to whatever session it finds. A page that loads again reads the
+  /// cookie as any new page does. Never throws.
+  ///
+  /// Where this process holds the only session (native): a [signOut], so it
+  /// reaches [AuthStateUnauthenticated] when that does and answers
+  /// [SessionEndScope.everywhere]. Throws what [signOut] throws: an
+  /// [AuthSignOutPersistenceException], after that transition.
+  Future<SessionEndScope> endSessionHere();
+
   /// Returns the locally cached session without a network call, or null
   /// when there is no session this device can vouch for offline.
   ///
@@ -338,6 +361,16 @@ abstract class AuthRepository {
   /// [SessionVerification.unverifiedOffline] — authenticated as far as
   /// this device knows, unconfirmed by the server.
   AuthState get currentAuthState;
+}
+
+/// How far [AuthRepository.endSessionHere] ended the session (#541).
+enum SessionEndScope {
+  /// In this client only. Others using the same credential, such as another
+  /// web tab, keep their session, and the credential is still live.
+  here,
+
+  /// Everywhere the credential was used: it was a full sign-out.
+  everywhere,
 }
 
 /// How much the current session has been confirmed by the server (#98).
@@ -687,10 +720,11 @@ final class AuthSupersededException extends AuthException {
 
 /// Sign-out could not clear the locally persisted session material (#37).
 ///
-/// Thrown by [AuthRepository.signOut] only AFTER the repository's
-/// in-memory auth state has transitioned to [AuthStateUnauthenticated] —
-/// the sign-out is effective for this process regardless, and
-/// [AuthRepository.watchAuthState] can never re-assert the ended session.
+/// Thrown by [AuthRepository.signOut], and by [AuthRepository.endSessionHere]
+/// where that is a sign-out, only AFTER the repository's in-memory auth state
+/// has transitioned to [AuthStateUnauthenticated] — the sign-out is effective
+/// for this process regardless, and [AuthRepository.watchAuthState] can never
+/// re-assert the ended session.
 /// The token and user snapshot stay on disk until a delete succeeds. The next
 /// cold start refuses them and retries the delete (#356), unless the durable
 /// marker could not be written either; then the session can be restored, and

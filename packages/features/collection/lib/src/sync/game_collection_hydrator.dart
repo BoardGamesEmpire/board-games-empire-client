@@ -44,12 +44,12 @@ enum CollectionHydrateOutcome {
 ///
 /// ## It must never throw
 ///
-/// It runs from user-session activation, where a throw converges to a
-/// sign-out, for the reasons `HouseholdHydrator` records. So [hydrate]
-/// reports failure in its return value and catches by [Object]: a
-/// [GameCollectionRemoteException], the [ArgumentError] the data source
-/// raises for paging it rejects locally, and the [StateError] a repository
-/// throws once the session has ended mid-drain.
+/// It runs from user-session activation, where a throw ends the session, for
+/// the reasons `HouseholdHydrator` records. So [hydrate] reports failure in
+/// its return value and catches by [Object]: a
+/// [GameCollectionRemoteException], the [ArgumentError] the data source raises
+/// for paging it rejects locally, and the [StateError] a repository throws
+/// once the session has ended mid-drain.
 ///
 /// ## A page for another user ends the pass
 ///

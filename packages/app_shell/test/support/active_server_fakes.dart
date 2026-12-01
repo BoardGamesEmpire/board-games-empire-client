@@ -63,6 +63,16 @@ class FakeAuthRepository implements AuthRepository {
     _setState(const AuthStateUnauthenticated());
   }
 
+  /// How far [endSessionHere] answers that it ended the session (#541).
+  SessionEndScope endScope = SessionEndScope.everywhere;
+
+  @override
+  Future<SessionEndScope> endSessionHere() async {
+    _session = null;
+    _setState(const AuthStateUnauthenticated());
+    return endScope;
+  }
+
   @override
   Future<AuthResponse> signIn({
     required String email,
@@ -161,11 +171,19 @@ class FakeAuthRepository implements AuthRepository {
   }
 }
 
-/// Counts the sign-outs the shell drives through the repository.
+/// Counts the sign-outs the shell drives through the repository, and the
+/// sessions it ends here (#541).
 class SignOutCountingAuthRepository extends FakeAuthRepository {
   SignOutCountingAuthRepository({super.initialSession});
 
   int signOutCalls = 0;
+  int endSessionHereCalls = 0;
+
+  @override
+  Future<SessionEndScope> endSessionHere() {
+    endSessionHereCalls++;
+    return super.endSessionHere();
+  }
 
   @override
   Future<void> signOut() {

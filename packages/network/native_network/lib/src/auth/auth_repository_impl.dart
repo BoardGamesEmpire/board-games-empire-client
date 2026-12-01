@@ -311,14 +311,14 @@ class AuthRepositoryImpl implements AuthRepository, Disposable {
     // It does NOT cover the caller's grant POST or the body decode that
     // #352 added after it, and that is a bound rather than an oversight —
     // the same bound the web twin's `_reconcileCredentialGrant` documents at
-    // length. Every dispatcher of `AuthSignOutRequested` is either
+    // length. Every dispatcher of an `AuthSessionEndEvent` is either
     // unreachable while a credential grant is in flight or causally
-    // downstream of it. The one UI dispatcher, the home menu's `sign_out`
-    // entry (`HomeMenuEntry` in `bge_app.dart`), is reachable only from the
-    // authenticated shell, and `AuthBloc._onSignIn` holds the form on
-    // `AuthLoading` for the whole call. The one programmatic dispatcher,
-    // `_AuthScopeState._handleAuthenticated` (`bge_app.dart`), dispatches
-    // `AuthSignOutRequested(cause: SignOutCause.sessionLost)` when
+    // downstream of it. The one UI dispatcher, of `AuthSignOutRequested`, is
+    // the home menu's `sign_out` entry (`HomeMenuEntry` in `bge_app.dart`),
+    // reachable only from the authenticated shell, and `AuthBloc._onSignIn`
+    // holds the form on `AuthLoading` for the whole call. The one
+    // programmatic dispatcher, `_AuthScopeState._handleAuthenticated`
+    // (`bge_app.dart`), dispatches `AuthSessionStartFailed` when
     // `UserSessionScope.activate` fails, which cannot happen until this
     // method has already returned.
     //
@@ -693,6 +693,14 @@ class AuthRepositoryImpl implements AuthRepository, Disposable {
     } finally {
       _setState(const AuthStateUnauthenticated());
     }
+  }
+
+  /// Signs out: this process holds the only session there is to end, as its
+  /// token is nobody else's (#541).
+  @override
+  Future<SessionEndScope> endSessionHere() async {
+    await signOut();
+    return SessionEndScope.everywhere;
   }
 
   /// Fire-and-forget sign-out POST carrying [token] as an explicit bearer

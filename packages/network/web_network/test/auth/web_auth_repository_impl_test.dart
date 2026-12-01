@@ -1378,11 +1378,12 @@ void main() {
       // bool cannot express: the first completion clears it while a second
       // POST is still in flight, reopening the window it exists to close.
       //
-      // Not reachable through today's only caller — `AuthBloc._onSignOut` is
-      // `droppable()`, so a second `AuthSignOutRequested` is dropped while
-      // one is being handled. But `signOut()` is a public interface method
-      // and this class cannot see that property of its caller, which is the
-      // same shape of latent bug #285 itself was about.
+      // Not reachable through today's only caller —
+      // `AuthBloc._onSessionEnd` is `droppable()`, so a second
+      // `AuthSignOutRequested` is dropped while one is being handled. But
+      // `signOut()` is a public interface method and this class cannot see
+      // that property of its caller, which is the same shape of latent bug
+      // #285 itself was about.
       test('an overlapping sign-out keeps the latch raised until the last '
           'revocation settles (#285, raised in review)', () async {
         final first = Completer<Response<String>>();
@@ -2184,6 +2185,40 @@ void main() {
           throwsA(isA<AuthSessionNotGrantedException>()),
         );
         expect(repo.currentAuthState, isNot(isA<AuthStateAuthenticated>()));
+        verifyNever(
+          () => mockDio.get<String>(any(), options: any(named: 'options')),
+        );
+      });
+
+      // And over a session ended in this tab only, whose cookie is live: no
+      // revocation was sent to end it (#541).
+      test('a 2xx grant that carries no session does not adopt the cookie a '
+          'session ended here left live (#541)', () async {
+        when(
+          () => mockDio.post<String>(
+            '$testAuthBasePath/sign-up/email',
+            data: any(named: 'data'),
+            options: any(named: 'options'),
+          ),
+        ).thenAnswer((_) async => _ok({..._grantJson(), 'token': null}));
+        when(() => mockDio.get<String>(any(), options: any(named: 'options')))
+            .thenAnswer((_) async => _ok(_sessionJson()));
+        await repo.getSession();
+        expect(repo.currentAuthState, isA<AuthStateAuthenticated>());
+        await repo.endSessionHere();
+        clearInteractions(mockDio);
+
+        await expectLater(
+          repo.signUp(email: 'next@b.com', password: 'p', username: 'u'),
+          throwsA(isA<AuthSessionNotGrantedException>()),
+        );
+
+        expect(repo.currentAuthState, const AuthStateUnauthenticated());
+        verifyNever(
+          () => mockDio.get<String>(any(), options: any(named: 'options')),
+        );
+        // Nor did it release the latch.
+        expect(await repo.getSession(), isNull);
         verifyNever(
           () => mockDio.get<String>(any(), options: any(named: 'options')),
         );

@@ -17,9 +17,9 @@ import 'package:observability/observability.dart';
 /// ## Nothing here throws
 ///
 /// The feature's installer starts the first pass **unawaited** (#267), on
-/// the sign-in path, where a throw signs the user out. So [run] reports
-/// every failure as the feature's `failed` outcome, a guard or a drain that
-/// throws included, and [settled] completes either way.
+/// the sign-in path, where a throw ends the session. So [run] reports every
+/// failure as the feature's `failed` outcome, a guard or a drain that throws
+/// included, and [settled] completes either way.
 ///
 /// ## One drain at a time
 ///
@@ -162,7 +162,7 @@ final class HydratePass<O extends Object> {
   ///
   /// A composition without the seam is a no-op rather than a resolution
   /// failure: a throw here aborts the session scope's activation, and the
-  /// shell converges that to a sign-out.
+  /// shell ends the session.
   void registerRehydrate(
     DependencyContainer container,
     String name, {
@@ -221,7 +221,7 @@ final class HydratePass<O extends Object> {
       outcome = await _drain();
     } on Object catch (error, stackTrace) {
       // Unreachable by contract: a drain reports failure in its return
-      // value. Kept because the cost of being wrong is a sign-out.
+      // value. Kept because being wrong ends the session.
       _logger.error(
         '$_feature hydrate escaped its own error handling',
         error: error,

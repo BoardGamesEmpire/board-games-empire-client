@@ -211,4 +211,7 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Future<void> signOut() async {}
+
+  @override
+  Future<SessionEndScope> endSessionHere() => throw UnimplementedError();
 }

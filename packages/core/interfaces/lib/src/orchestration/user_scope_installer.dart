@@ -54,7 +54,9 @@ import 'package:models/domain.dart';
 /// - Throwing from [install] aborts activation: the partial user-session
 ///   scope is discarded (the per-server scope is untouched) and the error
 ///   propagates to the caller. Installers therefore don't need to clean up
-///   their own partial registrations.
+///   their own partial registrations. The shell then ends the session: on
+///   native a sign-out, on web in this tab only (#541). So an installer that
+///   can do without what failed, such as a first hydrate, doesn't throw.
 abstract interface class UserScopeInstaller {
   /// Wires this installer's per-user services for [userId] on the server
   /// described by [server] into [container].

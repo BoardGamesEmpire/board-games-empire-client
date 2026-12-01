@@ -63,9 +63,11 @@ import 'package:web_network/src/auth/session_channel.dart';
 /// Every tab holds its own copy of this class over one cookie, so a sign-in
 /// or sign-out in one tab changes the session under all the others. This
 /// class announces its own on [localChanges], and takes another tab's
-/// through [signedOutInAnotherTab] and [signedInInAnotherTab].
-/// `WebSessionMonitor` carries both between tabs and decides when to re-read
-/// the session.
+/// through [signedOutInAnotherTab], [signedInInAnotherTab] and
+/// [cookieClearedInAnotherTab] (a revocation that deleted the cookie, #552).
+/// `WebSessionMonitor` carries them between tabs and decides when to re-read
+/// the session. A session ended in this tab only ([endSessionHere], #541) is
+/// not announced: the cookie is still live for the other tabs.
 ///
 /// ## Provider sign-in (#583)
 ///
@@ -131,18 +133,20 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// the page came back to is one the other tabs already know.
   ///
   /// The server set the cookie on its own callback, before this page loaded,
-  /// so no grant here saw it and nothing announced it. The first [getSession]
-  /// that answers settles it. One that finds a session announces
-  /// [SessionChange.signedIn], once. One that finds none drops it: a session
-  /// found later belongs to a newer sign-in, which announces itself. A read
-  /// that cannot be answered leaves it for the next one.
+  /// so no grant here saw it and nothing announced it. The first session read
+  /// that answers settles it ([_settleProviderReturn]). One that finds a
+  /// session announces [SessionChange.signedIn], once. One that finds none
+  /// drops it: a session found later belongs to a newer sign-in, which
+  /// announces itself. A read that cannot be answered leaves it for the next
+  /// one.
   ///
   /// Dropped as well when the cookie changes before a read has answered:
   /// this tab's own grant announces itself ([_reconcileCredentialGrant]), and
   /// another tab's sign-in is never announced back ([signedInInAnotherTab]).
   ///
-  /// On [getSession] alone, because that is the startup check's read, and the
-  /// session monitor's reads wait for the startup check to decide.
+  /// Settled by [getSession], the startup check's read, and by
+  /// [rereadSession]: after a check that failed, the next read can be the
+  /// session monitor's (#552).
   bool _providerReturnUnannounced = false;
 
   /// Behind [localChanges]. Asynchronous, unlike [_stateController]: a
@@ -150,6 +154,17 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// synchronous prologue, which is ordered with care.
   final StreamController<SessionChange> _localChanges =
       StreamController<SessionChange>.broadcast();
+
+  /// How many [getSession] calls are out (#552).
+  int _sessionReadsOut = 0;
+
+  /// Whether a [getSession] has settled yet, however it ended (#552).
+  bool _sessionReadHasSettled = false;
+
+  /// Behind [sessionReadsSettled]. Asynchronous, unlike [_stateController]:
+  /// whoever awaited the read has to hear before a listener here does.
+  final StreamController<void> _readsSettledController =
+      StreamController<void>.broadcast();
 
   /// The JSON decode behind [decodeAuthBody]. Always `decodeJsonBody` in
   /// production; injectable for the same reason as the native twin's — the
@@ -160,10 +175,11 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
 
   AuthState _currentState = const AuthStateUnknown();
 
-  /// Monotonic sign-out counter, mirroring `AuthRepositoryImpl._sessionEpoch`
-  /// (#146). Bumped as the first statement of [signOut], before any await;
-  /// every method that can be suspended while a session is being decided
-  /// captures it in its synchronous prologue and re-compares afterwards.
+  /// Monotonic count of the session ends here (a sign-out, or [_endHere]),
+  /// mirroring `AuthRepositoryImpl._sessionEpoch` (#146). Bumped as the first
+  /// statement of each, before any await; every method that can be suspended
+  /// while a session is being decided captures it in its synchronous prologue
+  /// and re-compares afterwards.
   ///
   /// Without it, a [getSession] still in flight when the user signs out
   /// resolves afterwards and re-asserts [AuthStateAuthenticated] for a
@@ -243,9 +259,10 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// while the second's POST was still in flight, reopening the window this
   /// exists to close. Raised in review on #347.
   ///
-  /// Not reachable through today's only caller — `AuthBloc._onSignOut` is a
-  /// `droppable()` handler, so a second `AuthSignOutRequested` is dropped
-  /// while one is being handled. That is a property of the caller, though,
+  /// Not reachable through today's only caller — `AuthBloc._onSessionEnd` is
+  /// a `droppable()` handler, shared by `AuthSignOutRequested` and
+  /// `AuthSessionStartFailed`, so a second of either is dropped while one is
+  /// being handled. That is a property of the caller, though,
   /// and this class cannot see it: [signOut] is a public interface method,
   /// and a latch whose correctness rests on "no caller happens to overlap"
   /// is the same shape of latent bug this field was added to fix.
@@ -253,17 +270,23 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
 
   /// True when a sign-out's revocation was **not observed to succeed**, so
   /// the browser is still holding a cookie the server never invalidated
-  /// (#348).
+  /// (#348), or when the session ended here without one ([_endHere]).
+  ///
+  /// The ends without one are another tab's sign-out
+  /// ([signedOutInAnotherTab]), whose outcome this tab cannot see when it
+  /// hears of it, and a session ended in this tab only ([endSessionHere]),
+  /// whose cookie is left live.
   ///
   /// Separate state from [_pendingSignOuts], and deliberately NOT that
   /// counter held up. The two answer different questions and are released by
   /// different things: the counter means "a revocation is in flight" and
   /// comes down when the POST resolves; this means "a revocation resolved
-  /// badly and the cookie outlived it" and comes down only when a credential
-  /// grant issues a new one. Keeping the counter raised instead would break
-  /// the arithmetic it exists for — an overlapping [signOut]'s decrement
-  /// would take down a latch this one meant to keep up — and would leave the
-  /// class unable to say which of the two situations it is in.
+  /// badly and the cookie outlived it, or the session ended here without one"
+  /// and comes down only when a credential grant issues a new cookie. Keeping
+  /// the counter raised instead would break the arithmetic it exists for — an
+  /// overlapping [signOut]'s decrement would take down a latch this one meant
+  /// to keep up — and would leave the class unable to say which of the two
+  /// situations it is in.
   ///
   /// Released in [_reconcileCredentialGrant]: the server has just issued a
   /// fresh session cookie, which replaces the stale one by NAME, so nothing
@@ -315,15 +338,41 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
 
   /// Monotonic count of revocations that COMPLETED successfully (#346).
   ///
-  /// Distinct from [_sessionEpoch], which counts sign-outs as they START.
-  /// The question here is the other one: has a `Set-Cookie: Max-Age=0`
-  /// actually come back and deleted the cookie by name? Only a 2xx says so.
+  /// Distinct from [_sessionEpoch], which counts session ends here (a
+  /// sign-out, or [_endHere]) as they START. The question here is the other
+  /// one: has a `Set-Cookie: Max-Age=0` actually come back and deleted the
+  /// cookie by name? Only a 2xx says so.
   ///
   /// [_reconcileCredentialGrant] captures it and re-compares after its
   /// session read, because a revocation completing in that window deletes
   /// the very cookie the grant just received — the #346 failure, one round
   /// trip earlier than the one [signOut] can see for itself.
   int _revocationEpoch = 0;
+
+  /// How many times another tab said its revocation cleared the cookie
+  /// ([cookieClearedInAnotherTab], #552).
+  ///
+  /// Apart from [_revocationEpoch], this tab's own. That one proves the
+  /// cookie a grant received is gone. A message may be old, and the grant's
+  /// cookie newer than what it describes, so it only asks for a fresh read.
+  int _cookieClears = 0;
+
+  /// [_credentialGrants] as it was when the read behind the current session
+  /// left, or at the grant kept without one (#541).
+  ///
+  /// [_credentialGrants] having moved on is a sign-in heard of since that no
+  /// read sent since has settled. The cookie may be that sign-in's, so
+  /// [endSessionHere] leaves it to be read. It may also be the session's own:
+  /// a broadcast can arrive after the read that its cookie answered.
+  int _grantsAtSession = 0;
+
+  /// [_credentialGrants] when a session was last ended here under a newer
+  /// sign-in ([endSessionHere], #541).
+  ///
+  /// That end does not move [_sessionEpoch], which would discard the newer
+  /// sign-in's read too. A read that left with fewer grants was asked before
+  /// that sign-in, and is discarded by this instead.
+  int _grantsAtEndHere = 0;
 
   @override
   AuthState get currentAuthState => _currentState;
@@ -335,14 +384,39 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// user's intent is already true here, and other tabs should stop
   /// presenting the session as soon as this one does. It is announced again
   /// if its revocation succeeds after a newer sign-in, here or in another
-  /// tab: the revocation deleted that sign-in's cookie by name (#346). A
-  /// sign-in is announced when the server's grant came back carrying a session,
-  /// the moment the cookie was replaced. A grant that carried none set no
-  /// cookie and is not announced — a receiver would release its latch over the
-  /// old one (see [_unrevokedSignOut]).
+  /// tab: the revocation deleted that sign-in's cookie by name (#346). Every
+  /// revocation that succeeds is announced as [SessionChange.cookieCleared] as
+  /// well, for a sign-in in another tab this one has not heard of (#552).
   ///
-  /// What another tab did is never announced back.
+  /// A sign-in is announced when the server's grant came back carrying a
+  /// session, the moment the cookie was replaced. A grant that carried none
+  /// set no cookie and is not announced — a receiver would release its latch
+  /// over the old one (see [_unrevokedSignOut]).
+  ///
+  /// What another tab did is never announced back, and a session ended in
+  /// this tab only ([endSessionHere]) is not announced at all.
   Stream<SessionChange> get localChanges => _localChanges.stream;
+
+  /// Whether a [getSession] is out, or none has settled yet (#552).
+  ///
+  /// `AuthBloc` ignores this repository while its startup check runs, and
+  /// this class cannot tell that check's read from any other, a Retry's or a
+  /// 401's. So the session monitor holds its own reads back while any is
+  /// out. It holds them back before the first, too: the bloc has yet to ask
+  /// for it.
+  ///
+  /// [rereadSession], the monitor's own read, does not count. Neither does
+  /// the read that settles a credential grant or a late revocation, which
+  /// no startup check waits for.
+  bool get sessionReadPending =>
+      !_sessionReadHasSettled || _sessionReadsOut > 0;
+
+  /// Fires when the last [getSession] out settles, whether it answered,
+  /// threw or was refused (#552). Reads that overlap settle once, together.
+  ///
+  /// Whoever awaited the last of them hears how it ended first, so a read
+  /// this starts lands after the state they drew from it.
+  Stream<void> get sessionReadsSettled => _readsSettledController.stream;
 
   @override
   Future<AuthResponse> signIn({
@@ -402,16 +476,27 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   }
 
   @override
-  Future<AuthResponse?> getSession() async {
+  Future<AuthResponse?> getSession() {
+    _sessionReadsOut += 1;
+    // Not a `finally` inside the read: a refused read's caller would hear
+    // after [sessionReadsSettled] fired.
+    return _readSession().whenComplete(_onSessionReadSettled);
+  }
+
+  Future<AuthResponse?> _readSession() async {
     if (_refusingSessionReads()) return null;
     final session = await _getSessionUnlatched();
-
-    // A read that threw never gets here, and leaves the announcement owed.
-    if (_providerReturnUnannounced) {
-      _providerReturnUnannounced = false;
-      if (session != null) _announce(SessionChange.signedIn);
-    }
+    _settleProviderReturn(session);
     return session;
+  }
+
+  void _onSessionReadSettled() {
+    _sessionReadsOut -= 1;
+    _sessionReadHasSettled = true;
+    // A read can outlive this repository.
+    if (_sessionReadsOut == 0 && !_readsSettledController.isClosed) {
+      _readsSettledController.add(null);
+    }
   }
 
   /// Re-reads the session for `WebSessionMonitor`, which moves this
@@ -424,15 +509,33 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// emitting it would sign the user out of the session they just created.
   /// [getSession] has no such checkpoint because its callers read its
   /// answer, and a discarded read answers null, which they would take for
-  /// "no session". Nothing reads this one's answer.
+  /// "no session". Only [_settleProviderReturn] reads this one's, and a grant
+  /// that discards a read has settled that already.
   Future<void> rereadSession() async {
     if (_refusingSessionReads()) return;
-    await _getSessionUnlatched(grantsAtEntry: _credentialGrants);
+    _settleProviderReturn(
+      await _getSessionUnlatched(grantsAtEntry: _credentialGrants),
+    );
   }
 
-  /// Whether a session read must not be asked for at all just now, which is
-  /// logged when it is.
+  /// Settles what [_providerReturnUnannounced] owes, by what a session read
+  /// found. A read that threw never gets here, and leaves it owed.
+  void _settleProviderReturn(AuthResponse? session) {
+    if (!_providerReturnUnannounced) return;
+    _providerReturnUnannounced = false;
+    if (session != null) _announce(SessionChange.signedIn);
+  }
+
+  /// Whether a session read asked for now would be refused: a sign-out is
+  /// outstanding ([_pendingSignOuts]), or the latch is up
+  /// ([_unrevokedSignOut]).
+  bool get refusesSessionReads => _pendingSignOuts > 0 || _unrevokedSignOut;
+
+  /// Whether a session read must not be asked for at all just now
+  /// ([refusesSessionReads]), which is logged when it is.
   bool _refusingSessionReads() {
+    if (!refusesSessionReads) return false;
+
     // Refuse rather than ask (#285). A sign-out is outstanding, so the
     // user's intent is already "no session" — and the cookie backing this
     // request is one the server is in the middle of revoking, so a success
@@ -459,48 +562,59 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
       return true;
     }
 
-    // #348. The revocation resolved, badly: the cookie this request would
-    // carry is one the server never invalidated and the user has already
-    // ended. Same answer as above, for a window that does not close on its
-    // own — see [_unrevokedSignOut] for what does close it.
-    if (_unrevokedSignOut) {
-      _log.warn(
-        'Refusing a session request: the last sign-out was not accepted, so '
-        'the session cookie was never revoked',
-      );
-      return true;
-    }
-
-    return false;
+    // #348. The session ended here, and no grant since is known to have
+    // replaced its cookie. If that cookie is live, this request would adopt
+    // what was ended. Same answer as above, for a window that does not close
+    // on its own — see [_unrevokedSignOut] for what does close it.
+    _log.warn(
+      'Refusing a session request: the session ended here, and no sign-in '
+      'since is known to have replaced its cookie',
+    );
+    return true;
   }
 
   /// [getSession] without the #285 sign-out latch.
   ///
-  /// Only for `_reconcileCredentialGrant` and [_settleAfterLateRevocation] —
-  /// see the latch's rationale in [getSession]. The [_sessionEpoch] guards
-  /// below still apply, so a sign-out that lands *during* this read is still
-  /// honoured.
+  /// [getSession] (through `_readSession`) and [rereadSession] call it after
+  /// checking the latch themselves. Only `_reconcileRead`, for
+  /// `_reconcileCredentialGrant`, and [_settleAfterLateRevocation] call it
+  /// past the latch — see the latch's rationale in [_refusingSessionReads].
+  /// The [_sessionEpoch] guards below still apply, so a sign-out that lands
+  /// *during* this read is still honoured.
   ///
   /// [grantsAtEntry] adds the other half of that rule, for callers whose read
-  /// a credential grant can outrun. [_sessionEpoch] counts sign-outs, so it
-  /// cannot see a grant at all — and this method EMITS state. A settle read
-  /// describing the cookie a revocation deleted would otherwise overwrite the
-  /// authenticated state a newer grant has already reached, which is #346's
-  /// own failure turned around: the sign-out clobbering the sign-in instead.
+  /// a credential grant can outrun. [_sessionEpoch] counts session ends here
+  /// (a sign-out, or [_endHere]), so it cannot see a grant at all — and this
+  /// method EMITS state. A settle read describing the cookie a revocation
+  /// deleted would otherwise overwrite the authenticated state a newer grant
+  /// has already reached, which is #346's own failure turned around: the
+  /// sign-out clobbering the sign-in instead.
   /// `_reconcileCredentialGrant` bumps [_credentialGrants] itself before
   /// reading, so it captures the count after its own bump; only another
   /// tab's sign-in moves it from there (#432).
-  Future<AuthResponse?> _getSessionUnlatched({int? grantsAtEntry}) async {
+  ///
+  /// [clearsAtEntry] is the same checkpoint on [_cookieClears], for the
+  /// reconcile's read and the settle read, which can be out at once with the
+  /// session monitor's (#552). The monitor puts its own reads in order, and a
+  /// [getSession] out when the cookie was cleared is read again once it
+  /// settles ([sessionReadsSettled]).
+  Future<AuthResponse?> _getSessionUnlatched({
+    int? grantsAtEntry,
+    int? clearsAtEntry,
+  }) async {
     // Captured in the synchronous prologue, before ANY await — see
     // [_sessionEpoch].
     final epoch = _sessionEpoch;
+    final grantsAtRead = _credentialGrants;
 
     // Whether something newer than this read has happened since it began.
     // Evaluated ahead of every state emission below and never after one, so
     // the three checkpoints stay the only places this question is asked.
     bool superseded() =>
         epoch != _sessionEpoch ||
-        (grantsAtEntry != null && _credentialGrants != grantsAtEntry);
+        grantsAtRead < _grantsAtEndHere ||
+        (grantsAtEntry != null && _credentialGrants != grantsAtEntry) ||
+        (clearsAtEntry != null && _cookieClears != clearsAtEntry);
 
     late final Response<String> response;
     try {
@@ -611,7 +725,7 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
       expiresAt: sessionResponse.session.expiresAt,
     );
 
-    _setState(AuthStateAuthenticated(session: auth));
+    _adopt(auth, grants: grantsAtRead);
     return auth;
   }
 
@@ -698,6 +812,9 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
         // This response carried `Set-Cookie: Max-Age=0`. Anything holding a
         // cookie of that name has just lost it — see [_revocationEpoch].
         _revocationEpoch += 1;
+        // Another tab's sign-in may have set the cookie this deleted, with
+        // its broadcast still to arrive here (#552).
+        _announce(SessionChange.cookieCleared);
       } else {
         // `validateStatus: (_) => true` (`WebDioFactory`) resolves a 5xx as
         // an ordinary Response, so the catch below only ever sees transport
@@ -758,31 +875,24 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     // state is still unauthenticated and there is nothing to settle.
     //
     // Announced again first (#432). The grant may have been another tab's,
-    // and that tab has no other way to learn the cookie it is using is gone.
-    //
-    // Known gap: only a grant this tab has heard of is announced again. If
-    // another tab's sign-in set its cookie before this revocation landed, but
-    // its broadcast has not reached this tab yet, the grant count has not
-    // moved and nothing is sent. That tab keeps showing a session whose
-    // cookie this response just deleted until its next focus read. Announcing
-    // [SessionChange.signedOut] after every success would not do: delivered
-    // late, it would latch that tab over a sign-in made after it. A possible
-    // fix: a separate message, sent after every successful revocation, that
-    // only asks other tabs to read the cookie and never latches.
+    // and the cookie that tab is using is gone. The cookieCleared before it
+    // only asks that tab to read the cookie (#552). The read can fail, and a
+    // tab on an older build drops a message it does not know. This ends the
+    // session there without either.
     //
     // A grant inside the window is settled the same way when the revocation
     // failed (#432). Its cookie is then live, but a read for it may have been
     // refused while this sign-out was outstanding: another tab's broadcast
     // asks for one, and nothing asks again once the window closes.
     //
-    // Not read when a sign-out newer than that grant still holds: one of
-    // this tab's own still out, or another tab's ([signedOutInAnotherTab]).
-    // Either already left this tab unauthenticated, and the cookie the read
-    // would carry is one that sign-out ended, so a failed revocation would
-    // let it sign the user back in (#432).
+    // Not read when an end newer than that grant still holds: a sign-out of
+    // this tab's own still out, another tab's ([signedOutInAnotherTab]), or
+    // this tab's session ended here ([endSessionHere]). Each already left
+    // this tab unauthenticated, and the cookie the read would carry may still
+    // be live, which would sign the user back in (#432).
     if (_credentialGrants != grantsAtStart) {
       if (revoked) _announce(SessionChange.signedOut);
-      if (_pendingSignOuts > 0 || _unrevokedSignOut) return;
+      if (refusesSessionReads) return;
       await _settleAfterLateRevocation(_credentialGrants);
     }
   }
@@ -797,12 +907,16 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// its own state against a change it caused. Its [_sessionEpoch] guards
   /// still apply, so a newer sign-out landing during this read wins.
   ///
-  /// [grantsAtSettle] is why this read passes a grant checkpoint and the
-  /// reconcile does not. This one is issued AFTER the revocation completed,
-  /// so a credential POST starting now gets a cookie the revocation cannot
-  /// delete — and this read, sent before that cookie existed, comes back
-  /// describing no session. Emitting that would sign the user out of the
-  /// session they just created, one round trip after the fact.
+  /// [grantsAtSettle] is its grant checkpoint. This read is issued AFTER the
+  /// revocation completed, so a credential POST starting now gets a cookie
+  /// the revocation cannot delete — and this read, sent before that cookie
+  /// existed, comes back describing no session. Emitting that would sign the
+  /// user out of the session they just created, one round trip after the
+  /// fact.
+  ///
+  /// Another tab's revocation clearing the cookie overtakes it too (#552):
+  /// the session monitor then reads, and this older answer must not land on
+  /// that one.
   ///
   /// Never throws, and the catch is `Object` rather than [AuthException] for
   /// that reason alone. [signOut] is contractually best-effort — it cannot
@@ -812,7 +926,10 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// user's intent is served whatever this returns.
   Future<void> _settleAfterLateRevocation(int grantsAtSettle) async {
     try {
-      await _getSessionUnlatched(grantsAtEntry: grantsAtSettle);
+      await _getSessionUnlatched(
+        grantsAtEntry: grantsAtSettle,
+        clearsAtEntry: _cookieClears,
+      );
     } on Object catch (error, stackTrace) {
       _log.warn(
         'Could not settle the session after a late sign-out revocation; the '
@@ -821,6 +938,36 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
         stackTrace: stackTrace,
       );
     }
+  }
+
+  /// Ends the session in this tab only: no revocation request and no
+  /// [localChanges] (#541).
+  ///
+  /// Other tabs may be using the session this one could not start, over the
+  /// same cookie. So the cookie stays live, and [_endHere]'s latch keeps this
+  /// tab from adopting it again. A credential grant releases it, this tab's
+  /// own or another's ([signedInInAnotherTab]), and so does a reload, which
+  /// starts this class afresh.
+  ///
+  /// Unless a sign-in counted since that session's read is still to be read
+  /// ([_grantsAtSession]). The cookie may then no longer be the one this tab
+  /// could not use, so nothing is latched, and that sign-in's read lands and
+  /// wins. If it is the same session after all, it is tried once more, and a
+  /// second failure latches. Should that read fail, the next event the
+  /// session monitor hears reads again. A read that left before that sign-in
+  /// was counted is discarded as in the ordinary case ([_grantsAtEndHere]).
+  ///
+  /// The body is synchronous up to its return, so the state has moved before
+  /// the caller's await.
+  @override
+  Future<SessionEndScope> endSessionHere() async {
+    if (_credentialGrants == _grantsAtSession) {
+      _endHere();
+    } else {
+      _grantsAtEndHere = _credentialGrants;
+      _becomeUnauthenticated();
+    }
+    return SessionEndScope.here;
   }
 
   /// Ends the session here because another tab signed out (#432).
@@ -836,18 +983,25 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// would then sign the user straight back in, against what they asked
   /// for. A credential grant releases it, this tab's own or another's
   /// ([signedInInAnotherTab]).
+  void signedOutInAnotherTab() => _endHere();
+
+  /// Ends the session in this tab with the latch up ([_unrevokedSignOut]),
+  /// for an end that sends no revocation of this tab's. [endSessionHere] goes
+  /// without it under a newer sign-in.
   ///
   /// The epoch moves for the same reason [signOut] moves it: a session read
-  /// already in flight was asked before the sign-out and must not land
-  /// after it.
-  void signedOutInAnotherTab() {
+  /// already in flight was asked before the end and must not land after it.
+  void _endHere() {
     _sessionEpoch += 1;
     _unrevokedSignOut = true;
-    // Already unauthenticated is not a new fact, and the stream is broadcast,
-    // so a repeat would publish an observable duplicate.
-    if (_currentState is! AuthStateUnauthenticated) {
-      _setState(const AuthStateUnauthenticated());
-    }
+    _becomeUnauthenticated();
+  }
+
+  /// Already unauthenticated is not a new fact, and the stream is broadcast,
+  /// so a repeat would publish an observable duplicate.
+  void _becomeUnauthenticated() {
+    if (_currentState is AuthStateUnauthenticated) return;
+    _setState(const AuthStateUnauthenticated());
   }
 
   /// Counts another tab's sign-in as a credential grant here (#432).
@@ -870,6 +1024,16 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     _credentialGrants += 1;
     _providerReturnUnannounced = false;
   }
+
+  /// Discards this tab's sign-in read if one is out, because another tab's
+  /// revocation cleared the cookie (#552). The sign-in then asks again
+  /// ([_reconcileRead]).
+  ///
+  /// Only the bookkeeping, as in [signedInInAnotherTab]: the caller re-reads
+  /// the session afterwards, and that read says whether this tab still has
+  /// one. No latch goes up and no grant is counted. The message may be older
+  /// than a sign-in this tab has made since.
+  void cookieClearedInAnotherTab() => _cookieClears += 1;
 
   /// The in-memory session if there is one, otherwise `null` — never a
   /// network call (#284).
@@ -1279,8 +1443,10 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     final callback = providerLinkCallback(returnPath, returnId);
     // Before the first await, so that a session change while the start is
     // out moves one of them: a sign-in here or in another tab moves
-    // [_credentialGrants], and a sign-out here or in another tab moves
-    // [_sessionEpoch].
+    // [_credentialGrants], and a sign-out here or in another tab, or a
+    // session ended in this tab only, moves [_sessionEpoch]. One ended with
+    // a newer sign-in still to be read moves neither, and is left to the
+    // third check below.
     final grantsAtStart = _credentialGrants;
     final epochAtStart = _sessionEpoch;
     // Neither counter moves for a session read that finds another user, or
@@ -1419,6 +1585,13 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
       current: () => _currentState,
       updates: () => _stateController.stream,
     );
+  }
+
+  /// Moves to [session], recording the [grants] it was read under
+  /// ([_grantsAtSession]). Every authenticated state is set here.
+  void _adopt(AuthResponse session, {required int grants}) {
+    _grantsAtSession = grants;
+    _setState(AuthStateAuthenticated(session: session));
   }
 
   void _setState(AuthState next) {
@@ -1659,17 +1832,16 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     // Captured before the reconcile await, mirroring native's capture in
     // `_finalizeCredentialGrant`. Like native, it does not cover the
     // credential POST that preceded it — a deliberate bound, not an
-    // oversight: every dispatcher of `AuthSignOutRequested` is either
+    // oversight: every dispatcher of an `AuthSessionEndEvent` is either
     // unreachable while that POST is in flight or causally downstream of
-    // it. The one UI dispatcher is the home menu's `sign_out` entry
-    // (`HomeMenuEntry` in `bge_app.dart`), reachable only from the
-    // authenticated shell — and `AuthBloc._onSignIn` holds the form on
-    // `AuthLoading` for the whole call, including the body decode #352
-    // added. The one programmatic dispatcher,
+    // it. The one UI dispatcher, of `AuthSignOutRequested`, is the home
+    // menu's `sign_out` entry (`HomeMenuEntry` in `bge_app.dart`), reachable
+    // only from the authenticated shell — and `AuthBloc._onSignIn` holds the
+    // form on `AuthLoading` for the whole call, including the body decode
+    // #352 added. The one programmatic dispatcher,
     // `_AuthScopeState._handleAuthenticated` (`bge_app.dart`), dispatches
-    // `AuthSignOutRequested(cause: SignOutCause.sessionLost)` when
-    // `UserSessionScope.activate` fails, which cannot happen until this
-    // reconcile has already emitted. (Web has
+    // `AuthSessionStartFailed` when `UserSessionScope.activate` fails, which
+    // cannot happen until this reconcile has already emitted. (Web has
     // registered a `UserSessionScope` since #137; the bound above is what
     // holds, not its absence.)
     //
@@ -1681,12 +1853,12 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     // `AuthLoading` — that, not this line, is what holds the bound.
     final epoch = _sessionEpoch;
 
-    // Nothing proved a replacement cookie AND a revocation was left
-    // unobserved, so the jar may still hold the session the user ended. The
-    // read below is deliberately unlatched, and it cannot tell that cookie
-    // from one this grant set — so here it must not run at all. Adopting its
-    // answer would hand this caller the PREVIOUS session (#348, the adoption
-    // half rather than the latch half).
+    // Nothing proved a replacement cookie AND the latch is up, so the jar may
+    // still hold the session that ended here. The read below is deliberately
+    // unlatched, and it cannot tell that cookie from one this grant set — so
+    // here it must not run at all. Adopting its answer would hand this caller
+    // the PREVIOUS session (#348, the adoption half rather than the latch
+    // half).
     //
     // Only this combination is refused. A no-session grant with no latch
     // raised still reads, and still ends at the `confirmed == null` throw
@@ -1696,9 +1868,9 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     // answer native gives from the envelope alone (#331).
     if (!replacedCookie && _unrevokedSignOut) {
       _log.warn(
-        'A 2xx $context carried no session while a revocation was left '
-        'unobserved; refusing to reconcile against a cookie it did not '
-        'replace',
+        'A 2xx $context carried no session while the latch over an ended '
+        "session's cookie is up; refusing to reconcile against a cookie it "
+        'did not replace',
       );
       throw _noSessionAfter(context, grant);
     }
@@ -1706,6 +1878,10 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
     // After this grant's own count, so the read below does not trip over it.
     // Anything newer is another tab's sign-in (#432).
     final grantsAtReconcile = _credentialGrants;
+
+    // Anything newer is another tab's revocation, heard of while the read
+    // below was out (#552).
+    final clearsAtReconcile = _cookieClears;
 
     final AuthResponse? confirmed;
     try {
@@ -1770,13 +1946,16 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
       // retryable failure is the honest report (#331).
       if (granted == null) rethrow;
 
+      // A sign-in that cannot be re-read after another tab's revocation
+      // cleared the cookie keeps its grant too, until focus or a 401 finds
+      // the cookie gone (#552).
       _log.warn(
         'Session reconcile after $context could not complete; keeping the '
         'granted session with an unconfirmed expiry',
         error: error,
         stackTrace: stackTrace,
       );
-      _setState(AuthStateAuthenticated(session: granted));
+      _adopt(granted, grants: grantsAtReconcile);
       return granted;
     }
 
@@ -1792,7 +1971,13 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
       // raced that revocation and lost, so an empty body is the user's own
       // sign-out too, not a server disowning the session it just issued.
       // Here too, a sign-in read since the sign-out is kept ([_readSince]).
-      if (epoch != _sessionEpoch || _revocationEpoch != revocationEpoch) {
+      //
+      // And so is an empty body after another tab's revocation cleared the
+      // cookie this grant set (#552). A grant that did not prove it set one
+      // keeps its own answer.
+      if (epoch != _sessionEpoch ||
+          _revocationEpoch != revocationEpoch ||
+          (replacedCookie && _cookieClears != clearsAtReconcile)) {
         if (_readSince(grantsAtReconcile) case final session?) return session;
         throw const AuthSupersededException();
       }
@@ -1865,7 +2050,7 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   }
 
   /// The reconcile's session read, asked again for as long as another tab's
-  /// sign-in overtakes it (#432).
+  /// sign-in overtakes it (#432), or its cleared cookie does (#552).
   ///
   /// The read carries a grant checkpoint, as [rereadSession]'s does. A read
   /// sent under this grant's cookie can land after another tab replaced it,
@@ -1873,6 +2058,11 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// it would put this tab back on a session the cookie no longer holds,
   /// with the monitor counting that state as read. Discarded, it is asked
   /// again, so the sign-in returns whoever the cookie now names.
+  ///
+  /// A read that left before another tab's revocation deleted the cookie is
+  /// the same: it can land after the monitor has read that there is none. The
+  /// message may also be older than this grant, so its own read decides, and
+  /// a cookie still in the jar keeps the sign-in.
   ///
   /// Not asked again once a sign-out has moved either epoch: the reconcile's
   /// own checks below decide that case, as they did before.
@@ -1882,17 +2072,20 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   }) async {
     while (true) {
       final grantsAtRead = _credentialGrants;
-      bool overtakenBySignIn() =>
-          _credentialGrants != grantsAtRead &&
+      final clearsAtRead = _cookieClears;
+      bool overtaken() =>
+          (_credentialGrants != grantsAtRead ||
+              _cookieClears != clearsAtRead) &&
           sessionEpoch == _sessionEpoch &&
           revocationEpoch == _revocationEpoch;
       try {
         final confirmed = await _getSessionUnlatched(
           grantsAtEntry: grantsAtRead,
+          clearsAtEntry: clearsAtRead,
         );
-        if (confirmed != null || !overtakenBySignIn()) return confirmed;
+        if (confirmed != null || !overtaken()) return confirmed;
       } on AuthException {
-        if (!overtakenBySignIn()) rethrow;
+        if (!overtaken()) rethrow;
       }
     }
   }
@@ -2014,13 +2207,14 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// requests, as #877 does, still gives each file its own getter.
   static Options get _plainBody => Options(responseType: ResponseType.plain);
 
-  /// Tears down auth-state streaming and [localChanges]. Does not close the
-  /// injected [Dio] — that is a shared per-server resource owned and disposed
-  /// by the container.
+  /// Tears down auth-state streaming, [localChanges] and
+  /// [sessionReadsSettled]. Does not close the injected [Dio] — that is a
+  /// shared per-server resource owned and disposed by the container.
   @override
   Future<void> onDispose() async {
     await _stateController.close();
     await _localChanges.close();
+    await _readsSettledController.close();
   }
 }
 

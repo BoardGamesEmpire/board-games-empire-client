@@ -4074,23 +4074,25 @@ class _BgeAppState extends State<BgeApp> {
 /// *before* `onAuthenticated()`, so by the time the router advances to
 /// home the user's services are installed; if activation fails, the gate
 /// does **not** advance — the shell logs the failure and dispatches
-/// [AuthSignOutRequested], converging the system to a coherent
+/// [AuthSessionStartFailed], converging the system to a coherent
 /// unauthenticated state (an "authenticated" session whose per-user
 /// services can never resolve must not persist silently; signing back in
-/// retries from clean state). The gate also does not advance when the
-/// world changed *during* the activation, in any of three ways: the user
-/// switched servers, auth was superseded (a revalidation rejecting the
-/// token, a sign-out, a fresh sign-in attempt), or the session scope this
-/// handler built was torn down and not yet replaced — the last of which a
-/// fast sign-out → sign-back-in produces while the user id still matches.
+/// retries from clean state). On web that ends the session in this tab only,
+/// since another tab may be using it, and the sign-in screen says why (#541).
+/// The gate also does not advance when the world changed *during* the
+/// activation, in any of three ways: the user switched servers, auth was
+/// superseded (a revalidation rejecting the token, a sign-out, a fresh
+/// sign-in attempt), or the session scope this handler built was torn down
+/// and not yet replaced — the last of which a fast sign-out → sign-back-in
+/// produces while the user id still matches.
 /// The state that justified advancing has been superseded, nothing would
 /// re-emit to correct a wrong advance, and whatever superseded it owns the
 /// convergence, so this leg takes no corrective action either (#176). That
 /// makes the sign-in leg conditional on the world still holding when the
 /// await returns, not merely on activation succeeding. For the same
-/// reason the failure leg's recovery sign-out is conditional too: it
-/// exists to stop a live authenticated session being stranded without
-/// services, and dispatches only while there is still such a session.
+/// reason the failure leg's recovery is conditional too: it exists to stop a
+/// live authenticated session being stranded without services, and
+/// dispatches only while there is still such a session.
 /// **Sign-out**: `onSignedOut()` runs first — synchronously, in the listener —
 /// and the scope pop follows, so the home subtree is already unmounting when
 /// its repositories are disposed and no live widget can dispatch into a
@@ -4420,12 +4422,12 @@ class _AuthScopeState extends State<_AuthScope> {
                     lastSession.userId != userId;
                 _openSession = (serverId: active.serverId, userId: userId);
                 _lastSession = _openSession;
-                // Before activation, so a recovery sign-out's count waits
-                // for this record (#142).
+                // Before activation, so the count a failed one's recovery
+                // leads to waits for this record (#142).
                 widget.unsentChanges.sessionStarted(active, userId);
                 // Captured synchronously — the async handler outlives this
-                // listener frame and needs the bloc for the sign-out
-                // fallback on activation failure.
+                // listener frame and needs the bloc for the fallback on
+                // activation failure.
                 final authBloc = context.read<AuthBloc>();
                 // Fire-and-forget from the framework's perspective; the
                 // ordering that matters (activation before the gate
@@ -4488,8 +4490,8 @@ class _AuthScopeState extends State<_AuthScope> {
   ///
   /// Presence only, not `tryGet`: once registered the scope is required, so
   /// callers resolve it with `get` inside their own failure handling. A
-  /// factory that throws is then a failed activation, recovered by signing
-  /// out, rather than a session going live without its per-user services
+  /// factory that throws is then a failed activation, recovered by ending
+  /// the session, rather than one going live without its per-user services
   /// (#219).
   bool _hasUserSessionScope(ActiveServer active) =>
       active.container.isRegistered<UserSessionScope>();
@@ -4517,10 +4519,10 @@ class _AuthScopeState extends State<_AuthScope> {
 
   /// Activates the user-session scope for [userId], then advances the
   /// bootstrap gate. On activation failure the gate does **not** advance:
-  /// the failure is logged and a sign-out is dispatched so the system
-  /// converges to unauthenticated instead of stranding an authenticated
-  /// session whose per-user services can never resolve (#135) — signing
-  /// back in retries activation from a clean scope.
+  /// the failure is logged and [AuthSessionStartFailed] is dispatched so the
+  /// system converges to unauthenticated instead of stranding an
+  /// authenticated session whose per-user services can never resolve (#135)
+  /// — signing back in retries activation from a clean scope.
   ///
   /// [onLive] runs once the session is live and the gate has been told, and
   /// not at all if it never goes live.
@@ -4543,27 +4545,28 @@ class _AuthScopeState extends State<_AuthScope> {
         // Superseded: another transition has been acted on since. This is
         // the only one that catches a sign-out followed by a same-user
         // sign-back-in — server and user id both read live for the *newer*
-        // session, so without the epoch this leg signs out a session that
-        // has just been activated successfully (#383). The scope cannot
+        // session, so without the epoch this leg ends a session that has
+        // just been activated successfully (#383). The scope cannot
         // answer it either: by the time this runs the re-activation has
         // typically landed, so `activeUserId` reads as this user.
         //
         // Server gone: the switch closed the bloc's subtree, and nothing
-        // over there is waiting on a sign-out.
+        // over there is waiting on a recovery.
         //
         // Auth moved on: a sign-out that landed while the activation was
         // failing has already converged the system, and a fresh sign-in
         // still in `AuthLoading` will converge on its own — its own
         // handler owns whatever follows. Dispatching into either costs a
-        // network round trip and a second onSignedOut/deactivate pair for
-        // a session that is already gone (#176).
+        // second onSignedOut/deactivate pair, and on native a network round
+        // trip, for a session that is already gone (#176).
         final superseded = _authEpoch != epoch;
         final serverLive = _serverStillActive(active);
         final authLive = _stillAuthenticatedAs(authBloc, userId);
         final recovering = !superseded && serverLive && authLive;
         _log.error(
           recovering
-              ? 'User-session scope activation failed; signing out to recover'
+              ? 'User-session scope activation failed; ending the session to '
+                    'recover'
               : 'User-session scope activation failed; a newer session owns '
                     'the recovery',
           error: error,
@@ -4579,10 +4582,9 @@ class _AuthScopeState extends State<_AuthScope> {
         );
         if (recovering) {
           // Not the user's request, so the sign-in screen keeps the notice
-          // if they have changes waiting (#142).
-          authBloc.add(
-            const AuthSignOutRequested(cause: SignOutCause.sessionLost),
-          );
+          // if they have changes waiting (#142). Nor a sign-out: the session
+          // may have started in another tab of this browser (#541).
+          authBloc.add(const AuthSessionStartFailed());
         }
         return;
       }
@@ -4806,8 +4808,8 @@ T? _serverService<T extends Object>(ActiveServer active) =>
 /// records the user. A sign-out the user asked for retires them. Every
 /// other ending leaves them recorded, so the sign-in screen can say how many
 /// of their changes are waiting. That covers the server rejecting the
-/// session, the shell's recovery sign-out after a failed activation, and
-/// the app being killed while they were signed in.
+/// session, the shell's recovery from a failed activation, and the app
+/// being killed while they were signed in.
 ///
 /// Recorded at the start rather than the end because one ending has no
 /// user in memory: a stored session rejected at the next launch never

@@ -2,7 +2,7 @@
 /// many there are (#142).
 ///
 /// When a session ends without the user signing out, whether the server
-/// rejected it or the app had to sign out to recover, their queued offline
+/// rejected it or the app had to end it to recover, their queued offline
 /// changes stay on the device (#147) and nothing on the sign-in screen says
 /// so. This is what lets it.
 ///

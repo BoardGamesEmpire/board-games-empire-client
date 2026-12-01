@@ -24,7 +24,7 @@ import 'package:observability/observability.dart';
 /// ## Nothing here may throw or wait
 ///
 /// A throw from [install] aborts the session's activation, and the shell
-/// converges that to a sign-out. So the first ask runs unawaited, and a
+/// ends the session. So the first ask runs unawaited, and a
 /// container with no user client, or an empty [resourceTypes], registers
 /// nothing, which every reader treats as "no answer": every control that
 /// needs access stays hidden.

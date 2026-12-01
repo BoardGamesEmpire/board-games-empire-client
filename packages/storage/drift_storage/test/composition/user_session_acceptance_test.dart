@@ -88,6 +88,9 @@ class _FakeAuthRepository implements AuthRepository {
   Future<void> signOut() => throw UnimplementedError();
 
   @override
+  Future<SessionEndScope> endSessionHere() => throw UnimplementedError();
+
+  @override
   Future<AuthResponse> signIn({
     required String email,
     required String password,

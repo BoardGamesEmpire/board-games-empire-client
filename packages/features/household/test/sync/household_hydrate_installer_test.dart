@@ -127,7 +127,7 @@ void main() {
 
   test('install completes when the drain fails', () async {
     // A throw out of install() aborts scope activation, and the shell
-    // responds by signing the user out. An unreachable server must not do
+    // responds by ending the session. An unreachable server must not do
     // that.
     when(
       () => remote.fetchHouseholds(
@@ -437,7 +437,7 @@ void main() {
       'a composition with no rehydrator still installs and drains',
       () async {
         // Nothing registers the seam on web (#137), and shell tests compose
-        // containers without it. A throw here would sign the user out.
+        // containers without it. A throw here would end the session.
         when(
           () => remote.fetchHouseholds(
             page: any(named: 'page'),

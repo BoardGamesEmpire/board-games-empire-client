@@ -310,7 +310,7 @@ void main() {
   test(
     'install completes when the pass fails, and reads it as failed',
     () async {
-      // A throw out of install() aborts activation, which signs the user out.
+      // A throw out of install() aborts activation, which ends the session.
       register();
       answer = _offline;
 
