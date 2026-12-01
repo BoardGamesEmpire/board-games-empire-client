@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/src/entry/collection_entry_event.dart';
 import 'package:game_collection/src/entry/collection_entry_state.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
+import 'package:game_collection/src/sync/send_queued_ops.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
@@ -116,6 +117,14 @@ import 'package:observability/observability.dart';
 /// entry. A removal of an entry already removed queues nothing and ends
 /// `removed` with no sync. A removal says why the copies left and when, where
 /// the user said (#1134).
+///
+/// An entry the server has yet to confirm is removed copy by copy
+/// ([GameCollectionRepository.removeUnconfirmedEntry]), so that its add's
+/// answer decides what is this device's to take. The bloc asks for that on
+/// every removal, whatever it last read, and the repository decides by the row
+/// it finds as the removal runs: where it says the entry isn't one, the entry's
+/// own removal goes out. One removal either way, with one outcome: the
+/// worst of its sends.
 ///
 /// An edit or a removal submitted while either is under way, or after the
 /// removal, is ignored.
@@ -499,14 +508,9 @@ class CollectionEntryBloc
     if (_busy) return;
     emit(state.withAction(CollectionEntryAction.removing));
 
-    final ({String syncQueueId, RemoveFromCollectionOperation operation})?
-    removed;
+    final List<QueuedCollectionOp> removed;
     try {
-      removed = await _repository.removeFromCollection(
-        _entryId,
-        reason: event.reason,
-        removedOn: event.removedOn,
-      );
+      removed = await _remove(event);
     } on Object catch (error, stackTrace) {
       // The type alone: a failed statement prints the values it was bound to,
       // and the removal's date is the owner's.
@@ -529,25 +533,41 @@ class CollectionEntryBloc
     }
 
     // Already removed: nothing was queued, so nothing is sent.
-    if (removed == null) {
+    if (removed.isEmpty) {
       return emit(state.withAction(CollectionEntryAction.removed));
     }
 
-    final delivery = await _sender.sendNow(
-      removed.syncQueueId,
-      removed.operation,
+    final sync = await _sender.sendEachNow(
+      removed,
       onClaimFailed: (error, stackTrace) => _logger.error(
         'Could not claim the queued removal; left queued',
         stackTrace: stackTrace,
         context: {'error': '${error.runtimeType}'},
       ),
     );
-    emit(
-      state.withAction(
-        CollectionEntryAction.removed,
-        sync: CollectionSync.of(delivery),
-      ),
+    emit(state.withAction(CollectionEntryAction.removed, sync: sync));
+  }
+
+  /// Queues the removal [event] confirms, and returns what it queued: nothing
+  /// where the entry was removed already. See "How it sends".
+  Future<List<QueuedCollectionOp>> _remove(
+    CollectionEntryRemoveConfirmed event,
+  ) async {
+    // Asked whatever the bloc last read: the entry can have changed since,
+    // either way, and only the repository's own read is current.
+    final copies = await _repository.removeUnconfirmedEntry(
+      _entryId,
+      reason: event.reason,
+      removedOn: event.removedOn,
     );
+    if (copies != null) return copies;
+    return [
+      ?await _repository.removeFromCollection(
+        _entryId,
+        reason: event.reason,
+        removedOn: event.removedOn,
+      ),
+    ];
   }
 
   void _onActionCleared(

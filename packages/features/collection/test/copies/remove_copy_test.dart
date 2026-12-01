@@ -1003,6 +1003,149 @@ void main() {
       }
     });
 
+    group('a game added and removed before the server has its add', () {
+      /// The entry's page, of a game of [quantity] copies added here.
+      Future<({GameCollection entry, List<QueuedCollectionOp> queued})>
+      openAdded(WidgetTester tester, {required int quantity}) async {
+        when(() => h.sender.deliver(any(), any()))
+            .thenAnswer((_) async => const SyncNotClaimed());
+        stored = StoredCollection();
+        await stored.open(tester, const []);
+        final added = (await tester.runAsync(
+          () => stored.collection.addToCollection(
+            platformGameId: 'pg-1',
+            medium: GameMedium.digital,
+            quantity: quantity,
+          ),
+        ))!;
+        await h.push(
+          tester,
+          CollectionEntryScreen(
+            repository: stored.collection,
+            sender: h.sender,
+            session: h.lease,
+            entryId: added.entry.id,
+          ),
+        );
+        await stored.settle(tester);
+        expect(find.text('Copies ($quantity)'), findsOneWidget);
+        return added;
+      }
+
+      Future<List<SyncOperation>> removals(WidgetTester tester) async => [
+        for (final op in await queued(tester))
+          if (op is RemoveCopyOperation || op is RemoveFromCollectionOperation)
+            op,
+      ];
+
+      for (final quantity in [1, 3]) {
+        testWidgets('removes each of its $quantity copies, for the reason and '
+            'on the date given, and closes as any removal does', (
+          tester,
+        ) async {
+          final added = await openAdded(tester, quantity: quantity);
+          await stored.tapAndSettle(tester, CollectionEntryScreen.removeKey);
+          await pick(tester, RemoveFromCollectionDialog.reasonKey, 'Lost');
+          await pick(tester, _precision, 'Year');
+          await tapInView(
+            tester,
+            find.byKey(RemoveFromCollectionDialog.confirmKey),
+          );
+          for (var i = 0; i < 30; i++) {
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(
+              find.byKey(CollectionEntryScreen.goneKey, skipOffstage: false),
+              findsNothing,
+            );
+          }
+          await stored.settle(tester);
+
+          final made = {
+            for (final (:operation, syncQueueId: _) in added.queued)
+              operation.madeCopyId,
+          };
+          final removed = [
+            for (final op in await removals(tester)) op as RemoveCopyOperation,
+          ];
+          expect({for (final op in removed) op.copyId}, made);
+          expect(removed, hasLength(quantity));
+          for (final op in removed) {
+            expect(op.collectionId, added.entry.id);
+            expect(op.reason, GameRemovalReason.lost);
+            expect(op.removedOn, PartialDate.year(2026));
+            expect(op.removedOnAssumed, isFalse);
+          }
+          verify(
+            () =>
+                h.sender.deliver(any(), any(that: isA<RemoveCopyOperation>())),
+          ).called(quantity);
+
+          expect(find.byType(CollectionEntryScreen), findsNothing);
+          expect(find.text(beneathText), findsOneWidget);
+          expect(
+            bar('$_removedGame on this device. It will sync when it can.'),
+            findsOneWidget,
+          );
+          await stored.end(tester);
+        });
+      }
+
+      testWidgets('with its date left at today, is removed today', (
+        tester,
+      ) async {
+        await openAdded(tester, quantity: 2);
+        await stored.tapAndSettle(tester, CollectionEntryScreen.removeKey);
+        await stored.tapAndSettle(
+          tester,
+          RemoveFromCollectionDialog.confirmKey,
+        );
+
+        for (final op in await removals(tester)) {
+          op as RemoveCopyOperation;
+          expect(op.removedOn, stored.collection.today());
+          expect(op.removedOnAssumed, isTrue);
+          expect(op.reason, isNull);
+        }
+        await stored.end(tester);
+      });
+
+      // What decides is the entry as it is by then, not as the dialog opened.
+      testWidgets('is removed whole where the add is answered with the dialog '
+          'open', (tester) async {
+        final added = await openAdded(tester, quantity: 1);
+        await stored.tapAndSettle(tester, CollectionEntryScreen.removeKey);
+        final [add] = added.queued;
+        await tester.runAsync(
+          () => stored.collection.reconcileFromServer(
+            CollectionEntrySnapshot(
+              entry: added.entry.copyWith(
+                id: 'gc_server',
+                isLocalOnly: false,
+                isDirty: false,
+              ),
+              copies: const [CollectionCopy(id: 'server')],
+            ),
+            completedSyncQueueId: add.syncQueueId,
+            copyMove: (
+              localId: add.operation.madeCopyId!,
+              serverId: 'server',
+            ),
+          ),
+        );
+        await stored.settle(tester);
+        await stored.tapAndSettle(
+          tester,
+          RemoveFromCollectionDialog.confirmKey,
+        );
+
+        final [op as RemoveFromCollectionOperation] = await removals(tester);
+        expect(op.collectionId, 'gc_server');
+        expect(find.byType(CollectionEntryScreen), findsNothing);
+        await stored.end(tester);
+      });
+    });
+
     // A copy acquired today, further east. The day here is one the dialog
     // refuses, so it must not be the one queued.
     testWidgets('the game removed whole, on a date that started later than '

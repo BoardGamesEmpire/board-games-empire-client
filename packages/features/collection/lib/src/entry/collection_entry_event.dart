@@ -54,7 +54,7 @@ final class CollectionEntryRemoveConfirmed extends CollectionEntryEvent {
   final GameRemovalReason? reason;
 
   /// When they left, or null where the user left it at today, so that the
-  /// removal is dated as it is queued and says nobody chose that.
+  /// removal is dated as it is queued. The entry's own says nobody chose that.
   final PartialDate? removedOn;
 }
 

@@ -940,6 +940,256 @@ void main() {
     });
   });
 
+  group('removing an entry the server has yet to confirm', () {
+    final removedOn = PartialDate.month(2026, 10);
+
+    List<String> copyIdsOf(List<QueuedCollectionOp> queued) => [
+      for (final (:operation, syncQueueId: _) in queued)
+        switch (operation) {
+          AddToCollectionOperation(:final copyId?) => copyId,
+          AddCopyOperation(:final copyId) => copyId,
+          RemoveCopyOperation(:final copyId) => copyId,
+          _ => throw StateError('$operation is of no copy'),
+        },
+    ];
+
+    for (final quantity in [1, 3]) {
+      test('queues a removal for each of $quantity copies, and none of the '
+          'entry', () async {
+        final added = await add(quantity: quantity);
+        final later = _kNow.add(const Duration(minutes: 5));
+        clock.current = later;
+
+        final removed = await repo.removeUnconfirmedEntry(
+          added.entry.id,
+          reason: GameRemovalReason.traded,
+          removedOn: removedOn,
+        );
+
+        expect(copyIdsOf(removed!).toSet(), copyIdsOf(added.queued).toSet());
+        expect(removed, hasLength(quantity));
+        for (final (:operation, syncQueueId: _) in removed) {
+          operation as RemoveCopyOperation;
+          expect(operation.collectionId, added.entry.id);
+          expect(operation.reason, GameRemovalReason.traded);
+          expect(operation.removedOn, removedOn);
+          expect(operation.removedOnAssumed, isFalse);
+        }
+        // Queued in that order, behind the adds.
+        expect(
+          [for (final queued in await queue.getAllEntries()) queued.id],
+          [
+            for (final queued in [...added.queued, ...removed])
+              queued.syncQueueId,
+          ],
+        );
+
+        final stored = await row(added.entry.id);
+        expect(stored.deletedAt, later);
+        expect(stored.updatedAt, later);
+        expect(stored.quantity, 0);
+        expect(stored.isDirty, isTrue);
+        expect(stored.isLocalOnly, isTrue);
+        expect(
+          {
+            for (final copy in await copyRows(added.entry.id)) copy.removedAt,
+          },
+          {later},
+        );
+        expect(await copyRows(added.entry.id), hasLength(quantity));
+        expect(await repo.getCollection(), isEmpty);
+      });
+    }
+
+    test('dates each on the day it is made, where none is given, and says '
+        'nobody chose it', () async {
+      final added = await add(quantity: 2);
+
+      final removed = await repo.removeUnconfirmedEntry(added.entry.id);
+
+      for (final (:operation, syncQueueId: _) in removed!) {
+        operation as RemoveCopyOperation;
+        expect(operation.removedOn, repo.today());
+        expect(operation.removedOnAssumed, isTrue);
+        expect(operation.reason, isNull);
+      }
+    });
+
+    test('queues none for a copy whose removal is queued already', () async {
+      final added = await add(quantity: 2);
+      final [first, second] = copyIdsOf(added.queued);
+      await repo.removeCopy(
+        collectionId: added.entry.id,
+        copyId: first,
+        removedOn: removedOn,
+      );
+
+      final removed = await repo.removeUnconfirmedEntry(added.entry.id);
+
+      expect(copyIdsOf(removed!), [second]);
+      expect(await ownedIds(added.entry.id), isEmpty);
+    });
+
+    test('queues them behind its other changes, which stay', () async {
+      final added = await add();
+      await repo.updateCollectionEntry(id: added.entry.id, rating: 8);
+
+      await repo.removeUnconfirmedEntry(added.entry.id);
+
+      expect(
+        [for (final op in await ops()) op.runtimeType],
+        [
+          AddToCollectionOperation,
+          UpdateCollectionOperation,
+          RemoveCopyOperation,
+        ],
+      );
+      expect((await row(added.entry.id)).rating, 8);
+    });
+
+    test('so is one removed and added again', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      await repo.removeFromCollection(_kEntryId);
+      final readded = await add();
+      expect(readded.entry.id, _kEntryId);
+
+      final removed = await repo.removeUnconfirmedEntry(_kEntryId);
+
+      expect(copyIdsOf(removed!), copyIdsOf(readded.queued));
+      expect(
+        [for (final op in await ops()) op.runtimeType],
+        [
+          RemoveFromCollectionOperation,
+          AddToCollectionOperation,
+          RemoveCopyOperation,
+        ],
+      );
+    });
+
+    test('is added again as any removed one is', () async {
+      final added = await add(quantity: 2, rating: 7);
+      await repo.removeUnconfirmedEntry(added.entry.id);
+
+      final again = await add();
+
+      expect(again.entry.id, added.entry.id);
+      expect(again.entry.quantity, 1);
+      expect(again.entry.rating, 7);
+      expect(await ownedIds(again.entry.id), copyIdsOf(again.queued).toSet());
+    });
+
+    test('where it moved and is still unconfirmed, names where it '
+        'went', () async {
+      final added = await add();
+      await _recordMove(db, from: 'gc-local', to: added.entry.id);
+
+      final removed = await repo.removeUnconfirmedEntry('gc-local');
+
+      expect(
+        (removed!.single.operation as RemoveCopyOperation).collectionId,
+        added.entry.id,
+      );
+    });
+
+    test("leaves another entry's copies alone", () async {
+      final added = await add();
+      await seedEntry(
+        id: 'gc-digital',
+        medium: 'Digital',
+        copyIds: ['copy-digital'],
+      );
+
+      await repo.removeUnconfirmedEntry(added.entry.id);
+
+      expect(await ownedIds('gc-digital'), {'copy-digital'});
+      expect((await row('gc-digital')).deletedAt, isNull);
+    });
+
+    for (final failAfter in [0, 1, 2]) {
+      test('writes nothing when op ${failAfter + 1} of 3 cannot be '
+          'queued', () async {
+        final added = await add(quantity: 3);
+        queue.failAfter = failAfter;
+
+        await expectUnchangedBy(
+          () => repo.removeUnconfirmedEntry(added.entry.id),
+          isA<_EnqueueFault>(),
+        );
+      });
+    }
+
+    group('is not for, and writes nothing to,', () {
+      Future<void> expectLeft(String id) => expectUnchanged(() async {
+        expect(await repo.removeUnconfirmedEntry(id), isNull);
+      });
+
+      test('one the server has confirmed', () async {
+        await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+
+        await expectLeft(_kEntryId);
+      });
+
+      test('one it has confirmed, with a copy it has yet to see', () async {
+        await seedEntry(copyIds: ['copy-1']);
+        await repo.addCopy(collectionId: _kEntryId);
+
+        await expectLeft(_kEntryId);
+      });
+
+      test('one whose id moved as it was confirmed', () async {
+        await seedEntry(copyIds: ['copy-1']);
+        await _recordMove(db, from: 'gc-local', to: _kEntryId);
+
+        await expectLeft('gc-local');
+      });
+
+      test('one that counts a copy this device does not hold', () async {
+        final added = await add(quantity: 2);
+        await (db.update(db.gameCollectionsTable)
+              ..where((t) => t.id.equals(added.entry.id)))
+            .write(const GameCollectionsTableCompanion(quantity: Value(3)));
+
+        await expectLeft(added.entry.id);
+      });
+
+      test('one added before copies were, which holds none', () async {
+        final added = await add();
+        await db.delete(db.collectionCopiesTable).go();
+
+        await expectLeft(added.entry.id);
+      });
+
+      // A live entry never should, but an empty answer would read as removed
+      // already, with nothing sent.
+      test('one that counts no copy and holds none', () async {
+        final added = await add();
+        await db.delete(db.collectionCopiesTable).go();
+        await (db.update(db.gameCollectionsTable)
+              ..where((t) => t.id.equals(added.entry.id)))
+            .write(const GameCollectionsTableCompanion(quantity: Value(0)));
+
+        await expectLeft(added.entry.id);
+      });
+
+      test('one that is removed', () async {
+        final added = await add();
+        await repo.removeUnconfirmedEntry(added.entry.id);
+
+        await expectLeft(added.entry.id);
+      });
+
+      test("an unknown one, and another user's", () async {
+        final added = await add();
+        await db
+            .update(db.gameCollectionsTable)
+            .write(const GameCollectionsTableCompanion(userId: Value('other')));
+
+        await expectLeft(added.entry.id);
+        await expectLeft('gc-unknown');
+      });
+    });
+  });
+
   group('the day a removal is made', () {
     // Late in the evening here, whatever the machine's zone: west of UTC the
     // UTC day is already the 6th.

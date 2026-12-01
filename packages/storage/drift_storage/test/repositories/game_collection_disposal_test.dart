@@ -197,6 +197,10 @@ void main() {
       );
       await expectLater(repoA.removeFromCollection(entry.id), throwsStateError);
       await expectLater(
+        repoA.removeUnconfirmedEntry(entry.id),
+        throwsStateError,
+      );
+      await expectLater(
         repoA.addCopy(collectionId: entry.id),
         throwsStateError,
       );

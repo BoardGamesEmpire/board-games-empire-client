@@ -66,14 +66,16 @@ typedef _Undone = ({int quantity, DateTime? deletedAt, bool isLocalOnly});
 ///
 /// ## Current-user boundary
 ///
-/// `updateCollectionEntry`, `removeFromCollection`, `addCopy`,
-/// `removeCopy`, `writeOwnedCopy`, `watchEntry` and `watchCopies` filter by
+/// `updateCollectionEntry`, `removeFromCollection`,
+/// `removeUnconfirmedEntry`, `addCopy`, `removeCopy`, `writeOwnedCopy`,
+/// `watchEntry` and `watchCopies` filter by
 /// `userId == currentUserId` in addition to `id`. A caller
 /// that guesses another user's row id cannot mutate or observe it.
 /// The mutation methods preflight the row for the current user and
 /// throw [StateError] if it does not exist, or, from `addCopy`,
 /// [CollectionEntryNotFound]; the transaction then
-/// rolls back without enqueuing a sync op.
+/// rolls back without enqueuing a sync op. `removeUnconfirmedEntry` and
+/// `writeOwnedCopy` write nothing instead.
 ///
 /// `reconcileFromServer` and `mergeFromServer` extend the same boundary
 /// to inbound server responses: they verify `serverEntry.userId ==
@@ -110,7 +112,8 @@ typedef _Undone = ({int quantity, DateTime? deletedAt, bool isLocalOnly});
 /// ([CollectionCopiesDao]). [addToCollection] and [addCopy] insert one for each
 /// copy they queue, local-only, under the id its op holds. [removeCopy] marks
 /// its copy `removed_at` and leaves it, so a removal that is discarded can
-/// bring it back. [removeFromCollection] marks none: the tombstone hides the
+/// bring it back. [removeUnconfirmedEntry] does that for every copy of an
+/// entry. [removeFromCollection] marks none: the tombstone hides the
 /// entry's copies, and keeps them as they are for the same discard. So a
 /// mark always belongs to a queued removal of that one copy, and a marked
 /// copy is always out of the quantity.
@@ -670,7 +673,6 @@ class GameCollectionRepositoryImpl
       // takes it. The op does not say so: a replay and a discard read it off
       // the entry as it then stands.
       final isLast = existing.quantity <= 1;
-      await _copies.markRemoved(copyId, at: now);
       await _edit(
         target,
         GameCollectionsTableCompanion(
@@ -679,15 +681,12 @@ class GameCollectionRepositoryImpl
         ),
         at: now,
       );
-
-      return _enqueue(
-        RemoveCopyOperation(
-          collectionId: target,
-          copyId: copyId,
-          reason: reason,
-          removedOn: removedOn ?? today(),
-          removedOnAssumed: removedOn == null,
-        ),
+      return _removeStoredCopy(
+        target,
+        copyId,
+        at: now,
+        removedOn: removedOn,
+        reason: reason,
       );
     });
   }
@@ -846,6 +845,52 @@ class GameCollectionRepositoryImpl
   }
 
   @override
+  Future<List<QueuedCollectionOp>?> removeUnconfirmedEntry(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  }) async {
+    checkNotDisposed();
+    return _db.transaction(() async {
+      final now = _clock.nowUtc();
+
+      final (id: target, row: existing) = await _followingMoves(id, _anyRow);
+      if (existing == null ||
+          existing.deletedAt != null ||
+          !existing.isLocalOnly) {
+        return null;
+      }
+      final owned = [
+        for (final copy in await _copies.ofEntry(target))
+          if (copy.removedAt == null) copy.id,
+      ];
+      // A live entry always counts one or more. Should one count none, it is
+      // the entry's own removal that takes it: an empty list would read as
+      // removed already, and nothing would be sent.
+      if (owned.isEmpty || owned.length < existing.quantity) return null;
+
+      await _edit(
+        target,
+        GameCollectionsTableCompanion(
+          quantity: const Value(0),
+          deletedAt: Value(now),
+        ),
+        at: now,
+      );
+      return [
+        for (final copyId in owned)
+          await _removeStoredCopy(
+            target,
+            copyId,
+            at: now,
+            removedOn: removedOn,
+            reason: reason,
+          ),
+      ];
+    });
+  }
+
+  @override
   PartialDate today() {
     final local = _clock.nowUtc().toLocal();
     return PartialDate.day(local.year, local.month, local.day);
@@ -885,6 +930,29 @@ class GameCollectionRepositoryImpl
         collectionId: entryId,
         clientRequestId: copyId,
         draft: draft,
+      ),
+    );
+  }
+
+  /// Marks the copy [copyId], which the entry [entryId] owns, as being removed,
+  /// and queues the op that removes it. Runs inside the caller's transaction,
+  /// which moves the entry's quantity. A null [removedOn] records [today], and
+  /// the op says that date was assumed.
+  Future<QueuedCollectionOp> _removeStoredCopy(
+    String entryId,
+    String copyId, {
+    required DateTime at,
+    required PartialDate? removedOn,
+    required GameRemovalReason? reason,
+  }) async {
+    await _copies.markRemoved(copyId, at: at);
+    return _enqueue(
+      RemoveCopyOperation(
+        collectionId: entryId,
+        copyId: copyId,
+        reason: reason,
+        removedOn: removedOn ?? today(),
+        removedOnAssumed: removedOn == null,
       ),
     );
   }

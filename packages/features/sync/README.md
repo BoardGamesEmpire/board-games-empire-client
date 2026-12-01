@@ -59,7 +59,8 @@ remote that owns it, and records what happened:
   entry add goes out keyed as well, by the id of the copy it made here, and the
   copy its answer lists under that key is the one it made there. With none
   listed under it, a removal queued against its copy is completed unsent, so it
-  never takes a copy another device added.
+  never takes a copy another device added. A game whose entry the server hasn't
+  confirmed is removed by a removal of each of its copies, for the same reason.
 - **Refused as it stands** (a permanent or not-found answer that isn't a
   success): the entry is **parked**. It is kept with its error, its rows stay
   dirty, and nothing sends it again until someone retries or discards it by

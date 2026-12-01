@@ -14,14 +14,15 @@ import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:sync_queue/sync_queue.dart';
 
-/// #1134's acceptance for removing a copy that has not synced, from its page,
-/// over the real repository, queue, sender and drain, against a server that
-/// keeps each copy's key as the backend does.
+/// #1134's acceptance for removing what has not synced, a copy from its page
+/// and the game from its entry's, over the real repository, queue, sender and
+/// drain, against a server that keeps each copy's key as the backend does.
 ///
 /// A copy added offline and removed has a removal queued behind its add, naming
 /// the copy by an id the server has never heard of. What the add's answer says
 /// decides what that removal takes: the copy the add made, told by its key, and
-/// never another device's.
+/// never another device's. A game the server has yet to confirm is removed by
+/// each of its copies' removals, for the same reason.
 const _userId = 'user-abc';
 const _entryId = 'gc-server';
 const _listKey = Key('test.list');
@@ -152,8 +153,9 @@ void main() {
     ),
   );
 
-  /// The game added as the add sheet adds it, and sent at once.
-  Future<void> add(WidgetTester tester) async {
+  /// The game added as the add sheet adds it, with [quantity] copies, and sent
+  /// at once.
+  Future<void> add(WidgetTester tester, {int quantity = 1}) async {
     await tester.runAsync(() async {
       await GameRepositoryImpl(
         db,
@@ -169,6 +171,7 @@ void main() {
       final added = await collection.addToCollection(
         platformGameId: 'pg-1',
         medium: GameMedium.physical,
+        quantity: quantity,
       );
       for (final (:syncQueueId, :operation) in added.queued) {
         await sender.deliver(syncQueueId, operation);
@@ -200,6 +203,36 @@ void main() {
     );
     expect(find.textContaining('Owned'), findsNothing);
     expect(server.removals, isEmpty);
+  }
+
+  /// Opens the entry's page, and the dialog that removes the whole game.
+  Future<void> askToRemoveGame(WidgetTester tester, {int quantity = 1}) async {
+    await tap(tester, find.text('Owned: $quantity'));
+    await tap(tester, find.byKey(CollectionEntryScreen.removeKey));
+  }
+
+  /// Removes the whole game, from its entry's page, as sold.
+  Future<void> removeGame(WidgetTester tester, {int quantity = 1}) async {
+    await askToRemoveGame(tester, quantity: quantity);
+    expect(
+      find.text('This removes all $quantity of your copies.'),
+      quantity > 1 ? findsOneWidget : findsNothing,
+    );
+    await tap(tester, find.byKey(RemoveFromCollectionDialog.reasonKey));
+    await tap(tester, find.text('Sold'));
+    await tap(tester, find.byKey(RemoveFromCollectionDialog.confirmKey));
+
+    // Queued behind its add: the page closes, and says what any removal does.
+    expect(find.byType(CollectionEntryScreen), findsNothing);
+    expect(
+      find.text(
+        'Removed Wingspan on this device. It will sync when it can.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Owned'), findsNothing);
+    expect(server.removals, isEmpty);
+    expect(server.entryRemovals, 0);
   }
 
   Future<void> reconnect(WidgetTester tester) async {
@@ -327,6 +360,152 @@ void main() {
     expect(server.ownedIds, ['theirs']);
     await end(tester);
   });
+
+  for (final quantity in [1, 3]) {
+    group('a game of $quantity added and removed whole offline', () {
+      testWidgets("takes no other device's copy: that one survives, and is "
+          'listed', (tester) async {
+        open();
+        server.online = false;
+        await add(tester, quantity: quantity);
+        await removeGame(tester, quantity: quantity);
+
+        // Another device adds the game first, so the game's add makes none.
+        server.addElsewhere('theirs');
+        await reconnect(tester);
+
+        expect(server.entryRemovals, 0);
+        expect(server.removals, hasLength(quantity - 1));
+        expect(
+          [for (final (_, copyId, _, _) in server.removals) copyId],
+          isNot(contains('theirs')),
+        );
+        for (final (_, _, reason, removedOn) in server.removals) {
+          expect(reason, GameRemovalReason.sold);
+          expect(removedOn, collection.today());
+        }
+        await expectListed(tester, ['theirs']);
+        await end(tester);
+      });
+
+      testWidgets('is gone once it has synced, with no other device', (
+        tester,
+      ) async {
+        open();
+        server.online = false;
+        await add(tester, quantity: quantity);
+        await removeGame(tester, quantity: quantity);
+        await reconnect(tester);
+
+        expect(server.removals, hasLength(quantity));
+        expect(server.entryRemovals, 0);
+        expect(server.ownedIds, isEmpty);
+        expect(find.textContaining('Owned'), findsNothing);
+        expect(await tester.runAsync(collection.getCollection), isEmpty);
+        await end(tester);
+      });
+
+      testWidgets("its add's answer lost, goes by the ids the server gave its "
+          "copies, and another device's survives", (tester) async {
+        open();
+        server.losesNextAnswer = true;
+        await add(tester, quantity: quantity);
+        final [mine] = server.ownedIds;
+        server.online = false;
+        await removeGame(tester, quantity: quantity);
+
+        server.addElsewhere('theirs');
+        await reconnect(tester);
+
+        expect(server.removals, hasLength(quantity));
+        expect(
+          [for (final (_, copyId, _, _) in server.removals) copyId],
+          allOf(contains(mine), isNot(contains('theirs'))),
+        );
+        expect(server.entryRemovals, 0);
+        await expectListed(tester, ['theirs']);
+        await end(tester);
+      });
+
+      testWidgets('its add refused, is gone once that is tried again', (
+        tester,
+      ) async {
+        open();
+        server.refusesAdds = true;
+        await add(tester, quantity: quantity);
+        await removeGame(tester, quantity: quantity);
+        final [stuck, ...] = (await tester.runAsync(
+          queue.getOutstandingEntries,
+        ))!;
+        expect(stuck.isStuck, isTrue);
+
+        server.refusesAdds = false;
+        await tester.runAsync(() => queue.retry(stuck.id));
+        await reconnect(tester);
+
+        expect(server.removals, hasLength(quantity));
+        expect(server.entryRemovals, 0);
+        expect(server.ownedIds, isEmpty);
+        expect(await tester.runAsync(collection.getCollection), isEmpty);
+        await end(tester);
+      });
+
+      testWidgets('its add refused, leaves nothing once that is discarded, as '
+          "on another device's game", (tester) async {
+        open();
+        server.refusesAdds = true;
+        await add(tester, quantity: quantity);
+        await removeGame(tester, quantity: quantity);
+        server.addElsewhere('theirs');
+        final [stuck, ...] = (await tester.runAsync(
+          queue.getOutstandingEntries,
+        ))!;
+
+        expect(
+          await tester.runAsync(() => collection.discardQueuedOp(stuck.id)),
+          isTrue,
+        );
+        await reconnect(tester);
+
+        expect(server.removals, isEmpty);
+        expect(server.entryRemovals, 0);
+        expect(server.ownedIds, ['theirs']);
+        await end(tester);
+      });
+    });
+  }
+
+  // It is the entry as it is by then that decides.
+  testWidgets('a game whose add is answered with the dialog open is removed '
+      'whole', (tester) async {
+    open();
+    server.online = false;
+    await add(tester);
+    await askToRemoveGame(tester);
+    await reconnect(tester);
+    expect(server.ownedIds, hasLength(1));
+
+    await tap(tester, find.byKey(RemoveFromCollectionDialog.confirmKey));
+
+    expect(server.entryRemovals, 1);
+    expect(server.removals, isEmpty);
+    expect(server.ownedIds, isEmpty);
+    expect(find.byType(CollectionEntryScreen), findsNothing);
+    expect(find.text('Removed Wingspan'), findsOneWidget);
+    await end(tester);
+  });
+
+  testWidgets('a game the server has is removed whole', (tester) async {
+    open();
+    await add(tester, quantity: 2);
+    await askToRemoveGame(tester, quantity: 2);
+    await tap(tester, find.byKey(RemoveFromCollectionDialog.confirmKey));
+
+    expect(server.entryRemovals, 1);
+    expect(server.removals, isEmpty);
+    expect(server.ownedIds, isEmpty);
+    await end(tester);
+  });
 }
 
 /// One entry on the server, and its copies: each with the key of the add that
@@ -336,6 +515,9 @@ class _Server implements GameCollectionRemoteDataSource {
 
   /// Whether the next add is applied and its answer lost.
   bool losesNextAnswer = false;
+
+  /// Whether an add of a game is refused.
+  bool refusesAdds = false;
 
   /// What has been removed by its copy, in order.
   final List<(String, String, GameRemovalReason?, PartialDate?)> removals = [];
@@ -399,6 +581,12 @@ class _Server implements GameCollectionRemoteDataSource {
     String? clientRequestId,
   }) async {
     _reach();
+    if (refusesAdds) {
+      throw const GameCollectionRemotePermanentException(
+        'refused',
+        statusCode: 400,
+      );
+    }
     _writes++;
     final replayed = _copies.any((copy) => copy.key == clientRequestId);
     // An entry still owned gets no copy from an add.
@@ -436,8 +624,34 @@ class _Server implements GameCollectionRemoteDataSource {
     GameRemovalReason? reason,
     PartialDate? removedOn,
   }) async {
+    _reach();
     entryRemovals++;
-    throw const GameCollectionRemoteTransientException('not expected');
+    if (id != _entryId || ownedIds.isEmpty) {
+      throw const GameCollectionAlreadyRemovedException('gone');
+    }
+    _writes++;
+    for (final (index, copy) in _copies.indexed) {
+      _copies[index] = (id: copy.id, key: copy.key, owned: false);
+    }
+    return _entry;
+  }
+
+  @override
+  Future<CollectionCopy> addCopy(
+    String entryId, {
+    required String clientRequestId,
+    CopyDraft draft = CopyDraft.empty,
+  }) async {
+    _reach();
+    if (entryId != _entryId) {
+      throw const GameCollectionNotFoundException('no entry', statusCode: 404);
+    }
+    _writes++;
+    final at = _copies.indexWhere((copy) => copy.key == clientRequestId);
+    if (at != -1) return CollectionCopy(id: _copies[at].id);
+    final id = 'made-${++_made}';
+    _copies.add((id: id, key: clientRequestId, owned: true));
+    return CollectionCopy(id: id, clientRequestId: clientRequestId);
   }
 
   @override

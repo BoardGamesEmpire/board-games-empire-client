@@ -86,6 +86,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// today, at a copy acquired further east, is sent as it was shown: today would
 /// end before that copy was acquired, and the dialog refuses it.
 ///
+/// A game the server has yet to confirm goes copy by copy, each by a removal of
+/// its own, and its page says and does the same ([CollectionEntryBloc]). The
+/// date of those is not corrected. A game another device has too is back once
+/// they have synced, with that device's copy.
+///
 /// ## Under a copy's page
 ///
 /// A copy's page opens over this one, and so can the game's. Nothing drawn here

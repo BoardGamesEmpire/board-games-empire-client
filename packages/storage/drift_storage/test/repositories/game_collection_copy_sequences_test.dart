@@ -211,6 +211,226 @@ void main() {
     });
   });
 
+  // The gesture on the entry's page, before the server has answered its add
+  // (#1134): each copy goes by the add that made it.
+  group('a game added and removed whole before it is sent', () {
+    Future<void> addAndRemove({int quantity = 1}) async {
+      final added = await device.add(GameMedium.physical, quantity: quantity);
+      await device.removeGame(added.id);
+      expect(await device.entry(GameMedium.physical), isNull);
+    }
+
+    /// The ids of the copy removals still queued.
+    Future<List<String>> removals() async => [
+      for (final queued in await f.queue.getOutstandingEntries())
+        if (queued.operation is RemoveCopyOperation) queued.id,
+    ];
+
+    for (final quantity in [1, 3]) {
+      test('with $quantity copies, leaves no game', () async {
+        await addAndRemove(quantity: quantity);
+
+        await device.settle();
+
+        expect(server.everMade(GameMedium.physical), hasLength(quantity));
+        expect(server.owned(GameMedium.physical), isEmpty);
+        expect(server.entryRemovals, 0);
+        expect(await f.rows(), isEmpty);
+      });
+
+      test('with $quantity copies, leaves the one another device added '
+          'first', () async {
+        await addAndRemove(quantity: quantity);
+
+        server.addCopyElsewhere(GameMedium.physical);
+        await device.settle();
+
+        // The entry's own add made none there, and the rest one each.
+        expect(server.everMade(GameMedium.physical), hasLength(quantity));
+        expect(server.owned(GameMedium.physical).single.madeBy, isNull);
+        expect(server.entryRemovals, 0);
+        expect((await entry()).quantity, 1);
+      });
+
+      test('with $quantity copies, each answer lost once, takes each by its '
+          'own id', () async {
+        await addAndRemove(quantity: quantity);
+
+        for (var op = 0; op < quantity * 2; op++) {
+          await device.send(_Outcome.answerLost);
+          if (op == 0) server.addCopyElsewhere(GameMedium.physical);
+          await device.send(_Outcome.delivered);
+        }
+        await device.settle();
+
+        expect(server.everMade(GameMedium.physical), hasLength(quantity + 1));
+        expect(server.owned(GameMedium.physical).single.madeBy, isNull);
+        expect((await entry()).quantity, 1);
+      });
+
+      test('with $quantity copies, its add refused, leaves nothing once that '
+          'is discarded', () async {
+        await addAndRemove(quantity: quantity);
+        final [entryAdd, ...] = await f.queue.getOutstandingEntries();
+        await device.send(_Outcome.refused);
+        expect(await device.sendable(), isEmpty, reason: 'held behind it');
+
+        expect(await f.repo.discardQueuedOp(entryAdd.id), isTrue);
+
+        expect(await f.ops(), isEmpty);
+        expect(await f.rows(), isEmpty);
+        expect(await f.allCopyRows(), isEmpty);
+      });
+
+      test('with $quantity copies, its add refused, leaves no game once that '
+          'is retried, and no other device loses one', () async {
+        await addAndRemove(quantity: quantity);
+        final [entryAdd, ...] = await f.queue.getOutstandingEntries();
+        await device.send(_Outcome.refused);
+        server.addCopyElsewhere(GameMedium.physical);
+        await device.hydrate();
+        expect(await device.sendable(), isEmpty, reason: 'held behind it');
+
+        expect(await f.queue.retry(entryAdd.id), isTrue);
+        await device.settle();
+
+        expect(server.owned(GameMedium.physical).single.madeBy, isNull);
+        expect(server.entryRemovals, 0);
+        expect((await entry()).quantity, 1);
+      });
+
+      test('with $quantity copies, each removal refused, comes back with the '
+          'ones whose removal is discarded', () async {
+        await addAndRemove(quantity: quantity);
+        for (var add = 0; add < quantity; add++) {
+          await device.send(_Outcome.delivered);
+        }
+        for (final id in await removals()) {
+          await f.queue.park(id, error: 'rejected: 400');
+        }
+        expect(await device.entry(GameMedium.physical), isNull);
+
+        for (final (index, id) in (await removals()).indexed) {
+          expect(await f.repo.discardQueuedOp(id), isTrue);
+          await device.check('a discard');
+          expect((await entry()).quantity, index + 1);
+        }
+        await device.settle(giveUp: Random(0));
+
+        expect(server.owned(GameMedium.physical), hasLength(quantity));
+        expect((await entry()).quantity, quantity);
+      });
+    }
+
+    test('one removal refused, the others stand', () async {
+      await addAndRemove(quantity: 3);
+      for (var add = 0; add < 3; add++) {
+        await device.send(_Outcome.delivered);
+      }
+      final [refused, ...] = await removals();
+      await f.queue.park(refused, error: 'rejected: 400');
+      await device.send(_Outcome.delivered);
+      await device.send(_Outcome.delivered);
+      expect(server.owned(GameMedium.physical), hasLength(1));
+
+      expect(await f.repo.discardQueuedOp(refused), isTrue);
+      await device.settle(giveUp: Random(0));
+
+      expect(server.owned(GameMedium.physical), hasLength(1));
+      expect((await entry()).quantity, 1);
+    });
+
+    test('a copy add refused behind it goes with its own removal, and the '
+        'other copy has gone', () async {
+      await addAndRemove(quantity: 2);
+      await device.send(_Outcome.delivered);
+      final copyAdd = (await f.queue.getOutstandingEntries()).first;
+      expect(copyAdd.operation, isA<AddCopyOperation>());
+      await device.send(_Outcome.refused);
+      await device.send(_Outcome.delivered);
+      expect(server.owned(GameMedium.physical), isEmpty);
+
+      expect(await f.repo.discardQueuedOp(copyAdd.id), isTrue);
+      await device.settle();
+
+      expect(server.owned(GameMedium.physical), isEmpty);
+      expect(await f.rows(), isEmpty);
+    });
+
+    test('its rating queued too, keeps it for the game another device '
+        'added', () async {
+      final added = await device.add(GameMedium.physical);
+      await f.update(id: added.id, rating: 9);
+      await device.removeGame(added.id);
+
+      server.addCopyElsewhere(GameMedium.physical);
+      await device.settle();
+
+      final held = await entry();
+      expect(held.quantity, 1);
+      expect(held.rating, 9);
+    });
+
+    test('and added again, leaves the copy added last', () async {
+      await addAndRemove(quantity: 2);
+      await device.add(GameMedium.physical);
+
+      await device.settle();
+
+      expect(server.everMade(GameMedium.physical), hasLength(3));
+      expect(server.owned(GameMedium.physical), hasLength(1));
+      expect(server.entryRemovals, 0);
+      expect((await entry()).quantity, 1);
+    });
+
+    test('after it was removed and added again, takes what was there by the '
+        'first removal, and no other', () async {
+      await device.add(GameMedium.physical, quantity: 2);
+      await device.settle();
+      await device.removeGame((await entry()).id);
+      final readded = await device.add(GameMedium.physical);
+      await device.removeGame(readded.id);
+
+      // The first removal, and then another device adds the game again.
+      await device.send(_Outcome.delivered);
+      server.addCopyElsewhere(GameMedium.physical);
+      await device.settle();
+
+      expect(server.entryRemovals, 1);
+      expect(server.everMade(GameMedium.physical), hasLength(3));
+      expect(server.owned(GameMedium.physical).single.madeBy, isNull);
+      expect((await entry()).quantity, 1);
+    });
+
+    test('as its add is on its way, takes the copy that made', () async {
+      final added = await device.add(GameMedium.physical);
+      await device.send(_Outcome.late);
+      server.addCopyElsewhere(GameMedium.physical);
+      await device.removeGame(added.id);
+
+      await device.settle();
+
+      expect(server.everMade(GameMedium.physical), hasLength(2));
+      expect(server.owned(GameMedium.physical).single.madeBy, isNull);
+      expect(server.entryRemovals, 0);
+    });
+
+    test('once the server has confirmed it, is removed whole', () async {
+      final added = await device.add(GameMedium.physical, quantity: 2);
+      await device.send(_Outcome.delivered);
+      await device.send(_Outcome.delivered);
+
+      // Under the id it had before.
+      await device.removeGame(added.id);
+      expect((await f.ops()).single, isA<RemoveFromCollectionOperation>());
+      await device.settle();
+
+      expect(server.entryRemovals, 1);
+      expect(server.owned(GameMedium.physical), isEmpty);
+      expect(await f.rows(), isEmpty);
+    });
+  });
+
   group('a lost answer, a removal on another device, then the retry', () {
     test('leaves the game removed, and nothing here', () async {
       await device.add(GameMedium.physical);
@@ -441,6 +661,9 @@ class _Server {
   /// Entry ids a route named that it never gave an entry.
   final List<String> strangerEntries = [];
 
+  /// Removals of a whole entry that this device sent.
+  int entryRemovals = 0;
+
   Iterable<_ServerEntry> get entries => _entries.values;
 
   /// Whether the entry [answer] holds was written again after that answer
@@ -659,6 +882,9 @@ class _Device {
   /// entry and the copy's [_identityOf], less the removals discarded since.
   final Map<String, String> _removals = {};
 
+  /// The ones of [_removals] that a removal of the whole game queued.
+  final Set<String> _gameRemovals = {};
+
   /// When each of [_removals] ended, by its queue entry: the server last took
   /// it, or made the answer to the add of its copy that listed no such copy
   /// owned, which ended it unsent once stored. A copy owned since then was
@@ -748,6 +974,24 @@ class _Device {
     final identity = _identityOf(copyId);
     final queued = await f.removeCopy(copyId, from: from);
     _removals[queued.id] = identity;
+  }
+
+  /// Removes the whole game of the entry [id], as its page does.
+  Future<void> removeGame(String id) async {
+    final identities = {
+      for (final copy in await f.repo.watchCopies(id).first)
+        copy.id: _identityOf(copy.id),
+    };
+    final copies = await f.repo.removeUnconfirmedEntry(id);
+    if (copies == null) {
+      await f.repo.removeFromCollection(id);
+      return;
+    }
+    for (final (:syncQueueId, :operation) in copies) {
+      _removals[syncQueueId] =
+          identities[(operation as RemoveCopyOperation).copyId]!;
+      _gameRemovals.add(syncQueueId);
+    }
   }
 
   /// What tells the copy [copyId] for good, under its local id or the
@@ -1044,6 +1288,7 @@ class _Device {
                 : server.update(collectionId, op),
           );
         case RemoveFromCollectionOperation(:final collectionId):
+          server.entryRemovals++;
           try {
             return reconcile(server.removeEntry(collectionId));
           } on _AlreadyRemoved {
@@ -1149,21 +1394,25 @@ class _Device {
         reason: 'a read wrote over an entry an add is still to settle',
       );
     }
-    final ops = await f.ops();
+    final outstanding = await f.queue.getOutstandingEntries();
     for (final entry in server.entries) {
       if (entry.removedAt != null || awaiting.contains(entry.id)) continue;
-      final removedHere = ops.any(
-        (op) =>
-            op is RemoveFromCollectionOperation && op.collectionId == entry.id,
+      // Whole, by its own removal or by each copy's, which hides what another
+      // device has added too.
+      final removedHere = outstanding.any(
+        (queued) =>
+            _targetOf(queued.operation) == entry.id &&
+            (queued.operation is RemoveFromCollectionOperation ||
+                _gameRemovals.contains(queued.id)),
       );
+      // By what each removal is of, since one behind a stuck add that landed
+      // still names the copy by its local id.
       final removing = {
-        for (final op in ops)
-          if (op is RemoveCopyOperation && op.collectionId == entry.id)
-            op.copyId,
+        for (final queued in outstanding) ?_removals[queued.id],
       };
       if (removedHere ||
           entry.copies.every(
-            (copy) => !copy.owned || removing.contains(copy.id),
+            (copy) => !copy.owned || removing.contains(copy.identity),
           )) {
         continue;
       }
@@ -1590,8 +1839,14 @@ class _Device {
           final copyId = copies[random.nextInt(copies.length)];
           await removeCopy(copyId, from: held.id);
         case 4 when held != null:
-          did = 'remove the entry';
-          await f.repo.removeFromCollection(held.id);
+          // Not by a draw, which would make every other step another.
+          if (step.isEven) {
+            did = 'remove the game';
+            await removeGame(held.id);
+          } else {
+            did = 'remove the entry';
+            await f.repo.removeFromCollection(held.id);
+          }
         case 5 when held != null:
           did = 'edit';
           await f.repo.updateCollectionEntry(

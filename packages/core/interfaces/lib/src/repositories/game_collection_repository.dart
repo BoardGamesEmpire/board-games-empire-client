@@ -293,6 +293,9 @@ abstract class GameCollectionRepository {
 
   /// Removes an entry from the collection.
   ///
+  /// One the server has yet to confirm is removed copy by copy instead,
+  /// wherever it can be: a caller asks [removeUnconfirmedEntry] first (#1134).
+  ///
   /// Marks the entry as deleted locally by setting its `deletedAt`
   /// timestamp (a *tombstone*) and enqueues a
   /// [RemoveFromCollectionOperation]. The tombstone is hidden from
@@ -361,6 +364,40 @@ abstract class GameCollectionRepository {
   /// belongs to another user or was never cached), and has not moved.
   Future<({String syncQueueId, RemoveFromCollectionOperation operation})?>
   removeFromCollection(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  });
+
+  /// Removes an entry the server has yet to confirm
+  /// ([GameCollection.isLocalOnly]) copy by copy (#1134): each copy it owns as
+  /// [removeCopy] removes one, for the same [reason] and on the same day
+  /// ([removedOn], or [today] for null, assumed as there), and the entry with
+  /// them. Every write
+  /// and every op lands in one transaction, or none does.
+  ///
+  /// The entry's own removal would go out behind its add, whatever that add is
+  /// answered, and take every copy the server holds by then. Another device may
+  /// have added the game meanwhile, and the add then makes no copy: the only
+  /// one there is that device's. A copy's removal waits for the answer to the
+  /// add that makes the copy, and takes that copy or nothing
+  /// ([reconcileFromServer]). So the game can be back in the collection once
+  /// they have synced, with the other device's copy, to be removed again. A
+  /// copy deleted by mistake could not be brought back.
+  ///
+  /// Returns the ops it queued, one for each copy. Null, with nothing written
+  /// or queued, where it is [removeFromCollection]'s to answer:
+  ///
+  /// - **The server has confirmed the entry.** It is read here, in the
+  ///   transaction that writes, so an acknowledgement that landed in the moment
+  ///   before counts. So does a move: an [id] whose entry has moved
+  ///   ([reconciledCollectionEntryId], #693) is the entry where it went.
+  /// - **The entry counts copies this device doesn't hold**, which nothing here
+  ///   can name: one added before copies were, or brought back by a discard
+  ///   ([discardQueuedOp]).
+  /// - **It holds no owned copy**, which a live entry never should.
+  /// - **It is removed already**, or is not there for the current user.
+  Future<List<QueuedCollectionOp>?> removeUnconfirmedEntry(
     String id, {
     GameRemovalReason? reason,
     PartialDate? removedOn,

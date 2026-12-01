@@ -101,6 +101,14 @@ void main() {
         operation: _updateOp,
       ),
     );
+    // Every removal asks this first; null is a confirmed entry's answer.
+    when(
+      () => repository.removeUnconfirmedEntry(
+        any(),
+        reason: any(named: 'reason'),
+        removedOn: any(named: 'removedOn'),
+      ),
+    ).thenAnswer((_) async => null);
     // As the real one does, the removal takes the row out of the watch
     // before it returns.
     when(() => repository.removeFromCollection('gc_1')).thenAnswer((_) async {
