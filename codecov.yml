@@ -21,9 +21,11 @@ coverage:
       default:
         informational: true
 
-# Every package runs on every CI run, so an absent upload means that
-# package's tests failed. Carrying its old numbers forward would hide
-# that, so it stays off (Codecov's default, stated here on purpose).
+# Every package runs on every CI run that tests, so an absent upload means
+# that package's tests failed. Carrying its old numbers forward would hide
+# that, so it stays off (Codecov's default, stated here on purpose). A
+# release commit's run doesn't test and uploads nothing at all; Codecov then
+# compares with the nearest commit before it that did.
 flag_management:
   default_rules:
     carryforward: false

@@ -356,22 +356,68 @@ jobs:
 
   # ── Discover packages that have tests ───────────────────────────
   # Builds the test matrix dynamically so new packages are picked up
-  # automatically — nothing to keep in sync by hand.
+  # automatically — nothing to keep in sync by hand. A package named in
+  # SHARDS gets that many jobs, each with a share of its suites; naming one
+  # that has no tests fails the job, so a moved package can't lose its
+  # shards unnoticed.
+  #
+  # It also says whether the tests can be skipped: on a master commit that
+  # only moves the version, whose parent passed every gate. Those are the
+  # commits `release` pushes, and the parent's run tested the same code
+  # minutes before. tool/release_commit.sh reads what the commit changed;
+  # nothing trusts its message. The parent must have passed `Gates`, and an
+  # answer that can't be had counts as no, so the tests run.
   discover-tests:
     name: Discover test packages
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
     outputs:
-      packages: ${{ steps.find.outputs.packages }}
+      matrix: ${{ steps.find.outputs.matrix }}
+      skip-tests: ${{ steps.release.outputs.skip-tests }}
     steps:
+      # Two commits, so the release check can compare with the parent.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - id: find
+        env:
+          SHARDS: '{"packages/app_shell": 2, "packages/features/events": 2}'
         run: |
+          set -euo pipefail
           pkgs=$(find packages apps -type d -name test -not -path '*/.*/*' \
             | sed 's:/test$::' \
             | sort \
             | jq -R -s -c 'split("\n") | map(select(length > 0))')
-          echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
-          echo "Discovered test packages: $pkgs"
+          unknown=$(jq -n -r --argjson pkgs "$pkgs" --argjson shards "$SHARDS" \
+            '($shards | keys) - $pkgs | join(", ")')
+          if [ -n "$unknown" ]; then
+            echo "::error::SHARDS names packages without tests: $unknown"
+            exit 1
+          fi
+          matrix=$(jq -n -c --argjson pkgs "$pkgs" --argjson shards "$SHARDS" '
+            [$pkgs[] as $p | ($shards[$p] // 1) as $n | range(1; $n + 1) as $i
+              | {package: $p, shard: $i, shards: $n,
+                 label: (if $n == 1 then $p else "\($p) (\($i)/\($n))" end)}]')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Test matrix: $matrix"
+      - name: Can a release commit skip the tests?
+        id: release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          skip=false
+          only_version=$(tool/release_commit.sh HEAD) || only_version=false
+          if [ "$only_version" = true ]; then
+            parent=$(git rev-parse HEAD^)
+            skip=$(gh api "repos/$GITHUB_REPOSITORY/commits/$parent/check-runs?check_name=Gates&filter=latest" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | length > 0 and all(.conclusion == "success")') || skip=false
+            echo "The commit only moves the version. Its parent $parent passed every gate: $skip"
+          fi
+          echo "skip-tests=$skip" >> "$GITHUB_OUTPUT"
 
   # ── Tests (one job per package, in parallel) ────────────────────
   # `flutter test` for every package — drift_storage's suites import
@@ -379,32 +425,60 @@ jobs:
   # runs pure-Dart suites cleanly too. Restores generated code first.
   # fail-fast off so one red package doesn't cancel the rest.
   #
+  # The slowest packages are split into shards by `discover-tests`, and
+  # tool/shard_tests.dart says which suites each shard runs. Codecov merges
+  # the shards' reports, which carry the package's one flag.
+  #
+  # On a release commit the job runs and passes without testing, when
+  # `discover-tests` says so. It is the steps that are skipped, because a
+  # skipped job would skip `gates`, and `publish-web` with it.
+  #
   # Goldens (#32) are EXCLUDED here (`--exclude-tags golden`) because the
   # `goldens` job runs them, in the golden container that renders the
   # committed baselines (#159). On the runner itself they would compare
   # one host's anti-aliasing against another's.
   test:
-    name: Test ${{ matrix.package }}
+    name: Test ${{ matrix.label }}
     needs: [generate, discover-tests]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        package: ${{ fromJson(needs.discover-tests.outputs.packages) }}
+        include: ${{ fromJson(needs.discover-tests.outputs.matrix) }}
     steps:
+      - name: Tested on the parent commit
+        if: needs.discover-tests.outputs.skip-tests == 'true'
+        run: echo "This commit only moves the version, and its parent passed every gate."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.discover-tests.outputs.skip-tests != 'true'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         with:
           name: generated-sources
           path: ${{ runner.temp }}
       - name: Restore generated sources
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         run: tar -xzf "$RUNNER_TEMP/generated.tar.gz"
       - uses: ./.github/actions/setup-flutter
+        if: needs.discover-tests.outputs.skip-tests != 'true'
       - name: Resolve workspace
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         run: flutter pub get
       - name: flutter test
-        working-directory: ${{ matrix.package }}
-        run: flutter test --coverage --exclude-tags golden --test-randomize-ordering-seed random
+        if: needs.discover-tests.outputs.skip-tests != 'true'
+        env:
+          PACKAGE: ${{ matrix.package }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          set -euo pipefail
+          suites=()
+          if [ "$SHARDS" -gt 1 ]; then
+            dart run tool/shard_tests.dart "$PACKAGE" "$SHARD" "$SHARDS" > "$RUNNER_TEMP/suites.txt"
+            mapfile -t suites < "$RUNNER_TEMP/suites.txt"
+          fi
+          cd "$PACKAGE"
+          flutter test --coverage --exclude-tags golden --test-randomize-ordering-seed random "${suites[@]}"
       # ── Coverage → Codecov ──────────────────────────────────────────
       # `flutter test` writes lcov paths relative to the PACKAGE
       # (`SF:lib/src/...`), and nearly every package has a `lib/src/`, so
@@ -447,9 +521,11 @@ jobs:
       # `goldens` job uploads no coverage, so golden-only widget code
       # reads low.
       - name: Prefix coverage paths with the package dir
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         id: coverage
         env:
           PACKAGE: ${{ matrix.package }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           rel="${PACKAGE#packages/}"
@@ -471,8 +547,11 @@ jobs:
             exit 0
           fi
           sed -i "s|^SF:|SF:$PACKAGE/|" "$report"
-          echo "report=$report" >> "$GITHUB_OUTPUT"
-          echo "flag=$flag" >> "$GITHUB_OUTPUT"
+          {
+            echo "report=$report"
+            echo "flag=$flag"
+            echo "name=$flag-$SHARD"
+          } >> "$GITHUB_OUTPUT"
       # Not fatal: a Codecov outage should not turn a green test run red.
       # Fork PRs have no access to the token and upload tokenless, which
       # Codecov accepts for public repos.
@@ -483,7 +562,7 @@ jobs:
           files: ${{ steps.coverage.outputs.report }}
           disable_search: true
           flags: ${{ steps.coverage.outputs.flag }}
-          name: ${{ steps.coverage.outputs.flag }}
+          name: ${{ steps.coverage.outputs.name }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
@@ -504,10 +583,11 @@ jobs:
   #
   # Mirrors `melos run test:web`. Kept as its own job (not a matrix
   # dimension of `test`) because it needs Chrome and the fetched wasm
-  # assets, and neither belongs in the per-package matrix.
+  # assets, and neither belongs in the per-package matrix. It skips its
+  # steps on a release commit, as `test` does.
   test-web:
     name: Browser test ${{ matrix.package }}
-    needs: generate
+    needs: [generate, discover-tests]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -517,27 +597,37 @@ jobs:
           - packages/platform/web
           - packages/features/data_export
     steps:
+      - name: Tested on the parent commit
+        if: needs.discover-tests.outputs.skip-tests == 'true'
+        run: echo "This commit only moves the version, and its parent passed every gate."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.discover-tests.outputs.skip-tests != 'true'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         with:
           name: generated-sources
           path: ${{ runner.temp }}
       - name: Restore generated sources
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         run: tar -xzf "$RUNNER_TEMP/generated.tar.gz"
       - uses: ./.github/actions/setup-flutter
+        if: needs.discover-tests.outputs.skip-tests != 'true'
       - name: Resolve workspace
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         run: flutter pub get
       # The wasm binaries are versioned artifacts of the drift release and
       # are gitignored (#288), so CI fetches them like a developer does.
       # Runs before the test, and fails the job if the pinned release no
       # longer matches the resolved `drift` version.
       - name: Fetch drift/wasm assets
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         run: dart run tool/fetch_web_assets.dart
       # `flutter test --platform chrome` needs a browser and does not
       # install one. GitHub's ubuntu image ships Chrome, but naming a path
       # blindly turns a missing browser into a confusing driver error, so
       # resolve it here and fail with a sentence instead.
       - name: Locate Chrome
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         run: |
           set -euo pipefail
           for candidate in google-chrome google-chrome-stable chromium-browser chromium; do
@@ -549,6 +639,7 @@ jobs:
           echo "::error::No Chrome/Chromium on this runner. The browser suites (#288) need one; install it in this job or pin a runner image that ships it."
           exit 1
       - name: flutter test --platform chrome
+        if: needs.discover-tests.outputs.skip-tests != 'true'
         working-directory: ${{ matrix.package }}
         run: flutter test --platform chrome --test-randomize-ordering-seed random
 

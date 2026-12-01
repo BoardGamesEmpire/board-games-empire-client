@@ -317,11 +317,16 @@ pushes to `master`, in twelve jobs:
 | `test-files` | `check_test_files.dart --self-test`, then the real check; then the same pair for `check_a11y_audit.dart`, the accessibility-audit coverage check (#50); then the same pair for `check_decision_codes.dart` (#377) |
 | `generate` | Codegen succeeds; Drift schema snapshots are not stale. Publishes generated sources as an artifact the later jobs restore. |
 | `analyze` | One root `dart analyze --fatal-infos .` across the workspace |
-| `discover-tests` | Builds the test matrix by finding `test/` directories |
-| `test` | One job per package, golden tags excluded (the `goldens` job runs those) |
+| `discover-tests` | Builds the test matrix by finding `test/` directories, and splits the slowest packages into shards. Says whether a release commit can skip its tests |
+| `test` | One job per package, or one per shard of a slow one, golden tags excluded (the `goldens` job runs those) |
 | `test-web` | The browser-only (`@TestOn('browser')`) suites in Chrome, for the packages that have them |
 | `build-web` | The release web build succeeds, its drift runtime files match their committed checksums, it holds no dotfile, and the files the app boots from are present |
 | `build-android` | The release APK builds, debug-signed, as `com.boardgamesempire.app`, with the INTERNET permission and a signature that verifies |
+
+On a release commit, `test` and `test-web` pass without testing. The commit
+changes nothing but version lines, and its parent's run has just passed the
+same suites. `discover-tests` checks both, what the commit changed and that
+the parent passed `Gates`, and the tests run when either check fails.
 
 On a push to `master`, more jobs run. Once all twelve have passed:
 `release-android` signs the APK with the release key, from the
