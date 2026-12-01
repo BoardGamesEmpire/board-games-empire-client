@@ -19,6 +19,12 @@ class _MockGameCollectionRepository extends Mock
 
 class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
+AddCopyOperation _addCopy(int n) => AddCopyOperation(
+  collectionId: 'gc_1',
+  clientRequestId: 'copy_$n',
+  draft: CopyDraft.empty,
+);
+
 const _queuedOp = AddToCollectionOperation(
   localId: 'gc_1',
   platformGameId: 'pg_1',
@@ -1674,6 +1680,93 @@ void main() {
     );
     expect(find.text(_failedTitle), findsOneWidget);
   });
+
+  // An add for a game already owned adds copies, and not the game (#1134).
+  for (final (name, ops, said) in <(String, List<SyncOperation>, String)>[
+    ('one copy', [_addCopy(1)], 'Added another copy of Wingspan.'),
+    (
+      'three copies',
+      [
+        for (final n in [1, 2, 3]) _addCopy(n),
+      ],
+      'Added 3 more copies of Wingspan.',
+    ),
+    (
+      // The rating is a change of its own, and no copy.
+      'one copy and a rating',
+      [
+        const UpdateCollectionOperation(collectionId: 'gc_1', rating: 7),
+        _addCopy(1),
+      ],
+      'Added another copy of Wingspan.',
+    ),
+  ]) {
+    testWidgets('$name of a game already owned says so', (tester) async {
+      when(
+        () => repository.addToCollection(
+          platformGameId: any(named: 'platformGameId'),
+          medium: any(named: 'medium'),
+          quantity: any(named: 'quantity'),
+          rating: any(named: 'rating'),
+          comment: any(named: 'comment'),
+        ),
+      ).thenAnswer(
+        (_) async => (
+          entry: entry(),
+          queued: [
+            for (final (n, op) in ops.indexed)
+              (syncQueueId: 'sq_$n', operation: op),
+          ],
+        ),
+      );
+      await open(tester);
+      await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
+      await submit(tester);
+
+      expect(find.text(said), findsOneWidget);
+    });
+  }
+
+  // The messages for an add not all confirmed stay as they are.
+  for (final (outcome, delivery, said) in <(String, SyncDelivery, String)>[
+    (
+      'waiting',
+      const SyncNotClaimed(),
+      "Added Wingspan to your collection on this device. It hasn't reached "
+          'the server yet.',
+    ),
+    (
+      'refused',
+      const SyncParked('400'),
+      "The server didn't accept Wingspan. It's saved on this device: review "
+          'it from the home screen to try again or discard it.',
+    ),
+  ]) {
+    testWidgets('a copy of a game already owned, $outcome, says what the game '
+        'itself would', (tester) async {
+      when(() => sender.deliver(any(), any()))
+          .thenAnswer((_) async => delivery);
+      when(
+        () => repository.addToCollection(
+          platformGameId: any(named: 'platformGameId'),
+          medium: any(named: 'medium'),
+          quantity: any(named: 'quantity'),
+          rating: any(named: 'rating'),
+          comment: any(named: 'comment'),
+        ),
+      ).thenAnswer(
+        (_) async => (
+          entry: entry(),
+          queued: [(syncQueueId: 'sq_1', operation: _addCopy(1))],
+        ),
+      );
+      await open(tester);
+      await pick(tester, AddToCollectionSheet.mediumKey, 'Physical');
+      await submit(tester);
+
+      expect(find.text(said), findsOneWidget);
+    });
+  }
 
   // The first copy can land while a later one waits or is refused, so what
   // is said of several doesn't say it of all of them.

@@ -50,6 +50,8 @@ void main() {
     addTearDown(watch.close);
     when(() => repository.watchCollectionListItem('gc_1'))
         .thenAnswer((_) => watch.stream);
+    when(() => repository.watchCopies('gc_1'))
+        .thenAnswer((_) => const Stream.empty());
     when(() => sender.deliver(any(), any()))
         .thenAnswer((_) async => const SyncDelivered());
     when(

@@ -652,9 +652,9 @@
   "@catalogDetailAddToCollection": {
     "description": "Button under a game's platforms that opens a form to add the game to the user's collection, on a platform chosen in the form. Not shown once the user owns the game on every platform, as both a physical and a digital copy."
   },
-  "catalogDetailPlatformOwnedSpoken": "{platform}, in your collection, opens your copy",
+  "catalogDetailPlatformOwnedSpoken": "{platform}, in your collection, opens it there",
   "@catalogDetailPlatformOwnedSpoken": {
-    "description": "What a screen reader says for a platform the user owns the game on, in the list of platforms on a game's page. Pressing it opens the user's copy, or a choice of copies when they own it there as both a physical and a digital copy. Shown on screen as the platform's name with a check mark.",
+    "description": "What a screen reader says for a platform the user owns the game on, in the list of platforms on a game's page. Pressing it opens the game in the user's collection on that platform, or a choice between the physical and the digital entry when they own it there as both. The user may own several copies there, so the wording names no number of them. Shown on screen as the platform's name with a check mark.",
     "placeholders": {
       "platform": {
         "type": "String",

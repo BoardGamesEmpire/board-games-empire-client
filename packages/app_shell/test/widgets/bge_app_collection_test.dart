@@ -208,6 +208,8 @@ void main() {
         _item(invocation.positionalArguments.single as String),
       ),
     );
+    when(() => repository.watchCopies(any()))
+        .thenAnswer((_) => Stream.value(const []));
 
     GameCollectionHydrationStatus? status;
     if (failedPass) {

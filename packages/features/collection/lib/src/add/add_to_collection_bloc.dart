@@ -46,6 +46,9 @@ import 'package:observability/observability.dart';
 /// once, in the order they were queued ([SendQueuedOpNow.sendNow]), as every
 /// write that queues one does. [AddToCollectionState.sync] is the worst of
 /// their outcomes, and [AddToCollectionState.changes] how many there were.
+/// [AddToCollectionState.copiesAdded] says whether they added the game or only
+/// copies of it, going by what was queued: the repository decides that over
+/// the entry as stored, which the one shown may be older than.
 /// Whatever it is, the entry is in the collection: a send that doesn't reach
 /// the server, or that waits behind an earlier change to the entry, leaves the
 /// op for the drain.
@@ -239,8 +242,18 @@ class AddToCollectionBloc
         AddToCollectionStatus.added,
         sync: CollectionSync.worstOf(deliveries),
         changes: added.queued.length,
+        copiesAdded: _copiesAdded(added.queued),
       ),
     );
+  }
+
+  /// The copies [queued] adds to an entry that was there, or null when it adds
+  /// the entry.
+  static int? _copiesAdded(List<QueuedCollectionOp> queued) {
+    final operations = queued.map((op) => op.operation);
+    return operations.any((op) => op is AddToCollectionOperation)
+        ? null
+        : operations.whereType<AddCopyOperation>().length;
   }
 
   void _onFailureCleared(

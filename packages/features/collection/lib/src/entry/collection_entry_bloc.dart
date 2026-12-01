@@ -52,6 +52,24 @@ import 'package:observability/observability.dart';
 /// gone or as the removal's, so the removal ends `removed` once, when the
 /// repository returns, and only the removal's own null ends the entry.
 ///
+/// ## The copies (#1134)
+///
+/// [GameCollectionRepository.watchCopies] for [entryId], which follows the
+/// entry's move itself. A copy added on this device is listed under its local
+/// id until its add is acknowledged, and then under the server's
+/// ([GameCollectionRepository.reconciledCopyId]). Its row keeps the id it
+/// first had ([CollectionEntryCopy.rowId]), so nothing on it is lost to the
+/// change. Only the repository's own word moves a row: a copy that arrives as
+/// another goes is a row of its own.
+///
+/// A failed watch is logged and changes nothing: the copies stay as last read,
+/// or unread, and the entry is still there to show. A retry watches the copies
+/// again too.
+///
+/// The bloc's own removal takes the copies with the row. As with the row,
+/// what they become while it is under way changes nothing on screen. It shows
+/// if the removal fails, or is cleared.
+///
 /// ## Before the cache has it
 ///
 /// An entry that isn't in the cache yet is not one that was removed. The
@@ -122,6 +140,7 @@ class CollectionEntryBloc
     on<CollectionEntryRowChanged>(_onRowChanged);
     on<CollectionEntryWatchFailed>(_onWatchFailed);
     on<CollectionEntryWatchEnded>(_onWatchEnded);
+    on<CollectionEntryCopiesChanged>(_onCopiesChanged);
     on<CollectionEntryEditSubmitted>(_onEditSubmitted);
     on<CollectionEntryRemoveConfirmed>(_onRemoveConfirmed);
     on<CollectionEntryActionCleared>(_onActionCleared);
@@ -132,6 +151,7 @@ class CollectionEntryBloc
     _entryId = _repository.reconciledCollectionEntryId(entryId) ?? entryId;
     _followed.addAll({entryId, _entryId});
     _watch = _watchEntry();
+    _copiesWatch = _watchCopies();
     _hasHydrationSource = hydration != null;
     _hydrationUpdates = hydration?.listen(
       (reading) => add(CollectionEntryHydrationUpdated(reading)),
@@ -159,6 +179,13 @@ class CollectionEntryBloc
 
   /// The current watch: the constructor's, or the last retry's.
   late StreamSubscription<GameCollectionListItem?> _watch;
+
+  /// The current watch on the copies: the constructor's, or the last retry's.
+  late StreamSubscription<List<CollectionCopy>> _copiesWatch;
+
+  /// The copies as last read, or null until they have been. What [state] shows,
+  /// except while a removal is under way.
+  List<CollectionEntryCopy>? _copies;
 
   StreamSubscription<Hydration>? _hydrationUpdates;
 
@@ -197,6 +224,58 @@ class CollectionEntryBloc
           },
           onDone: () => add(CollectionEntryWatchEnded(entryId: entryId)),
         );
+  }
+
+  StreamSubscription<List<CollectionCopy>> _watchCopies() => _repository
+      .watchCopies(_entryId)
+      .listen(
+        (copies) => add(CollectionEntryCopiesChanged(copies)),
+        onError: (Object error, StackTrace stackTrace) => _logger.warn(
+          "Watching the collection entry's copies failed",
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+
+  void _onCopiesChanged(
+    CollectionEntryCopiesChanged event,
+    Emitter<CollectionEntryState> emit,
+  ) {
+    final rows = _rowsOf(event.copies);
+    _copies = rows;
+    // The bloc's own removal takes them, as it does the row.
+    if (_removalBegun) return;
+    emit(state.withCopies(rows));
+  }
+
+  /// [copies] in their rows: the row each is in already, the one it was in
+  /// under the local id it has just moved from, else a row of its own.
+  List<CollectionEntryCopy> _rowsOf(List<CollectionCopy> copies) {
+    final rowIds = <String, String>{};
+    for (final CollectionEntryCopy(:copy, :rowId) in _copies ?? const []) {
+      rowIds[copy.id] = rowId;
+      final movedTo = _repository.reconciledCopyId(copy.id);
+      if (movedTo != null) rowIds.putIfAbsent(movedTo, () => rowId);
+    }
+    final taken = <String>{};
+    return [
+      for (final copy in copies)
+        CollectionEntryCopy(
+          copy,
+          rowId: _untaken(rowIds[copy.id] ?? copy.id, taken),
+        ),
+    ];
+  }
+
+  /// [rowId], or one like it where it is in [taken], which then holds it. No
+  /// repository lists a copy under both its ids, but two rows with one key
+  /// would be an error on screen.
+  static String _untaken(String rowId, Set<String> taken) {
+    var untaken = rowId;
+    for (var n = 2; !taken.add(untaken); n++) {
+      untaken = '$rowId#$n';
+    }
+    return untaken;
   }
 
   /// Moves the bloc onto the id an add's reconcile moved its entry to, if
@@ -326,8 +405,11 @@ class CollectionEntryBloc
     emit(state.withView(CollectionEntryView.loading));
     _absent = false;
     final failed = _watch;
+    final copiesWatch = _copiesWatch;
     _watch = _watchEntry();
+    _copiesWatch = _watchCopies();
     await failed.cancel();
+    await copiesWatch.cancel();
   }
 
   Future<void> _onEditSubmitted(
@@ -427,7 +509,11 @@ class CollectionEntryBloc
       if (_absent) {
         return emit(state.withAction(CollectionEntryAction.removed));
       }
-      return emit(state.withAction(CollectionEntryAction.removeFailed));
+      return emit(
+        state
+            .withCopies(_copies)
+            .withAction(CollectionEntryAction.removeFailed),
+      );
     }
 
     // Already removed: nothing was queued, so nothing is sent.
@@ -463,6 +549,7 @@ class CollectionEntryBloc
         emit(
           state
               .withView(_absent ? CollectionEntryView.gone : state.view)
+              .withCopies(_copies)
               .withAction(CollectionEntryAction.idle),
         );
       case CollectionEntryAction.idle ||
@@ -491,6 +578,7 @@ class CollectionEntryBloc
     _closing = true;
     await _hydrationUpdates?.cancel();
     await _watch.cancel();
+    await _copiesWatch.cancel();
     return super.close();
   }
 }

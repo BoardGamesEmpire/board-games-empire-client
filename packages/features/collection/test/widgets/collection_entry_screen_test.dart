@@ -16,6 +16,7 @@ import 'package:models/domain.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
+import '../support/fake_copies.dart';
 import '../support/list_items.dart';
 
 class _MockGameCollectionRepository extends Mock
@@ -60,6 +61,7 @@ void main() {
   late _MockSyncOperationSender sender;
   late FakeSessionLease lease;
   late StreamController<GameCollectionListItem?> watch;
+  late FakeCopies copies;
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
@@ -73,6 +75,9 @@ void main() {
     watch = StreamController<GameCollectionListItem?>();
     when(() => repository.watchCollectionListItem('gc_1'))
         .thenAnswer((_) => watch.stream);
+    copies = FakeCopies();
+    when(() => repository.watchCopies('gc_1'))
+        .thenAnswer((_) => copies.watch());
     when(() => sender.deliver(any(), any()))
         .thenAnswer((_) async => const SyncDelivered());
     when(
@@ -99,7 +104,10 @@ void main() {
     });
   });
 
-  tearDown(() => unawaited(watch.close()));
+  tearDown(() {
+    unawaited(watch.close());
+    unawaited(copies.close());
+  });
 
   Future<_Updated> callUpdate() => repository.updateCollectionEntry(
     id: any(named: 'id'),
@@ -158,14 +166,17 @@ void main() {
         home: home,
       );
 
-  Widget screen({void Function(BuildContext, String)? onOpenGame}) =>
-      CollectionEntryScreen(
-        repository: repository,
-        sender: sender,
-        session: lease,
-        entryId: 'gc_1',
-        onOpenGame: onOpenGame,
-      );
+  Widget screen({
+    void Function(BuildContext, String)? onOpenGame,
+    void Function(BuildContext, String)? onOpenCopy,
+  }) => CollectionEntryScreen(
+    repository: repository,
+    sender: sender,
+    session: lease,
+    entryId: 'gc_1',
+    onOpenGame: onOpenGame,
+    onOpenCopy: onOpenCopy,
+  );
 
   /// The screen as the app's home, over [item] (Wingspan, fully set, by
   /// default).
@@ -173,20 +184,27 @@ void main() {
     WidgetTester tester, {
     GameCollectionListItem? item,
     void Function(BuildContext, String)? onOpenGame,
+    void Function(BuildContext, String)? onOpenCopy,
   }) async {
     watch.add(item ?? fullRow());
-    await tester.pumpWidget(app(screen(onOpenGame: onOpenGame)));
+    await tester.pumpWidget(
+      app(screen(onOpenGame: onOpenGame, onOpenCopy: onOpenCopy)),
+    );
     await tester.pumpAndSettle();
   }
 
   /// A page whose one button pushes the screen, as the list opens it.
-  Widget opener({void Function(BuildContext, String)? onOpenGame}) => Scaffold(
+  Widget opener({
+    void Function(BuildContext, String)? onOpenGame,
+    void Function(BuildContext, String)? onOpenCopy,
+  }) => Scaffold(
     body: Builder(
       builder: (context) => TextButton(
         key: _openKey,
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => screen(onOpenGame: onOpenGame),
+            builder: (_) =>
+                screen(onOpenGame: onOpenGame, onOpenCopy: onOpenCopy),
           ),
         ),
         child: const Text(_listCopy),
@@ -200,13 +218,14 @@ void main() {
     WidgetTester tester, {
     GameCollectionListItem? item,
     void Function(BuildContext, String)? onOpenGame,
+    void Function(BuildContext, String)? onOpenCopy,
     TextScaler? textScaler,
     ThemeData? theme,
   }) async {
     watch.add(item ?? fullRow());
     await tester.pumpWidget(
       app(
-        opener(onOpenGame: onOpenGame),
+        opener(onOpenGame: onOpenGame, onOpenCopy: onOpenCopy),
         textScaler: textScaler,
         theme: theme,
       ),
@@ -327,7 +346,9 @@ void main() {
         _thumbnailUrl,
       );
       expect(find.text('Physical'), findsOneWidget);
-      expect(find.text('2 copies'), findsOneWidget);
+      expect(find.text('Copies (2)'), findsOneWidget);
+      // Once, as the section's heading.
+      expect(find.text('2 copies'), findsNothing);
       expect(find.text('7/10'), findsOneWidget);
       expect(find.text('Favorite'), findsOneWidget);
       expect(find.text('Would play again'), findsOneWidget);
@@ -352,7 +373,7 @@ void main() {
 
       expect(find.text('Wingspan'), findsOneWidget);
       expect(find.text('Digital'), findsOneWidget);
-      expect(find.text('1 copy'), findsOneWidget);
+      expect(find.text('Copies (1)'), findsOneWidget);
       expect(find.text('No rating'), findsOneWidget);
       // Said only when true: an entry that isn't a favorite says nothing
       // about it, as the list's row doesn't.
@@ -394,6 +415,36 @@ void main() {
       await show(tester);
 
       expect(find.byKey(CollectionEntryScreen.gameDetailsKey), findsNothing);
+    });
+
+    testWidgets("a row calls onOpenCopy with its copy's id", (tester) async {
+      final opened = <String>[];
+      copies.add(const [CollectionCopy(id: 'c1'), CollectionCopy(id: 'c2')]);
+      await show(tester, onOpenCopy: (_, copyId) => opened.add(copyId));
+
+      await tapInView(tester, find.text('Copy 2'));
+
+      expect(opened, ['c2']);
+    });
+
+    testWidgets('a row opens nothing without onOpenCopy', (tester) async {
+      copies.add(const [CollectionCopy(id: 'c1')]);
+      await show(tester, item: bareRow());
+
+      expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
+    });
+
+    testWidgets('the copies fill in as they are cached', (tester) async {
+      const note = 'Copy details appear once your collection has refreshed.';
+      copies.add(const []);
+      await show(tester);
+      expect(find.text(note), findsOneWidget);
+
+      copies.add(const [CollectionCopy(id: 'c1'), CollectionCopy(id: 'c2')]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Copy 2'), findsOneWidget);
+      expect(find.text(note), findsNothing);
     });
 
     testWidgets('gone shows the gone state with no Edit or Remove', (
@@ -884,6 +935,63 @@ void main() {
       semantics.dispose();
     });
 
+    // The same for a copy's page.
+    testWidgets('a copy is held while it is under way, so the removal still '
+        'closes the screen', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final held = holdRemoval();
+      final opened = <String>[];
+      copies.add(const [CollectionCopy(id: 'c1'), CollectionCopy(id: 'c2')]);
+      await showPushed(tester, onOpenCopy: (_, copyId) => opened.add(copyId));
+
+      await confirmRemove(tester);
+      await tapInView(tester, find.text('Copy 2'));
+
+      expect(opened, isEmpty);
+      expect(
+        find.semantics.byLabel('Copy 2 of 2').evaluate().single,
+        isSemantics(
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: false,
+          isFocusable: true,
+          hasTapAction: false,
+        ),
+      );
+
+      held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CollectionEntryScreen), findsNothing);
+      expect(snackBarText(_removedCopy), findsOneWidget);
+      semantics.dispose();
+    });
+
+    // The removal takes the copies with the row, and the screen shows them
+    // until it closes.
+    testWidgets("its own copies going isn't shown as copies not cached", (
+      tester,
+    ) async {
+      final held = holdRemoval();
+      copies.add(const [CollectionCopy(id: 'c1'), CollectionCopy(id: 'c2')]);
+      await showPushed(tester);
+
+      await confirmRemove(tester);
+      copies.add(const []);
+      watch.add(null);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Copy 2'), findsOneWidget);
+      expect(
+        find.text('Copy details appear once your collection has refreshed.'),
+        findsNothing,
+      );
+
+      held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+      await tester.pumpAndSettle();
+      expect(find.byType(CollectionEntryScreen), findsNothing);
+    });
+
     testWidgets('one that lands while another route covers the screen is '
         'said there, and the screen stays, gone, with nothing held', (
       tester,
@@ -1138,6 +1246,9 @@ void main() {
     const comment =
         'Best with five, and better with the Oceania expansion on the '
         'table beside it.';
+    copies.add([
+      CollectionCopy(id: 'c1', acquiredOn: PartialDate.month(2019, 3)),
+    ]);
     // Pushed, as the list opens it, so the app bar has its back button.
     await showPushed(
       tester,
@@ -1152,7 +1263,10 @@ void main() {
       'Asia',
       'Board game',
       'Physical',
-      '2 copies',
+      'Copies (2)',
+      'Copy 1',
+      'Acquired March 2019',
+      'Copy details appear once your collection has refreshed.',
       '7/10',
       'Favorite',
       'Would play again',
@@ -1175,7 +1289,7 @@ void main() {
     expect(commentStyle.maxLines, isNull);
     expect(
       tester.getSize(find.text(comment)).height,
-      greaterThan(tester.getSize(find.text('2 copies')).height),
+      greaterThan(tester.getSize(find.text('7/10')).height),
     );
 
     // The app bar names no section, which was cut to "C…" here. Its
@@ -1258,14 +1372,18 @@ void main() {
     semantics.dispose();
   });
 
-  // With no app bar title, the game's heading is the one header, and nothing
+  // With no app bar title, the game's heading is the first header, and nothing
   // empty stands in for the title.
-  testWidgets("the game's title is the screen's only heading", (tester) async {
+  testWidgets("the game's title and its copies are the screen's only "
+      'headings', (tester) async {
     final semantics = tester.ensureSemantics();
     await show(tester);
 
     final headers = find.semantics.byFlag(SemanticsFlag.isHeader).evaluate();
-    expect(headers.map((node) => node.getSemanticsData().label), ['Wingspan']);
+    expect(headers.map((node) => node.getSemanticsData().label), [
+      'Wingspan',
+      'Copies (2)',
+    ]);
     semantics.dispose();
   });
 
@@ -1286,13 +1404,31 @@ void main() {
     Future<void> Function(WidgetTester, ThemeData) pushed({
       GameCollectionListItem? item,
       bool gameDetails = false,
-    }) =>
-        (tester, theme) => showPushed(
-          tester,
-          theme: theme,
-          item: item,
-          onOpenGame: gameDetails ? (_, _) {} : null,
-        );
+      List<CollectionCopy>? held,
+    }) => (tester, theme) {
+      if (held != null) copies.add(held);
+      return showPushed(
+        tester,
+        theme: theme,
+        item: item,
+        onOpenGame: gameDetails ? (_, _) {} : null,
+        onOpenCopy: held == null ? null : (_, _) {},
+      );
+    };
+
+    final twoCopies = [
+      CollectionCopy(
+        id: 'c1',
+        release: const CopyRelease(
+          id: 'r1',
+          editionName: 'Deluxe Edition',
+          releaseYear: 2019,
+        ),
+        condition: GameCondition.veryGood,
+        acquiredOn: PartialDate.day(2020, 3, 2),
+      ),
+      const CollectionCopy(id: 'c2', isLocalOnly: true),
+    ];
 
     final sheet = find.byKey(EditCollectionEntrySheet.sheetKey);
     final dialog = find.byType(RemoveFromCollectionDialog);
@@ -1442,6 +1578,32 @@ void main() {
       },
     );
 
+    void expectCopies() {
+      expect(find.text('Copies (2)'), findsOneWidget);
+      expect(find.text('Deluxe Edition (2019)'), findsOneWidget);
+      expect(find.text('Copy 2'), findsOneWidget);
+    }
+
+    auditScreen(
+      'ready, its copies, scrolled to the end',
+      pump: pushed(gameDetails: true, held: twoCopies),
+      arrange: (tester) async {
+        expectCopies();
+        await scrollPageToEnd(tester);
+        expect(find.text('Copy 2').hitTestable(), findsOneWidget);
+      },
+    );
+
+    auditScreen(
+      'ready, its copies, whole page',
+      pump: pushed(gameDetails: true, held: twoCopies),
+      arrange: (tester) async {
+        expectCopies();
+        await useWholePage(tester);
+        expectWholePage(tester);
+      },
+    );
+
     // The sheet dismissed by the system's back with its save still out:
     // Edit says so, and both wait.
     auditScreen(
@@ -1462,11 +1624,30 @@ void main() {
       },
     );
 
-    // Remove says so, and Edit and "Game details" wait.
+    // Remove says so, and Edit, "Game details" and the copies wait.
     auditScreen(
       'removing',
-      pump: pushed(gameDetails: true),
+      pump: pushed(gameDetails: true, held: twoCopies),
       arrange: (tester) async {
+        holdRemoval();
+        await confirmRemove(tester);
+        expect(
+          find.descendant(
+            of: find.byKey(CollectionEntryScreen.removeKey),
+            matching: find.text('Removing…'),
+          ),
+          findsOneWidget,
+        );
+        expect(blocOf(tester).state.action, CollectionEntryAction.removing);
+      },
+    );
+
+    auditScreen(
+      'removing, whole page',
+      pump: pushed(gameDetails: true, held: twoCopies),
+      arrange: (tester) async {
+        await useWholePage(tester);
+        expectWholePage(tester);
         holdRemoval();
         await confirmRemove(tester);
         expect(

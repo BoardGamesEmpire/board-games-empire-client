@@ -80,7 +80,7 @@
   },
   "collectionListQuantity": "{count, plural, =1{1 copy} other{{count} copies}}",
   "@collectionListQuantity": {
-    "description": "How many copies of the game the user owns. On a collection row it is shown only when it is more than one; on a collection entry's detail it is always shown.",
+    "description": "How many copies of the game the user owns. Shown on a collection row, only when it is more than one.",
     "placeholders": {
       "count": {
         "type": "int"
@@ -440,11 +440,25 @@
   },
   "addToCollectionAdded": "Added {title} to your collection.",
   "@addToCollectionAdded": {
-    "description": "Shown briefly on the game's screen after the add sheet closes with the game added, every copy of it, and confirmed by the server.",
+    "description": "Shown briefly on the game's screen after the add sheet closes with the game added, every copy of it, and confirmed by the server. For a game the user owned already, addToCollectionCopiesAdded is shown instead.",
     "placeholders": {
       "title": {
         "type": "String",
         "example": "Wingspan"
+      }
+    }
+  },
+  "addToCollectionCopiesAdded": "{count, plural, =1{Added another copy of {title}.} other{Added {count} more copies of {title}.}}",
+  "@addToCollectionCopiesAdded": {
+    "description": "Shown briefly on the game's screen after the add sheet closes, in place of addToCollectionAdded, when the user already owned the game on that platform in that format. {count} is how many copies were added, all of them confirmed by the server.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
       }
     }
   },
@@ -640,6 +654,116 @@
         "example": "Physical"
       }
     }
+  },
+  "collectionCopiesHeading": "Copies ({count})",
+  "@collectionCopiesHeading": {
+    "description": "Heading over the list of the user's copies of a game, on a collection entry's detail. {count} is how many copies the user owns. Read by screen readers as a heading.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "collectionCopiesNotCached": "Copy details appear once your collection has refreshed.",
+  "@collectionCopiesNotCached": {
+    "description": "Under the list of the user's copies on a collection entry's detail, when this device doesn't have the details of every copy the user owns, so fewer are listed than the heading counts. They come with the next refresh from the server, which the app runs on its own."
+  },
+  "collectionCopiesAdd": "Add a copy",
+  "@collectionCopiesAdd": {
+    "description": "Button under the list of the user's copies on a collection entry's detail: opens a form to add another copy of the game."
+  },
+  "collectionCopyNumbered": "Copy {number}",
+  "@collectionCopyNumbered": {
+    "description": "Names one of the user's copies of a game by its place in the list of them, when its edition isn't known, for example \"Copy 2\". Copies are listed oldest first.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "collectionCopyEditionWithYear": "{edition} ({year})",
+  "@collectionCopyEditionWithYear": {
+    "description": "Names one of the user's copies of a game by its edition and the year that edition came out, for example \"Deluxe Edition (2019)\". Reorder or change the punctuation as your language needs.",
+    "placeholders": {
+      "edition": {
+        "type": "String",
+        "example": "Deluxe Edition"
+      },
+      "year": {
+        "type": "String",
+        "example": "2019"
+      }
+    }
+  },
+  "collectionCopyEditionYearOnly": "{year} edition",
+  "@collectionCopyEditionYearOnly": {
+    "description": "Names one of the user's copies of a game by the year its edition came out, when the edition has no name, for example \"2019 edition\".",
+    "placeholders": {
+      "year": {
+        "type": "String",
+        "example": "2019"
+      }
+    }
+  },
+  "collectionCopyPosition": "Copy {number} of {total}",
+  "@collectionCopyPosition": {
+    "description": "What a screen reader says first for one of the user's copies of a game in the list of them, before its edition and details, for example \"Copy 2 of 3\". Starts with the same words as collectionCopyNumbered, which is the name shown for a copy with no known edition.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      },
+      "total": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "collectionCopyAcquired": "Acquired {date}",
+  "@collectionCopyAcquired": {
+    "description": "When the user got a copy of a game, as exactly as it is known. {date} is a year, a month with its year, or a day, already written for the user's language: \"Acquired 2019\", \"Acquired March 2019\" or \"Acquired Mar 2, 2019\". Screen readers hear a day with its month written out.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "March 2019"
+      }
+    }
+  },
+  "collectionCopyConditionSpoken": "Condition: {condition}",
+  "@collectionCopyConditionSpoken": {
+    "description": "What a screen reader says for the condition of a copy, in place of the word shown alone. {condition} is one of the collectionConditionBrandNew to collectionConditionPoor strings, for example \"Condition: Good\".",
+    "placeholders": {
+      "condition": {
+        "type": "String",
+        "example": "Good"
+      }
+    }
+  },
+  "collectionConditionBrandNew": "New",
+  "@collectionConditionBrandNew": {
+    "description": "The condition of a physical copy of a game: new, never used. The best of six, from this one down to collectionConditionPoor."
+  },
+  "collectionConditionLikeNew": "Like new",
+  "@collectionConditionLikeNew": {
+    "description": "The condition of a physical copy of a game: used, but as good as new."
+  },
+  "collectionConditionVeryGood": "Very good",
+  "@collectionConditionVeryGood": {
+    "description": "The condition of a physical copy of a game: better than collectionConditionGood, not as good as collectionConditionLikeNew."
+  },
+  "collectionConditionGood": "Good",
+  "@collectionConditionGood": {
+    "description": "The condition of a physical copy of a game: used, and in good shape."
+  },
+  "collectionConditionAcceptable": "Acceptable",
+  "@collectionConditionAcceptable": {
+    "description": "The condition of a physical copy of a game: worn, but complete enough to play."
+  },
+  "collectionConditionPoor": "Poor",
+  "@collectionConditionPoor": {
+    "description": "The condition of a physical copy of a game: the worst of six, such as damaged or missing parts."
   },
   "collectionPickerTitle": "{title}: your copies",
   "@collectionPickerTitle": {

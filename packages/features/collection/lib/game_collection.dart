@@ -10,6 +10,7 @@ export 'src/bloc/game_collection_list_state.dart';
 export 'src/entry/collection_entry_bloc.dart';
 export 'src/entry/collection_entry_event.dart'
     hide
+        CollectionEntryCopiesChanged,
         CollectionEntryHydrationEnded,
         CollectionEntryHydrationUpdated,
         CollectionEntryRowChanged,

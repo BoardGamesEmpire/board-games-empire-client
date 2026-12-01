@@ -61,6 +61,56 @@ void main() {
     ],
   );
 
+  // A row of the entry's copies is marked by its own copy (#1134): the entry's
+  // id is there while any change to it is stuck.
+  blocTest<SyncStatusCubit, SessionSyncStatus>(
+    'names the copy a stuck add makes beside its entry',
+    build: build,
+    act: (_) => queue.stuck.add([
+      _entry(
+        'q1',
+        const AddToCollectionOperation(
+          localId: 'local-1',
+          platformGameId: 'p1',
+          medium: 'physical',
+          copyId: 'copy-1',
+        ).serialized,
+      ),
+      _entry(
+        'q2',
+        const AddCopyOperation(
+          collectionId: 'c-2',
+          clientRequestId: 'copy-2',
+          draft: CopyDraft.empty,
+        ).serialized,
+      ),
+    ]),
+    expect: () => [
+      const SessionSyncStatus(
+        stuck: 2,
+        stuckRecordIds: {'local-1', 'copy-1', 'c-2', 'copy-2'},
+      ),
+    ],
+  );
+
+  blocTest<SyncStatusCubit, SessionSyncStatus>(
+    'names no copy for a stuck removal of one, which makes none',
+    build: build,
+    act: (_) => queue.stuck.add([
+      _entry(
+        'q1',
+        RemoveCopyOperation(
+          collectionId: 'c-2',
+          copyId: 'copy-2',
+          removedOn: PartialDate.year(2026),
+        ).serialized,
+      ),
+    ]),
+    expect: () => [
+      const SessionSyncStatus(stuck: 1, stuckRecordIds: {'c-2'}),
+    ],
+  );
+
   blocTest<SyncStatusCubit, SessionSyncStatus>(
     'holds both halves once both streams have delivered',
     build: build,

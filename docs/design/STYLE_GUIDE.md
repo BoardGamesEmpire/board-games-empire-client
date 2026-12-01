@@ -356,7 +356,8 @@ search screen actually has, with a query field above the results.
 which share `CatalogGameRow`, the collection list's rows in the list layout
 (the cover grid has none), offer games, the household list and its admin
 twin, the invite inbox, sent invites and the household invite list, the data
-gateway list and the language-link worklist.
+gateway list and the language-link worklist. So is a collection entry's copy,
+in the list of them on the entry's page (#1134).
 These stay plain: settings and drawer rows, a detail page's action and
 navigation rows, read-only fact rows, switch rows, rows in sheets and dialogs,
 and user search results, which are a picker inside a form. Event rows are

@@ -91,6 +91,14 @@ final class CollectionEntryWatchEnded extends CollectionEntryEvent {
   final String entryId;
 }
 
+/// The watch on the entry's copies answered (#1134). The bloc's own event; not
+/// exported.
+final class CollectionEntryCopiesChanged extends CollectionEntryEvent {
+  const CollectionEntryCopiesChanged(this.copies);
+
+  final List<CollectionCopy> copies;
+}
+
 /// The collection's hydrate said what it is doing. The bloc's own event; not
 /// exported.
 final class CollectionEntryHydrationUpdated extends CollectionEntryEvent {

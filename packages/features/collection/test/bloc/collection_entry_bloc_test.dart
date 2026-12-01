@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
+import 'package:game_collection/src/entry/collection_entry_event.dart'
+    show CollectionEntryCopiesChanged;
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:observability/observability.dart';
 
+import '../support/fake_copies.dart';
 import '../support/list_items.dart';
 
 class _MockGameCollectionRepository extends Mock
@@ -36,6 +39,7 @@ void main() {
   late _MockSyncOperationSender sender;
   late _MockLogger logger;
   late StreamController<GameCollectionListItem?> watch;
+  late FakeCopies copies;
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
@@ -51,6 +55,9 @@ void main() {
     addTearDown(watch.close);
     when(() => repository.watchCollectionListItem('gc_1'))
         .thenAnswer((_) => watch.stream);
+    copies = FakeCopies();
+    addTearDown(copies.close);
+    when(() => repository.watchCopies(any())).thenAnswer((_) => copies.watch());
     when(() => sender.deliver(any(), any()))
         .thenAnswer((_) async => const SyncDelivered());
   });
@@ -1351,6 +1358,253 @@ void main() {
         CollectionEntryState(view: CollectionEntryView.gone, item: row()),
       ],
     );
+  });
+
+  group('the copies (#1134)', () {
+    const a = CollectionCopy(id: 'a');
+    const b = CollectionCopy(id: 'b');
+    const local = CollectionCopy(id: 'local', isLocalOnly: true);
+    const server = CollectionCopy(id: 'server');
+
+    /// Each copy's row id and the copy's id, in the order listed.
+    List<(String, String)>? rowsOf(CollectionEntryBloc bloc) =>
+        bloc.state.copies?.map((row) => (row.rowId, row.copy.id)).toList();
+
+    /// Adds [held] to the watch and lets the bloc take it.
+    Future<void> hold(List<CollectionCopy> held) async {
+      copies.add(held);
+      await pumpEventQueue();
+    }
+
+    void move(String localId, String serverId) =>
+        when(() => repository.reconciledCopyId(localId)).thenReturn(serverId);
+
+    test('are null until read, then each under its own id', () async {
+      final bloc = build();
+      await show(bloc, row());
+      expect(bloc.state.copies, isNull);
+
+      await hold([a, b]);
+
+      expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+      expect(bloc.state.view, CollectionEntryView.ready);
+      await bloc.close();
+    });
+
+    test('keep the id a row first had when the copy takes another', () async {
+      final bloc = build();
+      await hold([a, local]);
+      move('local', 'server');
+
+      await hold([server, a]);
+      expect(rowsOf(bloc), [('local', 'server'), ('a', 'a')]);
+
+      // And from then on.
+      await hold([server, a, b]);
+      expect(rowsOf(bloc), [('local', 'server'), ('a', 'a'), ('b', 'b')]);
+      await bloc.close();
+    });
+
+    test("take no other copy's row: one that arrives as another goes is its "
+        'own', () async {
+      final bloc = build();
+      await hold([local]);
+
+      await hold([server]);
+
+      expect(rowsOf(bloc), [('server', 'server')]);
+      await bloc.close();
+    });
+
+    // No repository lists both, but two rows under one key would throw.
+    test('never share a row id', () async {
+      final bloc = build();
+      await hold([local]);
+      move('local', 'server');
+
+      await hold([server, local]);
+      expect(rowsOf(bloc)!.map((row) => row.$1).toSet(), hasLength(2));
+      await hold([local, server]);
+      expect(rowsOf(bloc)!.map((row) => row.$1).toSet(), hasLength(2));
+      await hold([server]);
+      await hold([local, server]);
+
+      expect(rowsOf(bloc)!.map((row) => row.$1).toSet(), hasLength(2));
+      await bloc.close();
+    });
+
+    test('stay through an edit, a move of the entry and its going', () async {
+      answerUpdate();
+      final bloc = build();
+      await show(bloc, row());
+      await hold([a]);
+
+      bloc.add(edit(rating: 9));
+      await pumpEventQueue();
+      expect(bloc.state.action, CollectionEntryAction.saved);
+      expect(rowsOf(bloc), [('a', 'a')]);
+
+      await show(bloc, null);
+      expect(bloc.state.view, CollectionEntryView.gone);
+      expect(rowsOf(bloc), [('a', 'a')]);
+      await bloc.close();
+    });
+
+    test('a watch that fails is logged and shows what was read', () async {
+      final bloc = build();
+      await hold([a]);
+
+      copies.addError(StateError('the read failed'));
+      await pumpEventQueue();
+
+      expect(rowsOf(bloc), [('a', 'a')]);
+      expect(bloc.state.view, CollectionEntryView.loading);
+      verify(
+        () => logger.warn(
+          any(),
+          error: any(named: 'error'),
+          stackTrace: any(named: 'stackTrace'),
+        ),
+      ).called(1);
+      await bloc.close();
+    });
+
+    // None held would say they come with a refresh, which isn't why.
+    test('a watch that fails before it answers leaves them unread', () async {
+      final bloc = build();
+      await show(bloc, row());
+
+      copies.addError(StateError('the read failed'));
+      await pumpEventQueue();
+
+      expect(bloc.state.copies, isNull);
+      expect(bloc.state.view, CollectionEntryView.ready);
+      await bloc.close();
+    });
+
+    test('are watched again by a retry', () async {
+      when(() => repository.watchCollectionListItem('gc_1'))
+          .thenAnswer((_) => Stream.error(StateError('the read failed')));
+      watch.stream.listen(null);
+      final bloc = build();
+      await pumpEventQueue();
+      expect(copies.watches, 1);
+
+      bloc.add(const CollectionEntryRetried());
+      await pumpEventQueue();
+
+      expect(copies.watches, 2);
+      expect(copies.live, 1);
+      await bloc.close();
+      expect(copies.live, 0);
+    });
+
+    test('opened on a local id that already moved, they are those of the '
+        'server id', () async {
+      when(() => repository.reconciledCollectionEntryId('gc_1'))
+          .thenReturn('gc_server');
+      when(() => repository.watchCollectionListItem('gc_server'))
+          .thenAnswer((_) => watch.stream);
+      final bloc = build();
+
+      verify(() => repository.watchCopies('gc_server')).called(1);
+      verifyNever(() => repository.watchCopies('gc_1'));
+      await bloc.close();
+    });
+
+    group('while a removal is under way', () {
+      late Completer<
+        ({String syncQueueId, RemoveFromCollectionOperation operation})?
+      >
+      held;
+
+      Future<CollectionEntryBloc> removing() async {
+        held = Completer();
+        when(() => repository.removeFromCollection('gc_1'))
+            .thenAnswer((_) => held.future);
+        final bloc = build();
+        await show(bloc, row());
+        await hold([a, b]);
+        bloc.add(const CollectionEntryRemoveConfirmed());
+        await pumpEventQueue();
+        expect(bloc.state.action, CollectionEntryAction.removing);
+        return bloc;
+      }
+
+      test('what the removal takes stays shown, also once it lands', () async {
+        final bloc = await removing();
+
+        await hold([]);
+        expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+
+        held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+        await pumpEventQueue();
+        expect(bloc.state.action, CollectionEntryAction.removed);
+        expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+        await bloc.close();
+      });
+
+      test('what came meanwhile shows once it fails', () async {
+        final bloc = await removing();
+        await hold([b]);
+        expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+
+        held.completeError(StateError('disposed'));
+        await pumpEventQueue();
+
+        expect(bloc.state.action, CollectionEntryAction.removeFailed);
+        expect(rowsOf(bloc), [('b', 'b')]);
+        await bloc.close();
+      });
+
+      test(
+        'what came meanwhile shows once a covered removal is cleared',
+        () async {
+          final bloc = await removing();
+          await hold([]);
+          held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+          await pumpEventQueue();
+
+          bloc.add(const CollectionEntryActionCleared());
+          await pumpEventQueue();
+
+          expect(rowsOf(bloc), isEmpty);
+          await bloc.close();
+        },
+      );
+    });
+
+    test('closing cancels their watch', () async {
+      final bloc = build();
+      await pumpEventQueue();
+      expect(copies.live, 1);
+
+      await bloc.close();
+
+      expect(copies.live, 0);
+    });
+
+    test("a state and its event print none of the owner's own", () {
+      // The tear-down's close waits for a listener.
+      watch.stream.listen(null);
+      final mine = CollectionCopy(
+        id: 'a',
+        acquiredOn: PartialDate.day(1987, 6, 5),
+        acquiredFrom: 'A flea market',
+        pricePaid: const Money(amount: 4999, currency: 'USD'),
+        currentValue: const Money(amount: 12000, currency: 'USD'),
+        note: 'Missing the bird feeder',
+      );
+      final printed = [
+        CollectionEntryCopiesChanged([mine]),
+        CollectionEntryCopy(mine),
+        CollectionEntryState(copies: [CollectionEntryCopy(mine)]),
+      ].join(' ');
+
+      for (final private in ['1987', 'flea', '4999', '12000', 'bird']) {
+        expect(printed, isNot(contains(private)));
+      }
+    });
   });
 
   test('a retry in the same turn as close opens no watch', () async {
