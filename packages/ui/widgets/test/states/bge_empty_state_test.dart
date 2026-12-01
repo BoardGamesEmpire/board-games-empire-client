@@ -59,6 +59,33 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('empty: told not to announce, it is one node and no live '
+        'region, and keeps that node as it is told', (tester) async {
+      final handle = tester.ensureSemantics();
+      Widget state({required bool announce}) => _host(
+        BgeEmptyState(
+          title: 'No events yet',
+          body: 'Plan one to get started.',
+          announce: announce,
+        ),
+      );
+      await tester.pumpWidget(state(announce: true));
+      final id = tester.getSemantics(find.text('No events yet')).id;
+
+      await tester.pumpWidget(state(announce: false));
+
+      final title = tester.getSemantics(find.text('No events yet'));
+      expect(title.id, id);
+      expect(
+        title,
+        isSemantics(
+          isLiveRegion: false,
+          label: 'No events yet\nPlan one to get started.',
+        ),
+      );
+      handle.dispose();
+    });
+
     testWidgets('empty: the icon says nothing', (tester) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(

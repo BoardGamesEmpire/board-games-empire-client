@@ -8,9 +8,10 @@ typedef QueuedCollectionOp = ({String syncQueueId, SyncOperation operation});
 /// What the server made of a copy an acknowledged add made here (#1134): the
 /// copy's local id, and the id the server gave it.
 ///
-/// A null `serverId` says the server made no such copy, or that its answer
-/// doesn't tell which it made. An entry add for a game the user already owns
-/// there adds none, so the local copy stands for nothing.
+/// A null `serverId` says the server's answer lists no copy that add made. An
+/// entry add for a game the user already owns there makes none, and the one it
+/// made may have been removed or taken back since: either way the local copy
+/// stands for nothing.
 typedef CopyMove = ({String localId, String? serverId});
 
 /// Read-write repository for the current user's [GameCollection] entries.
@@ -168,8 +169,8 @@ abstract class GameCollectionRepository {
   /// does.
   ///
   /// Throws [CollectionCopyLimitExceeded] when the entry owns [maxCopies]
-  /// already, and [StateError] for an id with no live entry for the current
-  /// user and no move to one. Neither writes anything.
+  /// already, and [CollectionEntryNotFound] for an id with no live entry for
+  /// the current user and no move to one. Neither writes anything.
   Future<QueuedCollectionOp> addCopy({
     required String collectionId,
     CopyDraft draft = CopyDraft.empty,
@@ -177,9 +178,12 @@ abstract class GameCollectionRepository {
 
   /// Removes one copy from an entry (#1134): it was sold, given away or lost.
   ///
-  /// [removedOn] is the day it left, as exactly as the user knows it, and
-  /// [today] for one leaving now. It is queued with the removal, so a removal
-  /// made offline and sent days later still records it.
+  /// [removedOn] is the day it left, as exactly as the user knows it. It is
+  /// queued with the removal, so a removal made offline and sent days later
+  /// still records it. Null records [today], for one leaving now, and the
+  /// operation says that date was assumed
+  /// ([RemoveCopyOperation.removedOnAssumed]), so it can be sent without it
+  /// where the server refuses that day, as on a device whose clock runs fast.
   ///
   /// The copy is marked as being removed, not deleted, until the server
   /// confirms it. It leaves [watchCopies] at once, and the entry's quantity
@@ -204,9 +208,27 @@ abstract class GameCollectionRepository {
   Future<QueuedCollectionOp?> removeCopy({
     required String collectionId,
     required String copyId,
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   });
+
+  /// Stores what the server has of [copy], which it has just answered an edit
+  /// with (#1134), so the edit shows without waiting for a read of the entry.
+  ///
+  /// Writes over the values of the copy cached under that id, every one of
+  /// them: its edition, condition, acquisition, value and note. Nothing is
+  /// written for a copy that isn't cached under [collectionId], or for an
+  /// entry that isn't this user's, and the entry itself isn't touched. The
+  /// caller has the entry read again.
+  ///
+  /// Where the copy stands on this device is left as it is: a removal of it
+  /// that is queued here, whether it has been sent, its entry, and when it was
+  /// recorded. A copy the server answers as removed is left for a read of its
+  /// entry to take.
+  ///
+  /// A [collectionId] whose entry has moved ([reconciledCollectionEntryId],
+  /// #693) writes to the copy where it went.
+  Future<void> writeOwnedCopy(String collectionId, CollectionCopy copy);
 
   /// The local calendar day of `ClockService.nowUtc()`: the day a removal
   /// being made now is dated (#1134).
@@ -215,6 +237,15 @@ abstract class GameCollectionRepository {
   /// evening west of UTC. Never throws, including after disposal: it reads only
   /// the clock.
   PartialDate today();
+
+  /// The last calendar day that has begun anywhere on Earth: the day at UTC+14
+  /// of `ClockService.nowUtc()` (#1134).
+  ///
+  /// The server refuses a copy's date past it and none before, so a form that
+  /// checks a date checks it against this. It is the same day wherever the
+  /// device is, and [today] is never past it. Never throws, including after
+  /// disposal: it reads only the clock.
+  PartialDate latestToday();
 
   /// Updates an existing collection entry.
   ///
@@ -261,6 +292,9 @@ abstract class GameCollectionRepository {
   });
 
   /// Removes an entry from the collection.
+  ///
+  /// One the server has yet to confirm is removed copy by copy instead,
+  /// wherever it can be: a caller asks [removeUnconfirmedEntry] first (#1134).
   ///
   /// Marks the entry as deleted locally by setting its `deletedAt`
   /// timestamp (a *tombstone*) and enqueues a
@@ -335,6 +369,40 @@ abstract class GameCollectionRepository {
     PartialDate? removedOn,
   });
 
+  /// Removes an entry the server has yet to confirm
+  /// ([GameCollection.isLocalOnly]) copy by copy (#1134): each copy it owns as
+  /// [removeCopy] removes one, for the same [reason] and on the same day
+  /// ([removedOn], or [today] for null, assumed as there), and the entry with
+  /// them. Every write
+  /// and every op lands in one transaction, or none does.
+  ///
+  /// The entry's own removal would go out behind its add, whatever that add is
+  /// answered, and take every copy the server holds by then. Another device may
+  /// have added the game meanwhile, and the add then makes no copy: the only
+  /// one there is that device's. A copy's removal waits for the answer to the
+  /// add that makes the copy, and takes that copy or nothing
+  /// ([reconcileFromServer]). So the game can be back in the collection once
+  /// they have synced, with the other device's copy, to be removed again. A
+  /// copy deleted by mistake could not be brought back.
+  ///
+  /// Returns the ops it queued, one for each copy. Null, with nothing written
+  /// or queued, where it is [removeFromCollection]'s to answer:
+  ///
+  /// - **The server has confirmed the entry.** It is read here, in the
+  ///   transaction that writes, so an acknowledgement that landed in the moment
+  ///   before counts. So does a move: an [id] whose entry has moved
+  ///   ([reconciledCollectionEntryId], #693) is the entry where it went.
+  /// - **The entry counts copies this device doesn't hold**, which nothing here
+  ///   can name: one added before copies were, or brought back by a discard
+  ///   ([discardQueuedOp]).
+  /// - **It holds no owned copy**, which a live entry never should.
+  /// - **It is removed already**, or is not there for the current user.
+  Future<List<QueuedCollectionOp>?> removeUnconfirmedEntry(
+    String id, {
+    GameRemovalReason? reason,
+    PartialDate? removedOn,
+  });
+
   /// Reconciles a confirmed server response after a sync: [snapshot] is the
   /// entry as the server has it once it has applied the acknowledged op, with
   /// every copy the user owns of it (#1134).
@@ -369,9 +437,10 @@ abstract class GameCollectionRepository {
   /// - **With a server id**, every removal still queued against the local copy
   ///   is rewritten to name the server's, so none reaches the server under an
   ///   id it doesn't know, and [reconciledCopyId] answers the move.
-  /// - **With none**, the server made no such copy, or none that can be told
-  ///   from the ones the entry owned already, so there is nothing for those
-  ///   removals to remove: they are completed without being sent.
+  /// - **With none**, the server made no such copy, or the user no longer owns
+  ///   it there, so there is nothing for those removals to remove: they are
+  ///   completed without being sent, and never take a copy another device
+  ///   added.
   ///
   /// [confirmRemoved] takes one too, and settles it the same way.
   ///
@@ -423,9 +492,12 @@ abstract class GameCollectionRepository {
   /// The server acquires a removed entry again when a copy is added to it,
   /// and an entry add acquires one too. So an add still queued for the entry
   /// (a copy add, or an entry add that creates) stands whoever removed it:
-  /// another device, or this one before the game was added again (#1134).
-  /// The entry is then not purged. The ops queued after the acknowledged one
-  /// are replayed over the removed entry as below, and:
+  /// another device, or this one before the game was added again (#1134). One
+  /// that made its copy before the removal, its answer lost, acquires nothing
+  /// again under its key. An entry add that found the entry owned made none
+  /// and keeps no key, so it does. Nothing here tells either from one that
+  /// never arrived. The entry is then not purged. The ops queued after the
+  /// acknowledged one are replayed over the removed entry as below, and:
   ///
   /// - **when they leave it owned**, it is left live and `isLocalOnly`, under
   ///   the server's id, holding only the copies those ops make;
@@ -452,7 +524,7 @@ abstract class GameCollectionRepository {
   ///
   /// When the op acknowledged is itself an add, and no other add is queued,
   /// a live row that add held is deleted too: the add landed, and the entry
-  /// was removed again before it was read back.
+  /// was removed again before it was answered or read back.
   ///
   /// ### An answer for an entry purged since
   ///
@@ -1024,6 +1096,23 @@ abstract class GameCollectionRepository {
   /// the repository is disposed.
   Stream<List<CollectionCopy>> watchCopies(String collectionId);
 
+  /// The currency the user last gave a copy's money in (#1134), as a default
+  /// for the next amount, or null when no copy has any.
+  ///
+  /// It is the currency of the newest owned copy that has money, over all of
+  /// this user's entries, and of its price paid where it also has a current
+  /// value. Newest is by when the copy was recorded and then by id; a copy the
+  /// server did not date is older than any. One added here and not sent yet
+  /// counts.
+  ///
+  /// A copy being removed does not count, nor one of a removed entry: both are
+  /// deleted once the server confirms, and the answer is the same before that
+  /// as after.
+  ///
+  /// Only copies cached on this device are asked. The code is as the server
+  /// gave it, which need not be one this client knows the decimals of.
+  Future<String?> lastCopyCurrency();
+
   /// Whether a collection pass has completed for this user on this device,
   /// in this session or an earlier one (#771).
   ///
@@ -1058,4 +1147,20 @@ final class CollectionCopyLimitExceeded implements Exception {
       'CollectionCopyLimitExceeded: $requested copies with $held already '
       'owned pass the most one entry can own '
       '(${GameCollectionRepository.maxCopies})';
+}
+
+/// A copy can't be added to an entry the current user doesn't have (#1134): it
+/// was removed, or was never theirs, and it hasn't moved.
+///
+/// No fault of the caller's, since an entry can go under an open sheet, and so
+/// an [Exception]: a repository that was disposed throws a [StateError].
+final class CollectionEntryNotFound implements Exception {
+  const CollectionEntryNotFound(this.entryId);
+
+  final String entryId;
+
+  @override
+  String toString() =>
+      'CollectionEntryNotFound: the current user has no live collection entry '
+      '$entryId';
 }

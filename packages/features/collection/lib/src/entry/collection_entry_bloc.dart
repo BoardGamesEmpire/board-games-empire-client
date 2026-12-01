@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/src/entry/collection_entry_event.dart';
 import 'package:game_collection/src/entry/collection_entry_state.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
+import 'package:game_collection/src/sync/send_queued_ops.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
@@ -52,6 +53,24 @@ import 'package:observability/observability.dart';
 /// gone or as the removal's, so the removal ends `removed` once, when the
 /// repository returns, and only the removal's own null ends the entry.
 ///
+/// ## The copies (#1134)
+///
+/// [GameCollectionRepository.watchCopies] for [entryId], which follows the
+/// entry's move itself. A copy added on this device is listed under its local
+/// id until its add is acknowledged, and then under the server's
+/// ([GameCollectionRepository.reconciledCopyId]). Its row keeps the id it
+/// first had ([CollectionEntryCopy.rowId]), so nothing on it is lost to the
+/// change. Only the repository's own word moves a row: a copy that arrives as
+/// another goes is a row of its own.
+///
+/// A failed watch is logged and changes nothing: the copies stay as last read,
+/// or unread, and the entry is still there to show. A retry watches the copies
+/// again too.
+///
+/// The bloc's own removal takes the copies with the row. As with the row,
+/// what they become while it is under way changes nothing on screen. It shows
+/// if the removal fails, or is cleared.
+///
 /// ## Before the cache has it
 ///
 /// An entry that isn't in the cache yet is not one that was removed. The
@@ -96,7 +115,16 @@ import 'package:observability/observability.dart';
 /// ([SendQueuedOpNow.sendNow]), as every write that queues one does. Whatever
 /// the send's outcome ([CollectionEntryState.sync]), the change is in the
 /// entry. A removal of an entry already removed queues nothing and ends
-/// `removed` with no sync.
+/// `removed` with no sync. A removal says why the copies left and when, where
+/// the user said (#1134).
+///
+/// An entry the server has yet to confirm is removed copy by copy
+/// ([GameCollectionRepository.removeUnconfirmedEntry]), so that its add's
+/// answer decides what is this device's to take. The bloc asks for that on
+/// every removal, whatever it last read, and the repository decides by the row
+/// it finds as the removal runs: where it says the entry isn't one, the entry's
+/// own removal goes out. One removal either way, with one outcome: the
+/// worst of its sends.
 ///
 /// An edit or a removal submitted while either is under way, or after the
 /// removal, is ignored.
@@ -105,10 +133,11 @@ import 'package:observability/observability.dart';
 ///
 /// A write that throws (the session ended, or the entry was removed
 /// elsewhere) is logged and ends `saveFailed` or `removeFailed`; nothing is
-/// thrown out of the bloc. A removal that throws once the
-/// watch has answered null, before the removal (`gone`) or while it was under
-/// way, ends `removed` instead, with no sync: the entry is not in the
-/// collection, which is what was asked.
+/// thrown out of the bloc. A removal's is logged by its type alone, since its
+/// text can hold the date. A removal that throws once the watch has answered
+/// null, before the removal (`gone`) or while it was under way, ends `removed`
+/// instead, with no sync: the entry is not in the collection, which is what was
+/// asked.
 class CollectionEntryBloc
     extends Bloc<CollectionEntryEvent, CollectionEntryState> {
   CollectionEntryBloc({
@@ -122,6 +151,7 @@ class CollectionEntryBloc
     on<CollectionEntryRowChanged>(_onRowChanged);
     on<CollectionEntryWatchFailed>(_onWatchFailed);
     on<CollectionEntryWatchEnded>(_onWatchEnded);
+    on<CollectionEntryCopiesChanged>(_onCopiesChanged);
     on<CollectionEntryEditSubmitted>(_onEditSubmitted);
     on<CollectionEntryRemoveConfirmed>(_onRemoveConfirmed);
     on<CollectionEntryActionCleared>(_onActionCleared);
@@ -132,6 +162,7 @@ class CollectionEntryBloc
     _entryId = _repository.reconciledCollectionEntryId(entryId) ?? entryId;
     _followed.addAll({entryId, _entryId});
     _watch = _watchEntry();
+    _copiesWatch = _watchCopies();
     _hasHydrationSource = hydration != null;
     _hydrationUpdates = hydration?.listen(
       (reading) => add(CollectionEntryHydrationUpdated(reading)),
@@ -159,6 +190,13 @@ class CollectionEntryBloc
 
   /// The current watch: the constructor's, or the last retry's.
   late StreamSubscription<GameCollectionListItem?> _watch;
+
+  /// The current watch on the copies: the constructor's, or the last retry's.
+  late StreamSubscription<List<CollectionCopy>> _copiesWatch;
+
+  /// The copies as last read, or null until they have been. What [state] shows,
+  /// except while a removal is under way.
+  List<CollectionEntryCopy>? _copies;
 
   StreamSubscription<Hydration>? _hydrationUpdates;
 
@@ -197,6 +235,58 @@ class CollectionEntryBloc
           },
           onDone: () => add(CollectionEntryWatchEnded(entryId: entryId)),
         );
+  }
+
+  StreamSubscription<List<CollectionCopy>> _watchCopies() => _repository
+      .watchCopies(_entryId)
+      .listen(
+        (copies) => add(CollectionEntryCopiesChanged(copies)),
+        onError: (Object error, StackTrace stackTrace) => _logger.warn(
+          "Watching the collection entry's copies failed",
+          error: error,
+          stackTrace: stackTrace,
+        ),
+      );
+
+  void _onCopiesChanged(
+    CollectionEntryCopiesChanged event,
+    Emitter<CollectionEntryState> emit,
+  ) {
+    final rows = _rowsOf(event.copies);
+    _copies = rows;
+    // The bloc's own removal takes them, as it does the row.
+    if (_removalBegun) return;
+    emit(state.withCopies(rows));
+  }
+
+  /// [copies] in their rows: the row each is in already, the one it was in
+  /// under the local id it has just moved from, else a row of its own.
+  List<CollectionEntryCopy> _rowsOf(List<CollectionCopy> copies) {
+    final rowIds = <String, String>{};
+    for (final CollectionEntryCopy(:copy, :rowId) in _copies ?? const []) {
+      rowIds[copy.id] = rowId;
+      final movedTo = _repository.reconciledCopyId(copy.id);
+      if (movedTo != null) rowIds.putIfAbsent(movedTo, () => rowId);
+    }
+    final taken = <String>{};
+    return [
+      for (final copy in copies)
+        CollectionEntryCopy(
+          copy,
+          rowId: _untaken(rowIds[copy.id] ?? copy.id, taken),
+        ),
+    ];
+  }
+
+  /// [rowId], or one like it where it is in [taken], which then holds it. No
+  /// repository lists a copy under both its ids, but two rows with one key
+  /// would be an error on screen.
+  static String _untaken(String rowId, Set<String> taken) {
+    var untaken = rowId;
+    for (var n = 2; !taken.add(untaken); n++) {
+      untaken = '$rowId#$n';
+    }
+    return untaken;
   }
 
   /// Moves the bloc onto the id an add's reconcile moved its entry to, if
@@ -326,8 +416,11 @@ class CollectionEntryBloc
     emit(state.withView(CollectionEntryView.loading));
     _absent = false;
     final failed = _watch;
+    final copiesWatch = _copiesWatch;
     _watch = _watchEntry();
+    _copiesWatch = _watchCopies();
     await failed.cancel();
+    await copiesWatch.cancel();
   }
 
   Future<void> _onEditSubmitted(
@@ -391,10 +484,14 @@ class CollectionEntryBloc
       return emit(state.withAction(CollectionEntryAction.saveFailed));
     }
 
-    final delivery = await _send(
+    final delivery = await _sender.sendNow(
       updated.syncQueueId,
       updated.operation,
-      'edit',
+      onClaimFailed: (error, stackTrace) => _logger.error(
+        'Could not claim the queued edit; left queued',
+        error: error,
+        stackTrace: stackTrace,
+      ),
     );
     emit(
       state.withAction(
@@ -411,15 +508,16 @@ class CollectionEntryBloc
     if (_busy) return;
     emit(state.withAction(CollectionEntryAction.removing));
 
-    final ({String syncQueueId, RemoveFromCollectionOperation operation})?
-    removed;
+    final List<QueuedCollectionOp> removed;
     try {
-      removed = await _repository.removeFromCollection(_entryId);
+      removed = await _remove(event);
     } on Object catch (error, stackTrace) {
+      // The type alone: a failed statement prints the values it was bound to,
+      // and the removal's date is the owner's.
       _logger.warn(
         'Removing the collection entry failed',
-        error: error,
         stackTrace: stackTrace,
+        context: {'error': '${error.runtimeType}'},
       );
       // Removed elsewhere and purged, while the confirm was up (`gone`) or
       // while this removal waited (its null ignored, as `removing`): it is
@@ -427,25 +525,49 @@ class CollectionEntryBloc
       if (_absent) {
         return emit(state.withAction(CollectionEntryAction.removed));
       }
-      return emit(state.withAction(CollectionEntryAction.removeFailed));
+      return emit(
+        state
+            .withCopies(_copies)
+            .withAction(CollectionEntryAction.removeFailed),
+      );
     }
 
     // Already removed: nothing was queued, so nothing is sent.
-    if (removed == null) {
+    if (removed.isEmpty) {
       return emit(state.withAction(CollectionEntryAction.removed));
     }
 
-    final delivery = await _send(
-      removed.syncQueueId,
-      removed.operation,
-      'removal',
-    );
-    emit(
-      state.withAction(
-        CollectionEntryAction.removed,
-        sync: CollectionSync.of(delivery),
+    final sync = await _sender.sendEachNow(
+      removed,
+      onClaimFailed: (error, stackTrace) => _logger.error(
+        'Could not claim the queued removal; left queued',
+        stackTrace: stackTrace,
+        context: {'error': '${error.runtimeType}'},
       ),
     );
+    emit(state.withAction(CollectionEntryAction.removed, sync: sync));
+  }
+
+  /// Queues the removal [event] confirms, and returns what it queued: nothing
+  /// where the entry was removed already. See "How it sends".
+  Future<List<QueuedCollectionOp>> _remove(
+    CollectionEntryRemoveConfirmed event,
+  ) async {
+    // Asked whatever the bloc last read: the entry can have changed since,
+    // either way, and only the repository's own read is current.
+    final copies = await _repository.removeUnconfirmedEntry(
+      _entryId,
+      reason: event.reason,
+      removedOn: event.removedOn,
+    );
+    if (copies != null) return copies;
+    return [
+      ?await _repository.removeFromCollection(
+        _entryId,
+        reason: event.reason,
+        removedOn: event.removedOn,
+      ),
+    ];
   }
 
   void _onActionCleared(
@@ -463,6 +585,7 @@ class CollectionEntryBloc
         emit(
           state
               .withView(_absent ? CollectionEntryView.gone : state.view)
+              .withCopies(_copies)
               .withAction(CollectionEntryAction.idle),
         );
       case CollectionEntryAction.idle ||
@@ -472,25 +595,12 @@ class CollectionEntryBloc
     }
   }
 
-  Future<SyncDelivery> _send(
-    String queueId,
-    SyncOperation operation,
-    String what,
-  ) => _sender.sendNow(
-    queueId,
-    operation,
-    onClaimFailed: (error, stackTrace) => _logger.error(
-      'Could not claim the queued $what; left queued',
-      error: error,
-      stackTrace: stackTrace,
-    ),
-  );
-
   @override
   Future<void> close() async {
     _closing = true;
     await _hydrationUpdates?.cancel();
     await _watch.cancel();
+    await _copiesWatch.cancel();
     return super.close();
   }
 }

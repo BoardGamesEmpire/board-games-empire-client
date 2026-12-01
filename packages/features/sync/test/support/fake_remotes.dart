@@ -206,8 +206,8 @@ class FakeCollectionRemote implements GameCollectionRemoteDataSource {
   FutureOr<CollectionEntrySnapshot> Function(String id)? respondRead;
 
   /// The answer to [addCopy] and [removeCopy] in place of the server's own,
-  /// swappable mid-test: a copy of its id alone, the same one for a key sent
-  /// again, and for a removal the copy removed.
+  /// swappable mid-test: a copy of its id and its key alone, the same one for
+  /// a key sent again, and for a removal the copy removed.
   FutureOr<CollectionCopy> Function(CopyWrite write)? respondCopy;
 
   /// Each entry as the server holds it, by id.
@@ -237,6 +237,7 @@ class FakeCollectionRemote implements GameCollectionRemoteDataSource {
           write.copyId ??
           ['copy-server', if (_byKey.isNotEmpty) _byKey.length + 1].join('-'),
       createdAt: DateTime.utc(2026, 10),
+      clientRequestId: write.clientRequestId,
     );
     final key = write.clientRequestId;
     if (key != null) return _byKey[key] ??= copy;
@@ -310,6 +311,7 @@ class FakeCollectionRemote implements GameCollectionRemoteDataSource {
     bool? favorite,
     bool? playAgain,
     CopyDraft? copy,
+    String? clientRequestId,
   }) => _write((
     method: 'POST',
     id: null,
@@ -321,6 +323,7 @@ class FakeCollectionRemote implements GameCollectionRemoteDataSource {
       'favorite': favorite,
       'playAgain': playAgain,
       'copy': copy,
+      'clientRequestId': clientRequestId,
     },
   ));
 
@@ -372,7 +375,7 @@ class FakeCollectionRemote implements GameCollectionRemoteDataSource {
   Future<CollectionCopy> removeCopy(
     String entryId,
     String copyId, {
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   }) => _writeCopy((
     method: 'DELETE',

@@ -20,7 +20,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// - **Title and body are one live region.** Assistive tech reads the whole
 ///   answer when it appears, as one announcement, without focus having to land
-///   on it.
+///   on it. With [announce] false they are one node that says nothing by
+///   itself, for what has been said already.
 /// - **The icon says nothing.** It carries no semantic label; the title
 ///   already states what it depicts.
 /// - **The action is not autofocused**, unlike `BgeErrorState`'s retry. An
@@ -33,6 +34,7 @@ class BgeEmptyState extends StatelessWidget {
     this.body,
     this.icon,
     this.action,
+    this.announce = true,
     super.key,
   });
 
@@ -48,6 +50,11 @@ class BgeEmptyState extends StatelessWidget {
   /// The caller's own control, such as a button, below the text. Carries its
   /// own semantics and is not focused when it appears.
   final Widget? action;
+
+  /// Whether the title and body are a live region. Leave true unless what they
+  /// say has been said already, as one that was read when it appeared and comes
+  /// back as a pop-up over it closes.
+  final bool announce;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +77,7 @@ class BgeEmptyState extends StatelessWidget {
         ],
         MergeSemantics(
           child: Semantics(
-            liveRegion: true,
+            liveRegion: announce,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

@@ -164,6 +164,8 @@ _MockGameCollectionRepository _collection({
     if (byPicker) return pickerUpdates.stream;
     return shared ?? Stream.value(const []);
   });
+  when(() => repository.watchCopies(any()))
+      .thenAnswer((_) => Stream.value(const []));
   when(() => repository.watchCollectionListItem(any())).thenAnswer(
     (invocation) => Stream.value(
       GameCollectionListItem(
@@ -1157,7 +1159,7 @@ void main() {
       of: find.byKey(GameDetailScreen.platformKey('pg_1')),
       matching: find.byIcon(Icons.check),
     );
-    const tabletopOwned = 'Tabletop, in your collection, opens your copy';
+    const tabletopOwned = 'Tabletop, in your collection, opens it there';
     const tabletopNotOwned = 'Tabletop, not in your collection, add';
 
     /// The picker's tile for [entryId], built or not.

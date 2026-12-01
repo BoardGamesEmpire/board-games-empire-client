@@ -46,9 +46,16 @@ final class CollectionEntryRetried extends CollectionEntryEvent {
   const CollectionEntryRetried();
 }
 
-/// The user confirmed removing the entry.
+/// The user confirmed removing the entry, with every copy of it.
 final class CollectionEntryRemoveConfirmed extends CollectionEntryEvent {
-  const CollectionEntryRemoveConfirmed();
+  const CollectionEntryRemoveConfirmed({this.reason, this.removedOn});
+
+  /// Why the copies left, or null for no reason given (#1134).
+  final GameRemovalReason? reason;
+
+  /// When they left, or null where the user left it at today, so that the
+  /// removal is dated as it is queued. The entry's own says nobody chose that.
+  final PartialDate? removedOn;
 }
 
 /// The screen has shown a failed or finished save or removal and is done with
@@ -89,6 +96,14 @@ final class CollectionEntryWatchEnded extends CollectionEntryEvent {
 
   /// The id the watch was reading, which a move can leave behind (#693).
   final String entryId;
+}
+
+/// The watch on the entry's copies answered (#1134). The bloc's own event; not
+/// exported.
+final class CollectionEntryCopiesChanged extends CollectionEntryEvent {
+  const CollectionEntryCopiesChanged(this.copies);
+
+  final List<CollectionCopy> copies;
 }
 
 /// The collection's hydrate said what it is doing. The bloc's own event; not

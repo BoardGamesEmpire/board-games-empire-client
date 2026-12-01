@@ -166,6 +166,7 @@ void main() {
       await repoA.onDispose();
 
       await expectLater(repoA.getCollection(), throwsStateError);
+      await expectLater(repoA.lastCopyCurrency(), throwsStateError);
       await expectLater(
         repoA.getCollectionEntry(
           platformGameId: kFixturePlatformGameId,
@@ -196,7 +197,15 @@ void main() {
       );
       await expectLater(repoA.removeFromCollection(entry.id), throwsStateError);
       await expectLater(
+        repoA.removeUnconfirmedEntry(entry.id),
+        throwsStateError,
+      );
+      await expectLater(
         repoA.addCopy(collectionId: entry.id),
+        throwsStateError,
+      );
+      await expectLater(
+        repoA.writeOwnedCopy(entry.id, const CollectionCopy(id: 'any-copy')),
         throwsStateError,
       );
       await expectLater(

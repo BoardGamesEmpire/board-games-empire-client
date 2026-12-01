@@ -157,7 +157,7 @@ void main() {
     expect(find.text('12 plays'), findsOneWidget);
     expect(find.text('Last played Mar 14, 2026'), findsOneWidget);
     // A re-add is a fresh ownership: its quantity, not the old one.
-    expect(find.text('1 copy'), findsOneWidget);
+    expect(find.text('Copies (1)'), findsOneWidget);
 
     // Unmounted here, so the timer drift starts when its watch is let go
     // runs out before the test ends. Closed on the test's clock too: the

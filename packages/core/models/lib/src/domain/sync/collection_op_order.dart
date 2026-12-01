@@ -43,19 +43,17 @@ enum CollectionOpHold {
 ///
 /// Behind an entry add it waits [CollectionOpHold.withLaterOps], on a
 /// confirmed entry too, whose other ops a stuck add doesn't hold. The server
-/// answers an entry add with the copies the entry owns when it is sent, and
-/// the add's copy is known only where that is exactly one. A later add or
-/// removal of a copy going past would change which copy that is, and the
-/// waiting removal would then take it.
+/// makes a copy for an entry add only where the entry is not owned when the
+/// add is sent, so a later add or removal of a copy going past could change
+/// whether it makes one.
 ///
-/// **No entry add goes past a removal that waits**, either way. The server
-/// answers an entry add with the copies the entry owns, and their dates, which
-/// is all that says which it made. A stuck add may have landed with its answer
-/// lost, and the game added again then makes no copy of its own there: only its
-/// date tells the copy of the stuck add from one the re-add made, and a removal
-/// must not rest on that alone where it can wait instead. A copy
-/// removal that is itself stuck, behind a stuck entry add as behind a copy
-/// add, still holds a later entry add: it would take that copy once retried.
+/// **No entry add goes past a removal that waits**, either way. A stuck add
+/// may have landed with its answer lost. The game added again then makes no
+/// copy of its own, since the server owns that one, and the waiting removal
+/// would take it once its add is retried: the user would be left without a
+/// game they added last. A copy removal that is itself stuck, behind a stuck
+/// entry add as behind a copy add, still holds a later entry add, for the same
+/// reason.
 class CollectionOpOrder {
   /// The order of an entry's ops. `localOnly` is whether the server has yet to
   /// confirm the entry (`GameCollectionRepository.getLocalOnlyIds`).

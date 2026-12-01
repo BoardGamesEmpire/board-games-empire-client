@@ -1,14 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
+import 'package:game_collection/src/copies/copies_section.dart';
+import 'package:game_collection/src/copies/copy_form_sheet.dart';
 import 'package:game_collection/src/entry/collection_entry_bloc.dart';
 import 'package:game_collection/src/entry/collection_entry_event.dart';
 import 'package:game_collection/src/entry/collection_entry_state.dart';
 import 'package:game_collection/src/entry/edit_collection_entry_sheet.dart';
+import 'package:game_collection/src/entry/held_button.dart';
 import 'package:game_collection/src/entry/remove_from_collection_dialog.dart';
+import 'package:game_collection/src/entry/shown_entry_builder.dart';
 import 'package:game_collection/src/medium_label.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:hydration/hydration.dart';
@@ -19,8 +22,8 @@ import 'package:models/domain.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// One entry of the collection (#46): the game it is a copy of, the copy's
-/// fields, and the app bar's Edit and Remove.
+/// One entry of the collection (#46): the game, the entry's fields, its copies
+/// (#1134), and the app bar's Edit and Remove.
 ///
 /// ## The page is thin
 ///
@@ -55,20 +58,45 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///   sheet was dismissed is said here, so it is never silent.
 /// - A removal that lands while this screen is the top route closes it, and
 ///   is said over the page beneath. While a removal is under way, Edit,
-///   Remove and "Game details" do nothing, so nothing of this screen's own
-///   opens over it. One that lands while another route covers it is said
-///   over that route, and the screen stays, showing the entry gone, with
-///   nothing held. A failed removal is said, and the screen stays.
+///   Remove, "Game details", the copies and "Add a copy" do nothing, so
+///   nothing of this screen's own opens over it. One that lands while
+///   another route covers it is said over that route, and the screen stays,
+///   showing the entry gone, with nothing held. A failed removal is said, and
+///   the screen stays.
 ///
 /// The screen holds its bloc, not a `BlocProvider`. One left while a save or
 /// a removal is under way keeps the bloc until it settles, says the outcome
 /// over the page the user went to (a failure too), and then closes it, as
-/// #45's dismissed add does, through `closeWhenSettled`. One that settles
+/// #45's dismissed add does, through `closeWhenSettled`. A copy added from here
+/// is its sheet's own to say ([showAddCopySheet], #1134), and neither holds
+/// Edit and Remove nor is held by them, save that a removal under way holds
+/// "Add a copy". One that settles
 /// while the route is still on its way out is said the same way, and
 /// nothing else is done. No outcome is said once [session] has ended,
 /// whether the screen is gone or still leaving: it is no news to whoever
 /// signs in next (#694). The bloc closes either way. A removal that settles
 /// after the user left closes nothing.
+///
+/// Remove asks first, why the game left and when too
+/// ([showRemoveFromCollectionDialog], #1134), and says how many copies go where
+/// there are several. A date the user left at today goes unsaid to the
+/// repository, which dates the removal itself and lets the server correct it.
+/// So it is recorded on the day it is queued, which past midnight is not the
+/// one the dialog showed. A date left where the dialog started it later than
+/// today, at a copy acquired further east, is sent as it was shown: today would
+/// end before that copy was acquired, and the dialog refuses it.
+///
+/// A game the server has yet to confirm goes copy by copy, each by a removal of
+/// its own, and its page says and does the same ([CollectionEntryBloc]). The
+/// date of those is not corrected. A game another device has too is back once
+/// they have synced, with that device's copy.
+///
+/// ## Under a copy's page
+///
+/// A copy's page opens over this one, and so can the game's. Nothing drawn here
+/// goes while one does ([ShownEntryBuilder]), so an entry that goes with its
+/// last copy, removed from that copy's page, is never seen or heard to go: both
+/// pages close together. What else changes meanwhile is drawn at once.
 ///
 /// ## Removed elsewhere
 ///
@@ -85,6 +113,7 @@ class CollectionEntryScreen extends StatefulWidget {
     required this.entryId,
     this.hydration,
     this.onOpenGame,
+    this.onOpenCopy,
     super.key,
   });
 
@@ -134,6 +163,9 @@ class CollectionEntryScreen extends StatefulWidget {
   /// See [CollectionEntryDetail.onOpenGame].
   final void Function(BuildContext context, String gameId)? onOpenGame;
 
+  /// See [CollectionEntryDetail.onOpenCopy].
+  final void Function(BuildContext context, String copyId)? onOpenCopy;
+
   @override
   State<CollectionEntryScreen> createState() => _CollectionEntryScreenState();
 }
@@ -161,6 +193,10 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
   /// starts to close, when the sheet's future completes. A save that fails
   /// meanwhile is the sheet's to show.
   bool _sheetOpen = false;
+
+  /// Whether "Add a copy" has been pressed, until its sheet closes: a second
+  /// press before it is up opens no other.
+  bool _adding = false;
 
   @override
   void initState() {
@@ -244,18 +280,55 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
     }
   }
 
+  Future<void> _addCopy() async {
+    final item = _bloc.state.item;
+    if (_adding || item == null) return;
+    _adding = true;
+    try {
+      await showAddCopySheet(
+        context,
+        repository: widget.repository,
+        sender: widget.sender,
+        session: widget.session,
+        entryId: _bloc.entryId,
+        title: item.title,
+        medium: item.entry.medium,
+        // It would open over a page about to close.
+        canOpen: () => !_removalBegun(_bloc.state.action),
+      );
+    } finally {
+      _adding = false;
+    }
+  }
+
   Future<void> _remove() async {
     // Read before the dialog opens: the screen can go while it is up, and
     // take its context with it.
     final bloc = _bloc;
-    final title = bloc.state.item?.title;
-    if (title == null) return;
-    final confirmed = await showRemoveFromCollectionDialog(
+    if (bloc.state.item == null) return;
+    final choice = await showRemoveFromCollectionDialog<CollectionEntryState>(
       context,
-      title: title,
+      bloc: bloc,
+      subjectOf: (state) => RemovalSubject.game(
+        // The bloc keeps its item once it has one.
+        title: state.item!.title,
+        copies: state.item!.entry.quantity,
+        acquired: [
+          for (final row in state.copies ?? const <CollectionEntryCopy>[])
+            row.copy.acquiredOn,
+        ],
+      ),
+      today: widget.repository.today(),
+      latestToday: widget.repository.latestToday,
     );
-    if (!confirmed || !mounted) return;
-    bloc.add(const CollectionEntryRemoveConfirmed());
+    if (choice == null || !mounted) return;
+    bloc.add(
+      CollectionEntryRemoveConfirmed(
+        reason: choice.reason,
+        // Today, where nobody chose it, is the repository's to say.
+        removedOn: choice.removedOnAssumed ? null : choice.removedOn,
+      ),
+    );
   }
 
   void _onAction(BuildContext context, CollectionEntryState state) {
@@ -306,7 +379,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
       child: BlocListener<CollectionEntryBloc, CollectionEntryState>(
         listenWhen: (previous, current) => previous.action != current.action,
         listener: _onAction,
-        child: BlocBuilder<CollectionEntryBloc, CollectionEntryState>(
+        child: ShownEntryBuilder(
           buildWhen: (previous, current) =>
               previous.view != current.view ||
               previous.action != current.action,
@@ -314,9 +387,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
             final action = state.action;
             final ready = state.view == CollectionEntryView.ready;
             final saving = action == CollectionEntryAction.saving;
-            final removing =
-                action == CollectionEntryAction.removing ||
-                action == CollectionEntryAction.removed;
+            final removing = _removalBegun(action);
             final held = saving || removing;
 
             return BgePage(
@@ -331,7 +402,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
                     // says "Saving…", Remove's otherwise.
                     yielding: saving ? 0 : 1,
                     children: [
-                      _HeldButton(
+                      HeldButton(
                         buttonKey: CollectionEntryScreen.editKey,
                         label: l10n.collectionEntryEdit,
                         progressLabel: saving
@@ -339,7 +410,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
                             : null,
                         onPressed: held ? null : () => unawaited(_edit()),
                       ),
-                      _HeldButton(
+                      HeldButton(
                         buttonKey: CollectionEntryScreen.removeKey,
                         label: l10n.collectionEntryRemove,
                         progressLabel: removing
@@ -352,7 +423,11 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
               ],
               // A message is centred; the entry starts at the top.
               centerVertically: !ready,
-              child: CollectionEntryDetail(onOpenGame: widget.onOpenGame),
+              child: CollectionEntryDetail(
+                onOpenGame: widget.onOpenGame,
+                onOpenCopy: widget.onOpenCopy,
+                onAddCopy: (_) => unawaited(_addCopy()),
+              ),
             );
           },
         ),
@@ -360,6 +435,12 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
     );
   }
 }
+
+/// Whether the entry's removal is under way, or has landed with the page about
+/// to close.
+bool _removalBegun(CollectionEntryAction action) =>
+    action == CollectionEntryAction.removing ||
+    action == CollectionEntryAction.removed;
 
 /// One collection entry's content, without its page (#46).
 ///
@@ -373,11 +454,12 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
 /// while it was open) is a message, which a screen reader hears as it
 /// appears; it names the game that went. Error is the screen's failure,
 /// `BgeErrorState`, whose retry watches the entry again. A live entry is its
-/// summary and its fields.
+/// summary, its fields and, last, as there can be many, its copies
+/// ([CopiesSection], #1134).
 ///
 /// ## Every field says something
 ///
-/// Copies, rating, plays, last played and comment each have a value for
+/// Rating, plays, last played and comment each have a value for
 /// unset ("No rating", "No plays recorded", "Not played yet", "No comment"),
 /// so a field left empty reads as empty rather than missing. Favorite and
 /// would-play-again are said only when true, as the list's row shows the
@@ -390,25 +472,39 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
 ///
 /// Nothing is cut short. Every field wraps, at 320dp with 2x text too.
 ///
-/// ## "Game details"
+/// ## What opens a page
 ///
-/// Does nothing while a removal is under way, held as Edit and Remove are,
-/// so no page opens over the screen the removal is about to close.
+/// "Game details", a copy's row and "Add a copy" do nothing while a removal
+/// is under way, held as Edit and Remove are, so nothing opens over the screen
+/// the removal is about to close.
 class CollectionEntryDetail extends StatelessWidget {
-  const CollectionEntryDetail({this.onOpenGame, super.key});
+  const CollectionEntryDetail({
+    this.onOpenGame,
+    this.onOpenCopy,
+    this.onAddCopy,
+    super.key,
+  });
 
   /// Opens the game's own page, or null where there is none to open. Called
   /// with this context and the entry's game id, and offered as "Game
   /// details" only when set.
   final void Function(BuildContext context, String gameId)? onOpenGame;
 
+  /// See [CopiesSection.onOpenCopy].
+  final void Function(BuildContext context, String copyId)? onOpenCopy;
+
+  /// See [CopiesSection.onAddCopy].
+  final void Function(BuildContext context)? onAddCopy;
+
   @override
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
 
-    return BlocBuilder<CollectionEntryBloc, CollectionEntryState>(
+    return ShownEntryBuilder(
       buildWhen: (previous, current) =>
-          previous.view != current.view || previous.item != current.item,
+          previous.view != current.view ||
+          previous.item != current.item ||
+          previous.copies != current.copies,
       builder: (context, state) => switch (state.view) {
         CollectionEntryView.loading => Center(
           child: BgeLoadingState(
@@ -431,7 +527,10 @@ class CollectionEntryDetail extends StatelessWidget {
         // A ready view always has its row.
         CollectionEntryView.ready => _Entry(
           item: state.item!,
+          copies: state.copies,
           onOpenGame: onOpenGame,
+          onOpenCopy: onOpenCopy,
+          onAddCopy: onAddCopy,
         ),
       },
     );
@@ -478,16 +577,34 @@ class _Gone extends StatelessWidget {
 }
 
 /// A live entry: the game's thumbnail, title, subtitle and platform, the way
-/// to its page, and the copy's fields.
+/// to its page, the entry's fields, and its copies.
 class _Entry extends StatelessWidget {
-  const _Entry({required this.item, this.onOpenGame});
+  const _Entry({
+    required this.item,
+    required this.copies,
+    this.onOpenGame,
+    this.onOpenCopy,
+    this.onAddCopy,
+  });
 
   /// Twice the list row's, so the detail shows more of the cover than the
   /// row it was opened from.
   static const double _thumbnailExtent = BgeThumbnail.listExtent * 2;
 
   final GameCollectionListItem item;
+  final List<CollectionEntryCopy>? copies;
   final void Function(BuildContext context, String gameId)? onOpenGame;
+  final void Function(BuildContext context, String copyId)? onOpenCopy;
+  final void Function(BuildContext context)? onAddCopy;
+
+  /// [builder] with whether a removal is under way. A page opened over the
+  /// screen then would keep it from closing when the removal lands.
+  static Widget _heldByRemoval(
+    Widget Function(BuildContext context, {required bool held}) builder,
+  ) => BlocSelector<CollectionEntryBloc, CollectionEntryState, bool>(
+    selector: (state) => _removalBegun(state.action),
+    builder: (context, held) => builder(context, held: held),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -536,17 +653,12 @@ class _Entry extends StatelessWidget {
         ),
         if (open != null) ...[
           const BgeGap.md(),
-          // Held while a removal is under way: a page opened over the screen
-          // then would keep it from closing when the removal lands.
-          BlocSelector<CollectionEntryBloc, CollectionEntryState, bool>(
-            selector: (state) =>
-                state.action == CollectionEntryAction.removing ||
-                state.action == CollectionEntryAction.removed,
-            builder: (context, removing) => _HeldButton(
+          _heldByRemoval(
+            (context, {required held}) => HeldButton(
               buttonKey: CollectionEntryScreen.gameDetailsKey,
               label: l10n.collectionEntryGameDetails,
               outlined: true,
-              onPressed: removing ? null : () => open(context, item.gameId),
+              onPressed: held ? null : () => open(context, item.gameId),
             ),
           ),
         ],
@@ -558,10 +670,6 @@ class _Entry extends StatelessWidget {
           },
           text: medium,
           spoken: l10n.collectionEntryMediumSpoken(medium),
-        ),
-        _Field(
-          icon: Icons.layers_outlined,
-          text: l10n.collectionListQuantity(entry.quantity),
         ),
         if (rating != null)
           _Field(
@@ -601,6 +709,18 @@ class _Entry extends StatelessWidget {
               ? null
               : l10n.collectionEntryCommentSpoken(comment),
           style: comment == null ? muted : null,
+        ),
+        const BgeGap.lg(),
+        // Last: the rows can be many, and what followed them would read as
+        // part of the last one.
+        _heldByRemoval(
+          (context, {required held}) => CopiesSection(
+            entry: entry,
+            copies: copies,
+            held: held,
+            onOpenCopy: onOpenCopy,
+            onAddCopy: onAddCopy,
+          ),
         ),
       ],
     );
@@ -687,139 +807,6 @@ class _ActionsBesideBack extends StatelessWidget {
             Flexible(flex: index == yielding ? 1 : 0, child: child),
         ],
       ),
-    );
-  }
-}
-
-/// A button that is held, rather than disabled or hidden, while an edit or
-/// a removal is under way (STYLE_GUIDE §5, "Disable, don't hide").
-///
-/// While [onPressed] is null it stays in place, is drawn as a disabled
-/// button is, and reads as disabled, but underneath it stays enabled and a
-/// press does nothing. A disabled button gives up the focus, so one held
-/// under a keyboard user's focus would drop it. While [progressLabel] is
-/// set it is shown and read in place of [label], in a live region, so the
-/// action under way is said as it starts.
-///
-/// Its node is built here: the button's own sets its own enabled flag, which
-/// a `Semantics` around it can't override. It is named in its label, not by
-/// a tooltip, which VoiceOver doesn't read as a name, and says whether it
-/// has the focus, as the `Focus` it excludes would. As `BgeShelf`'s move
-/// buttons are.
-class _HeldButton extends StatefulWidget {
-  const _HeldButton({
-    required this.buttonKey,
-    required this.label,
-    required this.onPressed,
-    this.progressLabel,
-    this.outlined = false,
-  });
-
-  /// The key on the button itself.
-  final Key buttonKey;
-
-  final String label;
-
-  /// Null while held.
-  final VoidCallback? onPressed;
-
-  /// Shown and read in place of [label] while the action is under way.
-  final String? progressLabel;
-
-  /// An outlined button in the content, whose label wraps, rather than a
-  /// text one in the app bar, whose label is one line.
-  final bool outlined;
-
-  @override
-  State<_HeldButton> createState() => _HeldButtonState();
-}
-
-class _HeldButtonState extends State<_HeldButton> {
-  // Owned here to say whether it has focus, which the node here has to report
-  // now that the one `Focus` builds is excluded.
-  final FocusNode _focusNode = FocusNode(debugLabel: 'Collection entry action');
-
-  static void _ignore() {}
-
-  @override
-  void dispose() {
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final onPressed = widget.onPressed;
-    final progressLabel = widget.progressLabel;
-    final shown = progressLabel ?? widget.label;
-    final style = onPressed == null ? _heldStyle(context) : null;
-    // The content's outlined button wraps, as the content does. The app
-    // bar's are one line, ellipsized where the room runs out (see
-    // [_ActionsBesideBack]); the node below reads the whole label.
-    final child = widget.outlined
-        ? Text(shown)
-        : Text(
-            shown,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            softWrap: false,
-          );
-    final button = widget.outlined
-        ? OutlinedButton(
-            key: widget.buttonKey,
-            focusNode: _focusNode,
-            style: style,
-            onPressed: onPressed ?? _ignore,
-            child: child,
-          )
-        : TextButton(
-            key: widget.buttonKey,
-            focusNode: _focusNode,
-            style: style,
-            onPressed: onPressed ?? _ignore,
-            child: child,
-          );
-
-    return ListenableBuilder(
-      listenable: _focusNode,
-      builder: (context, button) => Semantics(
-        container: true,
-        button: true,
-        enabled: onPressed != null,
-        focusable: true,
-        focused: _focusNode.hasPrimaryFocus,
-        liveRegion: progressLabel != null,
-        label: shown,
-        onTap: onPressed,
-        // As `Focus` has it: withheld on iOS (flutter/flutter#150030).
-        onFocus: defaultTargetPlatform == TargetPlatform.iOS
-            ? null
-            : _focusNode.requestFocus,
-        excludeSemantics: true,
-        child: button,
-      ),
-      child: button,
-    );
-  }
-
-  /// Drawn as a disabled button is, and with no answer to a press or a
-  /// hover. The focus overlay stays, since it is how a keyboard user sees
-  /// where they are.
-  ButtonStyle _heldStyle(BuildContext context) {
-    final color = Theme.of(context).disabledColor;
-    return ButtonStyle(
-      foregroundColor: WidgetStatePropertyAll(color),
-      side: widget.outlined
-          ? WidgetStatePropertyAll(BorderSide(color: color))
-          : null,
-      overlayColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.focused)
-            ? null
-            : color.withValues(alpha: 0),
-      ),
-      mouseCursor: const WidgetStatePropertyAll(SystemMouseCursors.basic),
-      splashFactory: NoSplash.splashFactory,
-      enableFeedback: false,
     );
   }
 }

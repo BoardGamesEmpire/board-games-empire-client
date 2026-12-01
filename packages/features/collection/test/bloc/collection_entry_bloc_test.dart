@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
+import 'package:game_collection/src/entry/collection_entry_event.dart'
+    show CollectionEntryCopiesChanged;
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:observability/observability.dart';
 
+import '../support/fake_copies.dart';
 import '../support/list_items.dart';
 
 class _MockGameCollectionRepository extends Mock
@@ -36,6 +39,7 @@ void main() {
   late _MockSyncOperationSender sender;
   late _MockLogger logger;
   late StreamController<GameCollectionListItem?> watch;
+  late FakeCopies copies;
 
   setUpAll(() {
     registerFallbackValue(_updateOp);
@@ -51,8 +55,19 @@ void main() {
     addTearDown(watch.close);
     when(() => repository.watchCollectionListItem('gc_1'))
         .thenAnswer((_) => watch.stream);
+    copies = FakeCopies();
+    addTearDown(copies.close);
+    when(() => repository.watchCopies(any())).thenAnswer((_) => copies.watch());
     when(() => sender.deliver(any(), any()))
         .thenAnswer((_) async => const SyncDelivered());
+    // Every removal asks first; null is the repository's "a confirmed entry".
+    when(
+      () => repository.removeUnconfirmedEntry(
+        any(),
+        reason: any(named: 'reason'),
+        removedOn: any(named: 'removedOn'),
+      ),
+    ).thenAnswer((_) async => null);
   });
 
   CollectionEntryBloc build() => CollectionEntryBloc(
@@ -670,6 +685,87 @@ void main() {
     );
 
     blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'says why and when, as it was told',
+      setUp: () => when(
+        () => repository.removeFromCollection(
+          any(),
+          reason: any(named: 'reason'),
+          removedOn: any(named: 'removedOn'),
+        ),
+      ).thenAnswer((_) async => (syncQueueId: 'sq_2', operation: _removeOp)),
+      build: build,
+      act: (bloc) async {
+        await show(bloc, row());
+        bloc.add(
+          CollectionEntryRemoveConfirmed(
+            reason: GameRemovalReason.sold,
+            removedOn: PartialDate.month(2019, 3),
+          ),
+        );
+      },
+      verify: (_) => verify(
+        () => repository.removeFromCollection(
+          'gc_1',
+          reason: GameRemovalReason.sold,
+          removedOn: PartialDate.month(2019, 3),
+        ),
+      ).called(1),
+    );
+
+    // Storage errors print the values a statement was bound to, and the queued
+    // removal holds when the copies left.
+    for (final (name, arrange, level) in [
+      (
+        'that could not be written',
+        () => when(
+          () => repository.removeFromCollection('gc_1'),
+        ).thenThrow(Exception('bound to 2019-03-02')),
+        'warn',
+      ),
+      (
+        'that could not be claimed',
+        () {
+          when(() => repository.removeFromCollection('gc_1')).thenAnswer(
+            (_) async => (syncQueueId: 'sq_2', operation: _removeOp),
+          );
+          when(() => sender.deliver(any(), any()))
+              .thenThrow(Exception('bound to 2019-03-02'));
+        },
+        'error',
+      ),
+    ]) {
+      blocTest<CollectionEntryBloc, CollectionEntryState>(
+        '$name is logged by its type alone',
+        setUp: arrange,
+        build: build,
+        act: (bloc) async {
+          await show(bloc, row());
+          bloc.add(const CollectionEntryRemoveConfirmed());
+        },
+        verify: (_) {
+          final logged = verify(
+            () => level == 'warn'
+                ? logger.warn(
+                    captureAny(),
+                    error: captureAny(named: 'error'),
+                    stackTrace: any(named: 'stackTrace'),
+                    context: captureAny(named: 'context'),
+                  )
+                : logger.error(
+                    captureAny(),
+                    error: captureAny(named: 'error'),
+                    stackTrace: any(named: 'stackTrace'),
+                    context: captureAny(named: 'context'),
+                  ),
+          ).captured;
+          expect(logged, hasLength(3));
+          expect('$logged', isNot(contains('2019')));
+          expect('$logged', contains('Exception'));
+        },
+      );
+    }
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
       'that returns null ends removed with no send',
       setUp: () =>
           when(() => repository.removeFromCollection('gc_1'))
@@ -751,6 +847,316 @@ void main() {
       },
       verify: (_) =>
           verify(() => repository.removeFromCollection('gc_1')).called(1),
+    );
+  });
+
+  // Its add is still to be answered, and what the server holds by then can be
+  // another device's (#1134).
+  group('a remove of an entry the server has yet to confirm', () {
+    GameCollectionListItem unconfirmed() =>
+        listItem('gc_1', quantity: 3, isLocalOnly: true, isDirty: true);
+
+    final removedOn = PartialDate.month(2019, 3);
+    final ops = [
+      for (final copyId in ['a', 'b', 'c'])
+        RemoveCopyOperation(
+          collectionId: 'gc_1',
+          copyId: copyId,
+          removedOn: removedOn,
+        ),
+    ];
+    final queued = <QueuedCollectionOp>[
+      for (final op in ops) (syncQueueId: 'sq_${op.copyId}', operation: op),
+    ];
+
+    Future<List<QueuedCollectionOp>?> removeCopies() =>
+        repository.removeUnconfirmedEntry(
+          any(),
+          reason: any(named: 'reason'),
+          removedOn: any(named: 'removedOn'),
+        );
+
+    void verifyNoEntryRemoval() => verifyNever(
+      () => repository.removeFromCollection(
+        any(),
+        reason: any(named: 'reason'),
+        removedOn: any(named: 'removedOn'),
+      ),
+    );
+
+    setUp(() => when(removeCopies).thenAnswer((_) async => queued));
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'removes each of its copies, as it was told, sends each at once and ends '
+      'removed',
+      build: build,
+      act: (bloc) async {
+        await show(bloc, unconfirmed());
+        bloc.add(
+          CollectionEntryRemoveConfirmed(
+            reason: GameRemovalReason.sold,
+            removedOn: removedOn,
+          ),
+        );
+      },
+      skip: 1,
+      expect: () => [
+        ready(unconfirmed(), action: CollectionEntryAction.removing),
+        ready(
+          unconfirmed(),
+          action: CollectionEntryAction.removed,
+          sync: CollectionSync.synced,
+        ),
+      ],
+      verify: (_) {
+        verify(
+          () => repository.removeUnconfirmedEntry(
+            'gc_1',
+            reason: GameRemovalReason.sold,
+            removedOn: removedOn,
+          ),
+        ).called(1);
+        verifyInOrder([
+          for (final op in ops) () => sender.deliver('sq_${op.copyId}', op),
+        ]);
+        verifyNoEntryRemoval();
+      },
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'with no date and no reason gives neither',
+      build: build,
+      act: (bloc) async {
+        await show(bloc, unconfirmed());
+        bloc.add(const CollectionEntryRemoveConfirmed());
+      },
+      verify: (_) =>
+          verify(() => repository.removeUnconfirmedEntry('gc_1')).called(1),
+    );
+
+    for (final (name, deliveries, sync, sent) in [
+      (
+        'held behind its add',
+        [for (final _ in ops) const SyncNotClaimed()],
+        CollectionSync.queued,
+        3,
+      ),
+      (
+        'one refused',
+        const [SyncDelivered(), SyncParked('400'), SyncDelivered()],
+        CollectionSync.refused,
+        3,
+      ),
+      // The rest would each be held behind it.
+      (
+        'the first not sent',
+        const [SyncFailed(SyncFailure.unreachable, 'offline')],
+        CollectionSync.queued,
+        1,
+      ),
+    ]) {
+      blocTest<CollectionEntryBloc, CollectionEntryState>(
+        'with $name is ${sync.name}',
+        setUp: () {
+          final left = [...deliveries];
+          when(() => sender.deliver(any(), any()))
+              .thenAnswer((_) async => left.removeAt(0));
+        },
+        build: build,
+        act: (bloc) async {
+          await show(bloc, unconfirmed());
+          bloc.add(const CollectionEntryRemoveConfirmed());
+        },
+        skip: 2,
+        expect: () => [
+          ready(
+            unconfirmed(),
+            action: CollectionEntryAction.removed,
+            sync: sync,
+          ),
+        ],
+        verify: (_) => verify(() => sender.deliver(any(), any())).called(sent),
+      );
+    }
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'is the one removal where it has been confirmed by then',
+      setUp: () {
+        when(removeCopies).thenAnswer((_) async => null);
+        when(
+          () => repository.removeFromCollection(
+            'gc_1',
+            reason: GameRemovalReason.sold,
+            removedOn: removedOn,
+          ),
+        ).thenAnswer((_) async => (syncQueueId: 'sq_2', operation: _removeOp));
+      },
+      build: build,
+      act: (bloc) async {
+        await show(bloc, unconfirmed());
+        bloc.add(
+          CollectionEntryRemoveConfirmed(
+            reason: GameRemovalReason.sold,
+            removedOn: removedOn,
+          ),
+        );
+      },
+      skip: 2,
+      expect: () => [
+        ready(
+          unconfirmed(),
+          action: CollectionEntryAction.removed,
+          sync: CollectionSync.synced,
+        ),
+      ],
+      verify: (_) => verify(() => sender.deliver('sq_2', _removeOp)).called(1),
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'is judged as it is when the removal runs: one read as confirmed since '
+      'is removed whole where the repository finds it confirmed',
+      setUp: () {
+        when(removeCopies).thenAnswer((_) async => null);
+        when(() => repository.removeFromCollection('gc_1')).thenAnswer(
+          (_) async => (syncQueueId: 'sq_2', operation: _removeOp),
+        );
+      },
+      build: build,
+      act: (bloc) async {
+        await show(bloc, unconfirmed());
+        await show(bloc, row());
+        bloc.add(const CollectionEntryRemoveConfirmed());
+      },
+      verify: (_) {
+        verify(() => repository.removeUnconfirmedEntry('gc_1')).called(1);
+        verify(() => repository.removeFromCollection('gc_1')).called(1);
+      },
+    );
+
+    // What the bloc last read can lag the row: only the repository's read, in
+    // the transaction that writes, is current.
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'one read as confirmed but unconfirmed by the time it runs goes copy by '
+      'copy',
+      build: build,
+      act: (bloc) async {
+        await show(bloc, row());
+        bloc.add(const CollectionEntryRemoveConfirmed());
+      },
+      skip: 2,
+      expect: () => [
+        ready(
+          row(),
+          action: CollectionEntryAction.removed,
+          sync: CollectionSync.synced,
+        ),
+      ],
+      verify: (_) {
+        verify(() => repository.removeUnconfirmedEntry('gc_1')).called(1);
+        verifyInOrder([
+          for (final op in ops) () => sender.deliver('sq_${op.copyId}', op),
+        ]);
+        verifyNoEntryRemoval();
+      },
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'and one read as unconfirmed since copy by copy',
+      build: build,
+      act: (bloc) async {
+        await show(bloc, row());
+        await show(bloc, unconfirmed());
+        bloc.add(const CollectionEntryRemoveConfirmed());
+      },
+      verify: (_) {
+        verify(() => repository.removeUnconfirmedEntry('gc_1')).called(1);
+        verifyNoEntryRemoval();
+      },
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'that throws is removeFailed, with nothing else removed, and is logged '
+      'by its type alone',
+      setUp: () =>
+          when(removeCopies).thenThrow(Exception('bound to 2019-03-02')),
+      build: build,
+      act: (bloc) async {
+        await show(bloc, unconfirmed());
+        bloc.add(const CollectionEntryRemoveConfirmed());
+      },
+      skip: 2,
+      expect: () => [
+        ready(unconfirmed(), action: CollectionEntryAction.removeFailed),
+      ],
+      verify: (_) {
+        verifyNoEntryRemoval();
+        verifyNoSend();
+        final logged = verify(
+          () => logger.warn(
+            captureAny(),
+            error: captureAny(named: 'error'),
+            stackTrace: any(named: 'stackTrace'),
+            context: captureAny(named: 'context'),
+          ),
+        ).captured;
+        expect('$logged', isNot(contains('2019')));
+      },
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'that could not be claimed stays queued, and is said once, by its type '
+      'alone',
+      setUp: () =>
+          when(() => sender.deliver(any(), any()))
+              .thenThrow(Exception('bound to 2019-03-02')),
+      build: build,
+      act: (bloc) async {
+        await show(bloc, unconfirmed());
+        bloc.add(const CollectionEntryRemoveConfirmed());
+      },
+      skip: 2,
+      expect: () => [
+        ready(
+          unconfirmed(),
+          action: CollectionEntryAction.removed,
+          sync: CollectionSync.queued,
+        ),
+      ],
+      verify: (_) {
+        final logged = verify(
+          () => logger.error(
+            captureAny(),
+            error: captureAny(named: 'error'),
+            stackTrace: any(named: 'stackTrace'),
+            context: captureAny(named: 'context'),
+          ),
+        ).captured;
+        expect(logged, hasLength(3), reason: 'one call');
+        expect('$logged', isNot(contains('2019')));
+      },
+    );
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'takes the row and the copies without showing them gone',
+      setUp: () {
+        copies.add([for (final op in ops) CollectionCopy(id: op.copyId)]);
+        when(removeCopies).thenAnswer((_) async {
+          copies.add(const []);
+          watch.add(null);
+          return queued;
+        });
+      },
+      build: build,
+      act: (bloc) async {
+        await show(bloc, unconfirmed());
+        bloc.add(const CollectionEntryRemoveConfirmed());
+        await pumpEventQueue();
+      },
+      verify: (bloc) {
+        expect(bloc.state.view, CollectionEntryView.ready);
+        expect(bloc.state.copies, hasLength(3));
+        expect(bloc.state.action, CollectionEntryAction.removed);
+      },
     );
   });
 
@@ -1351,6 +1757,253 @@ void main() {
         CollectionEntryState(view: CollectionEntryView.gone, item: row()),
       ],
     );
+  });
+
+  group('the copies (#1134)', () {
+    const a = CollectionCopy(id: 'a');
+    const b = CollectionCopy(id: 'b');
+    const local = CollectionCopy(id: 'local', isLocalOnly: true);
+    const server = CollectionCopy(id: 'server');
+
+    /// Each copy's row id and the copy's id, in the order listed.
+    List<(String, String)>? rowsOf(CollectionEntryBloc bloc) =>
+        bloc.state.copies?.map((row) => (row.rowId, row.copy.id)).toList();
+
+    /// Adds [held] to the watch and lets the bloc take it.
+    Future<void> hold(List<CollectionCopy> held) async {
+      copies.add(held);
+      await pumpEventQueue();
+    }
+
+    void move(String localId, String serverId) =>
+        when(() => repository.reconciledCopyId(localId)).thenReturn(serverId);
+
+    test('are null until read, then each under its own id', () async {
+      final bloc = build();
+      await show(bloc, row());
+      expect(bloc.state.copies, isNull);
+
+      await hold([a, b]);
+
+      expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+      expect(bloc.state.view, CollectionEntryView.ready);
+      await bloc.close();
+    });
+
+    test('keep the id a row first had when the copy takes another', () async {
+      final bloc = build();
+      await hold([a, local]);
+      move('local', 'server');
+
+      await hold([server, a]);
+      expect(rowsOf(bloc), [('local', 'server'), ('a', 'a')]);
+
+      // And from then on.
+      await hold([server, a, b]);
+      expect(rowsOf(bloc), [('local', 'server'), ('a', 'a'), ('b', 'b')]);
+      await bloc.close();
+    });
+
+    test("take no other copy's row: one that arrives as another goes is its "
+        'own', () async {
+      final bloc = build();
+      await hold([local]);
+
+      await hold([server]);
+
+      expect(rowsOf(bloc), [('server', 'server')]);
+      await bloc.close();
+    });
+
+    // No repository lists both, but two rows under one key would throw.
+    test('never share a row id', () async {
+      final bloc = build();
+      await hold([local]);
+      move('local', 'server');
+
+      await hold([server, local]);
+      expect(rowsOf(bloc)!.map((row) => row.$1).toSet(), hasLength(2));
+      await hold([local, server]);
+      expect(rowsOf(bloc)!.map((row) => row.$1).toSet(), hasLength(2));
+      await hold([server]);
+      await hold([local, server]);
+
+      expect(rowsOf(bloc)!.map((row) => row.$1).toSet(), hasLength(2));
+      await bloc.close();
+    });
+
+    test('stay through an edit, a move of the entry and its going', () async {
+      answerUpdate();
+      final bloc = build();
+      await show(bloc, row());
+      await hold([a]);
+
+      bloc.add(edit(rating: 9));
+      await pumpEventQueue();
+      expect(bloc.state.action, CollectionEntryAction.saved);
+      expect(rowsOf(bloc), [('a', 'a')]);
+
+      await show(bloc, null);
+      expect(bloc.state.view, CollectionEntryView.gone);
+      expect(rowsOf(bloc), [('a', 'a')]);
+      await bloc.close();
+    });
+
+    test('a watch that fails is logged and shows what was read', () async {
+      final bloc = build();
+      await hold([a]);
+
+      copies.addError(StateError('the read failed'));
+      await pumpEventQueue();
+
+      expect(rowsOf(bloc), [('a', 'a')]);
+      expect(bloc.state.view, CollectionEntryView.loading);
+      verify(
+        () => logger.warn(
+          any(),
+          error: any(named: 'error'),
+          stackTrace: any(named: 'stackTrace'),
+        ),
+      ).called(1);
+      await bloc.close();
+    });
+
+    // None held would say they come with a refresh, which isn't why.
+    test('a watch that fails before it answers leaves them unread', () async {
+      final bloc = build();
+      await show(bloc, row());
+
+      copies.addError(StateError('the read failed'));
+      await pumpEventQueue();
+
+      expect(bloc.state.copies, isNull);
+      expect(bloc.state.view, CollectionEntryView.ready);
+      await bloc.close();
+    });
+
+    test('are watched again by a retry', () async {
+      when(() => repository.watchCollectionListItem('gc_1'))
+          .thenAnswer((_) => Stream.error(StateError('the read failed')));
+      watch.stream.listen(null);
+      final bloc = build();
+      await pumpEventQueue();
+      expect(copies.watches, 1);
+
+      bloc.add(const CollectionEntryRetried());
+      await pumpEventQueue();
+
+      expect(copies.watches, 2);
+      expect(copies.live, 1);
+      await bloc.close();
+      expect(copies.live, 0);
+    });
+
+    test('opened on a local id that already moved, they are those of the '
+        'server id', () async {
+      when(() => repository.reconciledCollectionEntryId('gc_1'))
+          .thenReturn('gc_server');
+      when(() => repository.watchCollectionListItem('gc_server'))
+          .thenAnswer((_) => watch.stream);
+      final bloc = build();
+
+      verify(() => repository.watchCopies('gc_server')).called(1);
+      verifyNever(() => repository.watchCopies('gc_1'));
+      await bloc.close();
+    });
+
+    group('while a removal is under way', () {
+      late Completer<
+        ({String syncQueueId, RemoveFromCollectionOperation operation})?
+      >
+      held;
+
+      Future<CollectionEntryBloc> removing() async {
+        held = Completer();
+        when(() => repository.removeFromCollection('gc_1'))
+            .thenAnswer((_) => held.future);
+        final bloc = build();
+        await show(bloc, row());
+        await hold([a, b]);
+        bloc.add(const CollectionEntryRemoveConfirmed());
+        await pumpEventQueue();
+        expect(bloc.state.action, CollectionEntryAction.removing);
+        return bloc;
+      }
+
+      test('what the removal takes stays shown, also once it lands', () async {
+        final bloc = await removing();
+
+        await hold([]);
+        expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+
+        held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+        await pumpEventQueue();
+        expect(bloc.state.action, CollectionEntryAction.removed);
+        expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+        await bloc.close();
+      });
+
+      test('what came meanwhile shows once it fails', () async {
+        final bloc = await removing();
+        await hold([b]);
+        expect(rowsOf(bloc), [('a', 'a'), ('b', 'b')]);
+
+        held.completeError(StateError('disposed'));
+        await pumpEventQueue();
+
+        expect(bloc.state.action, CollectionEntryAction.removeFailed);
+        expect(rowsOf(bloc), [('b', 'b')]);
+        await bloc.close();
+      });
+
+      test(
+        'what came meanwhile shows once a covered removal is cleared',
+        () async {
+          final bloc = await removing();
+          await hold([]);
+          held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+          await pumpEventQueue();
+
+          bloc.add(const CollectionEntryActionCleared());
+          await pumpEventQueue();
+
+          expect(rowsOf(bloc), isEmpty);
+          await bloc.close();
+        },
+      );
+    });
+
+    test('closing cancels their watch', () async {
+      final bloc = build();
+      await pumpEventQueue();
+      expect(copies.live, 1);
+
+      await bloc.close();
+
+      expect(copies.live, 0);
+    });
+
+    test("a state and its event print none of the owner's own", () {
+      // The tear-down's close waits for a listener.
+      watch.stream.listen(null);
+      final mine = CollectionCopy(
+        id: 'a',
+        acquiredOn: PartialDate.day(1987, 6, 5),
+        acquiredFrom: 'A flea market',
+        pricePaid: const Money(amount: 4999, currency: 'USD'),
+        currentValue: const Money(amount: 12000, currency: 'USD'),
+        note: 'Missing the bird feeder',
+      );
+      final printed = [
+        CollectionEntryCopiesChanged([mine]),
+        CollectionEntryCopy(mine),
+        CollectionEntryState(copies: [CollectionEntryCopy(mine)]),
+      ].join(' ');
+
+      for (final private in ['1987', 'flea', '4999', '12000', 'bird']) {
+        expect(printed, isNot(contains(private)));
+      }
+    });
   });
 
   test('a retry in the same turn as close opens no watch', () async {

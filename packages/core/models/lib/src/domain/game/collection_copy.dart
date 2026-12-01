@@ -85,6 +85,16 @@ abstract class CollectionCopy with _$CollectionCopy {
     /// date.
     DateTime? createdAt,
 
+    /// The key of the add that made the copy, which tells it from the other
+    /// copies an entry add is answered with.
+    ///
+    /// Null when the copy was made without one, on another user's entry, and
+    /// on every copy read from storage: the local JSON leaves it out, as the
+    /// stored row does. So a copy read from the server is not equal to the
+    /// same copy read back, unless the key is left out of the comparison.
+    @JsonKey(includeFromJson: false, includeToJson: false)
+    String? clientRequestId,
+
     /// True when this copy was added offline and the server has not
     /// confirmed it.
     @Default(false) bool isLocalOnly,

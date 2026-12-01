@@ -30,8 +30,9 @@ final class SessionSyncStatus extends Equatable {
   final int? stuck;
 
   /// The ids of the records the stuck changes concern, so a list row can
-  /// show its own change as stuck. Smaller than [stuck] when an entry names
-  /// no record this build can read, and empty while [stuck] is null.
+  /// show its own change as stuck. A collection add names two: its entry, and
+  /// the copy it makes (#1134). Empty while [stuck] is null, and without the
+  /// records this build can't read, so its size says nothing of [stuck].
   final Set<String> stuckRecordIds;
 
   @override

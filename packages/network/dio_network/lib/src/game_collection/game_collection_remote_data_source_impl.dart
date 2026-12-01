@@ -166,7 +166,15 @@ class GameCollectionRemoteDataSourceImpl
     bool? favorite,
     bool? playAgain,
     CopyDraft? copy,
+    String? clientRequestId,
   }) async {
+    if (clientRequestId != null) {
+      checkClientRequestId(
+        clientRequestId,
+        maxLength: GameCollectionRemoteDataSource.maxClientRequestIdLength,
+      );
+    }
+
     const action = 'Collection add';
     const failures = _CollectionFailures(_NotFoundMeaning.missingRow);
     final response = await sendForJson(
@@ -181,7 +189,11 @@ class GameCollectionRemoteDataSourceImpl
           'comment': ?comment,
           'favorite': ?favorite,
           'playAgain': ?playAgain,
-          'copy': ?(copy == null ? null : _draftBody(copy)),
+          if (copy != null || clientRequestId != null)
+            'copy': {
+              'clientRequestId': ?clientRequestId,
+              if (copy != null) ..._draftBody(copy),
+            },
         },
       ),
       action: action,
@@ -318,10 +330,56 @@ class GameCollectionRemoteDataSourceImpl
   }
 
   @override
+  Future<CollectionCopy> updateCopy(
+    String entryId,
+    String copyId, {
+    CopyDraft set = CopyDraft.empty,
+    Set<CopyField> clear = const {},
+  }) async {
+    _checkEntryId(entryId);
+    _checkCopyId(copyId);
+
+    // By name only: the values are the owner's, and an error can be logged.
+    final both = set.fields.intersection(clear);
+    if (both.isNotEmpty) {
+      throw ArgumentError.value(
+        both.map((field) => field.name).join(', '),
+        'clear',
+        'names fields that are also being set',
+      );
+    }
+    final body = <String, dynamic>{
+      ..._draftBody(set),
+      for (final field in clear) _copyWireKey(field): null,
+    };
+    if (body.isEmpty) {
+      throw ArgumentError.value(
+        null,
+        'fields',
+        'at least one field must be set or cleared: the server rejects an '
+            'empty patch with a 400',
+      );
+    }
+
+    const action = 'Collection copy update';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.patch<String>(
+        '$_basePath/$entryId/copies/$copyId',
+        options: _plainBody,
+        data: body,
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleCopy(response, action: action, family: failures);
+  }
+
+  @override
   Future<CollectionCopy> removeCopy(
     String entryId,
     String copyId, {
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   }) async {
     _checkEntryId(entryId);
@@ -335,7 +393,7 @@ class GameCollectionRemoteDataSourceImpl
         options: _plainBody,
         queryParameters: {
           'reason': ?reason?.toWire(),
-          'removedOn': removedOn.toWire(),
+          'removedOn': ?removedOn?.toWire(),
         },
       ),
       action: action,
@@ -500,6 +558,7 @@ class GameCollectionRemoteDataSourceImpl
     ),
     retractedAt: _timestampOrNull(json['retractedAt']),
     createdAt: _timestampOrNull(json['createdAt']),
+    clientRequestId: _textOrNull(json['clientRequestId']),
   );
 
   /// The body key of an entry field an update clears, spelled by the wire's
@@ -507,6 +566,17 @@ class GameCollectionRemoteDataSourceImpl
   static String _wireKey(ClearableEntryField field) => switch (field) {
     ClearableEntryField.rating => 'rating',
     ClearableEntryField.comment => 'comment',
+  };
+
+  /// The body key of a copy field an update clears. [_draftBody] writes the
+  /// ones it sets.
+  static String _copyWireKey(CopyField field) => switch (field) {
+    CopyField.condition => 'condition',
+    CopyField.acquiredOn => 'acquiredOn',
+    CopyField.acquiredFrom => 'acquiredFrom',
+    CopyField.pricePaid => 'pricePaid',
+    CopyField.currentValue => 'currentValue',
+    CopyField.note => 'note',
   };
 
   /// The edition a copy names, or null when there is none or it has no id.

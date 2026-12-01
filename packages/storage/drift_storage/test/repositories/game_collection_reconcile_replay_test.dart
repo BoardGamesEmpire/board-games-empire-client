@@ -1482,6 +1482,55 @@ void main() {
         expect(await f.outstandingIds(), isEmpty);
       });
 
+      group('answers a retried first add, whose first answer was lost: the '
+          'server acquires nothing again under its key, and', () {
+        test('the row it held is deleted, whatever but an add is queued '
+            'behind it', () async {
+          final [add] = await addFresh();
+          final local = (await f.row()).id;
+          final edit = await f.update(id: local, rating: 4);
+
+          await f.ackAdd(add, f.removed(), made: null);
+
+          expect(await f.rows(), isEmpty, reason: 'nothing queued holds it');
+          expect(await f.allCopyRows(), isEmpty);
+          expect(await f.outstandingIds(), [edit.id]);
+          expect(
+            ((await f.ops()).single as UpdateCollectionOperation).collectionId,
+            _kServerId,
+          );
+          expect(await db.select(db.platformGamesTable).get(), isEmpty);
+        });
+
+        test('a row removed here by then is, with the removals', () async {
+          final [add] = await addFresh();
+          await f.removeCopy(f.copyIdOf(add), from: (await f.row()).id);
+
+          await f.ackAdd(add, f.removed(), made: null);
+
+          expect(await f.rows(), isEmpty);
+          expect(await f.allCopyRows(), isEmpty);
+          expect(await f.outstandingIds(), isEmpty);
+        });
+
+        test('the copies added behind it keep the entry, under the server '
+            'id', () async {
+          final [add, copyAdd] = await addFresh(quantity: 2);
+          final local = (await f.row()).id;
+
+          await f.ackAdd(add, f.removed(), made: null);
+
+          final row = await f.row();
+          expect(row.id, _kServerId);
+          expect(row.deletedAt, isNull);
+          expect(row.isLocalOnly, isTrue);
+          expect(row.quantity, 1);
+          expect(await f.owned(), {f.copyIdOf(copyAdd)});
+          expect(repo.reconciledCollectionEntryId(local), _kServerId);
+          expect(await f.outstandingIds(), [copyAdd.id]);
+        });
+      });
+
       test('moves a re-add made under an id of its own to the server id its '
           'ops name by then', () async {
         await f.seedConfirmed(['s1']);

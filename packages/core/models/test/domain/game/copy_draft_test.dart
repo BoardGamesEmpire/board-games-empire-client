@@ -34,6 +34,20 @@ void main() {
       expect(CopyDraft.fromJson(const {'condition': 'Mint'}).condition, isNull);
     });
 
+    test('text with nothing but spaces in it is none', () {
+      for (final blank in [null, '', '   ', ' \n\t ']) {
+        expect(CopyDraft.trimmedOrNone(blank), isNull, reason: '"$blank"');
+        expect(CopyDraft.writtenOrNone(blank), isNull, reason: '"$blank"');
+      }
+    });
+
+    test('other text is trimmed, or as it is written', () {
+      const text = '  **Missing**\n\na feeder.  ';
+
+      expect(CopyDraft.trimmedOrNone(text), '**Missing**\n\na feeder.');
+      expect(CopyDraft.writtenOrNone(text), text);
+    });
+
     test('toLocalCopy is the copy as said, not yet on the server', () {
       final at = DateTime.utc(2026, 10);
 
@@ -84,6 +98,29 @@ void main() {
         'Acceptable',
       ]) {
         expect(text, isNot(contains(private)), reason: private);
+      }
+    });
+
+    test('names exactly the fields that are set', () {
+      expect(CopyDraft.empty.fields, isEmpty);
+      for (final (draft, field) in [
+        (const CopyDraft(condition: GameCondition.good), CopyField.condition),
+        (
+          CopyDraft(acquiredOn: PartialDate.year(2019)),
+          CopyField.acquiredOn,
+        ),
+        (const CopyDraft(acquiredFrom: 'Dave'), CopyField.acquiredFrom),
+        (
+          const CopyDraft(pricePaid: Money(amount: 0, currency: 'GBP')),
+          CopyField.pricePaid,
+        ),
+        (
+          const CopyDraft(currentValue: Money(amount: 0, currency: 'GBP')),
+          CopyField.currentValue,
+        ),
+        (const CopyDraft(note: 'Signed'), CopyField.note),
+      ]) {
+        expect(draft.fields, {field});
       }
     });
 

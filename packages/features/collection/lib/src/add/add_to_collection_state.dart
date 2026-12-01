@@ -35,6 +35,7 @@ final class AddToCollectionState extends Equatable {
     this.status = AddToCollectionStatus.editing,
     this.sync,
     this.changes = 1,
+    this.copiesAdded,
   });
 
   /// The platform game chosen, or null until one is.
@@ -68,12 +69,17 @@ final class AddToCollectionState extends Equatable {
   /// true of some and not of the rest.
   final int changes;
 
-  /// This state at [next], keeping the choice and what is owned. [sync] and
-  /// [changes] go with [AddToCollectionStatus.added].
+  /// The copies the add made of a game already owned, or null when it added
+  /// the game itself (#1134). Set with [AddToCollectionStatus.added].
+  final int? copiesAdded;
+
+  /// This state at [next], keeping the choice and what is owned. [sync],
+  /// [changes] and [copiesAdded] go with [AddToCollectionStatus.added].
   AddToCollectionState withStatus(
     AddToCollectionStatus next, {
     CollectionSync? sync,
     int changes = 1,
+    int? copiesAdded,
   }) => AddToCollectionState(
     platformGameId: platformGameId,
     medium: medium,
@@ -82,6 +88,7 @@ final class AddToCollectionState extends Equatable {
     status: next,
     sync: sync,
     changes: changes,
+    copiesAdded: copiesAdded,
   );
 
   /// This state with [stored] as the entry there now, at [status] unless null.
@@ -108,5 +115,6 @@ final class AddToCollectionState extends Equatable {
     status,
     sync,
     changes,
+    copiesAdded,
   ];
 }

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/src/add/add_to_collection_event.dart';
 import 'package:game_collection/src/add/add_to_collection_state.dart';
-import 'package:game_collection/src/sync/collection_sync.dart';
+import 'package:game_collection/src/sync/send_queued_ops.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:models/domain.dart';
@@ -43,9 +43,12 @@ import 'package:observability/observability.dart';
 /// [GameCollectionRepository.addToCollection] writes the entry and its copies,
 /// and queues the changes that make them: one for each copy, and one more for
 /// a rating or comment on a game already owned (#1134). The bloc sends them at
-/// once, in the order they were queued ([SendQueuedOpNow.sendNow]), as every
+/// once, in the order they were queued ([SendQueuedOps.sendEachNow]), as every
 /// write that queues one does. [AddToCollectionState.sync] is the worst of
 /// their outcomes, and [AddToCollectionState.changes] how many there were.
+/// [AddToCollectionState.copiesAdded] says whether they added the game or only
+/// copies of it, going by what was queued: the repository decides that over
+/// the entry as stored, which the one shown may be older than.
 /// Whatever it is, the entry is in the collection: a send that doesn't reach
 /// the server, or that waits behind an earlier change to the entry, leaves the
 /// op for the drain.
@@ -213,34 +216,31 @@ class AddToCollectionBloc
 
     // From here the entry is written and queued, so every outcome is an add;
     // only `sync` varies.
-    final deliveries = <SyncDelivery>[];
-    var claimFailed = false;
-    for (final (:syncQueueId, :operation) in added.queued) {
-      final delivery = await _sender.sendNow(
-        syncQueueId,
-        operation,
-        onClaimFailed: (error, stackTrace) {
-          claimFailed = true;
-          _logger.error(
-            'Could not claim the queued add; left queued',
-            error: error,
-            stackTrace: stackTrace,
-          );
-        },
-      );
-      deliveries.add(delivery);
-      // It stays ahead of the rest, which would each be held behind it. A
-      // claim that threw leaves it there too, and a queue disposed with its
-      // session would throw for every one of the rest.
-      if (delivery is SyncFailed || claimFailed) break;
-    }
+    final sync = await _sender.sendEachNow(
+      added.queued,
+      onClaimFailed: (error, stackTrace) => _logger.error(
+        'Could not claim the queued add; left queued',
+        error: error,
+        stackTrace: stackTrace,
+      ),
+    );
     emit(
       state.withStatus(
         AddToCollectionStatus.added,
-        sync: CollectionSync.worstOf(deliveries),
+        sync: sync,
         changes: added.queued.length,
+        copiesAdded: _copiesAdded(added.queued),
       ),
     );
+  }
+
+  /// The copies [queued] adds to an entry that was there, or null when it adds
+  /// the entry.
+  static int? _copiesAdded(List<QueuedCollectionOp> queued) {
+    final operations = queued.map((op) => op.operation);
+    return operations.any((op) => op is AddToCollectionOperation)
+        ? null
+        : operations.whereType<AddCopyOperation>().length;
   }
 
   void _onFailureCleared(

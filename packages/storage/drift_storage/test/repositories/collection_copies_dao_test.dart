@@ -78,6 +78,14 @@ void main() {
       expect(await only(_kEntryId), _fullCopy);
     });
 
+    test('reads back without the key of the add that made it', () async {
+      await dao.replaceAll(_kEntryId, [
+        _fullCopy.copyWith(clientRequestId: 'key-1'),
+      ]);
+
+      expect(await only(_kEntryId), _fullCopy);
+    });
+
     test('with nothing said about it reads back with nothing', () async {
       const bare = CollectionCopy(id: 'copy-bare');
       await dao.replaceAll(_kEntryId, const [bare]);
@@ -290,6 +298,25 @@ void main() {
         ...copies.reversed,
         CollectionCopy(id: 'copy-removed', removedAt: _kAt),
       ], stored: await dao.ofEntry(_kEntryId));
+
+      expect(await rowIds(), before);
+    });
+
+    test('writes nothing for the key of the add that made a copy, which it '
+        'does not keep', () async {
+      final copies = [
+        _fullCopy.copyWith(clientRequestId: 'key-1'),
+        const CollectionCopy(id: 'copy-1', clientRequestId: 'key-2'),
+      ];
+      await dao.replaceAll(_kEntryId, copies);
+      final before = await rowIds();
+
+      await dao.replaceAll(
+        _kEntryId,
+        // In another order, so that rows written again get other ids.
+        copies.reversed.toList(),
+        stored: await dao.ofEntry(_kEntryId),
+      );
 
       expect(await rowIds(), before);
     });

@@ -283,7 +283,7 @@ Use these. They exist because the hand-rolled versions drifted.
 | `BgeRefreshBanner` | the stale-data banner and its retry, hand-built per cached list and detail screen, and the catalog's from-cache banner, with copies that had drifted (#269, #300) | Warning tone at rest, info while refreshing; the failed copy names no cause; the retry stays enabled and focused while busy — a press does nothing, the label swaps to the in-progress string, and a held Enter or Space starts one pass (#573, #607); one semantics node, the same at rest and busy |
 | `BgeRefreshButton` | nothing: a refreshable list had only the banner's retry, which shows after a failure, so a mouse, a keyboard or a screen reader had no way to ask for a pass (#314, #717) | The banner's retry rules in an icon button for `BgePage.actions`, beside a page's `onRefresh` gesture: enabled and focused while a pass runs, a press does nothing, and the name and tooltip switch to the in-progress string; one semantics node, the same at rest and busy; the icon is `Icons.refresh`, because "sync" already means the offline write queue (#47), and the spinner that takes its place while busy is the icon's size, so the button keeps its look. A screen with no refresh seam leaves it out |
 | `BgeLoadingState` | a bare `CircularProgressIndicator` on each screen that waited | A spinner with no skeleton; its label is one live region read once on appearance; the spinner itself says nothing; content, not a page (#49) |
-| `BgeEmptyState` | ad hoc "nothing here" text, which drew and announced differently per screen | An optional icon, a title, an optional body and an optional action; title and body are one live region; the icon says nothing; the action is not autofocused, because an empty list is an answer, not a failure (#49) |
+| `BgeEmptyState` | ad hoc "nothing here" text, which drew and announced differently per screen | An optional icon, a title, an optional body and an optional action; title and body are one live region; the icon says nothing; the action is not autofocused, because an empty list is an answer, not a failure (#49). `announce: false` keeps them one node and no live region, for what a screen reader has heard already: a pop-up's barrier hides a live region, which is read again as the pop-up closes (#1134) |
 | `BgeStateSliver` | a hand-wrapped `SliverFillRemaining` around a state on a sliver page | Fills the rest of the page and centres the state; `hasScrollBody: false`, so a state taller than the room, at 200% text, scrolls with the page instead of overflowing it (#49) |
 | `BgeOfflineStrip` | nothing: the app showed no sign that it was offline, and an offline banner per page would have scrolled away and been rebuilt on every route | One strip at the top of the window, hosted by the shell, so it reaches every route; it takes the status-bar inset while it shows and no height while hidden; one merged live region whose label change announces; not focusable; motion through `BgeMotion.durationOf` (#49); `detail`, a second line outside the live region, read but not announced: the shell fills it, while offline, with how many of the session's changes are waiting, which the session reports up from below the Navigator, where the strip can't reach it (#47) |
 | `BgeOnlineOnly` (with `BgeOnlineOnlyLabel`, `BgeOnlineOnlyNote`, `BgeOnlineOnlyMenu`, `BgeOnlineOnlyPopupMenuItem`, and the `BgeConnectivityScope` they read) | a direct-write control that was live offline and failed on press, with only the failure banner to say why | Offline, the control is disabled and says why: the reason is its accessible hint, once, and drawn once per row or group; the same tree online and offline, so the control keeps its state; with no scope everything reads as online (#49). Unavailable, offline or with `enabled: false`, it keeps the focus it had, through the `BgeFocusPark` inside it (#741), and its one node says disabled (#1123) |
@@ -356,7 +356,8 @@ search screen actually has, with a query field above the results.
 which share `CatalogGameRow`, the collection list's rows in the list layout
 (the cover grid has none), offer games, the household list and its admin
 twin, the invite inbox, sent invites and the household invite list, the data
-gateway list and the language-link worklist.
+gateway list and the language-link worklist. So is a collection entry's copy,
+in the list of them on the entry's page (#1134).
 These stay plain: settings and drawer rows, a detail page's action and
 navigation rows, read-only fact rows, switch rows, rows in sheets and dialogs,
 and user search results, which are a picker inside a form. Event rows are
@@ -892,8 +893,9 @@ its copy sends the user to the home screen's review list (#190). One narrow
 loss is accepted: a failure whose bar is its only word is lost if another
 outcome replaces it within its display window. Today that is a failure said
 once the user has left what started it: any said late under the rule below,
-and an add to the collection whose sheet was dismissed mid-way, which the
-sheet says itself. It is also a range the game filter sheet drops as it
+an add to the collection or of a copy whose sheet was dismissed mid-way,
+which the sheet says itself, and an edit of a copy whose sheet was, which
+its page says (#1134). It is also a range the game filter sheet drops as it
 closes. Failures that arrive together must share one bar, as the filter
 sheet's dropped ranges do, or each replaces the last. A new failure that
 can't afford the loss needs a lasting home, as refused writes have, rather

@@ -175,6 +175,7 @@ Map<String, dynamic> _copyJson({
   Object? removeReason,
   Object? retractedAt,
   Object? createdAt = '2026-01-15T10:30:00.000Z',
+  Object? clientRequestId,
 }) => {
   'id': id,
   'release': release,
@@ -189,6 +190,7 @@ Map<String, dynamic> _copyJson({
   'removeReason': removeReason,
   'retractedAt': retractedAt,
   'createdAt': createdAt,
+  'clientRequestId': clientRequestId,
 };
 
 /// What another reader gets of a copy: its id, edition and condition only.
@@ -1628,6 +1630,38 @@ void main() {
         expect(copy.isLocalOnly, isFalse);
       });
 
+      test("an owner's copy reads its key, and a missing, null or non-string "
+          'one reads null without failing the read', () async {
+        final keyless = _copyJson(id: 'copy_missing')
+          ..remove('clientRequestId');
+        stubGet(
+          _resp({
+            'collection': _entryJson(
+              copies: [
+                _copyJson(id: 'copy_keyed', clientRequestId: 'key_1'),
+                keyless,
+                _copyJson(id: 'copy_null'),
+                _copyJson(id: 'copy_number', clientRequestId: 7),
+                _copyJson(id: 'copy_object', clientRequestId: {'key': 'k'}),
+              ],
+            ),
+          }),
+        );
+
+        final (:snapshot, summary: _) = await remote.fetchEntry('gc_server_1');
+
+        expect(
+          {for (final copy in snapshot.copies) copy.id: copy.clientRequestId},
+          {
+            'copy_keyed': 'key_1',
+            'copy_missing': null,
+            'copy_null': null,
+            'copy_number': null,
+            'copy_object': null,
+          },
+        );
+      });
+
       test('with only the public fields', () async {
         stubGet(
           _resp({
@@ -1649,6 +1683,7 @@ void main() {
         expect(copy.note, isNull);
         expect(copy.removedAt, isNull);
         expect(copy.createdAt, isNull);
+        expect(copy.clientRequestId, isNull);
         expect(copy.isOwned, isTrue);
       });
 
@@ -1858,8 +1893,8 @@ void main() {
       });
     });
 
-    group('an add with a copy', () {
-      test('sends the draft as copy, unset keys absent', () async {
+    group('an add', () {
+      test('sends a draft as copy, unset keys absent', () async {
         stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
 
         await remote.addToCollection(
@@ -1886,7 +1921,47 @@ void main() {
         );
       });
 
-      test('with no copy sends none', () async {
+      test('sends its key inside copy, with and without a draft', () async {
+        stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          copy: CopyDraft(
+            condition: GameCondition.brandNew,
+            acquiredOn: PartialDate.year(2019),
+          ),
+          clientRequestId: 'key_1',
+        );
+        expect(
+          capturedPostBody(),
+          equals({
+            'platformGameId': 'pg_1',
+            'medium': 'Physical',
+            'copy': {
+              'clientRequestId': 'key_1',
+              'condition': 'New',
+              'acquiredOn': '2019',
+            },
+          }),
+        );
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          clientRequestId: 'key_2',
+        );
+        expect(
+          capturedPostBody(),
+          equals({
+            'platformGameId': 'pg_1',
+            'medium': 'Physical',
+            'copy': {'clientRequestId': 'key_2'},
+          }),
+        );
+      });
+
+      test('with neither sends no copy', () async {
         stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
 
         await remote.addToCollection(
@@ -1895,6 +1970,58 @@ void main() {
         );
 
         expect(capturedPostBody().containsKey('copy'), isFalse);
+      });
+
+      test('with a key empty after trimming or over 128 is refused before the '
+          'request', () {
+        for (final key in ['', '   ', 'k' * 129]) {
+          expect(
+            () => remote.addToCollection(
+              platformGameId: 'pg_1',
+              medium: GameMedium.physical,
+              clientRequestId: key,
+            ),
+            throwsArgumentError,
+            reason: 'key of ${key.length} characters',
+          );
+        }
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('with a key of 128 goes out', () async {
+        stubPost(_resp({'collection': _entryJson()}, statusCode: 201));
+
+        await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          clientRequestId: 'k' * 128,
+        );
+
+        expect(capturedPostBody()['copy'], {'clientRequestId': 'k' * 128});
+      });
+
+      test('reads the key of each copy it is answered', () async {
+        stubPost(
+          _resp({
+            'collection': _entryJson(
+              copies: [
+                _copyJson(id: 'copy_theirs', clientRequestId: 'key_theirs'),
+                _copyJson(id: 'copy_mine', clientRequestId: 'key_1'),
+              ],
+            ),
+          }, statusCode: 201),
+        );
+
+        final added = await remote.addToCollection(
+          platformGameId: 'pg_1',
+          medium: GameMedium.physical,
+          clientRequestId: 'key_1',
+        );
+
+        expect(
+          {for (final copy in added.copies) copy.clientRequestId: copy.id},
+          {'key_theirs': 'copy_theirs', 'key_1': 'copy_mine'},
+        );
       });
     });
 
@@ -2006,6 +2133,19 @@ void main() {
         );
 
         expect(capturedDeleteQuery(), equals({'removedOn': '2020'}));
+      });
+
+      test('a copy removal with no date sends none, for the server to '
+          'date', () async {
+        stubDelete(_resp({'copy': _copyJson()}));
+
+        await remote.removeCopy(
+          'gc_1',
+          'copy_1',
+          reason: GameRemovalReason.sold,
+        );
+
+        expect(capturedDeleteQuery(), equals({'reason': 'Sold'}));
       });
     });
 
@@ -2122,6 +2262,185 @@ void main() {
       });
     });
 
+    group('updateCopy', () {
+      test('patches the copy it names, and answers it as it is now', () async {
+        stubPatch(
+          _resp({
+            'copy': _copyJson(note: 'Boxed', clientRequestId: 'key_1'),
+            'message': 'ok',
+          }),
+        );
+
+        final copy = await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          set: const CopyDraft(note: 'Boxed'),
+        );
+
+        verify(
+          () => mockDio.patch<String>(
+            '$_path/gc_1/copies/copy_1',
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        ).called(1);
+        expect(copy.id, 'copy_1');
+        expect(copy.note, 'Boxed');
+        expect(copy.isLocalOnly, isFalse);
+      });
+
+      test('sends what is set, what is cleared as null, and nothing '
+          'else', () async {
+        stubPatch(_resp({'copy': _copyJson()}));
+
+        await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          set: CopyDraft(
+            acquiredOn: PartialDate.month(2019, 3),
+            pricePaid: const Money(amount: 0, currency: 'JPY'),
+          ),
+          clear: const {CopyField.note, CopyField.currentValue},
+        );
+
+        expect(
+          capturedPatchBody(),
+          equals({
+            'acquiredOn': '2019-03',
+            'pricePaid': {'amount': 0, 'currency': 'JPY'},
+            'note': null,
+            'currentValue': null,
+          }),
+        );
+      });
+
+      test('every field can be set', () async {
+        stubPatch(_resp({'copy': _copyJson()}));
+
+        await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          set: CopyDraft(
+            condition: GameCondition.poor,
+            acquiredOn: PartialDate.day(2019, 3, 2),
+            acquiredFrom: 'A friend',
+            pricePaid: const Money(amount: 1, currency: 'USD'),
+            currentValue: const Money(amount: 2, currency: 'EUR'),
+            note: 'Sleeved',
+          ),
+        );
+
+        expect(
+          capturedPatchBody(),
+          equals({
+            'condition': 'Poor',
+            'acquiredOn': '2019-03-02',
+            'acquiredFrom': 'A friend',
+            'pricePaid': {'amount': 1, 'currency': 'USD'},
+            'currentValue': {'amount': 2, 'currency': 'EUR'},
+            'note': 'Sleeved',
+          }),
+        );
+      });
+
+      test('every field can be cleared', () async {
+        stubPatch(_resp({'copy': _copyJson()}));
+
+        await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          clear: CopyField.values.toSet(),
+        );
+
+        expect(
+          capturedPatchBody(),
+          equals({
+            'condition': null,
+            'acquiredOn': null,
+            'acquiredFrom': null,
+            'pricePaid': null,
+            'currentValue': null,
+            'note': null,
+          }),
+        );
+      });
+
+      test('nothing set or cleared is an ArgumentError, before the '
+          'request', () {
+        expect(
+          () => remote.updateCopy('gc_1', 'copy_1'),
+          throwsArgumentError,
+        );
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('a field both set and cleared is an ArgumentError that names it and '
+          'not its value, before the request', () {
+        final full = CopyDraft(
+          condition: GameCondition.poor,
+          acquiredOn: PartialDate.day(1987, 6, 5),
+          acquiredFrom: _secret,
+          pricePaid: const Money(amount: 123456789, currency: 'USD'),
+          currentValue: const Money(amount: 987654321, currency: 'USD'),
+          note: _secret,
+        );
+        for (final field in CopyField.values) {
+          expect(
+            () => remote.updateCopy(
+              'gc_1',
+              'copy_1',
+              set: full,
+              clear: {
+                field,
+              },
+            ),
+            throwsA(
+              isA<ArgumentError>()
+                  .having((e) => '$e', 'text', contains(field.name))
+                  .having((e) => '$e', 'text', isNot(contains(_secret)))
+                  .having((e) => '$e', 'text', isNot(contains('123456789')))
+                  .having((e) => '$e', 'text', isNot(contains('987654321')))
+                  .having((e) => '$e', 'text', isNot(contains('1987'))),
+            ),
+            reason: field.name,
+          );
+        }
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('a 2xx with no copy object is permanent', () {
+        stubPatch(_resp({'message': 'ok'}));
+
+        expect(
+          () => remote.updateCopy(
+            'gc_1',
+            'copy_1',
+            clear: const {CopyField.note},
+          ),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+
+      test('a connection fault is transient, and names nothing private', () {
+        stubPatchThrows(_dioError(DioExceptionType.connectionError));
+
+        expect(
+          () => remote.updateCopy(
+            'gc_1',
+            'copy_1',
+            set: const CopyDraft(note: _secret),
+          ),
+          throwsA(
+            isA<GameCollectionRemoteTransientException>().having(
+              (e) => '$e ${e.message} ${e.cause}',
+              'text',
+              isNot(contains(_secret)),
+            ),
+          ),
+        );
+      });
+    });
+
     group('an id that is not one path segment throws before the request', () {
       for (final id in ['', 'gc/1', 'gc 1', '../gc', 'gc?x=1']) {
         test('${id.isEmpty ? '(empty)' : id}, as an entry id or a copy id', () {
@@ -2145,6 +2464,16 @@ void main() {
             ),
             throwsArgumentError,
           );
+          for (final (entryId, copyId) in [(id, 'copy_1'), ('gc_1', id)]) {
+            expect(
+              () => remote.updateCopy(
+                entryId,
+                copyId,
+                clear: const {CopyField.note},
+              ),
+              throwsArgumentError,
+            );
+          }
           verifyZeroInteractions(mockDio);
         });
       }

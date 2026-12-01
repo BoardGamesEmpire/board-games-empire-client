@@ -50,6 +50,38 @@ void main() {
       );
     });
 
+    test('the template defines a key per copy condition (#1134)', () {
+      // One per GameCondition: the label's switch is exhaustive, and these
+      // are the other half of that pairing.
+      expect(
+        report.templateKeys,
+        containsAll(<String>[
+          'collectionConditionBrandNew',
+          'collectionConditionLikeNew',
+          'collectionConditionVeryGood',
+          'collectionConditionGood',
+          'collectionConditionAcceptable',
+          'collectionConditionPoor',
+        ]),
+      );
+    });
+
+    test('the template defines a key per removal reason (#1134)', () {
+      // One per GameRemovalReason, as for the conditions.
+      expect(
+        report.templateKeys,
+        containsAll(<String>[
+          'removalReasonSold',
+          'removalReasonTraded',
+          'removalReasonGifted',
+          'removalReasonLost',
+          'removalReasonStolen',
+          'removalReasonDestroyed',
+          'removalReasonOther',
+        ]),
+      );
+    });
+
     test('the template defines the search, filter and sort key surface '
         '(#715)', () {
       // One sort key per CollectionSort: the menu's switch is exhaustive,

@@ -70,18 +70,23 @@ class SyncStatusCubit extends Cubit<SessionSyncStatus> {
   late final StreamSubscription<List<SyncQueueEntry>> _stuck;
 
   static Set<String> _recordIdsOf(List<SyncQueueEntry> entries) => {
-    for (final entry in entries) ?_recordIdOf(entry),
+    for (final entry in entries) ..._idsOf(entry),
   };
 
+  // An add names its entry and the copy it makes (#1134). A removal of a copy
+  // names its entry alone, as every other change does. So does an entry add
+  // queued before it named its copy.
+  //
   // An entry this build can't decode still names its record when its payload
   // does; one that doesn't is counted, not named.
-  static String? _recordIdOf(SyncQueueEntry entry) {
+  static Iterable<String> _idsOf(SyncQueueEntry entry) {
     try {
-      return entry.operation.recordId;
+      final operation = entry.operation;
+      return [operation.recordId, ?operation.madeCopyId];
     } on Object {
       // Broad on purpose: a decode fails as a FormatException or a cast's
       // TypeError, and the payload read is the fallback for either.
-      return SyncOperation.recordIdOf(entry.payload);
+      return [?SyncOperation.recordIdOf(entry.payload)];
     }
   }
 

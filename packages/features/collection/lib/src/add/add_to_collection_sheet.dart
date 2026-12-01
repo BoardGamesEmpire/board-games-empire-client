@@ -117,7 +117,10 @@ Future<CollectionSync?> showAddToCollectionSheet(
         title,
         settled.changes,
       ),
-      CollectionSync.synced => l10n.addToCollectionAdded(title),
+      CollectionSync.synced => switch (settled.copiesAdded) {
+        null => l10n.addToCollectionAdded(title),
+        final copies => l10n.addToCollectionCopiesAdded(title, copies),
+      },
       null when dismissedMidAdd => l10n.addToCollectionDismissedFailed(title),
       null => null,
     };

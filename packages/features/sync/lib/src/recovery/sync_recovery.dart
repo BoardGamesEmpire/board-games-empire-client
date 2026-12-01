@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:characters/characters.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:observability/observability.dart';
@@ -178,10 +179,11 @@ class SyncRecovery {
         kind: StuckSyncOpKind.removeFromCollection,
         subject: await _titleOf(collectionId),
       ),
-      AddCopyOperation(:final collectionId) => StuckSyncOp(
+      AddCopyOperation(:final collectionId, :final draft) => StuckSyncOp(
         entryId: entry.id,
         kind: StuckSyncOpKind.addCopy,
         subject: await _titleOf(collectionId),
+        detail: _detailOf(draft),
       ),
       RemoveCopyOperation(:final collectionId) => StuckSyncOp(
         entryId: entry.id,
@@ -189,6 +191,29 @@ class SyncRecovery {
         subject: await _titleOf(collectionId),
       ),
     };
+  }
+
+  /// As much of a note as is shown: what where a copy came from can be.
+  static const int _detailLength = 200;
+
+  /// Where the copy came from, else the first line of its note that says
+  /// something, else null. Drafts that differ only by date, price or condition
+  /// read alike.
+  static String? _detailOf(CopyDraft draft) {
+    final from = CopyDraft.trimmedOrNone(draft.acquiredFrom);
+    if (from != null) return from;
+    final line = (draft.note ?? '')
+        .split('\n')
+        .map(CopyDraft.trimmedOrNone)
+        .nonNulls
+        .firstOrNull;
+    if (line == null) return null;
+    // By grapheme cluster, so no character as the user sees it (a joined
+    // emoji, a flag, an accented letter) is cut in two.
+    final shown = line.characters;
+    return shown.length <= _detailLength
+        ? line
+        : '${shown.take(_detailLength)}…';
   }
 
   /// The title, or null if it can't be read: the op is still listed, just

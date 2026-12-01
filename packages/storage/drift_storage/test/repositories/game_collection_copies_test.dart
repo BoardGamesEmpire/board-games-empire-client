@@ -155,6 +155,17 @@ void main() {
     expect(queuedAfter.map((e) => e.id), queued.map((e) => e.id));
   }
 
+  Future<void> expectUnchanged(Future<void> Function() write) async {
+    final (entries, copies, queued) = await everything();
+
+    await write();
+
+    final (entriesAfter, copiesAfter, queuedAfter) = await everything();
+    expect(entriesAfter, entries);
+    expect(copiesAfter, copies);
+    expect(queuedAfter.map((e) => e.id), queued.map((e) => e.id));
+  }
+
   group('adding a game', () {
     test('adding three copies of a new game queues an entry add and two copy '
         'adds with distinct keys', () async {
@@ -472,7 +483,7 @@ void main() {
       for (final id in ['gc-unknown', _kEntryId, 'gc-theirs']) {
         await expectUnchangedBy(
           () => repo.addCopy(collectionId: id),
-          isStateError,
+          isA<CollectionEntryNotFound>().having((e) => e.entryId, 'id', id),
         );
       }
     });
@@ -645,6 +656,175 @@ void main() {
 
   // The quantity moves by one for each copy added or removed. It is never
   // recounted from the copies stored, which may be fewer.
+  group('writeOwnedCopy()', () {
+    /// What the server answers an edit with: every value new.
+    final answer = CollectionCopy(
+      id: 'copy-1',
+      release: const CopyRelease(
+        id: 'rel-2',
+        editionName: 'Deluxe',
+        releaseYear: 2018,
+      ),
+      condition: GameCondition.likeNew,
+      acquiredOn: PartialDate.month(2019, 3),
+      acquiredFrom: 'A friend',
+      pricePaid: const Money(amount: 4999, currency: 'USD'),
+      currentValue: const Money(amount: 12000, currency: 'JPY'),
+      note: 'First edition',
+      createdAt: DateTime.utc(2026),
+      clientRequestId: 'key-1',
+    );
+
+    Future<CollectionCopiesTableData> copyRow(String id) => (db.select(
+      db.collectionCopiesTable,
+    )..where((t) => t.id.equals(id))).getSingle();
+
+    test('writes what the server has of the copy, and nothing else', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      final entry = await row();
+      final other = await copyRow('copy-2');
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      final copies = await repo.watchCopies(_kEntryId).first;
+      expect(
+        copies.singleWhere((copy) => copy.id == 'copy-1'),
+        answer.copyWith(clientRequestId: null),
+      );
+      expect(await copyRow('copy-2'), other);
+      // The server has the edit: nothing here is ahead of it.
+      expect(await row(), entry);
+      expect(await ops(), isEmpty);
+    });
+
+    test('takes away what the server no longer has', () async {
+      await seedEntry(copyIds: ['copy-1']);
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      await repo.writeOwnedCopy(
+        _kEntryId,
+        const CollectionCopy(id: 'copy-1'),
+      );
+
+      final copies = await repo.watchCopies(_kEntryId).first;
+      expect(
+        copies.single,
+        CollectionCopy(id: 'copy-1', createdAt: DateTime.utc(2026)),
+        reason: 'all but when it was recorded, which an edit does not change',
+      );
+    });
+
+    test('a copy that is not cached stays so', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-2']);
+
+      await expectUnchanged(() => repo.writeOwnedCopy(_kEntryId, answer));
+    });
+
+    test("nor is another entry's, another user's, or one of an unknown "
+        'entry', () async {
+      await seedEntry();
+      await seedEntry(id: 'gc-other', medium: 'Digital', copyIds: ['copy-1']);
+      await seedEntry(
+        id: 'gc-theirs',
+        userId: 'user-other',
+        copyIds: ['copy-theirs'],
+      );
+
+      for (final (entryId, copyId) in [
+        (_kEntryId, 'copy-1'),
+        ('gc-theirs', 'copy-theirs'),
+        ('gc-unknown', 'copy-1'),
+      ]) {
+        await expectUnchanged(
+          () => repo.writeOwnedCopy(entryId, answer.copyWith(id: copyId)),
+        );
+      }
+    });
+
+    test('a copy being removed here is still being removed', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      await repo.removeCopy(
+        collectionId: _kEntryId,
+        copyId: 'copy-1',
+        removedOn: PartialDate.year(2026),
+      );
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      final stored = await copyRow('copy-1');
+      expect(stored.removedAt, _kNow);
+      expect(stored.note, 'First edition');
+      expect(await ownedIds(), {'copy-2'});
+    });
+
+    test('a copy the server answers as removed is left for the next read to '
+        'take', () async {
+      await seedEntry(copyIds: ['copy-1']);
+
+      await repo.writeOwnedCopy(
+        _kEntryId,
+        answer.copyWith(
+          removedAt: _kNow,
+          removedOn: PartialDate.year(2026),
+          removeReason: GameRemovalReason.sold,
+        ),
+      );
+
+      final stored = await copyRow('copy-1');
+      expect(stored.removedAt, isNull, reason: 'a mark is a queued removal');
+      expect(stored.note, 'First edition');
+      expect((await row()).quantity, 1);
+    });
+
+    test('a copy added here and not yet sent stays so', () async {
+      await seedEntry();
+      final queued = await repo.addCopy(collectionId: _kEntryId);
+      final id = (queued.operation as AddCopyOperation).copyId;
+
+      await repo.writeOwnedCopy(_kEntryId, answer.copyWith(id: id));
+
+      expect((await copyRow(id)).isLocalOnly, isTrue);
+    });
+
+    test('a copy of a removed entry is written for when the removal is '
+        'discarded', () async {
+      await seedEntry(copyIds: ['copy-1'], deletedAt: _kNow);
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      expect((await copyRow('copy-1')).note, 'First edition');
+      expect(await repo.watchCopies(_kEntryId).first, isEmpty);
+    });
+
+    test('follows an entry that moved', () async {
+      await seedEntry(copyIds: ['copy-1']);
+      await _recordMove(db, from: 'gc-local', to: _kEntryId);
+
+      await repo.writeOwnedCopy('gc-local', answer);
+
+      final stored = await copyRow('copy-1');
+      expect(stored.note, 'First edition');
+      expect(stored.entryId, _kEntryId);
+    });
+
+    test('wakes a watch of the copies once', () async {
+      await seedEntry(copyIds: ['copy-1']);
+      final notes = <String?>[];
+      final sub = repo
+          .watchCopies(_kEntryId)
+          .listen((copies) => notes.add(copies.single.note));
+      addTearDown(sub.cancel);
+      await pumpEventQueue();
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+      await pumpEventQueue();
+      await repo.writeOwnedCopy(_kEntryId, answer);
+      await pumpEventQueue();
+
+      expect(notes, [null, 'First edition']);
+    });
+  });
+
   group('the quantity', () {
     Future<String> addOne() async {
       final queued = await repo.addCopy(collectionId: _kEntryId);
@@ -760,6 +940,256 @@ void main() {
     });
   });
 
+  group('removing an entry the server has yet to confirm', () {
+    final removedOn = PartialDate.month(2026, 10);
+
+    List<String> copyIdsOf(List<QueuedCollectionOp> queued) => [
+      for (final (:operation, syncQueueId: _) in queued)
+        switch (operation) {
+          AddToCollectionOperation(:final copyId?) => copyId,
+          AddCopyOperation(:final copyId) => copyId,
+          RemoveCopyOperation(:final copyId) => copyId,
+          _ => throw StateError('$operation is of no copy'),
+        },
+    ];
+
+    for (final quantity in [1, 3]) {
+      test('queues a removal for each of $quantity copies, and none of the '
+          'entry', () async {
+        final added = await add(quantity: quantity);
+        final later = _kNow.add(const Duration(minutes: 5));
+        clock.current = later;
+
+        final removed = await repo.removeUnconfirmedEntry(
+          added.entry.id,
+          reason: GameRemovalReason.traded,
+          removedOn: removedOn,
+        );
+
+        expect(copyIdsOf(removed!).toSet(), copyIdsOf(added.queued).toSet());
+        expect(removed, hasLength(quantity));
+        for (final (:operation, syncQueueId: _) in removed) {
+          operation as RemoveCopyOperation;
+          expect(operation.collectionId, added.entry.id);
+          expect(operation.reason, GameRemovalReason.traded);
+          expect(operation.removedOn, removedOn);
+          expect(operation.removedOnAssumed, isFalse);
+        }
+        // Queued in that order, behind the adds.
+        expect(
+          [for (final queued in await queue.getAllEntries()) queued.id],
+          [
+            for (final queued in [...added.queued, ...removed])
+              queued.syncQueueId,
+          ],
+        );
+
+        final stored = await row(added.entry.id);
+        expect(stored.deletedAt, later);
+        expect(stored.updatedAt, later);
+        expect(stored.quantity, 0);
+        expect(stored.isDirty, isTrue);
+        expect(stored.isLocalOnly, isTrue);
+        expect(
+          {
+            for (final copy in await copyRows(added.entry.id)) copy.removedAt,
+          },
+          {later},
+        );
+        expect(await copyRows(added.entry.id), hasLength(quantity));
+        expect(await repo.getCollection(), isEmpty);
+      });
+    }
+
+    test('dates each on the day it is made, where none is given, and says '
+        'nobody chose it', () async {
+      final added = await add(quantity: 2);
+
+      final removed = await repo.removeUnconfirmedEntry(added.entry.id);
+
+      for (final (:operation, syncQueueId: _) in removed!) {
+        operation as RemoveCopyOperation;
+        expect(operation.removedOn, repo.today());
+        expect(operation.removedOnAssumed, isTrue);
+        expect(operation.reason, isNull);
+      }
+    });
+
+    test('queues none for a copy whose removal is queued already', () async {
+      final added = await add(quantity: 2);
+      final [first, second] = copyIdsOf(added.queued);
+      await repo.removeCopy(
+        collectionId: added.entry.id,
+        copyId: first,
+        removedOn: removedOn,
+      );
+
+      final removed = await repo.removeUnconfirmedEntry(added.entry.id);
+
+      expect(copyIdsOf(removed!), [second]);
+      expect(await ownedIds(added.entry.id), isEmpty);
+    });
+
+    test('queues them behind its other changes, which stay', () async {
+      final added = await add();
+      await repo.updateCollectionEntry(id: added.entry.id, rating: 8);
+
+      await repo.removeUnconfirmedEntry(added.entry.id);
+
+      expect(
+        [for (final op in await ops()) op.runtimeType],
+        [
+          AddToCollectionOperation,
+          UpdateCollectionOperation,
+          RemoveCopyOperation,
+        ],
+      );
+      expect((await row(added.entry.id)).rating, 8);
+    });
+
+    test('so is one removed and added again', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      await repo.removeFromCollection(_kEntryId);
+      final readded = await add();
+      expect(readded.entry.id, _kEntryId);
+
+      final removed = await repo.removeUnconfirmedEntry(_kEntryId);
+
+      expect(copyIdsOf(removed!), copyIdsOf(readded.queued));
+      expect(
+        [for (final op in await ops()) op.runtimeType],
+        [
+          RemoveFromCollectionOperation,
+          AddToCollectionOperation,
+          RemoveCopyOperation,
+        ],
+      );
+    });
+
+    test('is added again as any removed one is', () async {
+      final added = await add(quantity: 2, rating: 7);
+      await repo.removeUnconfirmedEntry(added.entry.id);
+
+      final again = await add();
+
+      expect(again.entry.id, added.entry.id);
+      expect(again.entry.quantity, 1);
+      expect(again.entry.rating, 7);
+      expect(await ownedIds(again.entry.id), copyIdsOf(again.queued).toSet());
+    });
+
+    test('where it moved and is still unconfirmed, names where it '
+        'went', () async {
+      final added = await add();
+      await _recordMove(db, from: 'gc-local', to: added.entry.id);
+
+      final removed = await repo.removeUnconfirmedEntry('gc-local');
+
+      expect(
+        (removed!.single.operation as RemoveCopyOperation).collectionId,
+        added.entry.id,
+      );
+    });
+
+    test("leaves another entry's copies alone", () async {
+      final added = await add();
+      await seedEntry(
+        id: 'gc-digital',
+        medium: 'Digital',
+        copyIds: ['copy-digital'],
+      );
+
+      await repo.removeUnconfirmedEntry(added.entry.id);
+
+      expect(await ownedIds('gc-digital'), {'copy-digital'});
+      expect((await row('gc-digital')).deletedAt, isNull);
+    });
+
+    for (final failAfter in [0, 1, 2]) {
+      test('writes nothing when op ${failAfter + 1} of 3 cannot be '
+          'queued', () async {
+        final added = await add(quantity: 3);
+        queue.failAfter = failAfter;
+
+        await expectUnchangedBy(
+          () => repo.removeUnconfirmedEntry(added.entry.id),
+          isA<_EnqueueFault>(),
+        );
+      });
+    }
+
+    group('is not for, and writes nothing to,', () {
+      Future<void> expectLeft(String id) => expectUnchanged(() async {
+        expect(await repo.removeUnconfirmedEntry(id), isNull);
+      });
+
+      test('one the server has confirmed', () async {
+        await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+
+        await expectLeft(_kEntryId);
+      });
+
+      test('one it has confirmed, with a copy it has yet to see', () async {
+        await seedEntry(copyIds: ['copy-1']);
+        await repo.addCopy(collectionId: _kEntryId);
+
+        await expectLeft(_kEntryId);
+      });
+
+      test('one whose id moved as it was confirmed', () async {
+        await seedEntry(copyIds: ['copy-1']);
+        await _recordMove(db, from: 'gc-local', to: _kEntryId);
+
+        await expectLeft('gc-local');
+      });
+
+      test('one that counts a copy this device does not hold', () async {
+        final added = await add(quantity: 2);
+        await (db.update(db.gameCollectionsTable)
+              ..where((t) => t.id.equals(added.entry.id)))
+            .write(const GameCollectionsTableCompanion(quantity: Value(3)));
+
+        await expectLeft(added.entry.id);
+      });
+
+      test('one added before copies were, which holds none', () async {
+        final added = await add();
+        await db.delete(db.collectionCopiesTable).go();
+
+        await expectLeft(added.entry.id);
+      });
+
+      // A live entry never should, but an empty answer would read as removed
+      // already, with nothing sent.
+      test('one that counts no copy and holds none', () async {
+        final added = await add();
+        await db.delete(db.collectionCopiesTable).go();
+        await (db.update(db.gameCollectionsTable)
+              ..where((t) => t.id.equals(added.entry.id)))
+            .write(const GameCollectionsTableCompanion(quantity: Value(0)));
+
+        await expectLeft(added.entry.id);
+      });
+
+      test('one that is removed', () async {
+        final added = await add();
+        await repo.removeUnconfirmedEntry(added.entry.id);
+
+        await expectLeft(added.entry.id);
+      });
+
+      test("an unknown one, and another user's", () async {
+        final added = await add();
+        await db
+            .update(db.gameCollectionsTable)
+            .write(const GameCollectionsTableCompanion(userId: Value('other')));
+
+        await expectLeft(added.entry.id);
+        await expectLeft('gc-unknown');
+      });
+    });
+  });
+
   group('the day a removal is made', () {
     // Late in the evening here, whatever the machine's zone: west of UTC the
     // UTC day is already the 6th.
@@ -767,21 +1197,32 @@ void main() {
 
     test('a removal records the day it was made', () async {
       clock.current = lateOnThe5th;
-      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      await seedEntry(quantity: 3, copyIds: ['copy-1', 'copy-2', 'copy-3']);
 
       await repo.removeCopy(
         collectionId: _kEntryId,
         copyId: 'copy-1',
         removedOn: repo.today(),
       );
+      await repo.removeCopy(collectionId: _kEntryId, copyId: 'copy-2');
       await repo.removeFromCollection(_kEntryId);
 
       // Sent days later, each op still names that day.
       clock.current = lateOnThe5th.add(const Duration(days: 4));
-      final [copyRemoval, entryRemoval] = await ops();
+      final [copyRemoval, undatedCopyRemoval, entryRemoval] = await ops();
       expect(
         (copyRemoval as RemoveCopyOperation).removedOn.toWire(),
         '2026-03-05',
+      );
+      expect(copyRemoval.removedOnAssumed, isFalse, reason: 'it was given');
+      expect(
+        (undatedCopyRemoval as RemoveCopyOperation).removedOn.toWire(),
+        '2026-03-05',
+      );
+      expect(
+        undatedCopyRemoval.removedOnAssumed,
+        isTrue,
+        reason: 'none was given',
       );
       expect(
         (entryRemoval as RemoveFromCollectionOperation).removedOn?.toWire(),
@@ -818,6 +1259,59 @@ void main() {
       await repo.onDispose();
 
       expect(repo.today().toWire(), '2026-03-05');
+    });
+  });
+
+  group('latestToday(), the last day begun anywhere', () {
+    for (final (at, day, why) in [
+      (
+        DateTime.utc(2026, 11, 30, 9, 59, 59, 999),
+        '2026-11-30',
+        'UTC+14 has yet to reach the next day',
+      ),
+      (DateTime.utc(2026, 11, 30, 10), '2026-12-01', 'it has just reached it'),
+      (DateTime.utc(2026, 11, 30, 23, 59), '2026-12-01', "a late UTC's next"),
+      (DateTime.utc(2026, 12, 31, 12), '2027-01-01', 'into the next year'),
+      (DateTime.utc(2028, 2, 28, 12), '2028-02-29', 'into a leap day'),
+    ]) {
+      test('$at: $day, as $why', () {
+        clock.current = at;
+
+        expect(repo.latestToday().toWire(), day);
+      });
+    }
+
+    test("is the same day wherever the device is, and never before the user's "
+        'own', () {
+      // UTC+14, the furthest east, and UTC-12, the furthest west: one instant.
+      final utc = DateTime.utc(2026, 11, 30, 10, 30);
+      for (final hours in [14, 0, -12]) {
+        final wall = utc.add(Duration(hours: hours));
+        final at = _ZonedInstant(
+          utc: utc,
+          local: DateTime(
+            wall.year,
+            wall.month,
+            wall.day,
+            wall.hour,
+            wall.minute,
+          ),
+        );
+        final there = repositoryFor(_kUserId, withClock: _ClockAt(at));
+
+        expect(there.latestToday().toWire(), '2026-12-01', reason: 'at $hours');
+        expect(
+          there.today().firstDay.isAfter(there.latestToday().firstDay),
+          isFalse,
+          reason: 'at $hours',
+        );
+      }
+    });
+
+    test('is answered after disposal, as it reads only the clock', () async {
+      await repo.onDispose();
+
+      expect(repo.latestToday().toWire(), '2026-11-29');
     });
   });
 
@@ -889,6 +1383,170 @@ void main() {
         ),
         isArgumentError,
       );
+    });
+  });
+
+  group('lastCopyCurrency()', () {
+    final at = DateTime.utc(2026, 5, 1, 12);
+
+    Future<void> insertCopy(
+      String id, {
+      String entryId = _kEntryId,
+      DateTime? createdAt,
+      Money? price,
+      Money? value,
+      DateTime? removedAt,
+    }) => db
+        .into(db.collectionCopiesTable)
+        .insert(
+          CollectionCopiesTableCompanion.insert(
+            id: id,
+            entryId: entryId,
+            pricePaidAmount: Value(price?.amount),
+            pricePaidCurrency: Value(price?.currency),
+            currentValueAmount: Value(value?.amount),
+            currentValueCurrency: Value(value?.currency),
+            removedAt: Value(removedAt),
+            createdAt: Value(createdAt),
+          ),
+        );
+
+    Money money(String currency) => Money(amount: 100, currency: currency);
+
+    test('is null while no copy has money', () async {
+      expect(await repo.lastCopyCurrency(), isNull);
+
+      await seedEntry(copyIds: ['copy-1']);
+
+      expect(await repo.lastCopyCurrency(), isNull);
+    });
+
+    test('is the newest copy with money, over every entry', () async {
+      await seedEntry(quantity: 3);
+      await seedEntry(id: 'gc-digital', medium: 'Digital');
+      await insertCopy('copy-a', createdAt: at, price: money('EUR'));
+      await insertCopy(
+        'copy-b',
+        entryId: 'gc-digital',
+        createdAt: at.add(_second),
+        price: money('JPY'),
+      );
+      await insertCopy('copy-bare', createdAt: at.add(_second * 2));
+      await insertCopy(
+        'copy-c',
+        createdAt: at.subtract(_second),
+        price: money('USD'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'JPY');
+    });
+
+    test('is the price paid, else the current value', () async {
+      await seedEntry(quantity: 2);
+      await insertCopy('copy-a', createdAt: at, value: money('GBP'));
+
+      expect(await repo.lastCopyCurrency(), 'GBP');
+
+      await insertCopy(
+        'copy-b',
+        createdAt: at.add(_second),
+        price: money('CAD'),
+        value: money('USD'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'CAD');
+    });
+
+    test('breaks a tie by the last id, and puts an undated copy before every '
+        'other', () async {
+      await seedEntry(quantity: 4);
+      await insertCopy('copy-z', price: money('USD'));
+
+      expect(await repo.lastCopyCurrency(), 'USD');
+
+      await insertCopy('copy-b', createdAt: at, price: money('JPY'));
+      await insertCopy('copy-a', createdAt: at, price: money('EUR'));
+
+      expect(await repo.lastCopyCurrency(), 'JPY');
+
+      // One millisecond, so a tie, though the text of the two dates differs
+      // (#441).
+      await insertCopy(
+        'copy-c',
+        createdAt: at.add(const Duration(microseconds: 1)),
+        price: money('CHF'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'CHF');
+    });
+
+    test('leaves out a copy being removed, one of a removed entry, and '
+        "another user's", () async {
+      await seedEntry();
+      await insertCopy('copy-old', createdAt: at, price: money('EUR'));
+      await insertCopy(
+        'copy-removed',
+        createdAt: at.add(_second),
+        price: money('USD'),
+        removedAt: _kNow,
+      );
+      await seedEntry(id: 'gc-gone', medium: 'Digital', deletedAt: _kNow);
+      await insertCopy(
+        'copy-gone',
+        entryId: 'gc-gone',
+        createdAt: at.add(_second),
+        price: money('JPY'),
+      );
+      await seedEntry(id: 'gc-theirs', userId: 'user-other');
+      await insertCopy(
+        'copy-theirs',
+        entryId: 'gc-theirs',
+        createdAt: at.add(_second),
+        price: money('GBP'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'EUR');
+    });
+
+    test('leaves out half a price', () async {
+      await seedEntry();
+      await db
+          .into(db.collectionCopiesTable)
+          .insert(
+            CollectionCopiesTableCompanion.insert(
+              id: 'copy-half',
+              entryId: _kEntryId,
+              pricePaidCurrency: const Value('USD'),
+              currentValueAmount: const Value(100),
+              createdAt: Value(at),
+            ),
+          );
+
+      expect(await repo.lastCopyCurrency(), isNull);
+
+      await db
+          .update(db.collectionCopiesTable)
+          .write(
+            const CollectionCopiesTableCompanion(
+              currentValueCurrency: Value('NOK'),
+            ),
+          );
+
+      expect(await repo.lastCopyCurrency(), 'NOK');
+    });
+
+    test('is the currency of a copy added here and not sent yet', () async {
+      await seedEntry();
+      await insertCopy('copy-old', createdAt: at, price: money('EUR'));
+
+      await repo.addCopy(
+        collectionId: _kEntryId,
+        draft: const CopyDraft(
+          pricePaid: Money(amount: 5000, currency: 'SEK'),
+        ),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'SEK');
     });
   });
 
@@ -1154,6 +1812,9 @@ class _ZonedInstant extends Fake implements DateTime {
 
   @override
   DateTime toUtc() => utc;
+
+  @override
+  DateTime add(Duration duration) => utc.add(duration);
 }
 
 class _ClockAt extends Fake implements ClockService {

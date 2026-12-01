@@ -629,7 +629,7 @@ void main() {
           updatedAt: DateTime.utc(2026),
         );
 
-    const ownedSpoken = 'Tabletop, in your collection, opens your copy';
+    const ownedSpoken = 'Tabletop, in your collection, opens it there';
     const notOwnedSpoken = 'Steam, not in your collection, add';
 
     late List<({List<CollectionAddOption> options, String? platformGameId})>
@@ -882,7 +882,7 @@ void main() {
       expect(checkOn('pg_1'), findsNothing);
       expect(find.byIcon(Icons.check), findsOneWidget);
       expect(
-        find.bySemanticsLabel('Steam, in your collection, opens your copy'),
+        find.bySemanticsLabel('Steam, in your collection, opens it there'),
         findsOneWidget,
       );
     });

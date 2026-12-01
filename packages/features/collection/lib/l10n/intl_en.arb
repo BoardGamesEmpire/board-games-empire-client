@@ -80,7 +80,7 @@
   },
   "collectionListQuantity": "{count, plural, =1{1 copy} other{{count} copies}}",
   "@collectionListQuantity": {
-    "description": "How many copies of the game the user owns. On a collection row it is shown only when it is more than one; on a collection entry's detail it is always shown.",
+    "description": "How many copies of the game the user owns. Shown on a collection row, only when it is more than one.",
     "placeholders": {
       "count": {
         "type": "int"
@@ -440,11 +440,25 @@
   },
   "addToCollectionAdded": "Added {title} to your collection.",
   "@addToCollectionAdded": {
-    "description": "Shown briefly on the game's screen after the add sheet closes with the game added, every copy of it, and confirmed by the server.",
+    "description": "Shown briefly on the game's screen after the add sheet closes with the game added, every copy of it, and confirmed by the server. For a game the user owned already, addToCollectionCopiesAdded is shown instead.",
     "placeholders": {
       "title": {
         "type": "String",
         "example": "Wingspan"
+      }
+    }
+  },
+  "addToCollectionCopiesAdded": "{count, plural, =1{Added another copy of {title}.} other{Added {count} more copies of {title}.}}",
+  "@addToCollectionCopiesAdded": {
+    "description": "Shown briefly on the game's screen after the add sheet closes, in place of addToCollectionAdded, when the user already owned the game on that platform in that format. {count} is how many copies were added, all of them confirmed by the server.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
       }
     }
   },
@@ -484,7 +498,7 @@
   },
   "editCollectionFailedGoneBody": "It's no longer in your collection, perhaps removed on another device.",
   "@editCollectionFailedGoneBody": {
-    "description": "Body of the edit sheet's failed-save banner, in place of editCollectionFailedBody, when the save failed because the entry was removed while the sheet was open. Saving again can't succeed. The app can't tell where it was removed, so it says 'perhaps'."
+    "description": "Body of the failure in a sheet over an entry's page, the one that edits the entry or the one that adds a copy to it (#1134), when it failed because the entry was removed while the sheet was open. Trying again can't succeed. The app can't tell where it was removed, so it says 'perhaps'."
   },
   "removeFromCollectionTitle": "Remove {title}?",
   "@removeFromCollectionTitle": {
@@ -500,13 +514,119 @@
   "@removeFromCollectionBody": {
     "description": "Body of the remove-from-collection confirm dialog: removing marks the game as no longer owned, and keeps its plays, rating and comment for if it is added again."
   },
+  "removeFromCollectionCopies": "{count, plural, =1{This removes your only copy.} other{This removes all {count} of your copies.}}",
+  "@removeFromCollectionCopies": {
+    "description": "Under removeFromCollectionBody in the dialog that removes a whole game from the collection, where the user owns several copies of it (#1134): it removes every one. Announced to screen readers when the number changes while the dialog is open, as when another device adds or removes a copy. The case of one is said only after such a change.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "removeFromCollectionConfirm": "Remove",
   "@removeFromCollectionConfirm": {
-    "description": "Label of the remove-from-collection dialog's confirm button."
+    "description": "Label of the confirm button of the dialog that removes a game or one copy of it (#1134) from the collection."
   },
   "removeFromCollectionCancel": "Keep it",
   "@removeFromCollectionCancel": {
-    "description": "Label of the remove-from-collection dialog's cancel button, which leaves the game in the collection."
+    "description": "Label of the cancel button of the dialog that removes a game or one copy of it (#1134) from the collection. It leaves the game, or the copy, in the collection."
+  },
+  "removeCopyTitle": "Remove this copy?",
+  "@removeCopyTitle": {
+    "description": "Title of the dialog that asks the user to confirm removing one copy of a game from their collection (#1134), opened from that copy's page. Where they own others it is all the dialog says to start with. Where it is the only one, removeCopyOnlyBody follows it."
+  },
+  "removeCopyOnlyBody": "This is your only copy, so {title} leaves your collection. Its plays, rating and comment are kept for if you add it again.",
+  "@removeCopyOnlyBody": {
+    "description": "Body of the dialog that removes one copy of a game (#1134), where the user owns no other: the game leaves the collection with it. Announced to screen readers when it appears while the dialog is open, as when another device removes the other copy.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "removeCopyStaysBody": "You own another copy now, so {title} stays in your collection.",
+  "@removeCopyStaysBody": {
+    "description": "Takes the place of removeCopyOnlyBody in the dialog that removes one copy of a game (#1134) when the user gets another copy while it is open, as when another device adds one. Announced to screen readers as it appears.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "removalReasonLabel": "Reason",
+  "@removalReasonLabel": {
+    "description": "Label of the menu for why a game or a copy of it is leaving the collection, in the dialog that removes it (#1134). Its choices are removalReasonNone and the removalReasonSold to removalReasonOther strings."
+  },
+  "removalReasonNone": "No reason given",
+  "@removalReasonNone": {
+    "description": "The first choice of removalReasonLabel, which is the one chosen to start with: the user doesn't say why."
+  },
+  "removalReasonSold": "Sold",
+  "@removalReasonSold": {
+    "description": "Why a copy of a game left the user's collection: they sold it."
+  },
+  "removalReasonTraded": "Traded",
+  "@removalReasonTraded": {
+    "description": "Why a copy of a game left the user's collection: they traded it for something else."
+  },
+  "removalReasonGifted": "Given away",
+  "@removalReasonGifted": {
+    "description": "Why a copy of a game left the user's collection: they gave it to someone."
+  },
+  "removalReasonLost": "Lost",
+  "@removalReasonLost": {
+    "description": "Why a copy of a game left the user's collection: they lost it."
+  },
+  "removalReasonStolen": "Stolen",
+  "@removalReasonStolen": {
+    "description": "Why a copy of a game left the user's collection: it was stolen."
+  },
+  "removalReasonDestroyed": "Destroyed",
+  "@removalReasonDestroyed": {
+    "description": "Why a copy of a game left the user's collection: it was destroyed."
+  },
+  "removalReasonOther": "Other",
+  "@removalReasonOther": {
+    "description": "Why a copy of a game left the user's collection: for a reason none of the other choices is."
+  },
+  "removalDateLabel": "Date removed",
+  "@removalDateLabel": {
+    "description": "Label of the menu that says how exactly the date a game or a copy of it left the collection is known: copyDateYear, copyDateMonth or copyDateDay. The parts it names are asked for under it."
+  },
+  "removalDateYearLabel": "Year removed",
+  "@removalDateYearLabel": {
+    "description": "Label of the field for the year a game or a copy of it left the collection."
+  },
+  "removalDateMonthLabel": "Month removed",
+  "@removalDateMonthLabel": {
+    "description": "Label of the menu for the month a game or a copy of it left the collection."
+  },
+  "removalDateDayLabel": "Day removed",
+  "@removalDateDayLabel": {
+    "description": "Label of the field for the day of the month a game or a copy of it left the collection."
+  },
+  "removalDateBeforeCopy": "You got this copy later: {date}.",
+  "@removalDateBeforeCopy": {
+    "description": "Error under the date a copy of a game left the collection, when it is before the date that copy was acquired, which it names as exactly as it is known: a year, a month and year, or a day.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "March 2, 2019"
+      }
+    }
+  },
+  "removalDateBeforeAnyCopy": "You got one of your copies later: {date}.",
+  "@removalDateBeforeAnyCopy": {
+    "description": "Error under the date a whole game left the collection, when it is before the date one of its copies was acquired. Names the latest such date as exactly as it is known: a year, a month and year, or a day.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "March 2, 2019"
+      }
+    }
   },
   "collectionEntryPlays": "{count, plural, =0{No plays recorded} =1{1 play} other{{count} plays}}",
   "@collectionEntryPlays": {
@@ -563,11 +683,11 @@
   },
   "collectionEntryRefused": "The server didn't accept this change. See changes that couldn't sync.",
   "@collectionEntryRefused": {
-    "description": "SnackBar after the server refused an edit to, or the removal of, a collection entry. The change is kept on this device, and the list of changes that couldn't sync is where the user retries or discards it."
+    "description": "SnackBar after the server refused an edit to, or the removal of, a collection entry, or the removal of one of its copies (#1134). The change is kept on this device, and the list of changes that couldn't sync is where the user retries or discards it."
   },
   "collectionEntryRemoved": "Removed {title}",
   "@collectionEntryRemoved": {
-    "description": "SnackBar after a game was removed from the user's collection and the server has it, naming the game. Shown on the screen the user goes back to.",
+    "description": "SnackBar after a game was removed from the user's collection and the server has it, naming the game: the game itself, or the only copy of it (#1134). Shown on the screen the user goes back to.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -577,7 +697,7 @@
   },
   "collectionEntryRemovedQueued": "Removed {title} on this device. It will sync when it can.",
   "@collectionEntryRemovedQueued": {
-    "description": "SnackBar after a game was removed from the user's collection on this device but the removal couldn't be sent to the server yet, naming the game. It is sent later without the user doing anything. Shown on the screen the user goes back to.",
+    "description": "SnackBar after a game, or the only copy of it (#1134), was removed from the user's collection on this device but the removal couldn't be sent to the server yet, naming the game. It is sent later without the user doing anything. Shown on the screen the user goes back to.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -597,7 +717,7 @@
   },
   "collectionEntryRemoving": "Removing…",
   "@collectionEntryRemoving": {
-    "description": "Replaces the Remove button's label on a collection entry's detail while the removal is being saved and sent, and is the button's accessible name meanwhile. Announced to screen readers as it appears."
+    "description": "Replaces the Remove button's label on a collection entry's detail, or on a copy's page (#1134), while the removal is being saved and sent, and is the button's accessible name meanwhile. Announced to screen readers as it appears."
   },
   "collectionEntryLoading": "Loading this entry…",
   "@collectionEntryLoading": {
@@ -640,6 +760,484 @@
         "example": "Physical"
       }
     }
+  },
+  "collectionCopiesHeading": "Copies ({count})",
+  "@collectionCopiesHeading": {
+    "description": "Heading over the list of the user's copies of a game, on a collection entry's detail. {count} is how many copies the user owns. Read by screen readers as a heading.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "collectionCopiesNotCached": "Copy details appear once your collection has refreshed.",
+  "@collectionCopiesNotCached": {
+    "description": "Under the list of the user's copies on a collection entry's detail, when this device doesn't have the details of every copy the user owns, so fewer are listed than the heading counts. They come with the next refresh from the server, which the app runs on its own."
+  },
+  "collectionCopiesAdd": "Add a copy",
+  "@collectionCopiesAdd": {
+    "description": "Button under the list of the user's copies on a collection entry's detail: opens a form to add another copy of the game."
+  },
+  "collectionCopyNumbered": "Copy {number}",
+  "@collectionCopyNumbered": {
+    "description": "Names one of the user's copies of a game by its place in the list of them, when its edition isn't known, for example \"Copy 2\". Copies are listed oldest first.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "collectionCopyEditionWithYear": "{edition} ({year})",
+  "@collectionCopyEditionWithYear": {
+    "description": "Names one of the user's copies of a game by its edition and the year that edition came out, for example \"Deluxe Edition (2019)\". Reorder or change the punctuation as your language needs.",
+    "placeholders": {
+      "edition": {
+        "type": "String",
+        "example": "Deluxe Edition"
+      },
+      "year": {
+        "type": "String",
+        "example": "2019"
+      }
+    }
+  },
+  "collectionCopyEditionYearOnly": "{year} edition",
+  "@collectionCopyEditionYearOnly": {
+    "description": "Names one of the user's copies of a game by the year its edition came out, when the edition has no name, for example \"2019 edition\".",
+    "placeholders": {
+      "year": {
+        "type": "String",
+        "example": "2019"
+      }
+    }
+  },
+  "collectionCopyPosition": "Copy {number} of {total}",
+  "@collectionCopyPosition": {
+    "description": "What a screen reader says first for one of the user's copies of a game in the list of them, before its edition and details, for example \"Copy 2 of 3\". Starts with the same words as collectionCopyNumbered, which is the name shown for a copy with no known edition.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      },
+      "total": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "collectionCopyAcquired": "Acquired {date}",
+  "@collectionCopyAcquired": {
+    "description": "When the user got a copy of a game, as exactly as it is known. {date} is a year, a month with its year, or a day, already written for the user's language: \"Acquired 2019\", \"Acquired March 2019\" or \"Acquired Mar 2, 2019\". Screen readers hear a day with its month written out.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "March 2019"
+      }
+    }
+  },
+  "collectionCopyConditionSpoken": "Condition: {condition}",
+  "@collectionCopyConditionSpoken": {
+    "description": "What a screen reader says for the condition of a copy, in place of the word shown alone. {condition} is one of the collectionConditionBrandNew to collectionConditionPoor strings, for example \"Condition: Good\".",
+    "placeholders": {
+      "condition": {
+        "type": "String",
+        "example": "Good"
+      }
+    }
+  },
+  "collectionCopyTitle": "Your copy",
+  "@collectionCopyTitle": {
+    "description": "App bar title of the page about one of the user's copies of a game. The game's title is the heading under it."
+  },
+  "collectionCopyLoading": "Loading this copy…",
+  "@collectionCopyLoading": {
+    "description": "Screen-reader name of the spinner shown on a copy's page until the copy has been read from this device."
+  },
+  "collectionCopyError": "Couldn't load this copy.",
+  "@collectionCopyError": {
+    "description": "Title on a copy's page when the copy couldn't be read from this device."
+  },
+  "collectionCopyErrorBody": "Try again, or go back to your copies.",
+  "@collectionCopyErrorBody": {
+    "description": "Body under collectionCopyError. The button below it reads the copy again."
+  },
+  "collectionCopyRetry": "Try again",
+  "@collectionCopyRetry": {
+    "description": "Button on a copy's page when the copy couldn't be read from this device: reads it from this device again."
+  },
+  "collectionCopyGoneTitle": "This copy is no longer here",
+  "@collectionCopyGoneTitle": {
+    "description": "Title on a copy's page when there is no such copy: it was removed, perhaps while the page was open, or the link names it by the id it had before it synced. Announced to screen readers as it appears, with collectionCopyGoneBody."
+  },
+  "collectionCopyGoneBody": "It may have been removed, perhaps on another device, or listed again once it synced.",
+  "@collectionCopyGoneBody": {
+    "description": "Body under collectionCopyGoneTitle. The app can't tell which happened, so it says 'may' and 'perhaps'. Listed again: a copy added on this device can be in the list of copies under another id once the server has it, so the user may find it there."
+  },
+  "collectionCopyGoneBack": "Back to your copies",
+  "@collectionCopyGoneBack": {
+    "description": "Button under collectionCopyGoneBody: closes the copy's page and returns to the game's entry in the user's collection, which lists the user's copies of it."
+  },
+  "collectionCopyEditionLabel": "Edition",
+  "@collectionCopyEditionLabel": {
+    "description": "Label over the edition of a copy, on its page. Its value is collectionCopyEditionWithYear, collectionCopyEditionYearOnly, the edition's own name, or collectionCopyEditionNone."
+  },
+  "collectionCopyEditionNone": "Unknown edition",
+  "@collectionCopyEditionNone": {
+    "description": "Shown under collectionCopyEditionLabel for a copy whose edition isn't known."
+  },
+  "collectionCopyConditionLabel": "Condition",
+  "@collectionCopyConditionLabel": {
+    "description": "Label over the condition of a physical copy, on its page. Its value is one of the collectionConditionBrandNew to collectionConditionPoor strings, or collectionCopyConditionNone."
+  },
+  "collectionCopyConditionNone": "No condition",
+  "@collectionCopyConditionNone": {
+    "description": "Shown under collectionCopyConditionLabel for a copy with no condition recorded."
+  },
+  "collectionCopyAcquiredLabel": "Acquired",
+  "@collectionCopyAcquiredLabel": {
+    "description": "Label over the date a copy was acquired, on its page. The date can be a year, a month or a day, as exactly as it is known."
+  },
+  "collectionCopyAcquiredNone": "Unknown date",
+  "@collectionCopyAcquiredNone": {
+    "description": "Shown under collectionCopyAcquiredLabel for a copy with no acquisition date."
+  },
+  "collectionCopyFromLabel": "From",
+  "@collectionCopyFromLabel": {
+    "description": "Label over where a copy came from, in the user's own words, on its page: a shop, a person, a market."
+  },
+  "collectionCopyFromNone": "Unknown",
+  "@collectionCopyFromNone": {
+    "description": "Shown under collectionCopyFromLabel for a copy with nothing recorded about where it came from."
+  },
+  "collectionCopyPricePaidLabel": "Price paid",
+  "@collectionCopyPricePaidLabel": {
+    "description": "Label over what the user paid for a copy, on its page."
+  },
+  "collectionCopyPricePaidNone": "No price",
+  "@collectionCopyPricePaidNone": {
+    "description": "Shown under collectionCopyPricePaidLabel for a copy with no price recorded. Not a price of zero."
+  },
+  "collectionCopyCurrentValueLabel": "Current value",
+  "@collectionCopyCurrentValueLabel": {
+    "description": "Label over what the user says a copy is worth now, on its page."
+  },
+  "collectionCopyCurrentValueNone": "No value",
+  "@collectionCopyCurrentValueNone": {
+    "description": "Shown under collectionCopyCurrentValueLabel for a copy with no current value recorded. Not a value of zero."
+  },
+  "collectionCopyNoteLabel": "Note",
+  "@collectionCopyNoteLabel": {
+    "description": "Label over the user's own note about a copy, on its page."
+  },
+  "collectionCopyNoteNone": "No note",
+  "@collectionCopyNoteNone": {
+    "description": "Shown under collectionCopyNoteLabel for a copy with no note."
+  },
+  "collectionCopyEdit": "Edit",
+  "@collectionCopyEdit": {
+    "description": "Button on a copy's page: edits what is recorded about the copy."
+  },
+  "collectionCopyEditUnsynced": "You can edit this copy once it has synced.",
+  "@collectionCopyEditUnsynced": {
+    "description": "Why a copy's Edit is unavailable while the server doesn't have the copy yet. Drawn under the button, and said by a screen reader as its hint."
+  },
+  "collectionCopyEditStuck": "This copy couldn't sync, so you can't edit it yet. See changes that couldn't sync.",
+  "@collectionCopyEditStuck": {
+    "description": "Takes the place of collectionCopyEditUnsynced where the copy's add was refused by the server or ran out of attempts, so it won't sync on its own. The list of changes that couldn't sync is where the user retries or discards it."
+  },
+  "collectionCopyRemove": "Remove",
+  "@collectionCopyRemove": {
+    "description": "Button on a copy's page: removes this one copy from the user's collection."
+  },
+  "collectionCopyRemoved": "Removed a copy of {title}",
+  "@collectionCopyRemoved": {
+    "description": "SnackBar after one copy of a game was removed from the user's collection and the server has it, where they still own another, naming the game. Shown on the screen the user goes back to.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "collectionCopyRemovedQueued": "Removed a copy of {title} on this device. It will sync when it can.",
+  "@collectionCopyRemovedQueued": {
+    "description": "SnackBar after one copy of a game was removed from the user's collection on this device, where they still own another, but the removal couldn't be sent to the server yet, naming the game. It is sent later without the user doing anything. Shown on the screen the user goes back to.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "collectionCopyRemoveFailed": "Couldn't remove your copy of {title}.",
+  "@collectionCopyRemoveFailed": {
+    "description": "SnackBar when removing one copy of a game from the user's collection failed, naming the game. Nothing was removed, and the copy's page stays open.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyTitle": "Add a copy of {title}",
+  "@addCopyTitle": {
+    "description": "Title of the sheet that adds another copy of a game already in the collection, opened from the entry's page (#1134).",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyIntro": "Say what you know about it. Nothing here is required.",
+  "@addCopyIntro": {
+    "description": "Line under the title of the sheet that adds a copy: every field below it can be left as it is."
+  },
+  "addCopySubmit": "Add copy",
+  "@addCopySubmit": {
+    "description": "Button that adds the copy described in the sheet. It works offline."
+  },
+  "addCopyFailedTitle": "Couldn't add the copy",
+  "@addCopyFailedTitle": {
+    "description": "Heading of the failure above the sheet's button when no copy was added. The body under it says why: it couldn't be saved on this device, the entry has as many copies as it can, or the entry is gone."
+  },
+  "addCopyDismissedFailed": "Couldn't add another copy of {title}.",
+  "@addCopyDismissedFailed": {
+    "description": "Message on the page beneath when a copy's add fails after its sheet was closed.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyDismissedGone": "Couldn't add another copy of {title}. It's no longer in your collection, perhaps removed on another device.",
+  "@addCopyDismissedGone": {
+    "description": "Takes the place of addCopyDismissedFailed where the add failed because the game was removed from the collection while the sheet was open. Trying again can't succeed. The app can't tell where it was removed, so it says 'perhaps'. Its second sentence is editCollectionFailedGoneBody's.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyQueued": "Added another copy of {title} on this device. It hasn't reached the server yet.",
+  "@addCopyQueued": {
+    "description": "Message after a copy was added and its send didn't reach the server: it is kept on the device and sent later.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyRefused": "The server didn't accept your copy of {title}. It's saved on this device: review it from the home screen to try again or discard it.",
+  "@addCopyRefused": {
+    "description": "Message after a copy was added and the server refused it: it is kept on the device and listed among the changes that couldn't sync.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "editCopyTitle": "Edit your copy of {title}",
+  "@editCopyTitle": {
+    "description": "Title of the sheet that edits one copy, opened from the copy's page (#1134).",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "editCopyFailedBody": "The changes may not have reached the server. Try again.",
+  "@editCopyFailedBody": {
+    "description": "Body under the heading editCollectionFailedTitle when a copy's edit got no usable answer. The server may have stored it all the same, so it doesn't say that nothing changed."
+  },
+  "editCopyRejectedBody": "The server didn't accept these changes.",
+  "@editCopyRejectedBody": {
+    "description": "Body under the heading editCollectionFailedTitle when the server refused a copy's edit for a reason no field of the form names."
+  },
+  "copyFormFromLabel": "Where it came from",
+  "@copyFormFromLabel": {
+    "description": "Label of the field of a copy's form for where the copy came from, such as a shop or a friend, in the owner's own words."
+  },
+  "copyFormTextTooLong": "That's {count} characters. At most {max} fit.",
+  "@copyFormTextTooLong": {
+    "description": "Error under a text field of a copy's form whose text is too long. max is the most characters the server keeps.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "201"
+      },
+      "max": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "200"
+      }
+    }
+  },
+  "copyFormAcquiredLabel": "Date acquired",
+  "@copyFormAcquiredLabel": {
+    "description": "Label of the menu that says how exactly the date a copy was acquired is known: copyDateUnknown, copyDateYear, copyDateMonth or copyDateDay. The parts it names are asked for under it."
+  },
+  "copyFormAcquiredYearLabel": "Year acquired",
+  "@copyFormAcquiredYearLabel": {
+    "description": "Label of the field for the year a copy was acquired."
+  },
+  "copyFormAcquiredMonthLabel": "Month acquired",
+  "@copyFormAcquiredMonthLabel": {
+    "description": "Label of the menu for the month a copy was acquired."
+  },
+  "copyFormAcquiredDayLabel": "Day acquired",
+  "@copyFormAcquiredDayLabel": {
+    "description": "Label of the field for the day of the month a copy was acquired."
+  },
+  "copyFormAcquiredAfterRemoval": "This is later than the day the copy was removed.",
+  "@copyFormAcquiredAfterRemoval": {
+    "description": "Error under a copy's acquisition date when the server refused it: the copy was removed, on another device say, before that date."
+  },
+  "copyDateUnknown": "Unknown",
+  "@copyDateUnknown": {
+    "description": "Choice of how exactly a date is known: not at all."
+  },
+  "copyDateYear": "Year",
+  "@copyDateYear": {
+    "description": "Choice of how exactly a date is known: its year alone, such as 2019."
+  },
+  "copyDateMonth": "Month",
+  "@copyDateMonth": {
+    "description": "Choice of how exactly a date is known: its year and month, such as March 2019."
+  },
+  "copyDateDay": "Day",
+  "@copyDateDay": {
+    "description": "Choice of how exactly a date is known: its year, month and day, such as March 2, 2019."
+  },
+  "copyDateMonthHint": "Choose one",
+  "@copyDateMonthHint": {
+    "description": "Shown in a date's month menu until a month is chosen."
+  },
+  "copyDateYearInvalid": "Enter the year as four digits, like 2019.",
+  "@copyDateYearInvalid": {
+    "description": "Error under a date's year that isn't one."
+  },
+  "copyDateMonthRequired": "Choose a month.",
+  "@copyDateMonthRequired": {
+    "description": "Error under a date's month menu when no month is chosen."
+  },
+  "copyDateDayInvalid": "Enter a day that month has.",
+  "@copyDateDayInvalid": {
+    "description": "Error under a date's day that isn't a day of the month and year given."
+  },
+  "copyDateInFuture": "This date hasn't come yet.",
+  "@copyDateInFuture": {
+    "description": "Error under a date that is in the future: a day, month or year that hasn't begun anywhere."
+  },
+  "copyFormPricePaidCurrencyLabel": "Price paid currency",
+  "@copyFormPricePaidCurrencyLabel": {
+    "description": "Label of the menu for the currency of the price paid for a copy, under the amount. Its choices are currency codes, such as EUR."
+  },
+  "copyFormCurrentValueCurrencyLabel": "Current value currency",
+  "@copyFormCurrentValueCurrencyLabel": {
+    "description": "Label of the menu for the currency of a copy's current value, under the amount. Its choices are currency codes, such as EUR."
+  },
+  "copyMoneyInvalid": "Enter it like {example}, with {separator, select, period{a period} comma{a comma} other{“{symbol}”}} before the decimals, and at most {max}.",
+  "@copyMoneyInvalid": {
+    "description": "Error under an amount that isn't one, in a currency with decimals. example is an amount as it can be typed and max the most it can be, both in the app's locale. separator is period, comma or other, and symbol the decimal separator itself, said for other.",
+    "placeholders": {
+      "example": {
+        "type": "String",
+        "example": "12.50"
+      },
+      "separator": {
+        "type": "String",
+        "example": "period"
+      },
+      "symbol": {
+        "type": "String",
+        "example": "."
+      },
+      "max": {
+        "type": "String",
+        "example": "$21,474,836.47"
+      }
+    }
+  },
+  "copyMoneyInvalidWhole": "Enter it like {example}, with no decimals, and at most {max}.",
+  "@copyMoneyInvalidWhole": {
+    "description": "Error under an amount that isn't one, in a currency without decimals, such as yen. example is an amount as it can be typed and max the most it can be, both in the app's locale.",
+    "placeholders": {
+      "example": {
+        "type": "String",
+        "example": "1250"
+      },
+      "max": {
+        "type": "String",
+        "example": "¥2,147,483,647"
+      }
+    }
+  },
+  "copyMoneyFixedCurrency": "An amount in {currency} can't be changed here. Clear it, put it back, or choose another currency.",
+  "@copyMoneyFixedCurrency": {
+    "description": "Error under an amount that was changed in a currency this app can't write, because it doesn't know how many decimals the currency has. The amount can be cleared, left as it was, or replaced by one in another currency.",
+    "placeholders": {
+      "currency": {
+        "type": "String",
+        "example": "XDR"
+      }
+    }
+  },
+  "copyMoneyCurrencyUnknown": "This server doesn't accept {currency}. Choose another currency.",
+  "@copyMoneyCurrencyUnknown": {
+    "description": "Error under the currency of an amount, after the server refused it.",
+    "placeholders": {
+      "currency": {
+        "type": "String",
+        "example": "XAD"
+      }
+    }
+  },
+  "copyMoneyCurrencyOneUnknown": "This server doesn't accept one of these: {first}, {second}. Choose another currency.",
+  "@copyMoneyCurrencyOneUnknown": {
+    "description": "Error under the currencies of both amounts, after the server refused one of them without saying which.",
+    "placeholders": {
+      "first": {
+        "type": "String",
+        "example": "XAD"
+      },
+      "second": {
+        "type": "String",
+        "example": "EUR"
+      }
+    }
+  },
+  "collectionConditionBrandNew": "New",
+  "@collectionConditionBrandNew": {
+    "description": "The condition of a physical copy of a game: new, never used. The best of six, from this one down to collectionConditionPoor."
+  },
+  "collectionConditionLikeNew": "Like new",
+  "@collectionConditionLikeNew": {
+    "description": "The condition of a physical copy of a game: used, but as good as new."
+  },
+  "collectionConditionVeryGood": "Very good",
+  "@collectionConditionVeryGood": {
+    "description": "The condition of a physical copy of a game: better than collectionConditionGood, not as good as collectionConditionLikeNew."
+  },
+  "collectionConditionGood": "Good",
+  "@collectionConditionGood": {
+    "description": "The condition of a physical copy of a game: used, and in good shape."
+  },
+  "collectionConditionAcceptable": "Acceptable",
+  "@collectionConditionAcceptable": {
+    "description": "The condition of a physical copy of a game: worn, but complete enough to play."
+  },
+  "collectionConditionPoor": "Poor",
+  "@collectionConditionPoor": {
+    "description": "The condition of a physical copy of a game: the worst of six, such as damaged or missing parts."
   },
   "collectionPickerTitle": "{title}: your copies",
   "@collectionPickerTitle": {
