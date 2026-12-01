@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
+import 'package:notifications/l10n/notifications_localizations_en.dart';
 import 'package:notifications/notifications.dart';
 import 'package:ui/ui.dart';
 
@@ -43,7 +45,8 @@ void main() {
     createdAt: createdAt ?? DateTime.utc(2026, 11, 26, 12),
   );
 
-  /// A notification of a kind this version can't word: a plain row.
+  /// A notification of a kind this version can't word, with no text or target
+  /// from the server: a plain row.
   UserNotification unknown(String id, {bool read = false}) => UserNotification(
     id: id,
     type: 'SomethingNew',
@@ -514,6 +517,169 @@ void main() {
 
       expect(tileOf(tester, 'odd').read, isTrue);
       expect(primaryFocusLabel(), 'Notifications heading');
+    });
+  });
+
+  group("a row in the server's text (#1159)", () {
+    final title = serverMessage.title;
+    final body = serverMessage.body!;
+
+    Finder markRead() => find.widgetWithText(TextButton, 'Mark read');
+    RenderParagraph paragraphOf(WidgetTester tester, String text) =>
+        tester.renderObject<RenderParagraph>(find.text(text));
+
+    testWidgets('opens its target, and keeps its text as it turns read', (
+      tester,
+    ) async {
+      remote
+        ..scriptPages([
+          page([serverText('a', target: const ServerGameTarget('g1'))]),
+        ])
+        ..scriptMarkRead([null]);
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(body), findsOneWidget);
+      expect(find.text(plainTitle), findsNothing);
+      expect(markRead(), findsNothing);
+      // The body is no error.
+      expect(find.text('Copy error'), findsNothing);
+
+      await tester.tap(find.text(body));
+      await tester.pumpAndSettle();
+
+      expect(opened, [const GameTarget('g1')]);
+      expect(remote.markReadCalls, [
+        ['a'],
+      ]);
+      expect(tileOf(tester, 'a').read, isTrue);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(body), findsOneWidget);
+
+      // And it opens again, read.
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(opened, [const GameTarget('g1'), const GameTarget('g1')]);
+    });
+
+    testWidgets('with no target opens nothing, and keeps its text once its '
+        'Mark read has marked it', (tester) async {
+      remote
+        ..scriptPages([
+          page([serverText('a')]),
+        ])
+        ..scriptMarkRead([null]);
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(title));
+      await tester.tap(find.text(body));
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty);
+      expect(remote.markReadCalls, isEmpty);
+      expect(find.text('Copy error'), findsNothing);
+
+      await tester.tap(markRead());
+      await tester.pumpAndSettle();
+
+      expect(remote.markReadCalls, [
+        ['a'],
+      ]);
+      expect(opened, isEmpty);
+      expect(tileOf(tester, 'a').read, isTrue);
+      expect(markRead(), findsNothing);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(body), findsOneWidget);
+    });
+
+    testWidgets('keeps its text and its target after Mark all read', (
+      tester,
+    ) async {
+      remote
+        ..scriptPages([
+          page([serverText('a', target: const ServerGameTarget('g1'))]),
+        ])
+        ..scriptMarkAllRead([null]);
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+
+      await tester.tap(markAll());
+      await tester.pumpAndSettle();
+
+      expect(remote.markAllReadCalls, 1);
+      expect(tileOf(tester, 'a').read, isTrue);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(body), findsOneWidget);
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(opened, [const GameTarget('g1')]);
+    });
+
+    for (final (name, target) in [
+      ('that opens', const ServerGameTarget('g1')),
+      ('with no target', null),
+    ]) {
+      testWidgets('$name reads its title, body and date as one node', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        remote.scriptPages([
+          page([serverText('a', target: target)]),
+        ]);
+        await tester.pumpWidget(screen());
+        await tester.pumpAndSettle();
+
+        final l10n = NotificationsLocalizationsEn();
+        final local = DateTime.utc(2026, 11, 25, 12).toLocal();
+        final node = tester.getSemantics(find.text(title));
+        final data = node.getSemanticsData();
+        expect(data.label.split('\n'), [
+          l10n.notificationUnreadLabel,
+          title,
+          body,
+          l10n.notificationReceivedAt(local, local),
+        ]);
+        expect(tester.getSemantics(find.text(body)).id, node.id);
+        expect(data.hasAction(SemanticsAction.tap), target != null);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('shows markup, braces and line breaks as they came', (
+      tester,
+    ) async {
+      const literal = NotificationMessage(
+        title: ' <b>{x}</b> ',
+        body: 'a\nb **c** [d](https://e.example)',
+      );
+      remote.scriptPages([
+        page([serverText('a', message: literal)]),
+      ]);
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+
+      expect(find.text(literal.title), findsOneWidget);
+      expect(find.text(literal.body!), findsOneWidget);
+    });
+
+    testWidgets('shows a body of forty words whole', (tester) async {
+      useViewSize(tester, const Size(390, 844));
+      final words = [for (var i = 1; i <= 40; i++) 'word$i'].join(' ');
+      remote.scriptPages([
+        page([
+          serverText(
+            'a',
+            message: NotificationMessage(title: title, body: words),
+          ),
+        ]),
+      ]);
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+
+      final paragraph = paragraphOf(tester, words);
+      expect(paragraph.maxLines, isNull);
+      expect(paragraph.didExceedMaxLines, isFalse);
     });
   });
 
@@ -1695,6 +1861,47 @@ void main() {
         // One reason under Mark all read, one under the plain row's Mark
         // read.
         expect(find.text(onlineOnlyCopy), findsNWidgets(2));
+      },
+    );
+
+    void serverTextRows() => remote.scriptPages([
+      page([
+        unbrokenServerText('opens', target: const ServerGameTarget('g1')),
+        unbrokenServerText('opensNothing'),
+      ]),
+    ]);
+
+    /// Expects the whole title and the whole body on row [id].
+    void expectServerText(String id) {
+      for (final text in [unbrokenTitle, unbrokenBody]) {
+        expect(
+          find.descendant(of: row(id), matching: find.text(text)),
+          findsOneWidget,
+        );
+      }
+    }
+
+    auditScreen(
+      'server-text rows',
+      build: screenWith(serverTextRows),
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        expectServerText('opens');
+      },
+    );
+
+    // Text this long leaves the second row below the fold.
+    auditScreen(
+      'server-text rows, scrolled to the one with Mark read',
+      build: screenWith(serverTextRows),
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        await scrollListToEnd(tester, row('opensNothing'));
+        expectServerText('opensNothing');
+        expect(
+          find.widgetWithText(TextButton, 'Mark read').hitTestable(),
+          findsOneWidget,
+        );
       },
     );
 

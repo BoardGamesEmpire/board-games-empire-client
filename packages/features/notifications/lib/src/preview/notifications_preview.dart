@@ -38,9 +38,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// A row with somewhere to go marks its notification read and gives
 /// [onOpen] its target, with the preview's own context, which is there for
 /// as long as the row can be tapped. "See all" calls [onSeeAll], which opens
-/// the Notifications page. A plain row opens nothing: its "Mark read" marks
-/// it read, and goes, so one pressed from the keyboard hands focus on to the
-/// next row with a control, or else to the heading
+/// the Notifications page. A row that opens nothing has a "Mark read", which
+/// marks it read, and goes, so one pressed from the keyboard hands focus on
+/// to the next row with a control, or else to the heading
 /// ([NotificationRowFocus]).
 ///
 /// Neither closes the preview. The page each opens removes it once the page

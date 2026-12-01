@@ -7,19 +7,23 @@ import 'package:notifications/notifications.dart';
 void main() {
   final l10n = NotificationsLocalizationsEn();
 
-  UserNotification notification(String type, Map<String, Object?> payload) =>
-      UserNotification(
-        id: 'n1',
-        type: type,
-        payload: payload,
-        read: false,
-        createdAt: DateTime.utc(2026, 11, 27),
-      );
-
   NotificationPresentation present(
     String type,
-    Map<String, Object?> payload,
-  ) => presentNotification(l10n, notification(type, payload));
+    Map<String, Object?> payload, {
+    NotificationMessage? message,
+    ServerNotificationTarget? target,
+  }) => presentNotification(
+    l10n,
+    UserNotification(
+      id: 'n1',
+      type: type,
+      payload: payload,
+      read: false,
+      createdAt: DateTime.utc(2026, 11, 27),
+      message: message,
+      target: target,
+    ),
+  );
 
   const household = <String, Object?>{
     'householdId': 'h1',
@@ -1395,6 +1399,167 @@ void main() {
     });
   });
 
+  // Read only where the app can't word the notification: a type with no
+  // presenter, or a payload its presenter can't read.
+  group("the server's text and target (#1159)", () {
+    const message = NotificationMessage(
+      title: 'Something new happened',
+      body: 'More about it.',
+    );
+    const created = {'eventId': 'e1', 'eventTitle': 'Friday Night Games'};
+    const invited = {
+      'eventId': 'e1',
+      'eventTitle': 'Friday Night Games',
+      'inviterName': 'Ana',
+    };
+
+    test('a type the app has no wording for shows them, under the plain '
+        'icon', () {
+      expect(
+        present(
+          'SomethingNew',
+          const {},
+          message: message,
+          target: const ServerGameTarget('g1'),
+        ),
+        const NotificationPresentation(
+          icon: Icons.notifications_none,
+          title: 'Something new happened',
+          quote: 'More about it.',
+          target: GameTarget('g1'),
+        ),
+      );
+    });
+
+    test('a message with no body has no quote', () {
+      final presentation = present(
+        'SomethingNew',
+        const {},
+        message: const NotificationMessage(title: 'Something new happened'),
+        target: const ServerGameTarget('g1'),
+      );
+
+      expect(presentation.title, 'Something new happened');
+      expect(presentation.quote, isNull);
+      expect(presentation.target, const GameTarget('g1'));
+    });
+
+    test('a message with no target opens nothing', () {
+      final presentation = present('SomethingNew', const {}, message: message);
+
+      expect(presentation.title, message.title);
+      expect(presentation.quote, message.body);
+      expect(presentation.target, isNull);
+    });
+
+    test('a target with no message opens, under the plain title', () {
+      expect(
+        present(
+          'SomethingNew',
+          const {},
+          target: const ServerGameTarget('g1'),
+        ),
+        NotificationPresentation(
+          icon: Icons.notifications_none,
+          title: l10n.notificationUnknownTitle,
+          target: const GameTarget('g1'),
+        ),
+      );
+    });
+
+    test('a target the app has nowhere to open for opens nothing, and the '
+        'text stays', () {
+      expect(
+        present(
+          'SomethingNew',
+          const {},
+          message: message,
+          target: const ServerReceivedInviteTarget('i1', eventId: 'e1'),
+        ),
+        const NotificationPresentation(
+          icon: Icons.notifications_none,
+          title: 'Something new happened',
+          quote: 'More about it.',
+        ),
+      );
+    });
+
+    test('with neither, it is the plain row', () {
+      expect(present('SomethingNew', const {}), plain);
+    });
+
+    test('a type the app words keeps its own wording, icon and target', () {
+      final worded = present('EventCreated', created);
+      expect(worded.target, const EventTarget('e1'));
+
+      expect(
+        present(
+          'EventCreated',
+          created,
+          message: message,
+          target: const ServerGameTarget('g1'),
+        ),
+        worded,
+      );
+    });
+
+    test('a type the app words that opens nothing still opens nothing', () {
+      final worded = present('EventInviteReceived', invited);
+      expect(worded.title, isNot(l10n.notificationUnknownTitle));
+
+      final presentation = present(
+        'EventInviteReceived',
+        invited,
+        message: message,
+        target: const ServerEventTarget('e1'),
+      );
+
+      expect(presentation.target, isNull);
+      expect(presentation, worded);
+    });
+
+    test("a payload the type's presenter can't read shows them", () {
+      final presentation = present(
+        'EventCreated',
+        const {},
+        message: message,
+        target: const ServerEventTarget('e1'),
+      );
+
+      expect(presentation.title, message.title);
+      expect(presentation.quote, message.body);
+      expect(presentation.target, const EventTarget('e1'));
+      expect(presentation.icon, Icons.notifications_none);
+    });
+
+    test('the text goes in as it came: no trimming, no markup', () {
+      final presentation = present(
+        'SomethingNew',
+        const {},
+        message: const NotificationMessage(
+          title: ' <b>{x}</b> ',
+          body: 'a\nb',
+        ),
+      );
+
+      expect(presentation.title, ' <b>{x}</b> ');
+      expect(presentation.quote, 'a\nb');
+    });
+
+    // It stays unworded until it has somewhere to be approved (#1146).
+    test('GameShareAwaitingApproval opens the household', () {
+      final presentation = present(
+        'GameShareAwaitingApproval',
+        {...household, 'gameId': 'g1', 'gameTitle': 'Catan'},
+        message: message,
+        target: const ServerHouseholdTarget('h1'),
+      );
+
+      expect(presentation.title, message.title);
+      expect(presentation.target, const HouseholdTarget('h1'));
+    });
+  });
+
   group('targets', () {
     test('compare by value', () {
       expect(const HouseholdTarget('h1'), const HouseholdTarget('h1'));
@@ -1408,6 +1573,9 @@ void main() {
         isNot(const HouseholdTarget('h1')),
       );
       expect(const InviteInboxTarget(), const InviteInboxTarget());
+      expect(const GameTarget('g1'), const GameTarget('g1'));
+      expect(const GameTarget('g1'), isNot(const GameTarget('g2')));
+      expect(const GameTarget('g1'), isNot(const HouseholdTarget('g1')));
       expect(const DataGatewayTarget('g1'), const DataGatewayTarget('g1'));
       expect(
         const DataGatewayTarget('g1'),

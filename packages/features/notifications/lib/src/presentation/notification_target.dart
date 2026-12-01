@@ -17,6 +17,16 @@ final class InviteInboxTarget extends NotificationTarget {
   const InviteInboxTarget();
 }
 
+/// A game's own page.
+final class GameTarget extends NotificationTarget {
+  const GameTarget(this.gameId);
+
+  final String gameId;
+
+  @override
+  List<Object?> get props => [gameId];
+}
+
 /// A household's own page.
 final class HouseholdTarget extends NotificationTarget {
   const HouseholdTarget(this.householdId);
@@ -69,10 +79,16 @@ final class DataGatewayTarget extends NotificationTarget {
 /// An event's own page, on the tab [tab] names and the date [date] names,
 /// where either is given (#504, #475). Both are the values the event's
 /// location takes, so a notification about one date opens the lineup on that
-/// date: `tab` is `lineup` or `nominations`, and `date` is the id of one of
-/// the event's dates. Null leaves it out, and no tab is Details.
+/// date: `tab` is [lineupTab] or [nominationsTab], and `date` is the id of
+/// one of the event's dates. Null leaves it out, and no tab is Details.
 final class EventTarget extends NotificationTarget {
   const EventTarget(this.eventId, {this.tab, this.date});
+
+  /// The [tab] of the nominations, under the event's Games (#504, #475).
+  static const nominationsTab = 'nominations';
+
+  /// The [tab] of the lineup, under the event's Games (#504, #475).
+  static const lineupTab = 'lineup';
 
   final String eventId;
   final String? tab;

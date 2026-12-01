@@ -11,11 +11,11 @@ import 'package:ui/ui.dart';
 /// notification id, and where focus goes when the control that had it
 /// leaves its row.
 ///
-/// A plain row's "Mark read" goes as the row turns read, and the row has
-/// nothing else that takes focus, so the keyboard's focus would fall to the
-/// route's scope, and the user's place with it (STYLE_GUIDE §5). So a Mark
-/// read pressed with focus in its row hands focus on once the frame that
-/// takes the button away is built:
+/// The "Mark read" of a row that opens nothing goes as the row turns read, and
+/// the row has nothing else that takes focus, so the keyboard's focus would
+/// fall to the route's scope, and the user's place with it (STYLE_GUIDE §5).
+/// So a Mark read pressed with focus in its row hands focus on once the frame
+/// that takes the button away is built:
 ///
 /// 1. to the row itself, if it now takes focus;
 /// 2. else to the first control in a row after it, the next a Tab would
@@ -96,9 +96,10 @@ class NotificationRowFocus {
 /// its [NotificationTile], worded by [presentNotification], in the group
 /// [focus] holds for it.
 ///
-/// A tap on a row with somewhere to go gives [onOpen] its target. A plain
-/// row's "Mark read" runs [onMarkRead], and hands focus on as it goes: see
-/// [NotificationRowFocus]. [quoteMaxLines] and [offersCopy] are the tile's.
+/// A tap on a row with somewhere to go gives [onOpen] its target. The "Mark
+/// read" of a row that opens nothing runs [onMarkRead], and hands focus on as
+/// it goes: see [NotificationRowFocus]. [quoteMaxLines] and [offersCopy] are
+/// the tile's.
 ///
 /// It draws no outline: the page puts it in a `BgeOutlinedRow`, and the
 /// preview leaves it plain.
@@ -148,7 +149,7 @@ class _NotificationRowState extends State<NotificationRow> {
         presentation: presentation,
         read: notification.read,
         createdAt: notification.createdAt,
-        // A plain row never runs it: the tile offers no tap.
+        // A row that opens nothing never runs it: the tile offers no tap.
         onOpen: target == null ? () {} : () => widget.onOpen(target),
         onMarkRead: () {
           widget.focus._markReadPressed(notification.id);

@@ -10,7 +10,8 @@ import 'package:notifications/src/presentation/payload_fields.dart';
 
 /// `UsernameVariantAssigned`: names the username the account got and the one
 /// that was taken. Returns null when either isn't a string with more than
-/// whitespace in it, and `presentNotification` then shows a plain row.
+/// whitespace in it, and `presentNotification` then falls back to the
+/// server's text and target, or the plain row (#1159).
 ///
 /// The detail follows `usernameChangeAllowed`, and only `true` says the user
 /// can change it: a missing or non-bool value takes the cautious wording. The

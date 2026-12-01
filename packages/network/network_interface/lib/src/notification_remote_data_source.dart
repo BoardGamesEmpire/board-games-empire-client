@@ -12,13 +12,21 @@ import 'package:models/domain.dart';
 ///
 /// | Method | Path | Body |
 /// |---|---|---|
-/// | [fetchUnread] | `GET /api/notifications/unread` | a bare array of `{ id, type, payload, read, createdAt }`, newest first |
-/// | [fetchPage] | `GET /api/notifications?limit=<n>[&cursor=<c>]` | `{ notifications: [{ id, type, payload, read, readAt, createdAt }], pagination: { limit, hasMore, nextCursor } }`, newest first; `nextCursor` is null on the last page |
+/// | [fetchUnread] | `GET /api/notifications/unread` | a bare array of `{ id, type, payload, read, createdAt, message?, target? }`, newest first; `message` and `target` aren't read (#1159) |
+/// | [fetchPage] | `GET /api/notifications?limit=<n>[&cursor=<c>]` | `{ notifications: [{ id, type, payload, read, readAt, createdAt, message?, target? }], pagination: { limit, hasMore, nextCursor } }`, newest first; `nextCursor` is null on the last page |
 /// | [fetchUnreadCount] | `GET /api/notifications/unread/count` | `{ count }` |
 /// | [markRead] | `POST /api/notifications/mark-read` | `{ notificationIds: [...] }`, at most [maxIds] |
 /// | [markAllRead] | `POST /api/notifications/mark-all-read` | none |
 ///
 /// The cursor is opaque: pass it back exactly as received.
+///
+/// ## Entries that can't be read
+///
+/// One malformed entry fails neither [fetchUnread] nor [fetchPage] (#475,
+/// #1159). A payload that isn't an object reads as empty. An entry that isn't
+/// an object, or has no readable id, type or creation time, is left out. A
+/// read that leaves entries out logs one warning: which list, each entry's
+/// position there and why, and nothing the server sent (#1157).
 ///
 /// ## Failures
 ///
@@ -38,15 +46,18 @@ abstract class NotificationRemoteDataSource {
   static const int maxPageSize = 100;
 
   /// The caller's unread notifications, newest first.
+  ///
+  /// Only a body that isn't a JSON array fails the parse; an entry it can't
+  /// read doesn't (see the class doc).
   Future<List<UnreadNotification>> fetchUnread();
 
   /// One page of the caller's notifications, read ones included, newest
   /// first. [cursor] is the previous page's [NotificationPage.nextCursor],
   /// or null for the first page.
   ///
-  /// One malformed entry doesn't fail the page (#475): a payload that isn't
-  /// an object reads as empty, and an entry with no readable id, type or
-  /// creation time is left out. Only a broken page envelope fails it.
+  /// Only a broken page envelope fails the parse; an entry it can't read
+  /// doesn't (see the class doc). A malformed message or target drops only
+  /// that field (#1159).
   ///
   /// Throws [ArgumentError] for a [limit] outside 1 to [maxPageSize], before
   /// any request.

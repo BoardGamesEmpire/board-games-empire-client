@@ -5,9 +5,11 @@ import 'package:bge_test_support/network.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_network/dio_network.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
+import 'package:observability/observability.dart' show LogRecordFormatter;
 
 Map<String, dynamic> _entry(String id, {String type = 'MailTestResult'}) => {
   'id': id,
@@ -121,56 +123,63 @@ void main() {
     });
 
     test(
-      'an entry with no payload fails the whole read as permanent',
+      'a payload that is not an object reads as an empty payload',
       () async {
-        final bad = _entry('n2')..remove('payload');
-        final remote = answering(jsonEncode([_entry('n1'), bad]));
-
-        await expectLater(
-          remote.fetchUnread(),
-          throwsA(isA<NotificationPermanentException>()),
+        final missing = _entry('n1')..remove('payload');
+        final nul = _entry('n2')..['payload'] = null;
+        final text = _entry('n3')..['payload'] = 'sent';
+        final list = _entry('n4')..['payload'] = [1, 2];
+        final remote = answering(
+          jsonEncode([missing, nul, text, list, _entry('n5')]),
         );
+
+        final unread = await remote.fetchUnread();
+
+        expect(unread.map((n) => n.id), ['n1', 'n2', 'n3', 'n4', 'n5']);
+        expect(unread.take(4).map((n) => n.payload), everyElement(isEmpty));
+        expect(unread.last.payload, {'outcome': 'sent', 'message': 'ok'});
       },
     );
 
     test(
-      'an entry whose id is not a string fails the whole read as permanent',
+      'an entry whose id, type or createdAt cannot be read is left out',
       () async {
-        final bad = _entry('n2')..['id'] = 42;
-        final remote = answering(jsonEncode([_entry('n1'), bad]));
-
-        await expectLater(
-          remote.fetchUnread(),
-          throwsA(isA<NotificationPermanentException>()),
+        final remote = answering(
+          jsonEncode([
+            _entry('n1'),
+            _entry('n2')..remove('id'),
+            _entry('n3')..['id'] = 3,
+            _entry('n4')..remove('type'),
+            _entry('n5')..['type'] = ['MailTestResult'],
+            _entry('n6'),
+            _entry('n7')..remove('createdAt'),
+            _entry('n8')..['createdAt'] = 'last week',
+            _entry('n9')..['createdAt'] = 1700000000,
+            _entry('n10'),
+          ]),
         );
+
+        final unread = await remote.fetchUnread();
+
+        expect(unread.map((n) => n.id), ['n1', 'n6', 'n10']);
       },
     );
 
-    test(
-      'an entry whose createdAt is not a date fails the whole read as '
-      'permanent',
-      () async {
-        final bad = _entry('n2')..['createdAt'] = 'yesterday';
-        final remote = answering(jsonEncode([_entry('n1'), bad]));
+    test('an entry that is not an object is left out', () async {
+      final remote = answering(
+        jsonEncode([_entry('n1'), 'n2', null, 7, <Object>[], _entry('n3')]),
+      );
 
-        await expectLater(
-          remote.fetchUnread(),
-          throwsA(isA<NotificationPermanentException>()),
-        );
-      },
-    );
+      final unread = await remote.fetchUnread();
 
-    test(
-      'an entry that is not an object fails the whole read as permanent',
-      () async {
-        final remote = answering(jsonEncode([_entry('n1'), 'n2']));
+      expect(unread.map((n) => n.id), ['n1', 'n3']);
+    });
 
-        await expectLater(
-          remote.fetchUnread(),
-          throwsA(isA<NotificationPermanentException>()),
-        );
-      },
-    );
+    test('an array with no entry it can read is no notifications', () async {
+      final remote = answering('[7, null]');
+
+      expect(await remote.fetchUnread(), isEmpty);
+    });
 
     test('a body that is not JSON is permanent', () async {
       final remote = answering('<html></html>');
@@ -435,9 +444,9 @@ void main() {
       },
     );
 
-    // One entry the client can't read must not fail the list (#475): a
-    // payload it can't read is a plain row, and an entry it can neither show
-    // nor mark is left out. Only a broken envelope fails the page.
+    // One entry the client can't read must not fail the list (#475): one
+    // whose payload it can't read is kept, and one it can neither show nor
+    // mark is left out. Only a broken envelope fails the page.
     test(
       'a payload that is not an object reads as an empty payload',
       () async {
@@ -527,6 +536,302 @@ void main() {
       expect(result.items.map((n) => n.id), ['n1', 'n3']);
     });
 
+    group('message and target', () {
+      const message = {'title': 'T', 'body': 'B'};
+      const target = {'kind': 'game', 'gameId': 'g1'};
+
+      /// The one row of a page whose entry also holds [fields].
+      Future<UserNotification> row(Map<String, Object?> fields) async {
+        final remote = answering(
+          jsonEncode(
+            page([
+              {..._entry('n1'), ...fields},
+            ]),
+          ),
+        );
+        return (await remote.fetchPage()).items.single;
+      }
+
+      test('reads message and target', () async {
+        final result = await row({'message': message, 'target': target});
+
+        expect(
+          result.message,
+          const NotificationMessage(title: 'T', body: 'B'),
+        );
+        expect(result.target, const ServerGameTarget('g1'));
+      });
+
+      test('with neither, both are null', () async {
+        final result = await row({});
+
+        expect(result.id, 'n1');
+        expect(result.message, isNull);
+        expect(result.target, isNull);
+      });
+
+      test("a message that can't be read is dropped", () async {
+        for (final value in <Object?>[
+          null,
+          'T',
+          <Object?>[],
+          <String, Object?>{},
+          {'title': null},
+          {'title': 4},
+          {'title': ''},
+          {'title': ' '},
+          {'body': 'B'},
+        ]) {
+          final result = await row({'message': value, 'target': target});
+
+          expect(result.message, isNull, reason: '$value');
+          expect(
+            result.target,
+            const ServerGameTarget('g1'),
+            reason: '$value',
+          );
+        }
+      });
+
+      test("a body that can't be read drops only the body", () async {
+        for (final body in <Object?>[null, 4, '', ' ', <String, Object?>{}]) {
+          final result = await row({
+            'message': {'title': 'T', 'body': body},
+          });
+
+          expect(
+            result.message,
+            const NotificationMessage(title: 'T'),
+            reason: '$body',
+          );
+        }
+      });
+
+      test('server text is read unchanged', () async {
+        final result = await row({
+          'message': {'title': ' <b>{x}</b> ', 'body': 'a\nb'},
+        });
+
+        expect(result.message?.title, ' <b>{x}</b> ');
+        expect(result.message?.body, 'a\nb');
+      });
+
+      test("a target that can't be read is dropped", () async {
+        for (final value in <Object?>[
+          null,
+          'game',
+          <Object?>[],
+          <String, Object?>{},
+          {'kind': 4},
+          {'kind': 'spaceship', 'id': '1'},
+          {'kind': 'importBatch', 'batchId': 'b1'},
+        ]) {
+          final result = await row({'message': message, 'target': value});
+
+          expect(result.target, isNull, reason: '$value');
+          expect(
+            result.message,
+            const NotificationMessage(title: 'T', body: 'B'),
+            reason: '$value',
+          );
+        }
+      });
+
+      test('reads a game', () async {
+        final result = await row({
+          'target': {'kind': 'game', 'gameId': 'g1'},
+        });
+
+        expect(result.target, const ServerGameTarget('g1'));
+      });
+
+      test('reads an event', () async {
+        final result = await row({
+          'target': {
+            'kind': 'event',
+            'eventId': 'e1',
+            'occurrenceId': 'o1',
+            'nominationId': 'm1',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerEventTarget(
+            'e1',
+            occurrenceId: 'o1',
+            nominationId: 'm1',
+          ),
+        );
+      });
+
+      test('reads a household', () async {
+        final result = await row({
+          'target': {'kind': 'household', 'householdId': 'h1'},
+        });
+
+        expect(result.target, const ServerHouseholdTarget('h1'));
+      });
+
+      test("reads a household's invites", () async {
+        final result = await row({
+          'target': {
+            'kind': 'householdInvites',
+            'householdId': 'h1',
+            'inviteId': 'i1',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerHouseholdInvitesTarget('h1', inviteId: 'i1'),
+        );
+      });
+
+      test('reads a received invite', () async {
+        final result = await row({
+          'target': {
+            'kind': 'receivedInvite',
+            'inviteId': 'i1',
+            'eventId': 'e1',
+            'householdId': 'h1',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerReceivedInviteTarget(
+            'i1',
+            eventId: 'e1',
+            householdId: 'h1',
+          ),
+        );
+      });
+
+      test('reads a DataGateway', () async {
+        final result = await row({
+          'target': {'kind': 'dataGateway', 'gatewayId': 'd1'},
+        });
+
+        expect(result.target, const ServerDataGatewayTarget('d1'));
+      });
+
+      test('an id is read unchanged', () async {
+        final result = await row({
+          'target': {
+            'kind': 'event',
+            'eventId': ' e1 ',
+            'occurrenceId': ' o1 ',
+          },
+        });
+
+        expect(
+          result.target,
+          const ServerEventTarget(' e1 ', occurrenceId: ' o1 '),
+        );
+      });
+
+      const required = [
+        {'kind': 'game', 'gameId': 'g1'},
+        {'kind': 'event', 'eventId': 'e1'},
+        {'kind': 'household', 'householdId': 'h1'},
+        {'kind': 'householdInvites', 'householdId': 'h1', 'inviteId': 'i1'},
+        {'kind': 'receivedInvite', 'inviteId': 'i1'},
+        {'kind': 'dataGateway', 'gatewayId': 'd1'},
+      ];
+
+      for (final complete in required) {
+        for (final id in complete.keys.where((key) => key != 'kind')) {
+          test(
+            'a target without a required id is dropped: '
+            '${complete['kind']} $id',
+            () async {
+              // Whole, it reads, so what drops it below is the id alone.
+              expect((await row({'target': complete})).target, isNotNull);
+
+              for (final bad in <Map<String, Object?>>[
+                {...complete}..remove(id),
+                for (final value in <Object?>[null, '', '  ', 4])
+                  {...complete, id: value},
+              ]) {
+                final result = await row({'message': message, 'target': bad});
+
+                expect(result.id, 'n1', reason: '$bad');
+                expect(result.target, isNull, reason: '$bad');
+                expect(result.message, isNotNull, reason: '$bad');
+              }
+            },
+          );
+        }
+      }
+
+      test("an optional id that can't be read is left out", () async {
+        for (final value in <Object?>[null, '', '  ', 4]) {
+          final noOccurrence = await row({
+            'target': {
+              'kind': 'event',
+              'eventId': 'e1',
+              'occurrenceId': value,
+              'nominationId': 'm1',
+            },
+          });
+          final noNomination = await row({
+            'target': {
+              'kind': 'event',
+              'eventId': 'e1',
+              'occurrenceId': 'o1',
+              'nominationId': value,
+            },
+          });
+          final noEvent = await row({
+            'target': {
+              'kind': 'receivedInvite',
+              'inviteId': 'i1',
+              'eventId': value,
+              'householdId': 'h1',
+            },
+          });
+          final noHousehold = await row({
+            'target': {
+              'kind': 'receivedInvite',
+              'inviteId': 'i1',
+              'eventId': 'e1',
+              'householdId': value,
+            },
+          });
+
+          expect(
+            noOccurrence.target,
+            const ServerEventTarget('e1', nominationId: 'm1'),
+            reason: '$value',
+          );
+          expect(
+            noNomination.target,
+            const ServerEventTarget('e1', occurrenceId: 'o1'),
+            reason: '$value',
+          );
+          expect(
+            noEvent.target,
+            const ServerReceivedInviteTarget('i1', householdId: 'h1'),
+            reason: '$value',
+          );
+          expect(
+            noHousehold.target,
+            const ServerReceivedInviteTarget('i1', eventId: 'e1'),
+            reason: '$value',
+          );
+        }
+      });
+
+      test("a field it doesn't know is ignored", () async {
+        final result = await row({
+          'target': {'kind': 'game', 'gameId': 'g1', 'tab': 'x'},
+        });
+
+        expect(result.target, const ServerGameTarget('g1'));
+      });
+    });
+
     test(
       'a nextCursor that is not a string fails the page as '
       'NotificationPermanentException',
@@ -599,6 +904,144 @@ void main() {
         }
       },
     );
+  });
+
+  group('logging', () {
+    late List<LogRecord> records;
+
+    setUp(() {
+      records = <LogRecord>[];
+      final previousLevel = Logger.root.level;
+      Logger.root.level = Level.ALL;
+      final subscription = Logger.root.onRecord.listen(records.add);
+      addTearDown(() async {
+        Logger.root.level = previousLevel;
+        await subscription.cancel();
+      });
+    });
+
+    // Each read that leaves entries out, by the name the log gives it. It
+    // answers the ids it kept.
+    final reads = <String, Future<List<String>> Function(List<Object?>)>{
+      'page': (entries) async {
+        final remote = answering(
+          jsonEncode({
+            'notifications': entries,
+            'pagination': {'limit': 25, 'hasMore': false, 'nextCursor': null},
+          }),
+        );
+        return [for (final n in (await remote.fetchPage()).items) n.id];
+      },
+      'unread': (entries) async {
+        final remote = answering(jsonEncode(entries));
+        return [for (final n in await remote.fetchUnread()) n.id];
+      },
+    };
+
+    for (final MapEntry(key: list, value: read) in reads.entries) {
+      group('$list:', () {
+        test(
+          'one warning a read, with each position and reason in it',
+          () async {
+            await read([
+              _entry('n1'),
+              _entry('n2')..remove('id'),
+              _entry('n3')..['type'] = 3,
+              _entry('n4')..['createdAt'] = 'last week',
+              7,
+            ]);
+
+            final record = records.single;
+            expect(record.loggerName, 'bge.network.notifications');
+            expect(record.level, Level.WARNING);
+            expect(
+              record.message,
+              'Left out notifications that could not be read',
+            );
+            expect(record.error, isNull);
+            expect(record.stackTrace, isNull);
+            expect(LogRecordFormatter.contextOf(record), {
+              'list': list,
+              'leftOut': [
+                {'position': 1, 'reason': 'no readable id'},
+                {'position': 2, 'reason': 'no readable type'},
+                {'position': 3, 'reason': 'no readable createdAt'},
+                {'position': 4, 'reason': 'not an object'},
+              ],
+            });
+          },
+        );
+
+        // `MailTestBloc` reads the unread list every few seconds, and the
+        // breadcrumbs a report carries hold 100 records.
+        test('one warning for each read, however many it left out', () async {
+          final entries = [
+            for (var i = 0; i < 5; i++) _entry('n$i')..remove('createdAt'),
+          ];
+          for (var i = 0; i < 3; i++) {
+            await read(entries);
+          }
+
+          expect(records, hasLength(3));
+        });
+
+        test('an entry left out, with the first reason that applies', () async {
+          await read([
+            <String, Object?>{},
+            {'id': 'n1'},
+            {'id': 'n2', 'type': 'MailTestResult'},
+          ]);
+
+          final leftOut =
+              LogRecordFormatter.contextOf(records.single)!['leftOut']
+                  as List<Object?>;
+          expect(
+            [for (final e in leftOut) (e! as Map<String, Object?>)['reason']],
+            ['no readable id', 'no readable type', 'no readable createdAt'],
+          );
+        });
+
+        test('an entry left out, without anything the server sent', () async {
+          final payload = {'name': 'Ana', 'email': 'ana@example.com'};
+          await read([
+            for (final field in ['id', 'type', 'createdAt'])
+              _entry('n1')
+                ..['payload'] = payload
+                ..remove(field),
+            // The entry is itself text, and a bad field that holds some.
+            'Ana',
+            'ana@example.com',
+            _entry('n2')..['id'] = ['Ana', 'ana@example.com'],
+            _entry('n3')..['type'] = ['Ana', 'ana@example.com'],
+            _entry('n4')..['createdAt'] = 'Ana ana@example.com',
+          ]);
+
+          final leftOut =
+              LogRecordFormatter.contextOf(records.single)!['leftOut']
+                  as List<Object?>;
+          expect(leftOut, hasLength(8));
+          for (final record in records) {
+            final logged =
+                '${record.message} ${LogRecordFormatter.contextOf(record)} '
+                '${record.error}';
+            expect(logged, isNot(contains('Ana')));
+            expect(logged, isNot(contains('ana@example.com')));
+          }
+        });
+
+        test('nothing for an entry that is kept', () async {
+          final kept = await read([
+            _entry('n1'),
+            _entry('n2')..['payload'] = null,
+            _entry('n3')..['message'] = 4,
+            _entry('n4')..['target'] = {'kind': 'spaceship'},
+          ]);
+
+          expect(kept, ['n1', 'n2', 'n3', 'n4']);
+          expect(records, isEmpty);
+        });
+      });
+    }
   });
 
   group('fetchUnreadCount', () {

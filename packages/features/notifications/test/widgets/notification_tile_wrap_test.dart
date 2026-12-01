@@ -6,6 +6,8 @@ import 'package:notifications/l10n/notifications_localizations_en.dart';
 import 'package:notifications/notifications.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
+import '../support/harness.dart';
+
 /// A notification row on the smallest phone at the largest text (#475).
 ///
 /// A file of its own because it loads the display typeface, which then draws
@@ -34,11 +36,15 @@ void main() {
       ),
     ),
     (
-      'a plain row',
+      'a row that opens nothing',
       NotificationPresentation(icon: Icons.notifications_none, title: title),
     ),
+    (
+      "a row in the server's text, with nowhere to break (#1159)",
+      presentNotification(l10n, unbrokenServerText('a')),
+    ),
   ]) {
-    testWidgets('$name: a long household name wraps at 320dp and 2.0 text '
+    testWidgets('$name: a long title and quote wrap at 320dp and 2.0 text '
         'without overflow', (tester) async {
       useViewSize(tester, const Size(320, 640));
       tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -69,47 +75,55 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(
         MediaQuery.textScalerOf(
-          tester.element(find.text(title)),
+          tester.element(find.text(presentation.title)),
         ).scale(10),
         20,
         reason: 'the row is drawn at 2.0 text',
       );
 
-      final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
-      // Wrapped, not cut: every line laid out, every glyph inside the row.
-      expect(paragraph.didExceedMaxLines, isFalse);
-      final screen = Offset.zero & const Size(320, 640);
-      final rect = tester.getRect(find.text(title));
-      expect(rect.left, greaterThanOrEqualTo(screen.left));
-      expect(rect.right, lessThanOrEqualTo(screen.right));
-      expect(
-        paragraph.getMaxIntrinsicWidth(double.infinity),
-        greaterThan(paragraph.size.width),
-        reason: 'the name is longer than a line, so it has to wrap',
-      );
-      // And it did: its glyphs sit on more than one line, every one inside
-      // the title's box. One line cut at the edge would have one top. The
-      // space a line breaks at may hang past the edge, so only the glyphs
-      // that draw are measured.
-      final text = paragraph.text.toPlainText();
-      final glyphs = [
-        for (var i = 0; i < text.length; i++)
-          if (text[i].trim().isNotEmpty)
-            ...paragraph.getBoxesForSelection(
-              TextSelection(baseOffset: i, extentOffset: i + 1),
-            ),
-      ];
-      expect(
-        {for (final box in glyphs) box.top}.length,
-        greaterThan(1),
-        reason: 'the title is drawn on more than one line',
-      );
-      for (final box in glyphs) {
-        expect(
-          box.right,
-          lessThanOrEqualTo(paragraph.size.width + 0.01),
-          reason: 'a glyph is drawn past the edge',
+      // The title and the quote: wrapped, not cut, with every line laid out
+      // and every glyph inside the row.
+      for (final words in [presentation.title, ?presentation.quote]) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text(words),
         );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        final rect = tester.getRect(find.text(words));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(320));
+        expect(
+          paragraph.getMaxIntrinsicWidth(double.infinity),
+          greaterThan(paragraph.size.width),
+          reason: '"$words" is longer than a line, so it has to wrap',
+        );
+        // And it did: its glyphs sit on more than one line, every one inside
+        // its box. One line cut at the edge would have one top. The space a
+        // line breaks at may hang past the edge, so only the glyphs that draw
+        // are measured.
+        final glyphs = [
+          for (var i = 0; i < words.length; i++)
+            if (words[i].trim().isNotEmpty)
+              ...paragraph.getBoxesForSelection(
+                TextSelection(baseOffset: i, extentOffset: i + 1),
+              ),
+        ];
+        expect(
+          {for (final box in glyphs) box.top}.length,
+          greaterThan(1),
+          reason: '"$words" is drawn on more than one line',
+        );
+        for (final box in glyphs) {
+          expect(
+            box.left,
+            greaterThanOrEqualTo(0),
+            reason: 'a glyph is drawn past the edge',
+          );
+          expect(
+            box.right,
+            lessThanOrEqualTo(paragraph.size.width + 0.01),
+            reason: 'a glyph is drawn past the edge',
+          );
+        }
       }
 
       // Every line of the row, the quote's and the button's included.

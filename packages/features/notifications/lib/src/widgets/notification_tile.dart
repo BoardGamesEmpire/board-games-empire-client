@@ -12,8 +12,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// own words, when it has them, and when it arrived.
 ///
 /// A row whose presentation has a target is one tap target, and a tap runs
-/// [onOpen], online or not. A plain row opens nothing: while unread it offers
-/// a "Mark read" button under it, which runs [onMarkRead], and once read it
+/// [onOpen], online or not. A row that opens nothing offers a "Mark read"
+/// button under it while unread, which runs [onMarkRead], and once read it
 /// offers nothing. Marking read is a direct write: offline the button is
 /// disabled and says why.
 ///
@@ -54,7 +54,8 @@ class NotificationTile extends StatelessWidget {
   /// target.
   final VoidCallback onOpen;
 
-  /// Marks a plain row read. Null disables its "Mark read" button.
+  /// Marks a row that opens nothing read. Null disables its "Mark read"
+  /// button.
   final VoidCallback? onMarkRead;
 
   /// The most lines the quote takes, cut with an ellipsis, as in the

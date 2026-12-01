@@ -1,10 +1,49 @@
 import 'package:flutter/material.dart';
+import 'package:models/domain.dart';
 import 'package:notifications/l10n/notifications_localizations.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// The reason the shell gives a control that waits for a connection.
 const onlineOnlyCopy = "Available when you're online";
+
+/// What the server says of a notification this version can't word (#1159).
+const serverMessage = NotificationMessage(
+  title: 'Something new happened',
+  body: 'More about it.',
+);
+
+/// A notification of a kind this version can't word, in the server's text,
+/// that opens what [target] names, or nothing (#1159).
+UserNotification serverText(
+  String id, {
+  NotificationMessage message = serverMessage,
+  ServerNotificationTarget? target,
+}) => UserNotification(
+  id: id,
+  type: 'SomethingNew',
+  payload: const {},
+  read: false,
+  createdAt: DateTime.utc(2026, 11, 25, 12),
+  message: message,
+  target: target,
+);
+
+/// [serverText] with [unbrokenTitle] and [unbrokenBody].
+UserNotification unbrokenServerText(
+  String id, {
+  ServerNotificationTarget? target,
+}) => serverText(
+  id,
+  message: NotificationMessage(title: unbrokenTitle, body: unbrokenBody),
+  target: target,
+);
+
+/// A title with nowhere to break but between any two letters.
+final String unbrokenTitle = 't' * 200;
+
+/// A body with nowhere to break but between any two letters.
+final String unbrokenBody = 'b' * 200;
 
 /// [child] under the app's theme, this feature's strings and a connectivity
 /// scope that is [offline] or not, as the shell hosts a screen.

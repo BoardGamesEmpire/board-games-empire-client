@@ -9,8 +9,8 @@ String? nonBlankString(Map<String, Object?> payload, String key) {
 }
 
 /// Whether [payload]'s [key] holds something other than null or a string: a
-/// payload the server wouldn't send, which is a plain row, not the wording for
-/// a null.
+/// payload the server wouldn't send. The row isn't worded, where a null would
+/// be.
 bool isWrongType(Map<String, Object?> payload, String key) {
   final value = payload[key];
   return value != null && value is! String;

@@ -5,14 +5,17 @@ import 'package:notifications/src/presentation/data_gateway_presenter.dart';
 import 'package:notifications/src/presentation/event_presenter.dart';
 import 'package:notifications/src/presentation/household_presenter.dart';
 import 'package:notifications/src/presentation/notification_presentation.dart';
+import 'package:notifications/src/presentation/server_target.dart';
 import 'package:notifications/src/presentation/username_variant_presenter.dart';
 
 /// Words [notification] for its row (#475). Never throws.
 ///
-/// A type this version doesn't know, or a payload missing a field the
-/// wording needs, gives a plain row: the server sends new kinds of
-/// notification before the client knows them, and one it can't read must
-/// never fail the list.
+/// A type the app words keeps its own wording, icon and target. One this
+/// version doesn't know, or whose payload is missing a field the wording
+/// needs, shows the server's own text and opens what the server says it's
+/// about (#1159), where the server sent them and the app has somewhere to
+/// open. The server sends new kinds of notification before the client knows
+/// them, and one the client can't read must never fail the list.
 NotificationPresentation presentNotification(
   NotificationsLocalizations l10n,
   UserNotification notification,
@@ -101,11 +104,23 @@ NotificationPresentation presentNotification(
     'UsernameVariantAssigned' => presentUsernameVariantAssigned(l10n, payload),
     _ => null,
   };
-  return presentation ?? _plain(l10n);
+  return presentation ?? _fallback(l10n, notification);
 }
 
-NotificationPresentation _plain(NotificationsLocalizations l10n) =>
-    NotificationPresentation(
-      icon: Icons.notifications_none,
-      title: l10n.notificationUnknownTitle,
-    );
+/// The row for a notification the app can't word: the server's text as it
+/// came, and what the server says it's about (#1159). Each is read without
+/// the other. With no text the title says the app can't show it, and with no
+/// target, or one the app doesn't open, the row opens nothing.
+NotificationPresentation _fallback(
+  NotificationsLocalizations l10n,
+  UserNotification notification,
+) {
+  final message = notification.message;
+  final target = notification.target;
+  return NotificationPresentation(
+    icon: Icons.notifications_none,
+    title: message?.title ?? l10n.notificationUnknownTitle,
+    quote: message?.body,
+    target: target == null ? null : notificationTargetFor(target),
+  );
+}
