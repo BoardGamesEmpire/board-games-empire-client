@@ -39,10 +39,6 @@ ServerIdentity _identityWithTwoProviders() => testServerIdentity().copyWith(
   strategies: [testEmailAndPasswordStrategy(), kOidcStrategy, _keycloak],
 );
 
-/// A server that offers providers and no email form.
-ServerIdentity _providersOnly() =>
-    testServerIdentity().copyWith(strategies: const [kOidcStrategy]);
-
 /// A display name long enough to wrap at 320dp and 2.0 text.
 const _longName = OidcStrategy(
   providerId: 'corp-sso',
@@ -334,7 +330,7 @@ void main() {
         'exists)', (tester) async {
       await pumpScreen(
         tester,
-        identity: _providersOnly(),
+        identity: testIdentityWithProvidersOnly(),
       );
       states.add(
         const AuthFailureProviderSignIn(ProviderSignInFailureReason.generic),
@@ -394,7 +390,7 @@ void main() {
     // ended in this tab only says why (#541).
     testWidgets('an OIDC-only server shows that a session did not start '
         '(#541)', (tester) async {
-      await pumpScreen(tester, identity: _providersOnly());
+      await pumpScreen(tester, identity: testIdentityWithProvidersOnly());
       // As the bloc lands it: unauthenticated first.
       states
         ..add(const AuthLoading())
@@ -427,7 +423,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(_banner, findsNothing, reason: 'sanity: on the form');
 
-      await tester.pumpWidget(_wrap(_screen(_providersOnly()), bloc));
+      await tester.pumpWidget(
+        _wrap(_screen(testIdentityWithProvidersOnly()), bloc),
+      );
       await tester.pumpAndSettle();
 
       expect(
@@ -882,13 +880,7 @@ void main() {
     late MockAuthRepository repo;
     late Completer<ProviderSignInOutcome> attempt;
 
-    setUp(() {
-      repo = MockAuthRepository();
-      when(repo.watchAuthState).thenAnswer((_) => const Stream.empty());
-      when(() => repo.providerSignInAvailability)
-          .thenReturn(const ProviderSignInAvailable());
-      when(repo.endSessionHere).thenAnswer((_) async => SessionEndScope.here);
-    });
+    setUp(() => repo = repositoryEndingSessionsHere());
 
     /// Pumps the screen over a real bloc. Each attempt waits on [attempt]
     /// unless [failFast], when it fails with a network refusal at once.
@@ -913,20 +905,13 @@ void main() {
       await tester.pumpWidget(
         MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
-          child: MaterialApp(
-            theme: BgeTheme.light(),
-            localizationsDelegates: AuthLocalizations.localizationsDelegates,
-            supportedLocales: AuthLocalizations.supportedLocales,
-            // `create`, as the router provides it: the provider closes the
-            // bloc when the tree goes.
-            home: BlocProvider<AuthBloc>(
-              create: (_) => AuthBloc(authRepository: repo),
-              child: AuthScreen(
-                identity: identity ?? testIdentityWithOidc(),
-                serverDisplayName: 'Test BGE Server',
-                unsentChangesCount: unsentChangesCount,
-              ),
+          child: wrapWithRealBloc(
+            AuthScreen(
+              identity: identity ?? testIdentityWithOidc(),
+              serverDisplayName: 'Test BGE Server',
+              unsentChangesCount: unsentChangesCount,
             ),
+            repo,
           ),
         ),
       );
@@ -985,7 +970,7 @@ void main() {
     for (final (name, identity, key) in [
       (
         'the provider section',
-        _providersOnly(),
+        testIdentityWithProvidersOnly(),
         AuthScreen.providerFailureBannerKey,
       ),
       ('the form', testIdentityWithOidc(), AuthScreen.failureBannerKey),

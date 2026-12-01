@@ -35,30 +35,6 @@ Widget _wrap(Widget child, MockAuthBloc bloc, {ThemeData? theme}) =>
       home: BlocProvider<AuthBloc>.value(value: bloc, child: child),
     );
 
-/// [child] over a real bloc, where what matters is what reaches the screen
-/// and when. `create`, as the router provides it: the provider closes the
-/// bloc when the tree goes, without the test awaiting a close that never
-/// settles under the fake-async zone.
-Widget _wrapReal(Widget child, AuthRepository repository) => MaterialApp(
-  theme: BgeTheme.light(),
-  localizationsDelegates: AuthLocalizations.localizationsDelegates,
-  supportedLocales: AuthLocalizations.supportedLocales,
-  home: BlocProvider<AuthBloc>(
-    create: (_) => AuthBloc(authRepository: repository),
-    child: child,
-  ),
-);
-
-/// A repository for [_wrapReal] whose session ends in this tab only (#541).
-MockAuthRepository _repository() {
-  final repo = MockAuthRepository();
-  when(repo.watchAuthState).thenAnswer((_) => const Stream.empty());
-  when(() => repo.providerSignInAvailability)
-      .thenReturn(const ProviderSignInAvailable());
-  when(repo.endSessionHere).thenAnswer((_) async => SessionEndScope.here);
-  return repo;
-}
-
 AuthScreen _screen(ServerIdentity identity) =>
     AuthScreen(identity: identity, serverDisplayName: 'Test BGE Server');
 
@@ -1160,7 +1136,7 @@ void main() {
 
       testWidgets('shows below an unsent-changes notice, which stays when a '
           'sign-in retires it', (tester) async {
-        final repo = _repository();
+        final repo = repositoryEndingSessionsHere();
         final signIn = Completer<AuthResponse>();
         when(
           () => repo.signIn(
@@ -1169,7 +1145,7 @@ void main() {
           ),
         ).thenAnswer((_) => signIn.future);
         await tester.pumpWidget(
-          _wrapReal(
+          wrapWithRealBloc(
             AuthScreen(
               identity: testServerIdentity(),
               serverDisplayName: 'Test BGE Server',
@@ -1208,9 +1184,9 @@ void main() {
       });
 
       testWidgets('retires when the user edits a field', (tester) async {
-        final repo = _repository();
+        final repo = repositoryEndingSessionsHere();
         await tester.pumpWidget(
-          _wrapReal(_screen(testServerIdentity()), repo),
+          wrapWithRealBloc(_screen(testServerIdentity()), repo),
         );
         tester
             .element(find.byType(LoginForm))
@@ -1235,7 +1211,7 @@ void main() {
         // signing up", and announce itself as new. A real bloc, because the
         // mock only records that the clear was dispatched — what matters is
         // that it lands before the next frame.
-        final repo = _repository();
+        final repo = repositoryEndingSessionsHere();
         when(
           () => repo.signIn(
             email: any(named: 'email'),
@@ -1243,7 +1219,7 @@ void main() {
           ),
         ).thenThrow(const AuthInvalidCredentialsException());
         await tester.pumpWidget(
-          _wrapReal(_screen(testServerIdentity()), repo),
+          wrapWithRealBloc(_screen(testServerIdentity()), repo),
         );
         await tester.enterText(
           find.byType(TextField).at(0),
@@ -1573,9 +1549,7 @@ void main() {
         'session that did not start, providers only',
         build: screenIn(
           const AuthFailureSessionNotStarted(),
-          identity: testServerIdentity().copyWith(
-            strategies: const [kOidcStrategy],
-          ),
+          identity: testIdentityWithProvidersOnly(),
         ),
       );
 
