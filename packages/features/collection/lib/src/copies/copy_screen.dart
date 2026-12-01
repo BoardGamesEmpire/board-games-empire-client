@@ -6,6 +6,7 @@ import 'package:game_collection/l10n/game_collection_localizations.dart';
 import 'package:game_collection/src/copies/condition_label.dart';
 import 'package:game_collection/src/copies/copy_bloc.dart';
 import 'package:game_collection/src/copies/copy_event.dart';
+import 'package:game_collection/src/copies/copy_form_sheet.dart';
 import 'package:game_collection/src/copies/copy_state.dart';
 import 'package:game_collection/src/copies/edition_label.dart';
 import 'package:game_collection/src/entry/held_button.dart';
@@ -17,6 +18,7 @@ import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:models/domain.dart';
+import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
@@ -40,20 +42,38 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// says why under it and as its hint. It keeps the user's place through both
 /// (`BgeOnlineOnly`).
 ///
+/// While an edit is on its way, its sheet dismissed, both stay in place but do
+/// nothing, and Edit says "Saving…".
+///
+/// ## What it says
+///
+/// An edit that lands is said here, in a SnackBar on the messenger above the
+/// route; one that changed nothing says nothing. A failed edit is the open
+/// sheet's to show. One that fails after its sheet was dismissed, or after the
+/// page was left, is said here, so it is never silent. Nothing is said once
+/// [session] has ended (#694). The page holds its bloc until an edit under way
+/// has settled, as the entry's does.
+///
 /// ## A copy that goes
 ///
 /// A copy that isn't there, whether it goes while the page is open or never
 /// was, shows the gone state, with a way back to the entry. The page doesn't
 /// leave on its own: it says why the copy went. The ids it follows are
 /// [CopyBloc]'s.
+///
+/// An edit of a copy the server no longer has closes its sheet onto that state,
+/// which says it once, with the focus on the way back.
 class CopyScreen extends StatefulWidget {
   const CopyScreen({
     required this.repository,
+    required this.remote,
     required this.sender,
     required this.session,
     required this.entryId,
     required this.copyId,
     this.hydration,
+    this.confirmSession,
+    this.refresh,
     super.key,
   });
 
@@ -85,6 +105,9 @@ class CopyScreen extends StatefulWidget {
   /// throws.
   final GameCollectionRepository repository;
 
+  /// The server's collection client, which an edit goes to.
+  final GameCollectionRemoteDataSource remote;
+
   /// Sends what the page queues at once, as every write that queues does.
   final SyncOperationSender sender;
 
@@ -107,12 +130,40 @@ class CopyScreen extends StatefulWidget {
   /// none. Read once, when the screen is first built.
   final Stream<Hydration>? hydration;
 
+  /// Whether the session is still the user's (#432), asked before an edit goes
+  /// out. Null, as on native, is always yes.
+  final Future<bool> Function()? confirmSession;
+
+  /// Reads the collection again after an edit, in a pass that starts after the
+  /// call, or null where the composition runs none.
+  final Future<void> Function()? refresh;
+
   @override
   State<CopyScreen> createState() => _CopyScreenState();
 }
 
 class _CopyScreenState extends State<CopyScreen> {
+  /// Held here rather than by a `BlocProvider`, which would close it with the
+  /// route: an edit still under way then would never say how it ended. See
+  /// [dispose].
   late final CopyBloc _bloc;
+
+  /// The lease [widget] had when the bloc was made, beside the repository it
+  /// came from: [dispose] can't trust a later build's.
+  late final SessionLease _session;
+
+  /// The messenger above the route, which says a bar only while [_session] is
+  /// live, and this page's strings, captured while the page is mounted: an
+  /// outcome that settles after it is gone is said with them.
+  late final SessionMessenger _messenger = SessionMessenger(
+    sessionIsLive: () => _session.isLive,
+  );
+  late GameCollectionLocalizations _l10n;
+
+  /// Whether the edit sheet is open, or about to be: from Edit's press until
+  /// the sheet starts to close. A save that fails meanwhile is the sheet's to
+  /// show.
+  bool _editing = false;
 
   /// Round Edit and Remove: whether either has the focus as they go.
   final FocusNode _actionsFocus = FocusNode(
@@ -126,25 +177,99 @@ class _CopyScreenState extends State<CopyScreen> {
   @override
   void initState() {
     super.initState();
+    _session = widget.session;
     _bloc = CopyBloc(
       repository: widget.repository,
+      remote: widget.remote,
       entryId: widget.entryId,
       copyId: widget.copyId,
       hydration: widget.hydration,
+      confirmSession: widget.confirmSession,
+      refresh: widget.refresh,
     );
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger.attach(context);
+    _l10n = GameCollectionLocalizations.of(context);
+  }
+
+  @override
   void dispose() {
-    unawaited(_bloc.close());
+    // Left with an edit under way: it settles, is said while the session
+    // lives, and the bloc closes then.
+    unawaited(
+      closeWhenSettled<CopyState>(
+        current: _bloc.state,
+        states: _bloc.stream,
+        underWay: (state) => state.action == CopyAction.saving,
+        outcomeOf: _outcomeOf,
+        say: _messenger.say,
+        close: _bloc.close,
+      ),
+    );
     _actionsFocus.dispose();
     _backFocus.dispose();
     super.dispose();
   }
 
-  void _edit() {}
+  String? _outcomeOf(CopyState state) => switch (state.action) {
+    CopyAction.saved => state.changed ? _l10n.collectionEntrySaved : null,
+    CopyAction.saveFailed => _l10n.editCollectionFailedTitle,
+    CopyAction.idle || CopyAction.saving => null,
+  };
+
+  Future<void> _edit() async {
+    // A second press before the sheet is up, while its currency is read.
+    if (_editing) return;
+    _editing = true;
+    try {
+      await showEditCopySheet(
+        context,
+        bloc: _bloc,
+        repository: widget.repository,
+      );
+    } finally {
+      _editing = false;
+    }
+    // Edit went while the sheet had the focus, so there is nothing for it to
+    // go back to. It goes to what the page focused before Edit, if anything,
+    // which is no choice of the user's.
+    if (!mounted || _bloc.state.view != CopyView.gone) return;
+    handFocusOnAfterFrame(
+      context,
+      to: () => _backFocus,
+      untouched: FocusScope.of(context, createDependency: false).focusedChild,
+    );
+  }
 
   void _remove() {}
+
+  void _onAction(BuildContext context, CopyState state) {
+    // Popped or removed, and mounted only for its exit: the user has left, so
+    // what settles now is said as it would be once the page had gone (#464).
+    if (ModalRoute.isActiveOf(context) == false) {
+      _messenger.say(_outcomeOf(state));
+      return;
+    }
+    switch (state.action) {
+      case CopyAction.idle || CopyAction.saving:
+        return;
+      case CopyAction.saveFailed when _editing:
+        // The open sheet shows it.
+        return;
+      case CopyAction.saveFailed when state.failure == CopyEditFailure.gone:
+        // The gone state says it.
+        return;
+      case CopyAction.saved || CopyAction.saveFailed:
+        _messenger.say(_outcomeOf(state));
+        // Each outcome is said once. Cleared, the next one is a change the
+        // listener sees, even when it equals this one.
+        _bloc.add(const CopyActionCleared());
+    }
+  }
 
   /// Back to the entry, which is under this page however it was opened. It may
   /// have moved to another id, so it is not named.
@@ -163,44 +288,56 @@ class _CopyScreenState extends State<CopyScreen> {
 
     return BlocProvider<CopyBloc>.value(
       value: _bloc,
-      child: BlocConsumer<CopyBloc, CopyState>(
-        listenWhen: (previous, current) =>
-            previous.view != current.view && current.view == CopyView.gone,
-        listener: _onGone,
-        builder: (context, state) => BgePage(
-          title: Text(l10n.collectionCopyTitle),
-          // A message is centred; the copy starts at the top.
-          centerVertically: state.view != CopyView.ready,
-          child: switch (state.view) {
-            CopyView.loading => Center(
-              child: BgeLoadingState(
-                key: CopyScreen.loadingKey,
-                label: l10n.collectionCopyLoading,
+      child: MultiBlocListener(
+        listeners: [
+          BlocListener<CopyBloc, CopyState>(
+            listenWhen: (previous, current) =>
+                previous.view != current.view && current.view == CopyView.gone,
+            listener: _onGone,
+          ),
+          BlocListener<CopyBloc, CopyState>(
+            listenWhen: (previous, current) =>
+                previous.action != current.action,
+            listener: _onAction,
+          ),
+        ],
+        child: BlocBuilder<CopyBloc, CopyState>(
+          builder: (context, state) => BgePage(
+            title: Text(l10n.collectionCopyTitle),
+            // A message is centred; the copy starts at the top.
+            centerVertically: state.view != CopyView.ready,
+            child: switch (state.view) {
+              CopyView.loading => Center(
+                child: BgeLoadingState(
+                  key: CopyScreen.loadingKey,
+                  label: l10n.collectionCopyLoading,
+                ),
               ),
-            ),
-            CopyView.gone => _Gone(
-              title: state.item?.title,
-              backFocus: _backFocus,
-              onBack: _back,
-            ),
-            CopyView.error => BgeErrorState(
-              key: CopyScreen.errorKey,
-              retryKey: CopyScreen.retryKey,
-              icon: Icons.error_outline,
-              title: l10n.collectionCopyError,
-              body: l10n.collectionCopyErrorBody,
-              retryLabel: l10n.collectionCopyRetry,
-              onRetry: () => _bloc.add(const CopyRetried()),
-            ),
-            // A ready view always has both.
-            CopyView.ready => _Copy(
-              copy: state.copy!,
-              item: state.item!,
-              actionsFocus: _actionsFocus,
-              onEdit: _edit,
-              onRemove: _remove,
-            ),
-          },
+              CopyView.gone => _Gone(
+                title: state.item?.title,
+                backFocus: _backFocus,
+                onBack: _back,
+              ),
+              CopyView.error => BgeErrorState(
+                key: CopyScreen.errorKey,
+                retryKey: CopyScreen.retryKey,
+                icon: Icons.error_outline,
+                title: l10n.collectionCopyError,
+                body: l10n.collectionCopyErrorBody,
+                retryLabel: l10n.collectionCopyRetry,
+                onRetry: () => _bloc.add(const CopyRetried()),
+              ),
+              // A ready view always has both.
+              CopyView.ready => _Copy(
+                copy: state.copy!,
+                item: state.item!,
+                saving: state.action == CopyAction.saving,
+                actionsFocus: _actionsFocus,
+                onEdit: () => unawaited(_edit()),
+                onRemove: _remove,
+              ),
+            },
+          ),
         ),
       ),
     );
@@ -265,6 +402,7 @@ class _Copy extends StatelessWidget {
   const _Copy({
     required this.copy,
     required this.item,
+    required this.saving,
     required this.actionsFocus,
     required this.onEdit,
     required this.onRemove,
@@ -272,6 +410,10 @@ class _Copy extends StatelessWidget {
 
   final CollectionCopy copy;
   final GameCollectionListItem item;
+
+  /// Whether an edit is on its way.
+  final bool saving;
+
   final FocusNode actionsFocus;
   final VoidCallback onEdit;
   final VoidCallback onRemove;
@@ -353,6 +495,7 @@ class _Copy extends StatelessWidget {
           includeSemantics: false,
           child: _Actions(
             unsynced: copy.isLocalOnly,
+            saving: saving,
             onEdit: onEdit,
             onRemove: onRemove,
           ),
@@ -503,12 +646,16 @@ class _Note extends StatelessWidget {
 class _Actions extends StatelessWidget {
   const _Actions({
     required this.unsynced,
+    required this.saving,
     required this.onEdit,
     required this.onRemove,
   });
 
   /// Whether the server has yet to get the copy, so it can't be edited there.
   final bool unsynced;
+
+  /// Whether an edit is on its way, when neither does anything.
+  final bool saving;
 
   final VoidCallback onEdit;
   final VoidCallback onRemove;
@@ -529,13 +676,16 @@ class _Actions extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             BgeOnlineOnly(
-              enabled: !unsynced,
+              // Saving, it is drawn muted, and the text-contrast check reads
+              // this node's flags rather than the inert button's.
+              enabled: !unsynced && !saving,
               child: Semantics(
                 hint: unsynced ? reason : null,
-                child: OutlinedButton(
-                  key: CopyScreen.editKey,
+                child: _edit(
+                  context,
+                  // Disabled by the connection or the copy, and inert by its
+                  // own press.
                   onPressed: offline || unsynced ? null : onEdit,
-                  child: Text(l10n.collectionCopyEdit),
                 ),
               ),
             ),
@@ -556,9 +706,28 @@ class _Actions extends StatelessWidget {
           buttonKey: CopyScreen.removeKey,
           label: l10n.collectionCopyRemove,
           outlined: true,
-          onPressed: onRemove,
+          onPressed: saving ? null : onRemove,
         ),
       ],
+    );
+  }
+
+  Widget _edit(BuildContext context, {required VoidCallback? onPressed}) {
+    final l10n = GameCollectionLocalizations.of(context);
+    final label = saving
+        ? l10n.editCollectionInProgress
+        : l10n.collectionCopyEdit;
+    return BgeInertButton(
+      inert: saving,
+      label: label,
+      onPressed: onPressed,
+      builder: (context, focusNode, onPressed) => OutlinedButton(
+        key: CopyScreen.editKey,
+        focusNode: focusNode,
+        style: saving ? HeldButton.heldStyle(context, outlined: true) : null,
+        onPressed: onPressed,
+        child: Text(label),
+      ),
     );
   }
 }

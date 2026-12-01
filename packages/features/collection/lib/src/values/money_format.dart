@@ -70,6 +70,11 @@ String? amountForEditing(Money money, String locale) {
       : '$digits${symbols.DECIMAL_SEP}${_localDigits(fraction, symbols)}';
 }
 
+/// The mark [locale] writes before an amount's decimals, for a field to name
+/// where [parseAmount] refused what was typed (#1134).
+String decimalSeparatorOf(String locale) =>
+    NumberFormat.decimalPattern(_verifiedLocale(locale)).symbols.DECIMAL_SEP;
+
 /// The amount [text] says, in [currency]'s minor units, or null when it does
 /// not say one for certain (#1134).
 ///

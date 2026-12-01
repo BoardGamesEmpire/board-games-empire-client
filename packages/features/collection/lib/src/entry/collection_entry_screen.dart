@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
 import 'package:game_collection/src/copies/copies_section.dart';
+import 'package:game_collection/src/copies/copy_form_sheet.dart';
 import 'package:game_collection/src/entry/collection_entry_bloc.dart';
 import 'package:game_collection/src/entry/collection_entry_event.dart';
 import 'package:game_collection/src/entry/collection_entry_state.dart';
@@ -65,7 +66,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// The screen holds its bloc, not a `BlocProvider`. One left while a save or
 /// a removal is under way keeps the bloc until it settles, says the outcome
 /// over the page the user went to (a failure too), and then closes it, as
-/// #45's dismissed add does, through `closeWhenSettled`. One that settles
+/// #45's dismissed add does, through `closeWhenSettled`. A copy added from here
+/// is its sheet's own to say ([showAddCopySheet], #1134), and neither holds
+/// Edit and Remove nor is held by them, save that a removal under way holds
+/// "Add a copy". One that settles
 /// while the route is still on its way out is said the same way, and
 /// nothing else is done. No outcome is said once [session] has ended,
 /// whether the screen is gone or still leaving: it is no news to whoever
@@ -168,6 +172,10 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
   /// meanwhile is the sheet's to show.
   bool _sheetOpen = false;
 
+  /// Whether "Add a copy" has been pressed, until its sheet closes: a second
+  /// press before it is up opens no other.
+  bool _adding = false;
+
   @override
   void initState() {
     super.initState();
@@ -247,6 +255,25 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
       await showEditCollectionEntrySheet(context, bloc: _bloc);
     } finally {
       _sheetOpen = false;
+    }
+  }
+
+  Future<void> _addCopy() async {
+    final item = _bloc.state.item;
+    if (_adding || item == null) return;
+    _adding = true;
+    try {
+      await showAddCopySheet(
+        context,
+        repository: widget.repository,
+        sender: widget.sender,
+        session: widget.session,
+        entryId: _bloc.entryId,
+        title: item.title,
+        medium: item.entry.medium,
+      );
+    } finally {
+      _adding = false;
     }
   }
 
@@ -361,6 +388,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
               child: CollectionEntryDetail(
                 onOpenGame: widget.onOpenGame,
                 onOpenCopy: widget.onOpenCopy,
+                onAddCopy: (_) => unawaited(_addCopy()),
               ),
             );
           },

@@ -155,6 +155,17 @@ void main() {
     expect(queuedAfter.map((e) => e.id), queued.map((e) => e.id));
   }
 
+  Future<void> expectUnchanged(Future<void> Function() write) async {
+    final (entries, copies, queued) = await everything();
+
+    await write();
+
+    final (entriesAfter, copiesAfter, queuedAfter) = await everything();
+    expect(entriesAfter, entries);
+    expect(copiesAfter, copies);
+    expect(queuedAfter.map((e) => e.id), queued.map((e) => e.id));
+  }
+
   group('adding a game', () {
     test('adding three copies of a new game queues an entry add and two copy '
         'adds with distinct keys', () async {
@@ -472,7 +483,7 @@ void main() {
       for (final id in ['gc-unknown', _kEntryId, 'gc-theirs']) {
         await expectUnchangedBy(
           () => repo.addCopy(collectionId: id),
-          isStateError,
+          isA<CollectionEntryNotFound>().having((e) => e.entryId, 'id', id),
         );
       }
     });
@@ -645,6 +656,175 @@ void main() {
 
   // The quantity moves by one for each copy added or removed. It is never
   // recounted from the copies stored, which may be fewer.
+  group('writeOwnedCopy()', () {
+    /// What the server answers an edit with: every value new.
+    final answer = CollectionCopy(
+      id: 'copy-1',
+      release: const CopyRelease(
+        id: 'rel-2',
+        editionName: 'Deluxe',
+        releaseYear: 2018,
+      ),
+      condition: GameCondition.likeNew,
+      acquiredOn: PartialDate.month(2019, 3),
+      acquiredFrom: 'A friend',
+      pricePaid: const Money(amount: 4999, currency: 'USD'),
+      currentValue: const Money(amount: 12000, currency: 'JPY'),
+      note: 'First edition',
+      createdAt: DateTime.utc(2026),
+      clientRequestId: 'key-1',
+    );
+
+    Future<CollectionCopiesTableData> copyRow(String id) => (db.select(
+      db.collectionCopiesTable,
+    )..where((t) => t.id.equals(id))).getSingle();
+
+    test('writes what the server has of the copy, and nothing else', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      final entry = await row();
+      final other = await copyRow('copy-2');
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      final copies = await repo.watchCopies(_kEntryId).first;
+      expect(
+        copies.singleWhere((copy) => copy.id == 'copy-1'),
+        answer.copyWith(clientRequestId: null),
+      );
+      expect(await copyRow('copy-2'), other);
+      // The server has the edit: nothing here is ahead of it.
+      expect(await row(), entry);
+      expect(await ops(), isEmpty);
+    });
+
+    test('takes away what the server no longer has', () async {
+      await seedEntry(copyIds: ['copy-1']);
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      await repo.writeOwnedCopy(
+        _kEntryId,
+        const CollectionCopy(id: 'copy-1'),
+      );
+
+      final copies = await repo.watchCopies(_kEntryId).first;
+      expect(
+        copies.single,
+        CollectionCopy(id: 'copy-1', createdAt: DateTime.utc(2026)),
+        reason: 'all but when it was recorded, which an edit does not change',
+      );
+    });
+
+    test('a copy that is not cached stays so', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-2']);
+
+      await expectUnchanged(() => repo.writeOwnedCopy(_kEntryId, answer));
+    });
+
+    test("nor is another entry's, another user's, or one of an unknown "
+        'entry', () async {
+      await seedEntry();
+      await seedEntry(id: 'gc-other', medium: 'Digital', copyIds: ['copy-1']);
+      await seedEntry(
+        id: 'gc-theirs',
+        userId: 'user-other',
+        copyIds: ['copy-theirs'],
+      );
+
+      for (final (entryId, copyId) in [
+        (_kEntryId, 'copy-1'),
+        ('gc-theirs', 'copy-theirs'),
+        ('gc-unknown', 'copy-1'),
+      ]) {
+        await expectUnchanged(
+          () => repo.writeOwnedCopy(entryId, answer.copyWith(id: copyId)),
+        );
+      }
+    });
+
+    test('a copy being removed here is still being removed', () async {
+      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      await repo.removeCopy(
+        collectionId: _kEntryId,
+        copyId: 'copy-1',
+        removedOn: PartialDate.year(2026),
+      );
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      final stored = await copyRow('copy-1');
+      expect(stored.removedAt, _kNow);
+      expect(stored.note, 'First edition');
+      expect(await ownedIds(), {'copy-2'});
+    });
+
+    test('a copy the server answers as removed is left for the next read to '
+        'take', () async {
+      await seedEntry(copyIds: ['copy-1']);
+
+      await repo.writeOwnedCopy(
+        _kEntryId,
+        answer.copyWith(
+          removedAt: _kNow,
+          removedOn: PartialDate.year(2026),
+          removeReason: GameRemovalReason.sold,
+        ),
+      );
+
+      final stored = await copyRow('copy-1');
+      expect(stored.removedAt, isNull, reason: 'a mark is a queued removal');
+      expect(stored.note, 'First edition');
+      expect((await row()).quantity, 1);
+    });
+
+    test('a copy added here and not yet sent stays so', () async {
+      await seedEntry();
+      final queued = await repo.addCopy(collectionId: _kEntryId);
+      final id = (queued.operation as AddCopyOperation).copyId;
+
+      await repo.writeOwnedCopy(_kEntryId, answer.copyWith(id: id));
+
+      expect((await copyRow(id)).isLocalOnly, isTrue);
+    });
+
+    test('a copy of a removed entry is written for when the removal is '
+        'discarded', () async {
+      await seedEntry(copyIds: ['copy-1'], deletedAt: _kNow);
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+
+      expect((await copyRow('copy-1')).note, 'First edition');
+      expect(await repo.watchCopies(_kEntryId).first, isEmpty);
+    });
+
+    test('follows an entry that moved', () async {
+      await seedEntry(copyIds: ['copy-1']);
+      await _recordMove(db, from: 'gc-local', to: _kEntryId);
+
+      await repo.writeOwnedCopy('gc-local', answer);
+
+      final stored = await copyRow('copy-1');
+      expect(stored.note, 'First edition');
+      expect(stored.entryId, _kEntryId);
+    });
+
+    test('wakes a watch of the copies once', () async {
+      await seedEntry(copyIds: ['copy-1']);
+      final notes = <String?>[];
+      final sub = repo
+          .watchCopies(_kEntryId)
+          .listen((copies) => notes.add(copies.single.note));
+      addTearDown(sub.cancel);
+      await pumpEventQueue();
+
+      await repo.writeOwnedCopy(_kEntryId, answer);
+      await pumpEventQueue();
+      await repo.writeOwnedCopy(_kEntryId, answer);
+      await pumpEventQueue();
+
+      expect(notes, [null, 'First edition']);
+    });
+  });
+
   group('the quantity', () {
     Future<String> addOne() async {
       final queued = await repo.addCopy(collectionId: _kEntryId);
@@ -818,6 +998,59 @@ void main() {
       await repo.onDispose();
 
       expect(repo.today().toWire(), '2026-03-05');
+    });
+  });
+
+  group('latestToday(), the last day begun anywhere', () {
+    for (final (at, day, why) in [
+      (
+        DateTime.utc(2026, 11, 30, 9, 59, 59, 999),
+        '2026-11-30',
+        'UTC+14 has yet to reach the next day',
+      ),
+      (DateTime.utc(2026, 11, 30, 10), '2026-12-01', 'it has just reached it'),
+      (DateTime.utc(2026, 11, 30, 23, 59), '2026-12-01', "a late UTC's next"),
+      (DateTime.utc(2026, 12, 31, 12), '2027-01-01', 'into the next year'),
+      (DateTime.utc(2028, 2, 28, 12), '2028-02-29', 'into a leap day'),
+    ]) {
+      test('$at: $day, as $why', () {
+        clock.current = at;
+
+        expect(repo.latestToday().toWire(), day);
+      });
+    }
+
+    test("is the same day wherever the device is, and never before the user's "
+        'own', () {
+      // UTC+14, the furthest east, and UTC-12, the furthest west: one instant.
+      final utc = DateTime.utc(2026, 11, 30, 10, 30);
+      for (final hours in [14, 0, -12]) {
+        final wall = utc.add(Duration(hours: hours));
+        final at = _ZonedInstant(
+          utc: utc,
+          local: DateTime(
+            wall.year,
+            wall.month,
+            wall.day,
+            wall.hour,
+            wall.minute,
+          ),
+        );
+        final there = repositoryFor(_kUserId, withClock: _ClockAt(at));
+
+        expect(there.latestToday().toWire(), '2026-12-01', reason: 'at $hours');
+        expect(
+          there.today().firstDay.isAfter(there.latestToday().firstDay),
+          isFalse,
+          reason: 'at $hours',
+        );
+      }
+    });
+
+    test('is answered after disposal, as it reads only the clock', () async {
+      await repo.onDispose();
+
+      expect(repo.latestToday().toWire(), '2026-11-29');
     });
   });
 
@@ -1318,6 +1551,9 @@ class _ZonedInstant extends Fake implements DateTime {
 
   @override
   DateTime toUtc() => utc;
+
+  @override
+  DateTime add(Duration duration) => utc.add(duration);
 }
 
 class _ClockAt extends Fake implements ClockService {

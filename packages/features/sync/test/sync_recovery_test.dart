@@ -3,9 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
+import 'package:observability/observability.dart';
 import 'package:sync_queue/sync_queue.dart';
 
 import 'support/harness.dart';
@@ -155,6 +157,174 @@ void main() {
           subject: 'Brass',
         ),
       ]);
+    });
+
+    group("a stuck copy add says what tells it from the game's others", () {
+      for (final (name, draft, detail) in [
+        ('nothing was said of it', CopyDraft.empty, null),
+        (
+          'where it came from',
+          const CopyDraft(acquiredFrom: ' A friend ', note: 'Sleeved'),
+          'A friend',
+        ),
+        (
+          "its note's first line, with nowhere it came from",
+          const CopyDraft(note: '# Sleeved\nMissing the bird feeder'),
+          '# Sleeved',
+        ),
+        (
+          "its note's first line, where it came from being blank",
+          const CopyDraft(acquiredFrom: '  ', note: 'Sleeved\r\nAnd more'),
+          'Sleeved',
+        ),
+        (
+          "its note's first line that says something",
+          const CopyDraft(note: '\n  \n  Sleeved  \nAnd more'),
+          'Sleeved',
+        ),
+        ('a blank note', const CopyDraft(note: ' \n '), null),
+        (
+          'its price, date and condition alone',
+          CopyDraft(
+            condition: GameCondition.poor,
+            acquiredOn: PartialDate.year(1987),
+            pricePaid: const Money(amount: 4999, currency: 'USD'),
+            currentValue: const Money(amount: 12000, currency: 'USD'),
+          ),
+          null,
+        ),
+        (
+          'a note of one long line, by as much as where from can be',
+          CopyDraft(note: '🎲' * 10000),
+          '${'🎲' * 200}…',
+        ),
+        (
+          'a long note, cut by character as the user sees it',
+          // 199 letters, then a family of three emoji joined by U+200D, which
+          // runs from code point 200 to 204: kept whole, then cut after it.
+          CopyDraft(
+            note: '${'a' * 199}\u{1F468}\u200D\u{1F469}\u200D\u{1F467}bc',
+          ),
+          '${'a' * 199}\u{1F468}\u200D\u{1F469}\u200D\u{1F467}…',
+        ),
+      ]) {
+        test(name, () async {
+          await h.confirmedEntry();
+          final add = await h.queuedCopyAdd(draft: draft);
+          await park(add.id);
+
+          final [stuck] = await recovery().watch().first;
+
+          expect(stuck.kind, StuckSyncOpKind.addCopy);
+          expect(stuck.subject, 'Brass');
+          expect(stuck.detail, detail);
+        });
+      }
+
+      test('so two with different details can be told apart', () async {
+        await h.confirmedEntry();
+        for (final from in ['A friend', 'A flea market']) {
+          final add = await h.queuedCopyAdd(
+            draft: CopyDraft(acquiredFrom: from),
+          );
+          await park(add.id);
+        }
+
+        final stuck = await recovery().watch().first;
+
+        expect(stuck.map((s) => (s.kind, s.subject, s.detail)), [
+          (StuckSyncOpKind.addCopy, 'Brass', 'A friend'),
+          (StuckSyncOpKind.addCopy, 'Brass', 'A flea market'),
+        ]);
+        expect(
+          const StuckSyncOp(
+            entryId: 'q',
+            kind: StuckSyncOpKind.addCopy,
+            detail: 'A friend',
+          ),
+          isNot(
+            const StuckSyncOp(
+              entryId: 'q',
+              kind: StuckSyncOpKind.addCopy,
+              detail: 'A flea market',
+            ),
+          ),
+        );
+      });
+
+      test('and no other op has one', () async {
+        await h.confirmedEntry();
+        final removal = await h.queuedCopyRemoval('copy-first');
+        await park(removal.id);
+
+        expect((await recovery().watch().first).single.detail, isNull);
+      });
+
+      test('and it reaches no log, and no object that prints itself', () async {
+        const secrets = ['A flea market', 'bird feeder'];
+        final lines = <String>[];
+        final level = Logger.root.level;
+        Logger.root.level = Level.ALL;
+        final records = Logger.root.onRecord.listen(
+          (record) => lines.add(
+            '${record.message} ${record.object} ${record.error} '
+            '${switch (record.object) {
+              ContextLogMessage(:final context) => context,
+              _ => '',
+            }}',
+          ),
+        );
+        addTearDown(() async {
+          await records.cancel();
+          Logger.root.level = level;
+        });
+        await h.confirmedEntry();
+        final from = await h.queuedCopyAdd(
+          draft: const CopyDraft(acquiredFrom: 'A flea market'),
+        );
+        final note = await h.queuedCopyAdd(
+          draft: const CopyDraft(note: 'Missing the bird feeder'),
+        );
+        await park(from.id);
+        await park(note.id);
+
+        final bloc = StuckSyncOpsBloc(recovery: recovery());
+        addTearDown(bloc.close);
+        final printed = <String>[];
+        final states = bloc.stream.listen((state) => printed.add('$state'));
+        addTearDown(states.cancel);
+        await pumpEventQueue();
+        final listed = (bloc.state as StuckSyncOpsReady).ops;
+        expect(listed.map((op) => op.detail), [
+          'A flea market',
+          'Missing the bird feeder',
+        ]);
+
+        // Refused again, unreachable, and discarded.
+        bloc.add(StuckSyncOpsRetryRequested(from.id));
+        await pumpEventQueue(times: 200);
+        h.collectionRemote.respondCopy = (_) =>
+            throw const GameCollectionRemoteTransientException('off');
+        bloc.add(StuckSyncOpsRetryRequested(note.id));
+        await pumpEventQueue(times: 200);
+        await park(note.id);
+        for (final add in [from, note]) {
+          bloc.add(StuckSyncOpsDiscardRequested(add.id));
+        }
+        await pumpEventQueue(times: 200);
+
+        printed
+          ..addAll(listed.map((op) => '$op'))
+          ..add('${StuckSyncOpsUpdated(listed)}')
+          ..add('${await h.queue.getAllEntries()}')
+          ..add('${from.op} ${note.op}');
+        expect(lines, isNotEmpty, reason: 'it was listening');
+        expect(printed, isNotEmpty);
+        for (final secret in secrets) {
+          expect(lines.join('\n'), isNot(contains(secret)));
+          expect(printed.join('\n'), isNot(contains(secret)));
+        }
+      });
     });
 
     test('a stuck event create is listed by its title', () async {

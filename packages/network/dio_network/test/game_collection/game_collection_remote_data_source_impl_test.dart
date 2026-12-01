@@ -2249,6 +2249,185 @@ void main() {
       });
     });
 
+    group('updateCopy', () {
+      test('patches the copy it names, and answers it as it is now', () async {
+        stubPatch(
+          _resp({
+            'copy': _copyJson(note: 'Boxed', clientRequestId: 'key_1'),
+            'message': 'ok',
+          }),
+        );
+
+        final copy = await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          set: const CopyDraft(note: 'Boxed'),
+        );
+
+        verify(
+          () => mockDio.patch<String>(
+            '$_path/gc_1/copies/copy_1',
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        ).called(1);
+        expect(copy.id, 'copy_1');
+        expect(copy.note, 'Boxed');
+        expect(copy.isLocalOnly, isFalse);
+      });
+
+      test('sends what is set, what is cleared as null, and nothing '
+          'else', () async {
+        stubPatch(_resp({'copy': _copyJson()}));
+
+        await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          set: CopyDraft(
+            acquiredOn: PartialDate.month(2019, 3),
+            pricePaid: const Money(amount: 0, currency: 'JPY'),
+          ),
+          clear: const {CopyField.note, CopyField.currentValue},
+        );
+
+        expect(
+          capturedPatchBody(),
+          equals({
+            'acquiredOn': '2019-03',
+            'pricePaid': {'amount': 0, 'currency': 'JPY'},
+            'note': null,
+            'currentValue': null,
+          }),
+        );
+      });
+
+      test('every field can be set', () async {
+        stubPatch(_resp({'copy': _copyJson()}));
+
+        await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          set: CopyDraft(
+            condition: GameCondition.poor,
+            acquiredOn: PartialDate.day(2019, 3, 2),
+            acquiredFrom: 'A friend',
+            pricePaid: const Money(amount: 1, currency: 'USD'),
+            currentValue: const Money(amount: 2, currency: 'EUR'),
+            note: 'Sleeved',
+          ),
+        );
+
+        expect(
+          capturedPatchBody(),
+          equals({
+            'condition': 'Poor',
+            'acquiredOn': '2019-03-02',
+            'acquiredFrom': 'A friend',
+            'pricePaid': {'amount': 1, 'currency': 'USD'},
+            'currentValue': {'amount': 2, 'currency': 'EUR'},
+            'note': 'Sleeved',
+          }),
+        );
+      });
+
+      test('every field can be cleared', () async {
+        stubPatch(_resp({'copy': _copyJson()}));
+
+        await remote.updateCopy(
+          'gc_1',
+          'copy_1',
+          clear: CopyField.values.toSet(),
+        );
+
+        expect(
+          capturedPatchBody(),
+          equals({
+            'condition': null,
+            'acquiredOn': null,
+            'acquiredFrom': null,
+            'pricePaid': null,
+            'currentValue': null,
+            'note': null,
+          }),
+        );
+      });
+
+      test('nothing set or cleared is an ArgumentError, before the '
+          'request', () {
+        expect(
+          () => remote.updateCopy('gc_1', 'copy_1'),
+          throwsArgumentError,
+        );
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('a field both set and cleared is an ArgumentError that names it and '
+          'not its value, before the request', () {
+        final full = CopyDraft(
+          condition: GameCondition.poor,
+          acquiredOn: PartialDate.day(1987, 6, 5),
+          acquiredFrom: _secret,
+          pricePaid: const Money(amount: 123456789, currency: 'USD'),
+          currentValue: const Money(amount: 987654321, currency: 'USD'),
+          note: _secret,
+        );
+        for (final field in CopyField.values) {
+          expect(
+            () => remote.updateCopy(
+              'gc_1',
+              'copy_1',
+              set: full,
+              clear: {
+                field,
+              },
+            ),
+            throwsA(
+              isA<ArgumentError>()
+                  .having((e) => '$e', 'text', contains(field.name))
+                  .having((e) => '$e', 'text', isNot(contains(_secret)))
+                  .having((e) => '$e', 'text', isNot(contains('123456789')))
+                  .having((e) => '$e', 'text', isNot(contains('987654321')))
+                  .having((e) => '$e', 'text', isNot(contains('1987'))),
+            ),
+            reason: field.name,
+          );
+        }
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('a 2xx with no copy object is permanent', () {
+        stubPatch(_resp({'message': 'ok'}));
+
+        expect(
+          () => remote.updateCopy(
+            'gc_1',
+            'copy_1',
+            clear: const {CopyField.note},
+          ),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+
+      test('a connection fault is transient, and names nothing private', () {
+        stubPatchThrows(_dioError(DioExceptionType.connectionError));
+
+        expect(
+          () => remote.updateCopy(
+            'gc_1',
+            'copy_1',
+            set: const CopyDraft(note: _secret),
+          ),
+          throwsA(
+            isA<GameCollectionRemoteTransientException>().having(
+              (e) => '$e ${e.message} ${e.cause}',
+              'text',
+              isNot(contains(_secret)),
+            ),
+          ),
+        );
+      });
+    });
+
     group('an id that is not one path segment throws before the request', () {
       for (final id in ['', 'gc/1', 'gc 1', '../gc', 'gc?x=1']) {
         test('${id.isEmpty ? '(empty)' : id}, as an entry id or a copy id', () {
@@ -2272,6 +2451,16 @@ void main() {
             ),
             throwsArgumentError,
           );
+          for (final (entryId, copyId) in [(id, 'copy_1'), ('gc_1', id)]) {
+            expect(
+              () => remote.updateCopy(
+                entryId,
+                copyId,
+                clear: const {CopyField.note},
+              ),
+              throwsArgumentError,
+            );
+          }
           verifyZeroInteractions(mockDio);
         });
       }

@@ -11,10 +11,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 /// The changes that couldn't sync, each with a retry and a discard (#190).
 ///
-/// Lists every stuck op in queue order, described in plain words. The error
-/// the queue recorded is never shown: it can hold server messages and URLs,
-/// and the app can't tell a refusal from an op that ran out of retries, so
-/// one status line serves both.
+/// Lists every stuck op in queue order, described in plain words. A copy's add
+/// has a second line of what was said about the copy, so two of one game can be
+/// told apart (#1134). The error the queue recorded is never shown: it can hold
+/// server messages and URLs, and the app can't tell a refusal from an op that
+/// ran out of retries, so one status line serves both.
 ///
 /// A discard asks first, because it can delete what the op created on this
 /// device, such as a household that only exists here.
@@ -152,15 +153,13 @@ class _StuckRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // One node for the description and its status, read together.
+          // One node for the description, its detail and its status, read
+          // together.
           MergeSemantics(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _describe(l10n, op),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+                _Change(op: op),
                 const BgeGap.xs(),
                 BgeSyncBadge(
                   state: BgeSyncState.stuck,
@@ -194,7 +193,7 @@ class _StuckRow extends StatelessWidget {
                 onPressed: busy
                     ? null
                     : () async {
-                        if (await _confirmDiscard(context, op.kind)) {
+                        if (await _confirmDiscard(context, op)) {
                           bloc.add(StuckSyncOpsDiscardRequested(op.entryId));
                         }
                       },
@@ -204,6 +203,92 @@ class _StuckRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  /// Asks before [op] is discarded, naming it as its row does: two of one kind
+  /// and game are told apart here too.
+  static Future<bool> _confirmDiscard(
+    BuildContext context,
+    StuckSyncOp op,
+  ) async {
+    final l10n = SyncLocalizations.of(context);
+    // An add or a removal of a game can take the changes to it queued since
+    // ([GameCollectionRepository.discardQueuedOp]). An add or a removal of a
+    // copy takes nothing else the user can see.
+    final body = switch (op.kind) {
+      StuckSyncOpKind.addToCollection || StuckSyncOpKind.removeFromCollection =>
+        l10n.syncStuckDiscardBodyWithLater,
+      StuckSyncOpKind.updateCollection ||
+      StuckSyncOpKind.addCopy ||
+      StuckSyncOpKind.removeCopy ||
+      StuckSyncOpKind.createHousehold ||
+      StuckSyncOpKind.createEvent ||
+      StuckSyncOpKind.unreadable => l10n.syncStuckDiscardBody,
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.syncStuckDiscardTitle),
+        // A detail can be long, and 2x text longer.
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MergeSemantics(child: _Change(op: op)),
+            const BgeGap.md(),
+            Text(body),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.syncStuckDiscardCancel),
+          ),
+          TextButton(
+            key: StuckSyncOpsScreen.discardConfirmKey,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            child: Text(l10n.syncStuckDiscardConfirm),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+}
+
+/// What a stuck op changes, in plain words, and under it what tells it from
+/// others like it, where there is something to.
+class _Change extends StatelessWidget {
+  const _Change({required this.op});
+
+  final StuckSyncOp op;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final detail = op.detail;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _describe(SyncLocalizations.of(context), op),
+          style: theme.textTheme.titleMedium,
+        ),
+        if (detail != null)
+          Text(
+            detail,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+      ],
     );
   }
 
@@ -238,47 +323,5 @@ class _StuckRow extends StatelessWidget {
       StuckSyncOpKind.createEvent => l10n.syncStuckCreateEvent(subject ?? ''),
       StuckSyncOpKind.unreadable => l10n.syncStuckUnreadable,
     };
-  }
-
-  static Future<bool> _confirmDiscard(
-    BuildContext context,
-    StuckSyncOpKind kind,
-  ) async {
-    final l10n = SyncLocalizations.of(context);
-    // An add or a removal of a game can take the changes to it queued since
-    // ([GameCollectionRepository.discardQueuedOp]). An add or a removal of a
-    // copy takes nothing else the user can see.
-    final body = switch (kind) {
-      StuckSyncOpKind.addToCollection || StuckSyncOpKind.removeFromCollection =>
-        l10n.syncStuckDiscardBodyWithLater,
-      StuckSyncOpKind.updateCollection ||
-      StuckSyncOpKind.addCopy ||
-      StuckSyncOpKind.removeCopy ||
-      StuckSyncOpKind.createHousehold ||
-      StuckSyncOpKind.createEvent ||
-      StuckSyncOpKind.unreadable => l10n.syncStuckDiscardBody,
-    };
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.syncStuckDiscardTitle),
-        content: Text(body),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(l10n.syncStuckDiscardCancel),
-          ),
-          TextButton(
-            key: StuckSyncOpsScreen.discardConfirmKey,
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            child: Text(l10n.syncStuckDiscardConfirm),
-          ),
-        ],
-      ),
-    );
-    return confirmed ?? false;
   }
 }

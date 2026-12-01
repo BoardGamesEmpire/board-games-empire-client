@@ -147,6 +147,14 @@ final class CollectionCopiesDao {
       (_db.update(_db.collectionCopiesTable)..where((t) => t.id.equals(copyId)))
           .write(const CollectionCopiesTableCompanion(removedAt: Value(null)));
 
+  /// Writes the values of [copy] over the copy stored under its id for
+  /// [entryId], if there is one: what its owner says of it, and its edition.
+  /// Not its mark, whether it has been sent, or when it was recorded.
+  Future<void> writeValues(String entryId, CollectionCopy copy) =>
+      (_db.update(_db.collectionCopiesTable)
+            ..where((t) => t.id.equals(copy.id) & t.entryId.equals(entryId)))
+          .write(_valuesOf(copy));
+
   /// Marks [copyId] as being removed, at [at].
   Future<void> markRemoved(String copyId, {required DateTime at}) =>
       (_db.update(_db.collectionCopiesTable)..where((t) => t.id.equals(copyId)))
@@ -277,22 +285,27 @@ final class CollectionCopiesDao {
   static CollectionCopiesTableCompanion _toCompanion(
     String entryId,
     CollectionCopy copy,
-  ) => CollectionCopiesTableCompanion.insert(
-    id: copy.id,
-    entryId: entryId,
-    releaseId: Value(copy.release?.id),
-    editionName: Value(copy.release?.editionName),
-    releaseYear: Value(copy.release?.releaseYear),
-    condition: Value(copy.condition?.toWire()),
-    acquiredOn: Value(copy.acquiredOn?.toWire()),
-    acquiredFrom: Value(copy.acquiredFrom),
-    pricePaidAmount: Value(copy.pricePaid?.amount),
-    pricePaidCurrency: Value(copy.pricePaid?.currency),
-    currentValueAmount: Value(copy.currentValue?.amount),
-    currentValueCurrency: Value(copy.currentValue?.currency),
-    note: Value(copy.note),
+  ) => _valuesOf(copy).copyWith(
+    id: Value(copy.id),
+    entryId: Value(entryId),
     removedAt: Value(copy.removedAt),
     isLocalOnly: Value(copy.isLocalOnly),
     createdAt: Value(copy.createdAt),
   );
+
+  /// The columns an edit of [copy] can change, all of them.
+  static CollectionCopiesTableCompanion _valuesOf(CollectionCopy copy) =>
+      CollectionCopiesTableCompanion(
+        releaseId: Value(copy.release?.id),
+        editionName: Value(copy.release?.editionName),
+        releaseYear: Value(copy.release?.releaseYear),
+        condition: Value(copy.condition?.toWire()),
+        acquiredOn: Value(copy.acquiredOn?.toWire()),
+        acquiredFrom: Value(copy.acquiredFrom),
+        pricePaidAmount: Value(copy.pricePaid?.amount),
+        pricePaidCurrency: Value(copy.pricePaid?.currency),
+        currentValueAmount: Value(copy.currentValue?.amount),
+        currentValueCurrency: Value(copy.currentValue?.currency),
+        note: Value(copy.note),
+      );
 }

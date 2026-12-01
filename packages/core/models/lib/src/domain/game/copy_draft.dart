@@ -8,6 +8,17 @@ import 'package:models/src/domain/game/partial_date.dart';
 part 'copy_draft.freezed.dart';
 part 'copy_draft.g.dart';
 
+/// A field of a copy its owner writes (#1134): what an edit clears is named by
+/// these, since a null one of a [CopyDraft] is only one they did not say.
+enum CopyField {
+  condition,
+  acquiredOn,
+  acquiredFrom,
+  pricePaid,
+  currentValue,
+  note,
+}
+
 /// What a person says about a copy as they add it (#1134): every field is
 /// optional, and a field left null is one they did not say.
 ///
@@ -38,6 +49,16 @@ abstract class CopyDraft with _$CopyDraft {
   /// A copy of which nothing is said.
   static const CopyDraft empty = CopyDraft();
 
+  /// The fields this draft says something about.
+  Set<CopyField> get fields => {
+    if (condition != null) CopyField.condition,
+    if (acquiredOn != null) CopyField.acquiredOn,
+    if (acquiredFrom != null) CopyField.acquiredFrom,
+    if (pricePaid != null) CopyField.pricePaid,
+    if (currentValue != null) CopyField.currentValue,
+    if (note != null) CopyField.note,
+  };
+
   /// The copy an add of this draft, queued at [createdAt], makes before the
   /// server has seen it. [id] is the one its op is queued under.
   CollectionCopy toLocalCopy({
@@ -60,12 +81,5 @@ abstract class CopyDraft with _$CopyDraft {
   /// report through a printed object.
   @override
   String toString() =>
-      'CopyDraft(set: ${[
-        if (condition != null) 'condition',
-        if (acquiredOn != null) 'acquiredOn',
-        if (acquiredFrom != null) 'acquiredFrom',
-        if (pricePaid != null) 'pricePaid',
-        if (currentValue != null) 'currentValue',
-        if (note != null) 'note',
-      ]})';
+      'CopyDraft(set: ${[for (final field in fields) field.name]})';
 }

@@ -15,6 +15,36 @@ final class CopyRetried extends CopyEvent {
   const CopyRetried();
 }
 
+/// The copy's form was submitted. Carries all it holds, not a diff, and the
+/// copy it opened on: the bloc works out what changed against that, and not
+/// against the copy it shows now, which may have changed since.
+///
+/// A null field of [draft] is none, so one [base] has is cleared.
+///
+/// [resend] names fields to send as [draft] has them, changed or not: what an
+/// earlier edit sent without an answer, which the server may hold.
+final class CopyEditSubmitted extends CopyEvent {
+  const CopyEditSubmitted({
+    required this.base,
+    required this.draft,
+    this.resend = const {},
+  });
+
+  final CollectionCopy base;
+  final CopyDraft draft;
+
+  final Set<CopyField> resend;
+
+  @override
+  List<Object?> get props => [base, draft, resend];
+}
+
+/// The page has said how an edit ended, and is done with it. Does nothing while
+/// one is under way.
+final class CopyActionCleared extends CopyEvent {
+  const CopyActionCleared();
+}
+
 /// The entry's watch answered, under [entryId]: its row, or null for none.
 final class CopyEntryChanged extends CopyEvent {
   const CopyEntryChanged(this.item, {required this.entryId});

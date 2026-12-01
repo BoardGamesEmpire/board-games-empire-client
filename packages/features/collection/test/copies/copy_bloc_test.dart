@@ -13,6 +13,7 @@ import 'package:hydration/hydration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
+import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
 import '../support/fake_copies.dart';
@@ -20,6 +21,8 @@ import '../support/list_items.dart';
 
 class _MockGameCollectionRepository extends Mock
     implements GameCollectionRepository {}
+
+class _MockRemote extends Mock implements GameCollectionRemoteDataSource {}
 
 class _MockBgeLogger extends Mock implements BgeLogger {}
 
@@ -32,14 +35,22 @@ const _server = CollectionCopy(id: 'server');
 /// the ids it follows, and when a copy is gone rather than on its way.
 void main() {
   late _MockGameCollectionRepository repository;
+  late _MockRemote remote;
   late _MockBgeLogger logger;
   late StreamController<GameCollectionListItem?> entries;
   late FakeCopies copies;
 
   final item = listItem('gc_1', title: 'Wingspan');
 
+  setUpAll(() {
+    registerFallbackValue(CopyDraft.empty);
+    registerFallbackValue(<CopyField>{});
+    registerFallbackValue(_c1);
+  });
+
   setUp(() {
     repository = _MockGameCollectionRepository();
+    remote = _MockRemote();
     logger = _MockBgeLogger();
     entries = StreamController<GameCollectionListItem?>.broadcast();
     copies = FakeCopies();
@@ -54,14 +65,21 @@ void main() {
     unawaited(copies.close());
   });
 
-  CopyBloc build({String copyId = 'c1', Stream<Hydration>? hydration}) =>
-      CopyBloc(
-        repository: repository,
-        entryId: 'gc_1',
-        copyId: copyId,
-        hydration: hydration,
-        logger: logger,
-      );
+  CopyBloc build({
+    String copyId = 'c1',
+    Stream<Hydration>? hydration,
+    Future<bool> Function()? confirmSession,
+    Future<void> Function()? refresh,
+  }) => CopyBloc(
+    repository: repository,
+    remote: remote,
+    entryId: 'gc_1',
+    copyId: copyId,
+    hydration: hydration,
+    confirmSession: confirmSession,
+    refresh: refresh,
+    logger: logger,
+  );
 
   Future<void> entry(GameCollectionListItem? item) {
     entries.add(item);
@@ -607,6 +625,690 @@ void main() {
     }
   });
 
+  group('an edit', () {
+    final base = CollectionCopy(
+      id: 'c1',
+      release: const CopyRelease(id: 'r1', editionName: 'Deluxe'),
+      condition: GameCondition.good,
+      acquiredOn: PartialDate.month(2019, 3),
+      acquiredFrom: 'A flea market',
+      pricePaid: const Money(amount: 4999, currency: 'USD'),
+      currentValue: const Money(amount: 12000, currency: 'EUR'),
+      note: ' Kept *at home* ',
+    );
+
+    /// What the form holds when nothing was touched.
+    final untouched = CopyDraft(
+      condition: base.condition,
+      acquiredOn: base.acquiredOn,
+      acquiredFrom: base.acquiredFrom,
+      pricePaid: base.pricePaid,
+      currentValue: base.currentValue,
+      note: base.note,
+    );
+    final answer = base.copyWith(note: 'New');
+
+    void answering(Future<CollectionCopy> Function() answer) => when(
+      () => remote.updateCopy(
+        any(),
+        any(),
+        set: any(named: 'set'),
+        clear: any(named: 'clear'),
+      ),
+    ).thenAnswer((_) => answer());
+
+    setUp(() {
+      answering(() async => answer);
+      when(() => repository.writeOwnedCopy(any(), any()))
+          .thenAnswer((_) async {});
+      when(
+        () => logger.warn(
+          any(),
+          error: any(named: 'error'),
+          stackTrace: any(named: 'stackTrace'),
+          context: any(named: 'context'),
+        ),
+      ).thenReturn(null);
+    });
+
+    Future<CopyBloc> opened({
+      Future<bool> Function()? confirmSession,
+      Future<void> Function()? refresh,
+    }) async {
+      final bloc = build(confirmSession: confirmSession, refresh: refresh);
+      addTearDown(bloc.close);
+      await entry(item);
+      await list([base]);
+      return bloc;
+    }
+
+    Future<void> submit(CopyBloc bloc, CopyDraft draft) {
+      bloc.add(CopyEditSubmitted(base: base, draft: draft));
+      return pumpEventQueue();
+    }
+
+    /// Exactly one patch went out, of these.
+    void expectSent(CopyDraft set, [Set<CopyField> clear = const {}]) {
+      final captured = verify(
+        () => remote.updateCopy(
+          'gc_1',
+          'c1',
+          set: captureAny(named: 'set'),
+          clear: captureAny(named: 'clear'),
+        ),
+      ).captured;
+      expect(captured, [set, clear]);
+    }
+
+    void nothingSent() => verifyNever(
+      () => remote.updateCopy(
+        any(),
+        any(),
+        set: any(named: 'set'),
+        clear: any(named: 'clear'),
+      ),
+    );
+
+    test('that changes nothing sends nothing, and is saved', () async {
+      final bloc = await opened();
+
+      await submit(bloc, untouched);
+
+      nothingSent();
+      expect(bloc.state.action, CopyAction.saved);
+      expect(bloc.state.changed, isFalse);
+      verifyNever(() => repository.writeOwnedCopy(any(), any()));
+    });
+
+    for (final (name, draft, set) in [
+      (
+        'the condition',
+        untouched.copyWith(condition: GameCondition.poor),
+        const CopyDraft(condition: GameCondition.poor),
+      ),
+      (
+        'the date, to another precision',
+        untouched.copyWith(acquiredOn: PartialDate.year(2019)),
+        CopyDraft(acquiredOn: PartialDate.year(2019)),
+      ),
+      (
+        'where from',
+        untouched.copyWith(acquiredFrom: 'A friend'),
+        const CopyDraft(acquiredFrom: 'A friend'),
+      ),
+      (
+        'the price',
+        untouched.copyWith(
+          pricePaid: const Money(amount: 5000, currency: 'USD'),
+        ),
+        const CopyDraft(pricePaid: Money(amount: 5000, currency: 'USD')),
+      ),
+      (
+        "the price's currency",
+        untouched.copyWith(
+          pricePaid: const Money(amount: 4999, currency: 'EUR'),
+        ),
+        const CopyDraft(pricePaid: Money(amount: 4999, currency: 'EUR')),
+      ),
+      (
+        'the value, to nothing at all of it',
+        untouched.copyWith(
+          currentValue: const Money(amount: 0, currency: 'EUR'),
+        ),
+        const CopyDraft(currentValue: Money(amount: 0, currency: 'EUR')),
+      ),
+      (
+        'the note',
+        untouched.copyWith(note: 'New'),
+        const CopyDraft(note: 'New'),
+      ),
+    ]) {
+      test('of $name sends that and nothing else', () async {
+        final bloc = await opened();
+
+        await submit(bloc, draft);
+
+        expectSent(set);
+        expect(bloc.state.action, CopyAction.saved);
+        expect(bloc.state.changed, isTrue);
+      });
+    }
+
+    for (final (field, draft) in [
+      (CopyField.condition, untouched.copyWith(condition: null)),
+      (CopyField.acquiredOn, untouched.copyWith(acquiredOn: null)),
+      (CopyField.acquiredFrom, untouched.copyWith(acquiredFrom: null)),
+      (CopyField.pricePaid, untouched.copyWith(pricePaid: null)),
+      (CopyField.currentValue, untouched.copyWith(currentValue: null)),
+      (CopyField.note, untouched.copyWith(note: null)),
+    ]) {
+      test(
+        'that clears ${field.name} names it, and sends nothing else',
+        () async {
+          final bloc = await opened();
+
+          await submit(bloc, draft);
+
+          expectSent(CopyDraft.empty, {field});
+        },
+      );
+    }
+
+    test('sets some fields and clears others in one patch', () async {
+      final bloc = await opened();
+
+      await submit(
+        bloc,
+        untouched.copyWith(
+          condition: null,
+          note: null,
+          acquiredFrom: 'A friend',
+        ),
+      );
+
+      expectSent(
+        const CopyDraft(acquiredFrom: 'A friend'),
+        {CopyField.condition, CopyField.note},
+      );
+    });
+
+    // What is only blank reads as none on every screen.
+    test('of a copy whose text is blank has nothing to clear', () async {
+      final bloc = await opened();
+      bloc.add(
+        CopyEditSubmitted(
+          base: base.copyWith(acquiredFrom: '  ', note: ' \n'),
+          draft: untouched.copyWith(acquiredFrom: null, note: null),
+        ),
+      );
+      await pumpEventQueue();
+
+      nothingSent();
+      expect(bloc.state.changed, isFalse);
+    });
+
+    // Another client may keep the spaces, and the field's text is trimmed.
+    test(
+      'leaves where from as it is when only spaces around it differ',
+      () async {
+        final bloc = await opened();
+        bloc.add(
+          CopyEditSubmitted(
+            base: base.copyWith(acquiredFrom: ' A flea market '),
+            draft: untouched,
+          ),
+        );
+        await pumpEventQueue();
+
+        nothingSent();
+      },
+    );
+
+    // A row that changed under the open form must not make what nobody touched
+    // look changed, nor be written over.
+    test('is judged by the copy the form started from', () async {
+      final bloc = await opened();
+      await list([base.copyWith(note: 'Changed elsewhere')]);
+
+      await submit(bloc, untouched.copyWith(condition: GameCondition.poor));
+
+      expectSent(const CopyDraft(condition: GameCondition.poor));
+    });
+
+    test('goes to the ids the copy and its entry have by then', () async {
+      when(() => repository.reconciledCopyId('local')).thenReturn('server');
+      when(() => repository.reconciledCollectionEntryId('gc_1'))
+          .thenReturn('gc_server');
+      final moved = StreamController<GameCollectionListItem?>.broadcast();
+      addTearDown(moved.close);
+      when(() => repository.watchCollectionListItem('gc_server'))
+          .thenAnswer((_) => moved.stream);
+      when(() => repository.watchCopies('gc_server'))
+          .thenAnswer((_) => copies.watch());
+      final bloc = build(copyId: 'local');
+      addTearDown(bloc.close);
+      copies.add(const [_server]);
+      moved.add(item);
+      await pumpEventQueue();
+
+      bloc.add(
+        const CopyEditSubmitted(
+          base: _server,
+          draft: CopyDraft(note: 'New'),
+        ),
+      );
+      await pumpEventQueue();
+
+      verify(
+        () => remote.updateCopy(
+          'gc_server',
+          'server',
+          set: const CopyDraft(note: 'New'),
+        ),
+      ).called(1);
+      verify(() => repository.writeOwnedCopy('gc_server', answer)).called(1);
+    });
+
+    test('that lands stores the answer, reads the entry again, and is '
+        'saved', () async {
+      var refreshed = 0;
+      final bloc = await opened(refresh: () async => refreshed++);
+      final states = <CopyAction>[];
+      final sub = bloc.stream.listen((state) => states.add(state.action));
+      addTearDown(sub.cancel);
+
+      await submit(bloc, untouched.copyWith(note: 'New'));
+
+      verify(() => repository.writeOwnedCopy('gc_1', answer)).called(1);
+      expect(refreshed, 1);
+      expect(states, [CopyAction.saving, CopyAction.saved]);
+      expect(bloc.state.view, CopyView.ready);
+    });
+
+    test('that lands is saved before the entry has been read again', () async {
+      final reading = Completer<void>();
+      final bloc = await opened(refresh: () => reading.future);
+
+      await submit(bloc, untouched.copyWith(note: 'New'));
+
+      expect(bloc.state.action, CopyAction.saved);
+      reading.complete();
+    });
+
+    test('that lands is saved though this device could not store it, and the '
+        'entry is read again all the same', () async {
+      when(() => repository.writeOwnedCopy(any(), any()))
+          .thenThrow(StateError('disposed'));
+      var refreshed = 0;
+      final bloc = await opened(refresh: () async => refreshed++);
+
+      await submit(bloc, untouched.copyWith(note: 'New'));
+
+      expect(bloc.state.action, CopyAction.saved);
+      expect(refreshed, 1);
+    });
+
+    test('that lands is saved though reading the entry fails', () async {
+      final bloc = await opened(refresh: () async => throw StateError('boom'));
+
+      await submit(bloc, untouched.copyWith(note: 'New'));
+
+      expect(bloc.state.action, CopyAction.saved);
+    });
+
+    for (final (code, failure) in [
+      (CollectionErrorCode.dateInFuture, CopyEditFailure.dateInFuture),
+      (CollectionErrorCode.dateOrder, CopyEditFailure.dateOrder),
+      (CollectionErrorCode.currencyUnknown, CopyEditFailure.currencyUnknown),
+      (CollectionErrorCode.conditionDigital, CopyEditFailure.rejected),
+      (CollectionErrorCode.releaseNotFound, CopyEditFailure.rejected),
+      (null, CopyEditFailure.rejected),
+    ]) {
+      test(
+        'refused with ${code?.wire ?? 'no code'} is ${failure.name}',
+        () async {
+          answering(
+            () async => throw GameCollectionRemotePermanentException(
+              'refused',
+              statusCode: 400,
+              code: code,
+            ),
+          );
+          var refreshed = 0;
+          final bloc = await opened(refresh: () async => refreshed++);
+
+          await submit(bloc, untouched.copyWith(note: 'New'));
+
+          expect(bloc.state.action, CopyAction.saveFailed);
+          expect(bloc.state.failure, failure);
+          expect(bloc.state.view, CopyView.ready);
+          verifyNever(() => repository.writeOwnedCopy(any(), any()));
+          expect(refreshed, 0);
+        },
+      );
+    }
+
+    // A proxy's page with a 200 is no answer of the server's, and the edit
+    // can be sent again.
+    for (final (name, error) in [
+      (
+        'a dropped connection',
+        const GameCollectionRemoteTransientException('offline'),
+      ),
+      (
+        'a success that could not be read',
+        const GameCollectionRemotePermanentException('?', statusCode: 200),
+      ),
+      ('a bug', ArgumentError('clear')),
+      ('anything else', StateError('boom')),
+    ]) {
+      test('lost to $name is failed, and can be sent again', () async {
+        answering(() => Future.error(error));
+        final bloc = await opened();
+
+        await submit(bloc, untouched.copyWith(note: 'New'));
+        expect(bloc.state.action, CopyAction.saveFailed);
+        expect(bloc.state.failure, CopyEditFailure.failed);
+        expect(bloc.state.view, CopyView.ready);
+
+        answering(() async => answer);
+        await submit(bloc, untouched.copyWith(note: 'New'));
+        expect(bloc.state.action, CopyAction.saved);
+        expect(bloc.state.failure, isNull);
+      });
+    }
+
+    group('of a copy the server no longer has', () {
+      for (final (name, error) in [
+        (
+          'the copy',
+          const GameCollectionCopyNotFoundException('gone'),
+        ),
+        ('its entry', const GameCollectionNotFoundException('gone')),
+      ]) {
+        test('($name) shows it gone, though it is still cached, and reads the '
+            'entry again', () async {
+          answering(() => Future.error(error));
+          var refreshed = 0;
+          final bloc = await opened(refresh: () async => refreshed++);
+
+          await submit(bloc, untouched.copyWith(note: 'New'));
+
+          expect(bloc.state.view, CopyView.gone);
+          expect(bloc.state.copy, base);
+          expect(bloc.state.item, item);
+          expect(bloc.state.action, CopyAction.saveFailed);
+          expect(bloc.state.failure, CopyEditFailure.gone);
+          expect(refreshed, 1);
+        });
+      }
+
+      test('stays gone while the cache still has it, as it changes and once '
+          'it goes', () async {
+        answering(
+          () async => throw const GameCollectionCopyNotFoundException('gone'),
+        );
+        final bloc = await opened();
+        await submit(bloc, untouched.copyWith(note: 'New'));
+        final views = <CopyView>[];
+        final sub = bloc.stream.listen((state) => views.add(state.view));
+        addTearDown(sub.cancel);
+
+        await list([base, _c2]);
+        await entry(listItem('gc_1', title: 'Wingspan', quantity: 2));
+        await list([base.copyWith(note: 'Later'), _c2]);
+        await list(const [_c2]);
+
+        expect(bloc.state.view, CopyView.gone);
+        expect(views, isNot(contains(CopyView.ready)));
+      });
+
+      test('comes back once the cache lost it and has it again', () async {
+        answering(
+          () async => throw const GameCollectionCopyNotFoundException('gone'),
+        );
+        final bloc = await opened();
+        await submit(bloc, untouched.copyWith(note: 'New'));
+        await list(const [_c2]);
+
+        await list([base, _c2]);
+
+        expect(bloc.state.view, CopyView.ready);
+      });
+    });
+
+    group('lost, names what it sent', () {
+      test('both set and cleared, and has the collection read again', () async {
+        answering(
+          () => Future.error(
+            const GameCollectionRemoteTransientException('off'),
+          ),
+        );
+        var refreshed = 0;
+        final bloc = await opened(refresh: () async => refreshed++);
+
+        await submit(
+          bloc,
+          untouched.copyWith(note: null, acquiredFrom: 'A friend'),
+        );
+
+        expect(bloc.state.failure, CopyEditFailure.failed);
+        expect(bloc.state.sent, {CopyField.acquiredFrom, CopyField.note});
+        expect(refreshed, 1);
+      });
+
+      test('to anything else too', () async {
+        answering(() => Future.error(StateError('boom')));
+        var refreshed = 0;
+        final bloc = await opened(refresh: () async => refreshed++);
+
+        await submit(bloc, untouched.copyWith(note: 'New'));
+
+        expect(bloc.state.sent, {CopyField.note});
+        expect(refreshed, 1);
+      });
+
+      test('until that is said, whatever the page is shown', () async {
+        answering(
+          () => Future.error(
+            const GameCollectionRemoteTransientException('off'),
+          ),
+        );
+        final bloc = await opened();
+        await submit(bloc, untouched.copyWith(note: 'New'));
+        await list([base.copyWith(condition: GameCondition.poor)]);
+        expect(bloc.state.sent, {CopyField.note});
+
+        bloc.add(const CopyActionCleared());
+        await pumpEventQueue();
+        expect(bloc.state.sent, isEmpty);
+      });
+
+      test('as a refused one does, which reads nothing again', () async {
+        answering(
+          () => Future.error(
+            const GameCollectionRemotePermanentException(
+              'refused',
+              statusCode: 400,
+            ),
+          ),
+        );
+        var refreshed = 0;
+        final bloc = await opened(refresh: () async => refreshed++);
+
+        await submit(bloc, untouched.copyWith(note: 'New'));
+
+        expect(bloc.state.sent, {CopyField.note});
+        expect(refreshed, 0);
+      });
+
+      test('none of it went out where the session was not confirmed', () async {
+        for (final confirm in <Future<bool> Function()>[
+          () async => false,
+          () async => throw StateError('boom'),
+        ]) {
+          var refreshed = 0;
+          final bloc = await opened(
+            confirmSession: confirm,
+            refresh: () async => refreshed++,
+          );
+
+          await submit(bloc, untouched.copyWith(note: 'New'));
+
+          expect(bloc.state.failure, CopyEditFailure.failed);
+          expect(bloc.state.sent, isEmpty);
+          expect(refreshed, 0);
+        }
+      });
+    });
+
+    group('sent after one that was lost', () {
+      Future<void> again(
+        CopyBloc bloc,
+        CopyDraft draft,
+        Set<CopyField> resend,
+      ) {
+        bloc.add(
+          CopyEditSubmitted(base: base, draft: draft, resend: resend),
+        );
+        return pumpEventQueue();
+      }
+
+      for (final (field, set) in [
+        (CopyField.condition, CopyDraft(condition: base.condition)),
+        (CopyField.acquiredOn, CopyDraft(acquiredOn: base.acquiredOn)),
+        (CopyField.acquiredFrom, CopyDraft(acquiredFrom: base.acquiredFrom)),
+        (CopyField.pricePaid, CopyDraft(pricePaid: base.pricePaid)),
+        (CopyField.currentValue, CopyDraft(currentValue: base.currentValue)),
+        (CopyField.note, CopyDraft(note: base.note)),
+      ]) {
+        test('sends ${field.name} as it is now, changed or not', () async {
+          final bloc = await opened();
+
+          await again(bloc, untouched, {field});
+
+          expectSent(set);
+          expect(bloc.state.changed, isTrue);
+        });
+
+        test('clears ${field.name} where it is none now', () async {
+          final bloc = await opened();
+          bloc.add(
+            CopyEditSubmitted(
+              base: _c1,
+              draft: CopyDraft.empty,
+              resend: {field},
+            ),
+          );
+          await pumpEventQueue();
+
+          expectSent(CopyDraft.empty, {field});
+        });
+      }
+
+      test('sends what else changed, and nothing more', () async {
+        final bloc = await opened();
+
+        await again(bloc, untouched.copyWith(note: 'New'), {
+          CopyField.acquiredFrom,
+        });
+
+        expectSent(CopyDraft(acquiredFrom: base.acquiredFrom, note: 'New'));
+      });
+    });
+
+    test('is dropped while one is under way', () async {
+      final sending = Completer<CollectionCopy>();
+      answering(() => sending.future);
+      final bloc = await opened();
+      await submit(bloc, untouched.copyWith(note: 'New'));
+
+      await submit(bloc, untouched.copyWith(note: 'Newer'));
+      sending.complete(answer);
+      await pumpEventQueue();
+
+      expectSent(const CopyDraft(note: 'New'));
+    });
+
+    test('keeps showing the copy as it changes, still saving', () async {
+      final sending = Completer<CollectionCopy>();
+      answering(() => sending.future);
+      final bloc = await opened();
+      await submit(bloc, untouched.copyWith(note: 'New'));
+
+      await list([base.copyWith(condition: GameCondition.poor)]);
+
+      expect(bloc.state.copy!.condition, GameCondition.poor);
+      expect(bloc.state.action, CopyAction.saving);
+      sending.complete(answer);
+    });
+
+    group('where the session may have moved on', () {
+      test('goes out once it is confirmed', () async {
+        final bloc = await opened(confirmSession: () async => true);
+        await submit(bloc, untouched.copyWith(note: 'New'));
+
+        expect(bloc.state.action, CopyAction.saved);
+      });
+
+      for (final (name, confirm) in [
+        ("is another user's", () async => false),
+        ('could not be asked', () async => throw StateError('boom')),
+      ]) {
+        test('sends nothing when it $name', () async {
+          final bloc = await opened(confirmSession: confirm);
+          await submit(bloc, untouched.copyWith(note: 'New'));
+
+          nothingSent();
+          expect(bloc.state.action, CopyAction.saveFailed);
+          expect(bloc.state.failure, CopyEditFailure.failed);
+        });
+      }
+    });
+
+    test('its outcome is cleared once it is said, and not while one is under '
+        'way', () async {
+      final sending = Completer<CollectionCopy>();
+      answering(() => sending.future);
+      final bloc = await opened();
+      await submit(bloc, untouched.copyWith(note: 'New'));
+      bloc.add(const CopyActionCleared());
+      await pumpEventQueue();
+      expect(bloc.state.action, CopyAction.saving);
+
+      sending.completeError(
+        const GameCollectionRemoteTransientException('offline'),
+      );
+      await pumpEventQueue();
+      expect(bloc.state.action, CopyAction.saveFailed);
+      bloc.add(const CopyActionCleared());
+      await pumpEventQueue();
+
+      expect(bloc.state.action, CopyAction.idle);
+      expect(bloc.state.failure, isNull);
+    });
+
+    test(
+      'nothing it logs or prints says what the owner keeps private',
+      () async {
+        const secrets = ['flea', '4999', '12000', 'at home', '2019', 'New'];
+        final printed = <String>[];
+        when(
+          () => logger.warn(
+            any(),
+            error: any(named: 'error'),
+            stackTrace: any(named: 'stackTrace'),
+            context: any(named: 'context'),
+          ),
+        ).thenAnswer(
+          (call) => printed.add(
+            '${call.positionalArguments} ${call.namedArguments[#error]} '
+            '${call.namedArguments[#context]}',
+          ),
+        );
+        // As a failed statement prints the values it was bound to.
+        when(() => repository.writeOwnedCopy(any(), any())).thenThrow(
+          StateError('UPDATE … parameters: A flea market, 4999, at home, 2019'),
+        );
+        final bloc = await opened();
+        final event = CopyEditSubmitted(
+          base: base,
+          draft: untouched.copyWith(note: 'New'),
+        );
+        bloc.add(event);
+        await pumpEventQueue();
+        printed
+          ..add('$event')
+          ..add('${bloc.state}');
+
+        expect(printed, hasLength(3));
+        for (final secret in secrets) {
+          expect(printed.join('\n'), isNot(contains(secret)));
+        }
+      },
+    );
+  });
+
   group('over the real repository, a copy is never gone as its add syncs', () {
     const userId = 'user-abc';
 
@@ -664,6 +1366,7 @@ void main() {
     }) async {
       final bloc = CopyBloc(
         repository: collection,
+        remote: remote,
         entryId: entryId,
         copyId: localId,
         logger: logger,

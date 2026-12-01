@@ -539,6 +539,9 @@ void main() {
       'removeCopy': (dio) => remoteOver(
         dio,
       ).removeCopy('gc_1', 'copy_1', removedOn: PartialDate.year(2020)),
+      'updateCopy': (dio) => remoteOver(
+        dio,
+      ).updateCopy('gc_1', 'copy_1', clear: const {CopyField.note}),
     };
 
     for (final MapEntry(key: route, value: call) in routes.entries) {
@@ -643,7 +646,7 @@ void main() {
       });
     }
 
-    // Every code the server sends beside a 400 or a 409, once each, on both
+    // Every code the server sends beside a 400 or a 409, once each, on the
     // copy routes and on the entry routes that can carry a copy.
     const refusals = <CollectionErrorCode, int>{
       CollectionErrorCode.copyLimitReached: 409,
@@ -690,6 +693,21 @@ void main() {
               ),
             ),
             reason: 'removeCopy, enveloped: $enveloped',
+          );
+          await expectLater(
+            remote.updateCopy(
+              'gc_1',
+              'copy_1',
+              clear: const {CopyField.note},
+            ),
+            throwsA(
+              isA<GameCollectionRemotePermanentException>().having(
+                (e) => e.code,
+                'code',
+                code,
+              ),
+            ),
+            reason: 'updateCopy, enveloped: $enveloped',
           );
           await expectLater(
             remote.addToCollection(

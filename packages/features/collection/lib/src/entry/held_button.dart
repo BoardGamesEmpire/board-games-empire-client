@@ -41,6 +41,28 @@ class HeldButton extends StatefulWidget {
   /// text one in the app bar, whose label is one line.
   final bool outlined;
 
+  /// Drawn as a disabled button is, and with no answer to a press or a
+  /// hover. The focus overlay stays, since it is how a keyboard user sees
+  /// where they are.
+  static ButtonStyle heldStyle(
+    BuildContext context, {
+    required bool outlined,
+  }) {
+    final color = Theme.of(context).disabledColor;
+    return ButtonStyle(
+      foregroundColor: WidgetStatePropertyAll(color),
+      side: outlined ? WidgetStatePropertyAll(BorderSide(color: color)) : null,
+      overlayColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? null
+            : color.withValues(alpha: 0),
+      ),
+      mouseCursor: const WidgetStatePropertyAll(SystemMouseCursors.basic),
+      splashFactory: NoSplash.splashFactory,
+      enableFeedback: false,
+    );
+  }
+
   @override
   State<HeldButton> createState() => _HeldButtonState();
 }
@@ -63,7 +85,9 @@ class _HeldButtonState extends State<HeldButton> {
     final onPressed = widget.onPressed;
     final progressLabel = widget.progressLabel;
     final shown = progressLabel ?? widget.label;
-    final style = onPressed == null ? _heldStyle(context) : null;
+    final style = onPressed == null
+        ? HeldButton.heldStyle(context, outlined: widget.outlined)
+        : null;
     // The content's outlined button wraps, as the content does. The app
     // bar's are one line, ellipsized where the entry screen's app
     // bar runs out of room; the node below reads the whole label.
@@ -110,27 +134,6 @@ class _HeldButtonState extends State<HeldButton> {
         child: button,
       ),
       child: button,
-    );
-  }
-
-  /// Drawn as a disabled button is, and with no answer to a press or a
-  /// hover. The focus overlay stays, since it is how a keyboard user sees
-  /// where they are.
-  ButtonStyle _heldStyle(BuildContext context) {
-    final color = Theme.of(context).disabledColor;
-    return ButtonStyle(
-      foregroundColor: WidgetStatePropertyAll(color),
-      side: widget.outlined
-          ? WidgetStatePropertyAll(BorderSide(color: color))
-          : null,
-      overlayColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.focused)
-            ? null
-            : color.withValues(alpha: 0),
-      ),
-      mouseCursor: const WidgetStatePropertyAll(SystemMouseCursors.basic),
-      splashFactory: NoSplash.splashFactory,
-      enableFeedback: false,
     );
   }
 }

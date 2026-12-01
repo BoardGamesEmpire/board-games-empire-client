@@ -67,11 +67,12 @@ typedef _Undone = ({int quantity, DateTime? deletedAt, bool isLocalOnly});
 /// ## Current-user boundary
 ///
 /// `updateCollectionEntry`, `removeFromCollection`, `addCopy`,
-/// `removeCopy`, `watchEntry` and `watchCopies` filter by
+/// `removeCopy`, `writeOwnedCopy`, `watchEntry` and `watchCopies` filter by
 /// `userId == currentUserId` in addition to `id`. A caller
 /// that guesses another user's row id cannot mutate or observe it.
 /// The mutation methods preflight the row for the current user and
-/// throw [StateError] if it does not exist; the transaction then
+/// throw [StateError] if it does not exist, or, from `addCopy`,
+/// [CollectionEntryNotFound]; the transaction then
 /// rolls back without enqueuing a sync op.
 ///
 /// `reconcileFromServer` and `mergeFromServer` extend the same boundary
@@ -625,7 +626,7 @@ class GameCollectionRepositoryImpl
         collectionId,
         _liveRow,
       );
-      if (existing == null) throw _noLiveEntry(collectionId);
+      if (existing == null) throw CollectionEntryNotFound(collectionId);
       _checkRoomFor(1, held: existing.quantity);
 
       await _edit(
@@ -687,6 +688,21 @@ class GameCollectionRepositoryImpl
           removedOn: removedOn,
         ),
       );
+    });
+  }
+
+  @override
+  Future<void> writeOwnedCopy(String collectionId, CollectionCopy copy) async {
+    checkNotDisposed();
+    return _db.transaction(() async {
+      // A removed entry keeps its copies for a discard of the removal, so
+      // theirs are written too.
+      final (id: target, row: entry) = await _followingMoves(
+        collectionId,
+        _anyRow,
+      );
+      if (entry == null) return;
+      await _copies.writeValues(target, copy);
     });
   }
 
@@ -832,6 +848,13 @@ class GameCollectionRepositoryImpl
   PartialDate today() {
     final local = _clock.nowUtc().toLocal();
     return PartialDate.day(local.year, local.month, local.day);
+  }
+
+  @override
+  PartialDate latestToday() {
+    // UTC+14 reaches each day first.
+    final there = _clock.nowUtc().add(const Duration(hours: 14));
+    return PartialDate.day(there.year, there.month, there.day);
   }
 
   /// Queues [operation] and returns it with its queue entry's id.

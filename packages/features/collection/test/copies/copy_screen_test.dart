@@ -15,6 +15,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
+import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
@@ -25,6 +26,8 @@ class _MockGameCollectionRepository extends Mock
     implements GameCollectionRepository {}
 
 class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
+
+class _MockRemote extends Mock implements GameCollectionRemoteDataSource {}
 
 const _userId = 'user-abc';
 const _openKey = Key('test.open_copy');
@@ -63,12 +66,14 @@ const _unsynced = CollectionCopy(id: 'c1', isLocalOnly: true);
 /// state it shows once there is none.
 void main() {
   late _MockGameCollectionRepository repository;
+  late _MockRemote remote;
   late StreamController<GameCollectionListItem?> entries;
   late FakeCopies copies;
   late ValueNotifier<bool> offline;
 
   setUp(() {
     repository = _MockGameCollectionRepository();
+    remote = _MockRemote();
     entries = StreamController<GameCollectionListItem?>();
     copies = FakeCopies();
     offline = ValueNotifier(false);
@@ -107,6 +112,7 @@ void main() {
     String copyId = 'c1',
   }) => CopyScreen(
     repository: over ?? repository,
+    remote: remote,
     sender: _MockSyncOperationSender(),
     session: FakeSessionLease(),
     entryId: entryId,

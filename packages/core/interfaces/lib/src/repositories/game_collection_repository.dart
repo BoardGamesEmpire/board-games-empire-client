@@ -169,8 +169,8 @@ abstract class GameCollectionRepository {
   /// does.
   ///
   /// Throws [CollectionCopyLimitExceeded] when the entry owns [maxCopies]
-  /// already, and [StateError] for an id with no live entry for the current
-  /// user and no move to one. Neither writes anything.
+  /// already, and [CollectionEntryNotFound] for an id with no live entry for
+  /// the current user and no move to one. Neither writes anything.
   Future<QueuedCollectionOp> addCopy({
     required String collectionId,
     CopyDraft draft = CopyDraft.empty,
@@ -209,6 +209,24 @@ abstract class GameCollectionRepository {
     GameRemovalReason? reason,
   });
 
+  /// Stores what the server has of [copy], which it has just answered an edit
+  /// with (#1134), so the edit shows without waiting for a read of the entry.
+  ///
+  /// Writes over the values of the copy cached under that id, every one of
+  /// them: its edition, condition, acquisition, value and note. Nothing is
+  /// written for a copy that isn't cached under [collectionId], or for an
+  /// entry that isn't this user's, and the entry itself isn't touched. The
+  /// caller has the entry read again.
+  ///
+  /// Where the copy stands on this device is left as it is: a removal of it
+  /// that is queued here, whether it has been sent, its entry, and when it was
+  /// recorded. A copy the server answers as removed is left for a read of its
+  /// entry to take.
+  ///
+  /// A [collectionId] whose entry has moved ([reconciledCollectionEntryId],
+  /// #693) writes to the copy where it went.
+  Future<void> writeOwnedCopy(String collectionId, CollectionCopy copy);
+
   /// The local calendar day of `ClockService.nowUtc()`: the day a removal
   /// being made now is dated (#1134).
   ///
@@ -216,6 +234,15 @@ abstract class GameCollectionRepository {
   /// evening west of UTC. Never throws, including after disposal: it reads only
   /// the clock.
   PartialDate today();
+
+  /// The last calendar day that has begun anywhere on Earth: the day at UTC+14
+  /// of `ClockService.nowUtc()` (#1134).
+  ///
+  /// The server refuses a copy's date past it and none before, so a form that
+  /// checks a date checks it against this. It is the same day wherever the
+  /// device is, and [today] is never past it. Never throws, including after
+  /// disposal: it reads only the clock.
+  PartialDate latestToday();
 
   /// Updates an existing collection entry.
   ///
@@ -1080,4 +1107,20 @@ final class CollectionCopyLimitExceeded implements Exception {
       'CollectionCopyLimitExceeded: $requested copies with $held already '
       'owned pass the most one entry can own '
       '(${GameCollectionRepository.maxCopies})';
+}
+
+/// A copy can't be added to an entry the current user doesn't have (#1134): it
+/// was removed, or was never theirs, and it hasn't moved.
+///
+/// No fault of the caller's, since an entry can go under an open sheet, and so
+/// an [Exception]: a repository that was disposed throws a [StateError].
+final class CollectionEntryNotFound implements Exception {
+  const CollectionEntryNotFound(this.entryId);
+
+  final String entryId;
+
+  @override
+  String toString() =>
+      'CollectionEntryNotFound: the current user has no live collection entry '
+      '$entryId';
 }

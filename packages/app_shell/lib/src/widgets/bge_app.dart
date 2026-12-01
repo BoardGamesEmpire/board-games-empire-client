@@ -2004,9 +2004,9 @@ class _BgeAppState extends State<BgeApp> {
       ? container.get<GameCollectionRefresher>().refresh
       : null;
 
-  /// A collection pass that starts after the call, for a discard (#190):
-  /// the list's retry joins a pass in flight, which may have merged the
-  /// discarded row's page already.
+  /// A collection pass that starts after the call, for a discard (#190) and an
+  /// edit of a copy (#1134): the list's retry joins a pass in flight, which may
+  /// have merged the row's page already.
   Future<void> Function()? _collectionRefreshAfterChange(
     DependencyContainer container,
   ) => container.isRegistered<GameCollectionRefresher>()
@@ -2102,14 +2102,21 @@ class _BgeAppState extends State<BgeApp> {
       onOpenGame: _catalogContainer() == null ? null : _openGame,
       // Named by the id the entry was opened on. The copy's page finds an
       // entry that has moved since, as this one does.
-      onOpenCopy: (ctx, copyId) => unawaited(
-        ctx.push<void>(AppRoutes.collectionCopyOf(entryId, copyId)),
-      ),
+      onOpenCopy: !_canOpenCopy(container)
+          ? null
+          : (ctx, copyId) => unawaited(
+              ctx.push<void>(AppRoutes.collectionCopyOf(entryId, copyId)),
+            ),
     );
   }
 
-  /// The page of one copy of a collection entry (#1134), wired and gated as
-  /// the entry's is ([_buildCollectionEntryRoute]).
+  /// The page of one copy of a collection entry (#1134), wired as the entry's
+  /// is ([_buildCollectionEntryRoute]) and gated by [_canOpenCopy].
+  ///
+  /// An edit of the copy goes straight to the server, so the page is handed the
+  /// server's client, the check that the session is still this user's, and a
+  /// pass that reads the collection after it. A pass in flight may have merged
+  /// the entry's page already.
   Widget? _buildCollectionCopyRoute(
     BuildContext context,
     String entryId,
@@ -2117,12 +2124,13 @@ class _BgeAppState extends State<BgeApp> {
   ) {
     final container =
         widget.bootstrapCubit.activeServerScope?.active?.container;
-    if (container == null || !_canWriteCollection(container)) return null;
+    if (container == null || !_canOpenCopy(container)) return null;
 
     return CopyScreen(
       // A new copy is a new bloc, as a new entry is.
       key: ValueKey<(String, String)>((entryId, copyId)),
       repository: container.get<GameCollectionRepository>(),
+      remote: container.get<GameCollectionRemoteDataSource>(),
       sender: container.get<SyncOperationSender>(),
       session: _sessionLease(container),
       entryId: entryId,
@@ -2130,6 +2138,8 @@ class _BgeAppState extends State<BgeApp> {
       hydration: container.isRegistered<GameCollectionHydrationStatus>()
           ? container.get<GameCollectionHydrationStatus>().watch()
           : null,
+      confirmSession: _confirmSession(container),
+      refresh: _collectionRefreshAfterChange(container),
     );
   }
 
@@ -2231,6 +2241,13 @@ class _BgeAppState extends State<BgeApp> {
   static bool _canWriteCollection(DependencyContainer container) =>
       container.isRegistered<GameCollectionRepository>() &&
       container.isRegistered<SyncOperationSender>();
+
+  /// Whether [container] can open a copy's page (#1134): it can write the
+  /// collection, and has the server's collection client, which an edit of the
+  /// copy goes to. Both platforms register one per server.
+  static bool _canOpenCopy(DependencyContainer container) =>
+      _canWriteCollection(container) &&
+      container.isRegistered<GameCollectionRemoteDataSource>();
 
   /// The lease of [container]'s user session (#694): what a late outcome asks
   /// before it speaks.
@@ -2779,11 +2796,11 @@ class _BgeAppState extends State<BgeApp> {
   /// Asks the server's [SessionIdentityGuard] whether the session is still
   /// the user whose scope the screen was built in (#432), as the event
   /// hydrate asks for its pass: the event screens before their reads and
-  /// writes, and the profile before its save. Null where the server has no
-  /// guard, as on native.
+  /// writes, and the profile and a copy before their saves. Null where the
+  /// server has no guard, as on native.
   ///
   /// The user is the session scope's when the route is built, which is the
-  /// event repository's: a user switch tears that scope down, and ends the
+  /// screen's repository's: a user switch tears that scope down, and ends the
   /// screen's cache with it. With no user scope to name one, every answer is
   /// no.
   static Future<bool> Function()? _confirmSession(

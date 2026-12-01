@@ -148,6 +148,135 @@ void main() {
     }
   });
 
+  group('what tells one stuck copy add from another (#1134)', () {
+    const told = [
+      StuckSyncOp(
+        entryId: 'q1',
+        kind: StuckSyncOpKind.addCopy,
+        subject: 'Brass',
+        detail: 'A friend',
+      ),
+      StuckSyncOp(
+        entryId: 'q2',
+        kind: StuckSyncOpKind.addCopy,
+        subject: 'Brass',
+        detail: 'A flea market',
+      ),
+      StuckSyncOp(
+        entryId: 'q3',
+        kind: StuckSyncOpKind.addCopy,
+        subject: 'Brass',
+      ),
+    ];
+
+    Finder inRow(String entryId, Finder matching) => find.descendant(
+      of: find.byKey(StuckSyncOpsScreen.rowKey(entryId)),
+      matching: matching,
+    );
+
+    testWidgets('is a second line on its row, read with it', (tester) async {
+      final handle = tester.ensureSemantics();
+      await show(tester, told);
+
+      for (final (id, detail) in [
+        ('q1', 'A friend'),
+        ('q2', 'A flea market'),
+      ]) {
+        final title = inRow(id, find.text('Add a copy of Brass'));
+        final line = inRow(id, find.text(detail));
+        expect(
+          tester.getTopLeft(line).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
+        );
+        expect(
+          tester.getSemantics(title).label,
+          "Add a copy of Brass\n$detail\nCouldn't sync",
+        );
+      }
+      expect(
+        tester
+            .getSemantics(inRow('q3', find.text('Add a copy of Brass')))
+            .label,
+        "Add a copy of Brass\nCouldn't sync",
+      );
+      handle.dispose();
+    });
+
+    testWidgets(
+      'is said as its discard is asked for, with what the change is',
+      (
+        tester,
+      ) async {
+        final handle = tester.ensureSemantics();
+        await show(tester, told);
+        for (final (id, detail) in [
+          ('q1', 'A friend'),
+          ('q2', 'A flea market'),
+        ]) {
+          await tester.ensureVisible(
+            find.byKey(StuckSyncOpsScreen.discardKey(id)),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(StuckSyncOpsScreen.discardKey(id)));
+          await tester.pumpAndSettle();
+
+          Finder inDialog(String text) => find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text(text),
+          );
+          expect(inDialog('Add a copy of Brass'), findsOneWidget);
+          expect(inDialog(detail), findsOneWidget);
+          // Read together, before what the discard does.
+          expect(
+            tester.getSemantics(inDialog(detail)).label,
+            'Add a copy of Brass\n$detail',
+          );
+          await tester.tap(find.text('Keep it'));
+          await tester.pumpAndSettle();
+        }
+        handle.dispose();
+      },
+    );
+
+    testWidgets('a discard of one with nothing to tell it by names what it '
+        'is', (tester) async {
+      await show(tester, told);
+      await tester.ensureVisible(
+        find.byKey(StuckSyncOpsScreen.discardKey('q3')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(StuckSyncOpsScreen.discardKey('q3')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Add a copy of Brass'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('wraps, at 320dp and 2x text', (tester) async {
+      useViewSize(tester, const Size(320, 4000));
+      await tester.pumpWidget(harness(textScaler: const TextScaler.linear(2)));
+      stuck.add([
+        StuckSyncOp(
+          entryId: 'q1',
+          kind: StuckSyncOpKind.addCopy,
+          subject: 'Brass',
+          detail: 'a flea market ' * 14,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final line = find.textContaining('a flea market');
+      expect(tester.widget<Text>(line).maxLines, isNull);
+      expect(tester.getRect(line).right, lessThanOrEqualTo(320));
+    });
+  });
+
   testWidgets('tells a screen reader how many stuck ops there are, and '
       'numbers only them', (tester) async {
     await show(tester, _ops.take(2).toList());
@@ -383,6 +512,26 @@ void main() {
     );
 
     auditScreen(
+      'ready, with a copy told apart',
+      build: build,
+      arrange: (tester) async {
+        await ready(tester, const [
+          StuckSyncOp(
+            entryId: 'q1',
+            kind: StuckSyncOpKind.addCopy,
+            subject: 'Brass',
+            detail: 'A flea market',
+          ),
+        ]);
+        await scrollListToEnd(
+          tester,
+          find.byKey(StuckSyncOpsScreen.discardKey('q1')),
+          mustScroll: false,
+        );
+      },
+    );
+
+    auditScreen(
       'empty',
       build: build,
       arrange: (tester) async {
@@ -458,6 +607,24 @@ void main() {
         await tapRowButton(tester, StuckSyncOpsScreen.retryKey('q1'));
         await scrollPageToTop(tester);
         expect(find.byKey(StuckSyncOpsScreen.actionFailedKey), findsOneWidget);
+      },
+    );
+
+    auditScreen(
+      'discard dialog open, with a copy told apart',
+      build: build,
+      arrange: (tester) async {
+        await ready(tester, [
+          StuckSyncOp(
+            entryId: 'q1',
+            kind: StuckSyncOpKind.addCopy,
+            subject: 'Brass',
+            detail: 'a flea market ' * 14,
+          ),
+        ]);
+        await tapRowButton(tester, StuckSyncOpsScreen.discardKey('q1'));
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
 

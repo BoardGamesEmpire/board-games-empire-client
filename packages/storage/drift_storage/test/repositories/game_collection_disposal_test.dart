@@ -201,6 +201,10 @@ void main() {
         throwsStateError,
       );
       await expectLater(
+        repoA.writeOwnedCopy(entry.id, const CollectionCopy(id: 'any-copy')),
+        throwsStateError,
+      );
+      await expectLater(
         repoA.removeCopy(
           collectionId: entry.id,
           copyId: 'any-copy',

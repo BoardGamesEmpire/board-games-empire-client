@@ -33,6 +33,22 @@ class _MockGameCollectionRepository extends Mock
 
 class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
+class _MockRemote extends Mock implements GameCollectionRemoteDataSource {}
+
+/// A session guard that gives [answer] and records whom it was asked about.
+class _RecordingGuard implements SessionIdentityGuard {
+  _RecordingGuard(this.answer);
+
+  final SessionConfirmation answer;
+  final asked = <String>[];
+
+  @override
+  Future<SessionConfirmation> confirm(String userId) async {
+    asked.add(userId);
+    return answer;
+  }
+}
+
 /// Remembers the layout in memory, as the user-session store does on disk.
 class _MemoryLayouts implements ListLayoutRepository {
   final stored = <ListLayoutScreen, ListLayout>{};
@@ -194,12 +210,15 @@ void main() {
     List<GameCollectionListItem>? items,
     GamesRemoteDataSource? games,
     bool withSender = false,
+    GameCollectionRemoteDataSource? remote,
     ListLayoutRepository? layouts,
     SessionLease? lease,
     UserSessionScope? userSessionScope,
+    SessionIdentityGuard? guard,
     List<CollectionCopy> copies = const [],
+    GameCollectionRepository? collection,
   }) async {
-    final repository = _MockGameCollectionRepository();
+    final repository = collection ?? _MockGameCollectionRepository();
     when(repository.watchCollectionListItems).thenAnswer(
       (_) =>
           Stream<List<GameCollectionListItem>>.value(items ?? [_item('e-1')]),
@@ -233,6 +252,14 @@ void main() {
     );
     if (lease != null) {
       active.container.registerSingleton<SessionLease>(lease);
+    }
+    if (remote != null) {
+      active.container.registerSingleton<GameCollectionRemoteDataSource>(
+        remote,
+      );
+    }
+    if (guard != null) {
+      active.container.registerSingleton<SessionIdentityGuard>(guard);
     }
     when(
       () => cubit.activeServerScope,
@@ -641,6 +668,13 @@ void main() {
       return (screen.entryId, screen.copyId);
     }
 
+    Future<void> pumpCopies(WidgetTester tester) => pumpHome(
+      tester,
+      withSender: true,
+      remote: _MockRemote(),
+      copies: copies,
+    );
+
     Future<void> openEntry(WidgetTester tester) async {
       await openTheList(tester);
       await tester.tap(find.byKey(GameCollectionListScreen.rowKey('e-1')));
@@ -660,7 +694,7 @@ void main() {
       (
         tester,
       ) async {
-        await pumpHome(tester, withSender: true, copies: copies);
+        await pumpCopies(tester);
         await openEntry(tester);
 
         await tester.ensureVisible(find.text('Copy 2'));
@@ -681,7 +715,7 @@ void main() {
 
     testWidgets('opens by its location over its entry, and Back returns to '
         'it', (tester) async {
-      await pumpHome(tester, withSender: true, copies: copies);
+      await pumpCopies(tester);
       await openTheList(tester);
 
       await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
@@ -699,7 +733,7 @@ void main() {
     });
 
     testWidgets('that is gone goes back to its entry', (tester) async {
-      await pumpHome(tester, withSender: true, copies: copies);
+      await pumpCopies(tester);
       await openTheList(tester);
       await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-9'));
       expect(find.byKey(CopyScreen.goneKey), findsOneWidget);
@@ -719,6 +753,7 @@ void main() {
       await pumpHome(
         tester,
         withSender: true,
+        remote: _MockRemote(),
         copies: const [
           CollectionCopy(id: 'c-1', acquiredFrom: 'A flea market'),
           CollectionCopy(id: 'c-2', acquiredFrom: 'A friend'),
@@ -744,6 +779,7 @@ void main() {
       await pumpHome(
         tester,
         withSender: true,
+        remote: _MockRemote(),
         items: [_item('e 1/x')],
         copies: const [CollectionCopy(id: 'c/1?y')],
       );
@@ -765,6 +801,7 @@ void main() {
       await pumpHome(
         tester,
         withSender: true,
+        remote: _MockRemote(),
         failedPass: true,
         lease: lease,
         copies: copies,
@@ -777,8 +814,107 @@ void main() {
       expect(screen.hydration, isNotNull);
     });
 
+    testWidgets("its page edits through the server's client, has the "
+        'collection read again after, and asks whose session it is', (
+      tester,
+    ) async {
+      final remote = _MockRemote();
+      var joined = 0;
+      var after = 0;
+      final scope = _UserSessionScope(onActivate: (_) {});
+      await pumpHome(
+        tester,
+        withSender: true,
+        remote: remote,
+        refresher: GameCollectionRefresher(
+          () async => joined++,
+          afterChange: () async => after++,
+        ),
+        userSessionScope: scope,
+        guard: _RecordingGuard(SessionConfirmation.notThisUser),
+        copies: copies,
+      );
+      await openTheList(tester);
+      await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
+
+      final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+      expect(screen.remote, same(remote));
+      // A pass that starts after the edit: one in flight may have read the
+      // copy's entry before it.
+      await screen.refresh!();
+      expect((joined, after), (0, 1));
+      expect(await screen.confirmSession!(), isFalse);
+    });
+
+    testWidgets('its page asks no session where there is no guard, as on '
+        'native, and reads nothing again where there is no hydrate', (
+      tester,
+    ) async {
+      await pumpCopies(tester);
+      await openTheList(tester);
+      await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
+
+      final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+      expect(screen.confirmSession, isNull);
+      expect(screen.refresh, isNull);
+    });
+
+    testWidgets("without the server's client its route is not available, and "
+        'the entry offers none', (tester) async {
+      await pumpHome(tester, withSender: true, copies: copies);
+      await openEntry(tester);
+      final entry = tester.widget<CollectionEntryScreen>(
+        find.byType(CollectionEntryScreen),
+      );
+      expect(entry.onOpenCopy, isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+      expect(find.byType(CopyScreen), findsNothing);
+    });
+
+    testWidgets("is added from its entry's page, through the session's "
+        'repository and sender', (tester) async {
+      final collection = _MockGameCollectionRepository();
+      when(collection.lastCopyCurrency).thenAnswer((_) async => 'USD');
+      when(
+        () => collection.addCopy(collectionId: any(named: 'collectionId')),
+      ).thenThrow(
+        const CollectionCopyLimitExceeded(requested: 1, held: 100),
+      );
+      await pumpHome(
+        tester,
+        withSender: true,
+        remote: _MockRemote(),
+        lease: FakeSessionLease(),
+        copies: copies,
+        collection: collection,
+      );
+      await openEntry(tester);
+      await tester.ensureVisible(find.text('Add a copy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add a copy'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add copy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add copy'));
+      await tester.pumpAndSettle();
+
+      verify(() => collection.addCopy(collectionId: 'e-1')).called(1);
+      expect(
+        find.textContaining(
+          'An entry holds at most 100.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('without a sender its route is not available', (tester) async {
-      await pumpHome(tester, copies: copies);
+      await pumpHome(tester, remote: _MockRemote(), copies: copies);
       await openTheList(tester);
 
       await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));

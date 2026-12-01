@@ -87,6 +87,29 @@ void main() {
       }
     });
 
+    test('names exactly the fields that are set', () {
+      expect(CopyDraft.empty.fields, isEmpty);
+      for (final (draft, field) in [
+        (const CopyDraft(condition: GameCondition.good), CopyField.condition),
+        (
+          CopyDraft(acquiredOn: PartialDate.year(2019)),
+          CopyField.acquiredOn,
+        ),
+        (const CopyDraft(acquiredFrom: 'Dave'), CopyField.acquiredFrom),
+        (
+          const CopyDraft(pricePaid: Money(amount: 0, currency: 'GBP')),
+          CopyField.pricePaid,
+        ),
+        (
+          const CopyDraft(currentValue: Money(amount: 0, currency: 'GBP')),
+          CopyField.currentValue,
+        ),
+        (const CopyDraft(note: 'Signed'), CopyField.note),
+      ]) {
+        expect(draft.fields, {field});
+      }
+    });
+
     test('toString names which fields are set, and only that', () {
       expect(
         const CopyDraft(

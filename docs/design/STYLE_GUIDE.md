@@ -893,8 +893,9 @@ its copy sends the user to the home screen's review list (#190). One narrow
 loss is accepted: a failure whose bar is its only word is lost if another
 outcome replaces it within its display window. Today that is a failure said
 once the user has left what started it: any said late under the rule below,
-and an add to the collection whose sheet was dismissed mid-way, which the
-sheet says itself. It is also a range the game filter sheet drops as it
+an add to the collection or of a copy whose sheet was dismissed mid-way,
+which the sheet says itself, and an edit of a copy whose sheet was, which
+its page says (#1134). It is also a range the game filter sheet drops as it
 closes. Failures that arrive together must share one bar, as the filter
 sheet's dropped ranges do, or each replaces the last. A new failure that
 can't afford the loss needs a lasting home, as refused writes have, rather

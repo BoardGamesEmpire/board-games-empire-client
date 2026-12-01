@@ -23,7 +23,12 @@ enum StuckSyncOpKind {
 /// never the error the queue recorded, which can hold server messages and
 /// URLs.
 final class StuckSyncOp extends Equatable {
-  const StuckSyncOp({required this.entryId, required this.kind, this.subject});
+  const StuckSyncOp({
+    required this.entryId,
+    required this.kind,
+    this.subject,
+    this.detail,
+  });
 
   /// The queue entry, which `SyncRecovery.retry` and
   /// `SyncRecovery.discard` take.
@@ -36,6 +41,18 @@ final class StuckSyncOp extends Equatable {
   /// be told, such as for a game the cache has no title for.
   final String? subject;
 
+  /// What tells the op from others of its kind and [subject], in its owner's
+  /// own words: for a copy's add, where the copy came from or the start of its
+  /// note (#1134). Null when there is nothing to tell it by.
+  ///
+  /// For the screen only. It is the owner's alone, so [toString] leaves it out,
+  /// and it goes into no log.
+  final String? detail;
+
   @override
-  List<Object?> get props => [entryId, kind, subject];
+  List<Object?> get props => [entryId, kind, subject, detail];
+
+  /// Names the entry and the kind: [Equatable]'s own would print every field.
+  @override
+  String toString() => 'StuckSyncOp($entryId, ${kind.name})';
 }

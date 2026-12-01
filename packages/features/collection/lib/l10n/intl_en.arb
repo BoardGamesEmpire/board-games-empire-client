@@ -498,7 +498,7 @@
   },
   "editCollectionFailedGoneBody": "It's no longer in your collection, perhaps removed on another device.",
   "@editCollectionFailedGoneBody": {
-    "description": "Body of the edit sheet's failed-save banner, in place of editCollectionFailedBody, when the save failed because the entry was removed while the sheet was open. Saving again can't succeed. The app can't tell where it was removed, so it says 'perhaps'."
+    "description": "Body of the failure in a sheet over an entry's page, the one that edits the entry or the one that adds a copy to it (#1134), when it failed because the entry was removed while the sheet was open. Trying again can't succeed. The app can't tell where it was removed, so it says 'perhaps'. Also said after addCopyDismissedFailed, for an add whose sheet was closed."
   },
   "removeFromCollectionTitle": "Remove {title}?",
   "@removeFromCollectionTitle": {
@@ -840,6 +840,230 @@
   "collectionCopyRemove": "Remove",
   "@collectionCopyRemove": {
     "description": "Button on a copy's page: removes this one copy from the user's collection."
+  },
+  "addCopyTitle": "Add a copy of {title}",
+  "@addCopyTitle": {
+    "description": "Title of the sheet that adds another copy of a game already in the collection, opened from the entry's page (#1134).",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyIntro": "Say what you know about it. Nothing here is required.",
+  "@addCopyIntro": {
+    "description": "Line under the title of the sheet that adds a copy: every field below it can be left as it is."
+  },
+  "addCopySubmit": "Add copy",
+  "@addCopySubmit": {
+    "description": "Button that adds the copy described in the sheet. It works offline."
+  },
+  "addCopyFailedTitle": "Couldn't add the copy",
+  "@addCopyFailedTitle": {
+    "description": "Heading of the failure above the sheet's button when no copy was added. The body under it says why: it couldn't be saved on this device, the entry has as many copies as it can, or the entry is gone."
+  },
+  "addCopyDismissedFailed": "Couldn't add another copy of {title}.",
+  "@addCopyDismissedFailed": {
+    "description": "Message on the page beneath when a copy's add fails after its sheet was closed.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyQueued": "Added another copy of {title} on this device. It hasn't reached the server yet.",
+  "@addCopyQueued": {
+    "description": "Message after a copy was added and its send didn't reach the server: it is kept on the device and sent later.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyRefused": "The server didn't accept your copy of {title}. It's saved on this device: review it from the home screen to try again or discard it.",
+  "@addCopyRefused": {
+    "description": "Message after a copy was added and the server refused it: it is kept on the device and listed among the changes that couldn't sync.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "editCopyTitle": "Edit your copy of {title}",
+  "@editCopyTitle": {
+    "description": "Title of the sheet that edits one copy, opened from the copy's page (#1134).",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "editCopyFailedBody": "The changes may not have reached the server. Try again.",
+  "@editCopyFailedBody": {
+    "description": "Body under the heading editCollectionFailedTitle when a copy's edit got no usable answer. The server may have stored it all the same, so it doesn't say that nothing changed."
+  },
+  "editCopyRejectedBody": "The server didn't accept these changes.",
+  "@editCopyRejectedBody": {
+    "description": "Body under the heading editCollectionFailedTitle when the server refused a copy's edit for a reason no field of the form names."
+  },
+  "copyFormFromLabel": "Where it came from",
+  "@copyFormFromLabel": {
+    "description": "Label of the field of a copy's form for where the copy came from, such as a shop or a friend, in the owner's own words."
+  },
+  "copyFormTextTooLong": "That's {count} characters. At most {max} fit.",
+  "@copyFormTextTooLong": {
+    "description": "Error under a text field of a copy's form whose text is too long. max is the most characters the server keeps.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "201"
+      },
+      "max": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "200"
+      }
+    }
+  },
+  "copyFormAcquiredLabel": "Date acquired",
+  "@copyFormAcquiredLabel": {
+    "description": "Label of the menu that says how exactly the date a copy was acquired is known: copyDateUnknown, copyDateYear, copyDateMonth or copyDateDay. The parts it names are asked for under it."
+  },
+  "copyFormAcquiredYearLabel": "Year acquired",
+  "@copyFormAcquiredYearLabel": {
+    "description": "Label of the field for the year a copy was acquired."
+  },
+  "copyFormAcquiredMonthLabel": "Month acquired",
+  "@copyFormAcquiredMonthLabel": {
+    "description": "Label of the menu for the month a copy was acquired."
+  },
+  "copyFormAcquiredDayLabel": "Day acquired",
+  "@copyFormAcquiredDayLabel": {
+    "description": "Label of the field for the day of the month a copy was acquired."
+  },
+  "copyFormAcquiredAfterRemoval": "This is later than the day the copy was removed.",
+  "@copyFormAcquiredAfterRemoval": {
+    "description": "Error under a copy's acquisition date when the server refused it: the copy was removed, on another device say, before that date."
+  },
+  "copyDateUnknown": "Unknown",
+  "@copyDateUnknown": {
+    "description": "Choice of how exactly a date is known: not at all."
+  },
+  "copyDateYear": "Year",
+  "@copyDateYear": {
+    "description": "Choice of how exactly a date is known: its year alone, such as 2019."
+  },
+  "copyDateMonth": "Month",
+  "@copyDateMonth": {
+    "description": "Choice of how exactly a date is known: its year and month, such as March 2019."
+  },
+  "copyDateDay": "Day",
+  "@copyDateDay": {
+    "description": "Choice of how exactly a date is known: its year, month and day, such as March 2, 2019."
+  },
+  "copyDateMonthHint": "Choose one",
+  "@copyDateMonthHint": {
+    "description": "Shown in a date's month menu until a month is chosen."
+  },
+  "copyDateYearInvalid": "Enter the year as four digits, like 2019.",
+  "@copyDateYearInvalid": {
+    "description": "Error under a date's year that isn't one."
+  },
+  "copyDateMonthRequired": "Choose a month.",
+  "@copyDateMonthRequired": {
+    "description": "Error under a date's month menu when no month is chosen."
+  },
+  "copyDateDayInvalid": "Enter a day that month has.",
+  "@copyDateDayInvalid": {
+    "description": "Error under a date's day that isn't a day of the month and year given."
+  },
+  "copyDateInFuture": "This date hasn't come yet.",
+  "@copyDateInFuture": {
+    "description": "Error under a date that is in the future: a day, month or year that hasn't begun anywhere."
+  },
+  "copyFormPricePaidCurrencyLabel": "Price paid currency",
+  "@copyFormPricePaidCurrencyLabel": {
+    "description": "Label of the menu for the currency of the price paid for a copy, under the amount. Its choices are currency codes, such as EUR."
+  },
+  "copyFormCurrentValueCurrencyLabel": "Current value currency",
+  "@copyFormCurrentValueCurrencyLabel": {
+    "description": "Label of the menu for the currency of a copy's current value, under the amount. Its choices are currency codes, such as EUR."
+  },
+  "copyMoneyInvalid": "Enter it like {example}, with {separator, select, period{a period} comma{a comma} other{“{symbol}”}} before the decimals, and at most {max}.",
+  "@copyMoneyInvalid": {
+    "description": "Error under an amount that isn't one, in a currency with decimals. example is an amount as it can be typed and max the most it can be, both in the app's locale. separator is period, comma or other, and symbol the decimal separator itself, said for other.",
+    "placeholders": {
+      "example": {
+        "type": "String",
+        "example": "12.50"
+      },
+      "separator": {
+        "type": "String",
+        "example": "period"
+      },
+      "symbol": {
+        "type": "String",
+        "example": "."
+      },
+      "max": {
+        "type": "String",
+        "example": "$21,474,836.47"
+      }
+    }
+  },
+  "copyMoneyInvalidWhole": "Enter it like {example}, with no decimals, and at most {max}.",
+  "@copyMoneyInvalidWhole": {
+    "description": "Error under an amount that isn't one, in a currency without decimals, such as yen. example is an amount as it can be typed and max the most it can be, both in the app's locale.",
+    "placeholders": {
+      "example": {
+        "type": "String",
+        "example": "1250"
+      },
+      "max": {
+        "type": "String",
+        "example": "¥2,147,483,647"
+      }
+    }
+  },
+  "copyMoneyFixedCurrency": "An amount in {currency} can't be changed here. Clear it, put it back, or choose another currency.",
+  "@copyMoneyFixedCurrency": {
+    "description": "Error under an amount that was changed in a currency this app can't write, because it doesn't know how many decimals the currency has. The amount can be cleared, left as it was, or replaced by one in another currency.",
+    "placeholders": {
+      "currency": {
+        "type": "String",
+        "example": "XDR"
+      }
+    }
+  },
+  "copyMoneyCurrencyUnknown": "This server doesn't accept {currency}. Choose another currency.",
+  "@copyMoneyCurrencyUnknown": {
+    "description": "Error under the currency of an amount, after the server refused it.",
+    "placeholders": {
+      "currency": {
+        "type": "String",
+        "example": "XAD"
+      }
+    }
+  },
+  "copyMoneyCurrencyOneUnknown": "This server doesn't accept one of these: {first}, {second}. Choose another currency.",
+  "@copyMoneyCurrencyOneUnknown": {
+    "description": "Error under the currencies of both amounts, after the server refused one of them without saying which.",
+    "placeholders": {
+      "first": {
+        "type": "String",
+        "example": "XAD"
+      },
+      "second": {
+        "type": "String",
+        "example": "EUR"
+      }
+    }
   },
   "collectionConditionBrandNew": "New",
   "@collectionConditionBrandNew": {

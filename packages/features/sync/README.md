@@ -119,8 +119,11 @@ sends it, and nothing drops it (#190). `SyncRecovery` is the way out:
   discarded household create deletes the household.
 
 `StuckSyncOpsScreen` lists them in plain words, never with the error the queue
-recorded, and asks before a discard. `StuckSyncOpsNotice` leads to it from the
-home screen while anything is stuck.
+recorded, and asks before a discard, naming the change again. A copy's add has a
+second line, where the copy came from or else the first line of its note, so
+that several of one game can be told apart (#1134). That is the owner's own
+text: it goes on the screen, and into no log. `StuckSyncOpsNotice` leads to the
+screen from the home screen while anything is stuck.
 
 ## Composition
 

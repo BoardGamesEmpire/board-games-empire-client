@@ -6,6 +6,7 @@ import 'package:game_collection/src/copies/copy_state.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
+import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
 /// Drives one copy's page (#1134).
@@ -45,12 +46,45 @@ import 'package:observability/observability.dart';
 /// A copy that isn't in the cache yet is not one that was removed. As on the
 /// entry page, one not found before any was read stays `loading` while the
 /// hydration status says a pass could still bring it.
+///
+/// ## An edit
+///
+/// A direct write: it goes to the server
+/// ([GameCollectionRemoteDataSource.updateCopy]) and nothing is kept on this
+/// device but the answer. [CopyEditSubmitted] carries the whole form and the
+/// copy it opened on, and what is sent is what differs between the two. An
+/// edit that changes nothing makes no call and is `saved` with `changed` false.
+///
+/// Once it lands, the answer is stored over the cached copy
+/// ([GameCollectionRepository.writeOwnedCopy]), so the edit shows at once, and
+/// the entry is read again through [_refresh], which isn't waited for. The
+/// server has the edit whatever becomes of either, so it is `saved`.
+///
+/// An edit that got no usable answer may have landed all the same, so the
+/// collection is read again and the fields it sent are named
+/// ([CopyState.sent]). Sending the identical patch again is harmless. Any other
+/// has to say what those fields are now ([CopyEditSubmitted.resend]), or what
+/// the lost one set would stand.
+///
+/// A copy or an entry the server doesn't have is `gone`, though this device may
+/// still list it. It stays gone until the cache has lost it and has it again.
+///
+/// On web every tab shares one session cookie, and a sign-in in another tab can
+/// move it to another user under this page (#432), so [_confirmSession] is
+/// asked before an edit goes out. A no, or a throw, sends nothing and is
+/// [CopyEditFailure.failed]. Null, as on native, is always yes.
+///
+/// Nothing here logs what an edit holds, nor the text of an error that could:
+/// a failed statement prints the values it was bound to.
 class CopyBloc extends Bloc<CopyEvent, CopyState> {
   CopyBloc({
     required this._repository,
+    required this._remote,
     required String entryId,
     required this._copyId,
     Stream<Hydration>? hydration,
+    this._confirmSession,
+    this._refresh,
     BgeLogger? logger,
   }) : _logger = logger ?? BgeLogger('bge.collection.copy'),
        super(const CopyState()) {
@@ -60,6 +94,8 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
     on<CopyCopiesWatchFailed>(_onCopiesWatchFailed);
     on<CopyWatchEnded>(_onWatchEnded);
     on<CopyRetried>(_onRetried);
+    on<CopyEditSubmitted>(_onEditSubmitted);
+    on<CopyActionCleared>(_onActionCleared);
     on<CopyHydrationUpdated>(_onHydrationUpdated);
     on<CopyHydrationEnded>(_onHydrationEnded);
 
@@ -95,6 +131,12 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
   final Set<String> _followedCopies = {};
 
   final GameCollectionRepository _repository;
+  final GameCollectionRemoteDataSource _remote;
+  final Future<bool> Function()? _confirmSession;
+
+  /// Reads the collection again, in a pass that starts after the call. Null
+  /// where the composition runs none.
+  final Future<void> Function()? _refresh;
   final BgeLogger _logger;
 
   /// The current watches: the constructor's, or the last retry's, and for the
@@ -121,6 +163,10 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
 
   /// Whether the copy has ever been shown. See "Before the cache has it".
   bool _everReady = false;
+
+  /// Whether the server said it has no such copy, and the cache has listed it
+  /// ever since.
+  bool _refusedAsGone = false;
 
   /// What the hydrate last said, and whether there is a status to say it,
   /// whether it has spoken, and whether its stream has closed.
@@ -226,9 +272,11 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
 
     final item = _item;
     final copy = _copyIn(copies);
-    if (item != null && copy != null) {
+    // The cache has lost it too, so one it has again is another answer.
+    if (copy == null) _refusedAsGone = false;
+    if (item != null && copy != null && !_refusedAsGone) {
       _everReady = true;
-      return emit(CopyState(view: CopyView.ready, copy: copy, item: item));
+      return emit(state.withView(CopyView.ready, copy: copy, item: item));
     }
     // Not in the cache yet is not removed: loading until the hydrate settles,
     // as it is again once the watch that failed has answered.
@@ -237,18 +285,12 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
       return;
     }
     // Names the entry where the copy was never read, so the state has none.
-    emit(
-      CopyState(
-        view: CopyView.gone,
-        copy: state.copy,
-        item: state.item ?? item,
-      ),
-    );
+    emit(state.withView(CopyView.gone, item: state.item ?? item));
   }
 
   /// Emits [view] over what was last shown.
   void _emitKeeping(Emitter<CopyState> emit, CopyView view) =>
-      emit(CopyState(view: view, copy: state.copy, item: state.item));
+      emit(state.withView(view));
 
   void _onEntryWatchFailed(
     CopyEntryWatchFailed event,
@@ -287,6 +329,185 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
     unawaited(_copiesWatch.cancel());
     _entryWatch = _watchEntry();
     _copiesWatch = _watchCopies();
+  }
+
+  /// Guarded by the state rather than `droppable()`: `saving` is the page's
+  /// busy flag, not this handler's alone.
+  Future<void> _onEditSubmitted(
+    CopyEditSubmitted event,
+    Emitter<CopyState> emit,
+  ) async {
+    if (state.action == CopyAction.saving) return;
+    final (:set, :clear) = _changes(event);
+    final sent = {...set.fields, ...clear};
+    if (sent.isEmpty) {
+      return emit(state.withAction(CopyAction.saved, changed: false));
+    }
+    emit(state.withAction(CopyAction.saving));
+    if (!await _confirmed()) return emit(_failed(CopyEditFailure.failed));
+
+    final CollectionCopy copy;
+    try {
+      copy = await _remote.updateCopy(
+        _entryId,
+        _copyId,
+        set: set,
+        clear: clear,
+      );
+    } on GameCollectionRemoteException catch (error, stackTrace) {
+      final failure = _failureOf(error);
+      // The exception's own text names what failed and the status, never what
+      // was sent or answered.
+      _logger.warn(
+        'The server did not take the edit of a copy',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      switch (failure) {
+        case CopyEditFailure.gone:
+          _refusedAsGone = true;
+          // So the cache loses what the server doesn't have.
+          _readAgain();
+          return emit(
+            state
+                .withView(CopyView.gone)
+                .withAction(
+                  CopyAction.saveFailed,
+                  failure: failure,
+                  sent: sent,
+                ),
+          );
+        case CopyEditFailure.failed:
+          // It may have landed.
+          _readAgain();
+        case CopyEditFailure.dateInFuture ||
+            CopyEditFailure.dateOrder ||
+            CopyEditFailure.currencyUnknown ||
+            CopyEditFailure.rejected:
+          break;
+      }
+      return emit(_failed(failure, sent: sent));
+    } on Object catch (error, stackTrace) {
+      _warn('Sending the edit of a copy failed', error, stackTrace);
+      _readAgain();
+      return emit(_failed(CopyEditFailure.failed, sent: sent));
+    }
+
+    // From here the server has it, so it is saved whatever else fails.
+    try {
+      await _repository.writeOwnedCopy(_entryId, copy);
+    } on Object catch (error, stackTrace) {
+      _warn('Storing the edited copy failed', error, stackTrace);
+    }
+    _readAgain();
+    emit(state.withAction(CopyAction.saved));
+  }
+
+  CopyState _failed(
+    CopyEditFailure failure, {
+    Set<CopyField> sent = const {},
+  }) => state.withAction(CopyAction.saveFailed, failure: failure, sent: sent);
+
+  /// Whether the session is still the user's, as far as can be told.
+  Future<bool> _confirmed() async {
+    final confirm = _confirmSession;
+    if (confirm == null) return true;
+    try {
+      return await confirm();
+    } on Object catch (error, stackTrace) {
+      _warn('Confirming the session failed', error, stackTrace);
+      return false;
+    }
+  }
+
+  static CopyEditFailure _failureOf(GameCollectionRemoteException error) =>
+      switch (error) {
+        GameCollectionCopyNotFoundException() ||
+        GameCollectionNotFoundException() => CopyEditFailure.gone,
+        // A success that couldn't be read, which a proxy's page can be.
+        GameCollectionRemotePermanentException(:final statusCode?)
+            when statusCode < 300 =>
+          CopyEditFailure.failed,
+        GameCollectionRemotePermanentException(:final code) => switch (code) {
+          CollectionErrorCode.dateInFuture => CopyEditFailure.dateInFuture,
+          CollectionErrorCode.dateOrder => CopyEditFailure.dateOrder,
+          CollectionErrorCode.currencyUnknown =>
+            CopyEditFailure.currencyUnknown,
+          _ => CopyEditFailure.rejected,
+        },
+        GameCollectionRemoteTransientException() ||
+        GameCollectionAlreadyRemovedException() => CopyEditFailure.failed,
+      };
+
+  /// What [event]'s form changes in its base, what it sets and what it clears,
+  /// with the fields it sends whether they changed or not. Blank text of the
+  /// base is none, and where it came from is compared without the spaces around
+  /// it, as the form sends it. The note is compared as it is written, since its
+  /// spaces can be Markdown.
+  static ({CopyDraft set, Set<CopyField> clear}) _changes(
+    CopyEditSubmitted event,
+  ) {
+    final CopyEditSubmitted(:base, :draft, :resend) = event;
+    final clear = <CopyField>{};
+    // [now] where it is sent, noting it where it clears the field.
+    T? change<T extends Object>(CopyField field, T? was, T? now) {
+      if (now == was && !resend.contains(field)) return null;
+      if (now == null) clear.add(field);
+      return now;
+    }
+
+    final from = base.acquiredFrom?.trim() ?? '';
+    final note = base.note;
+    final set = CopyDraft(
+      condition: change(CopyField.condition, base.condition, draft.condition),
+      acquiredOn: change(
+        CopyField.acquiredOn,
+        base.acquiredOn,
+        draft.acquiredOn,
+      ),
+      acquiredFrom: change(
+        CopyField.acquiredFrom,
+        from.isEmpty ? null : from,
+        draft.acquiredFrom,
+      ),
+      pricePaid: change(CopyField.pricePaid, base.pricePaid, draft.pricePaid),
+      currentValue: change(
+        CopyField.currentValue,
+        base.currentValue,
+        draft.currentValue,
+      ),
+      note: change(
+        CopyField.note,
+        note == null || note.trim().isEmpty ? null : note,
+        draft.note,
+      ),
+    );
+    return (set: set, clear: clear);
+  }
+
+  /// Starts a read of the collection, and doesn't wait for it.
+  void _readAgain() {
+    final refresh = _refresh;
+    if (refresh == null) return;
+    unawaited(
+      Future.sync(refresh).catchError((Object error, StackTrace stackTrace) {
+        // A refresher reports through its own status; this is a backstop.
+        _warn('Reading the collection after an edit failed', error, stackTrace);
+      }),
+    );
+  }
+
+  /// Logs a failure by its type alone: its text could hold what the edit does.
+  void _warn(String message, Object error, StackTrace stackTrace) =>
+      _logger.warn(
+        message,
+        stackTrace: stackTrace,
+        context: {'error': '${error.runtimeType}'},
+      );
+
+  void _onActionCleared(CopyActionCleared event, Emitter<CopyState> emit) {
+    if (state.action == CopyAction.saving) return;
+    emit(state.withAction(CopyAction.idle));
   }
 
   void _onHydrationUpdated(

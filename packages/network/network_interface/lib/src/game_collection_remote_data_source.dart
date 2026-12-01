@@ -26,7 +26,8 @@ typedef GameCollectionWithSummary = ({
 /// [updateEntry], [removeEntry], [addCopy] and [removeCopy]. A hydrate merges
 /// what it reads with
 /// `GameCollectionRepository.mergeFromServer`; a drain acknowledges each
-/// mutation with `GameCollectionRepository.reconcileFromServer`.
+/// mutation with `GameCollectionRepository.reconcileFromServer`. [updateCopy]
+/// is never queued: the copy's page sends it directly (#1134).
 ///
 /// Implementations run over a **per-server** authenticated transport — the
 /// injected client carries the base URL (path-prefix deployments included) and
@@ -45,6 +46,7 @@ typedef GameCollectionWithSummary = ({
 /// | [updateEntry] | `PATCH /api/game-collections/:id` | 200 | `{ collection, message }` |
 /// | [removeEntry] | `DELETE /api/game-collections/:id` | 200 | `{ collection, message }` |
 /// | [addCopy] | `POST /api/game-collections/:id/copies` | 201 | `{ copy, message }` |
+/// | [updateCopy] | `PATCH /api/game-collections/:id/copies/:copyId` | 200 | `{ copy, message }` |
 /// | [removeCopy] | `DELETE /api/game-collections/:id/copies/:copyId` | 200 | `{ copy, message }` |
 ///
 /// Every returned [GameCollection] and [CollectionCopy] is server-confirmed
@@ -113,8 +115,8 @@ typedef GameCollectionWithSummary = ({
 /// that `null` means leave-unchanged.
 ///
 /// Implementations therefore **omit** null parameters from the request body
-/// rather than serialize them. A deliberate clear is named in [updateEntry]'s
-/// `clear` set, and only that sends an explicit `null`.
+/// rather than serialize them. A deliberate clear is named in the `clear` set
+/// of [updateEntry] or [updateCopy], and only that sends an explicit `null`.
 ///
 /// ## Failure classification
 ///
@@ -169,11 +171,12 @@ typedef GameCollectionWithSummary = ({
 /// - [GameCollectionNotFoundException]: a 404 from [updateEntry] or
 ///   [addToCollection] — the row (or, for an add, the platform game or
 ///   release) does not exist for this actor. Permanent. From [fetchEntry],
-///   [addCopy] or [removeCopy] it is a 404 with the code
+///   [addCopy], [updateCopy] or [removeCopy] it is a 404 with the code
 ///   [CollectionErrorCode.entryNotFound], the same statement about the entry.
-/// - [GameCollectionCopyNotFoundException]: a 404 from [addCopy] or
-///   [removeCopy] with the code [CollectionErrorCode.copyNotFound]: the copy
-///   is not on the entry, or is removed or taken back already. Permanent.
+/// - [GameCollectionCopyNotFoundException]: a 404 from a copy route with the
+///   code [CollectionErrorCode.copyNotFound]: the copy is not on the entry, or
+///   is removed or taken back already, where the route takes no such copy.
+///   Permanent.
 /// - [GameCollectionAlreadyRemovedException]: a 404 from [removeEntry] that
 ///   carries the API's error envelope (see below). **Not a failure to retry.**
 ///   The backend's delete filter includes `deletedAt: null`, so a re-sent
@@ -284,6 +287,14 @@ abstract class GameCollectionRemoteDataSource {
   /// The server's length ceiling for the `clientRequestId` of
   /// [addToCollection] and [addCopy].
   static const int maxClientRequestIdLength = 128;
+
+  /// The server's length ceiling for where a copy came from
+  /// ([CopyDraft.acquiredFrom]), counted with `serverStringLength`.
+  static const int maxAcquiredFromLength = 200;
+
+  /// The server's length ceiling for a copy's note ([CopyDraft.note]), counted
+  /// with `serverStringLength`.
+  static const int maxNoteLength = 10000;
 
   /// Fetches **one page** of the acting user's collection, newest-updated
   /// first (`updatedAt desc, id desc`).
@@ -487,6 +498,44 @@ abstract class GameCollectionRemoteDataSource {
     String entryId, {
     required String clientRequestId,
     CopyDraft draft = CopyDraft.empty,
+  });
+
+  /// Changes what the owner says about one copy of an entry of theirs.
+  ///
+  /// Each field [set] holds is sent as it is, and each [clear] names is sent as
+  /// an explicit `null`, which makes it unknown again. The rest are left out,
+  /// and keep what they have. The copy's edition is not one of them (#678).
+  ///
+  /// It is not queued, so a caller that gets no answer asks the user to try
+  /// again. The patch may have been stored all the same. Sending the identical
+  /// one again is harmless: it carries absolute values, so it leaves the copy
+  /// as the first one did, unless the copy was changed in between, as on
+  /// another device, when it is the later of two edits. A different one is
+  /// not: a field only the first one sent keeps what that gave it. So after a
+  /// patch that may have been stored, a caller sends that patch's fields too,
+  /// as it wants them now.
+  ///
+  /// Answers the copy as it is now, and not the entry. A copy removed elsewhere
+  /// takes an edit too, and is answered as removed.
+  ///
+  /// Failures a 400 carries by code, on
+  /// [GameCollectionRemotePermanentException.code]:
+  /// [CollectionErrorCode.dateInFuture], [CollectionErrorCode.dateOrder] (the
+  /// copy was removed before the date), [CollectionErrorCode.currencyUnknown],
+  /// which doesn't say of which amount, and
+  /// [CollectionErrorCode.conditionDigital]. A 404 is
+  /// [GameCollectionCopyNotFoundException] or
+  /// [GameCollectionNotFoundException].
+  ///
+  /// Throws [ArgumentError] before the request when nothing is set or cleared,
+  /// which the server refuses, when a field is both, and for an [entryId] or
+  /// [copyId] that isn't one path segment. It never names a value: what a copy
+  /// says is its owner's alone.
+  Future<CollectionCopy> updateCopy(
+    String entryId,
+    String copyId, {
+    CopyDraft set = CopyDraft.empty,
+    Set<CopyField> clear = const {},
   });
 
   /// Removes one copy from an entry the acting user owns.
