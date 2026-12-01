@@ -13,6 +13,20 @@ enum SessionChange {
   /// This tab signed out. Its revocation may still be in flight, or may have
   /// failed; a receiver cannot tell which, and treats it as failed.
   signedOut,
+
+  /// This tab's sign-out revocation succeeded, so its response deleted the
+  /// cookie (#552).
+  ///
+  /// Separate from [signedOut], which left when that sign-out started. The
+  /// response deletes by name, so a sign-in another tab made in between lost
+  /// its cookie too, and the tab that signed out may not have heard of it
+  /// yet. Sending [signedOut] again after every success would not do:
+  /// delivered late, it would end a sign-in made after the revocation, and
+  /// its latch would keep the receiver from reading that sign-in's cookie.
+  ///
+  /// So this says nothing about who should be signed in. A receiver reads the
+  /// cookie and follows its answer, which is right however late this arrives.
+  cookieCleared,
 }
 
 /// The transport that carries [SessionChange]s between tabs of one origin

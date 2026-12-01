@@ -687,8 +687,8 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
           when _grantInFlight && state is AuthLoading:
         break;
       // The answer a failed startup check never got: on web the session is
-      // read again when the page regains focus or another tab signs in
-      // (#552). It lands where the check would have.
+      // read again when the page regains focus, or another tab signs in or
+      // clears the cookie (#552). It lands where the check would have.
       case AuthStateUnauthenticated() when state is AuthSessionCheckFailed:
         emit(_noSessionState());
       // By TYPE, unlike the authenticated case; see [_mirrorUnauthenticated].

@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interfaces/orchestration.dart' show SessionConfirmation;
 import 'package:interfaces/repositories.dart';
+import 'package:logging/logging.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 
@@ -18,9 +19,28 @@ import '../support/fake_session_channel.dart';
 class MockDio extends Mock implements Dio {}
 
 const _kSession = '$testAuthBasePath/get-session';
+const _kSignOut = '$testAuthBasePath/sign-out';
+const _kSignIn = '$testAuthBasePath/sign-in/email';
 
-ServerIdentity _identity() =>
-    testServerIdentity().copyWith(strategies: const []);
+ServerIdentity _identity() => testServerIdentity().copyWith(
+  strategies: [testEmailAndPasswordStrategy(signUpDisabled: true)],
+);
+
+Response<String> _grantFor(String userId) => Response(
+  data: jsonEncode({
+    'token': 'grant-$userId',
+    'user': {
+      'id': userId,
+      'name': 'name-$userId',
+      'email': '$userId@example.com',
+      'emailVerified': true,
+      'createdAt': '2024-01-01T00:00:00.000Z',
+      'updatedAt': '2024-01-01T00:00:00.000Z',
+    },
+  }),
+  statusCode: 200,
+  requestOptions: RequestOptions(),
+);
 
 Response<String> _sessionFor(String userId) => Response(
   data: jsonEncode({
@@ -58,9 +78,9 @@ Matcher isSessionOf(String userId) => isA<AuthStateAuthenticated>().having(
 );
 
 /// The web session monitor (#432): what a tab does when another tab signs in
-/// or out, when the page regains attention, and when work asks whose session
-/// it is about to send as, with any of these heard while the repository has
-/// a session read of its own out (#552).
+/// or out or clears the cookie (#552), when the page regains attention, and
+/// when work asks whose session it is about to send as, with any of these
+/// heard while the repository has a session read of its own out (#552).
 ///
 /// Driven against the real repository over a mocked Dio, because the
 /// behaviour that matters is the repository's — whether a read is refused,
@@ -106,6 +126,46 @@ void main() {
   void failSessionRead() {
     when(() => dio.get<String>(_kSession, options: any(named: 'options')))
         .thenThrow(unreachable());
+  }
+
+  void stubNoSession() {
+    when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+        .thenAnswer((_) async => _noSession());
+  }
+
+  /// Answers the credential POST with [grant].
+  void stubSignIn(Future<Response<String>> grant) {
+    when(
+      () => dio.post<String>(
+        _kSignIn,
+        data: any(named: 'data'),
+        options: any(named: 'options'),
+      ),
+    ).thenAnswer((_) => grant);
+  }
+
+  /// Answers the session reads in order, one each.
+  void stubSessionReads(List<Future<Response<String>>> answers) {
+    when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+        .thenAnswer((_) => answers.removeAt(0));
+  }
+
+  /// The warnings the auth loggers emit for the rest of the test.
+  List<LogRecord> captureWarnings() {
+    final records = <LogRecord>[];
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.level >= Level.WARNING &&
+          record.loggerName.startsWith('bge.web.auth')) {
+        records.add(record);
+      }
+    });
+    addTearDown(() async {
+      await subscription.cancel();
+      Logger.root.level = previousLevel;
+    });
+    return records;
   }
 
   Future<void> signedInAs(String userId) async {
@@ -221,7 +281,8 @@ void main() {
   });
 
   group('what this tab does', () {
-    test('a sign-out here is posted to the other tabs', () async {
+    test('a sign-out here is posted to the other tabs, and the cookie its '
+        'revocation cleared after it', () async {
       await signedInAs('user-a');
       when(() => dio.post<String>(any(), options: any(named: 'options')))
           .thenAnswer(
@@ -234,7 +295,10 @@ void main() {
       await repo.signOut();
       await pumpEventQueue();
 
-      expect(channel.posted, [SessionChange.signedOut]);
+      expect(channel.posted, [
+        SessionChange.signedOut,
+        SessionChange.cookieCleared,
+      ]);
     });
 
     test('a broadcast it heard is not posted back', () async {
@@ -591,6 +655,258 @@ void main() {
       await reads[1];
       await pumpEventQueue();
       expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+
+    // Another tab's revocation deletes the cookie by name, so it takes one a
+    // sign-in here set just before it landed (#552).
+    test('a cleared cookie ends the session of a tab still showing '
+        'one', () async {
+      await signedInAs('user-a');
+
+      stubNoSession();
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a cleared cookie never latches: a session the cookie still holds is '
+        'kept', () async {
+      await signedInAs('user-a');
+
+      stubSession('user-b');
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+
+      expect((await repo.getSession())?.user.id, 'user-b');
+    });
+
+    // Every ordinary sign-out reaches the other tabs as these two.
+    test('a cleared cookie heard by a tab signed out elsewhere sends no '
+        'read, and warns of none refused', () async {
+      await signedInAs('user-a');
+      final warnings = captureWarnings();
+
+      channel
+        ..deliver(SessionChange.signedOut)
+        ..deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+
+      verifyZeroInteractions(dio);
+      expect(warnings, isEmpty);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    // Signed out, but not refusing reads: the sign-in's read is out, and
+    // left before the cookie was cleared.
+    test('a cleared cookie while the read for a sign-in elsewhere is out reads '
+        'again', () async {
+      await signedInAs('user-a');
+      final signedIn = Completer<Response<String>>();
+      stubSessionReads([signedIn.future, Future.value(_noSession())]);
+
+      channel
+        ..deliver(SessionChange.signedOut)
+        ..deliver(SessionChange.signedIn);
+      await pumpEventQueue();
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      signedIn.complete(_sessionFor('user-b'));
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a cleared cookie refused during the startup check is covered by the '
+        'read of the sign-in that lifts the latch', () async {
+      final check = Completer<Response<String>>();
+      stubSessionReads([check.future, Future.value(_sessionFor('user-b'))]);
+
+      final checking = repo.getSession();
+      channel
+        ..deliver(SessionChange.signedOut)
+        ..deliver(SessionChange.cookieCleared)
+        ..deliver(SessionChange.signedIn);
+      await pumpEventQueue();
+      check.complete(_sessionFor('user-a'));
+      expect(await checking, isNull);
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+
+    test('a cleared cookie during the startup check is read once the check '
+        'settles', () async {
+      final check = Completer<Response<String>>();
+      stubSessionReads([check.future, Future.value(_noSession())]);
+
+      final checking = repo.getSession();
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(1);
+
+      check.complete(_sessionFor('user-a'));
+      expect((await checking)?.user.id, 'user-a');
+      await pumpEventQueue();
+
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(1);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    // That read left before the cookie the sign-in here set.
+    test('a cleared cookie whose read a sign-in here overtook does not undo '
+        'it', () async {
+      stubNoSession();
+      await repo.getSession();
+      final grant = Completer<Response<String>>();
+      final reread = Completer<Response<String>>();
+      stubSignIn(grant.future);
+      stubSessionReads([reread.future, Future.value(_sessionFor('user-a'))]);
+
+      final signingIn = repo.signIn(email: 'a@example.com', password: 'pw');
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      grant.complete(_grantFor('user-a'));
+      expect((await signingIn).user.id, 'user-a');
+      reread.complete(_noSession());
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, isSessionOf('user-a'));
+    });
+
+    test('a cleared cookie read before the grant of a sign-in here leaves the '
+        'sign-in to finish', () async {
+      stubNoSession();
+      await repo.getSession();
+      final grant = Completer<Response<String>>();
+      stubSignIn(grant.future);
+
+      final signingIn = repo.signIn(email: 'a@example.com', password: 'pw');
+      clearInteractions(dio);
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(1);
+      stubSession('user-a');
+      grant.complete(_grantFor('user-a'));
+
+      expect((await signingIn).user.id, 'user-a');
+      expect(repo.currentAuthState, isSessionOf('user-a'));
+    });
+
+    // Race 3's own window: the other tab's revocation lands just after this
+    // tab's grant, while the read that settles the grant is out.
+    test('a cleared cookie while a sign-in here settles is not undone by that '
+        "sign-in's older answer", () async {
+      stubNoSession();
+      await repo.getSession();
+      final reconcile = Completer<Response<String>>();
+      stubSignIn(Future.value(_grantFor('user-a')));
+      stubSessionReads([
+        reconcile.future,
+        Future.value(_noSession()),
+        Future.value(_noSession()),
+      ]);
+
+      final signingIn = expectLater(
+        repo.signIn(email: 'a@example.com', password: 'pw'),
+        throwsA(isA<AuthSupersededException>()),
+      );
+      await pumpEventQueue();
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      reconcile.complete(_sessionFor('user-a'));
+      await signingIn;
+
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+      expect(await monitor.confirm('user-a'), SessionConfirmation.notThisUser);
+    });
+
+    test('a cleared cookie while a sign-in here settles keeps the session '
+        'the cookie still holds', () async {
+      stubNoSession();
+      await repo.getSession();
+      final reconcile = Completer<Response<String>>();
+      stubSignIn(Future.value(_grantFor('user-a')));
+      stubSessionReads([
+        reconcile.future,
+        Future.value(_sessionFor('user-a')),
+        Future.value(_sessionFor('user-a')),
+      ]);
+
+      final signingIn = repo.signIn(email: 'a@example.com', password: 'pw');
+      await pumpEventQueue();
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      reconcile.complete(_sessionFor('user-a'));
+
+      expect((await signingIn).user.id, 'user-a');
+      expect(repo.currentAuthState, isSessionOf('user-a'));
+    });
+
+    // The cookie is still live until this tab's own revocation lands, and a
+    // failed one leaves it live.
+    test("a cleared cookie refused over a sign-in made during this tab's own "
+        'sign-out is read when the sign-out resolves', () async {
+      await signedInAs('user-a');
+      final revocation = Completer<Response<String>>();
+      when(() => dio.post<String>(_kSignOut, options: any(named: 'options')))
+          .thenAnswer((_) => revocation.future);
+      stubSignIn(Future.value(_grantFor('user-b')));
+      stubSession('user-b');
+
+      final signingOut = repo.signOut();
+      await repo.signIn(email: 'b@example.com', password: 'pw');
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+      stubNoSession();
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      revocation.completeError(unreachable());
+      await signingOut;
+
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test("a cleared cookie while this tab's own sign-out is out sends no "
+        'read, and neither does one after it failed', () async {
+      await signedInAs('user-a');
+      final revocation = Completer<Response<String>>();
+      when(() => dio.post<String>(_kSignOut, options: any(named: 'options')))
+          .thenAnswer((_) => revocation.future);
+
+      final signingOut = repo.signOut();
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      revocation.completeError(unreachable());
+      await signingOut;
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+
+      verifyNever(() => dio.get<String>(any(), options: any(named: 'options')));
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('a cleared cookie whose read is out when this tab signs out does not '
+        'sign it back in', () async {
+      await signedInAs('user-a');
+      final reread = Completer<Response<String>>();
+      stubSessionReads([reread.future]);
+      when(() => dio.post<String>(_kSignOut, options: any(named: 'options')))
+          .thenAnswer(
+            (_) async =>
+                Response(statusCode: 503, requestOptions: RequestOptions()),
+          );
+
+      channel.deliver(SessionChange.cookieCleared);
+      await pumpEventQueue();
+      await repo.signOut();
+      reread.complete(_sessionFor('user-a'));
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
     });
 
     test('a sign-in under a tab still presenting the old user moves it to '

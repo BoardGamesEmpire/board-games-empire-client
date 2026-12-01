@@ -70,13 +70,14 @@ Response<String> _noSession() => Response(
 Response<String> _ok() =>
     Response(statusCode: 200, requestOptions: RequestOptions());
 
-/// The two entry points another tab's broadcast drives (#432), what this tab
-/// announces to the others, and what the session monitor reads with and
-/// waits on (#552).
+/// The three entry points another tab's broadcast drives (#432, #552), what
+/// this tab announces to the others, and what the session monitor reads with
+/// and waits on (#552).
 ///
 /// Every tab holds its own copy of this repository over one shared cookie.
-/// A sign-out or sign-in in one tab reaches the others only as a broadcast,
-/// and the entry points are what a receiving tab does with it.
+/// A sign-out, a sign-in or a cleared cookie in one tab reaches the others
+/// only as a broadcast, and the entry points are what a receiving tab does
+/// with it.
 void main() {
   late MockDio dio;
   late WebAuthRepositoryImpl repo;
@@ -447,6 +448,113 @@ void main() {
     );
   });
 
+  group('cookieClearedInAnotherTab', () {
+    // A grant that declined a session set no cookie for the other tab's
+    // revocation to delete, so the server's answer still stands (#552).
+    test('while a sign-in here that was granted no session settles, still '
+        'ends it as not granted', () async {
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) async => _noSession());
+      await repo.getSession();
+      final reconcile = Completer<Response<String>>();
+      final answers = [reconcile.future, Future.value(_noSession())];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+      stubSignIn(_grantFor('user-a', carriesSession: false));
+
+      final signingIn = expectLater(
+        repo.signIn(email: 'a@example.com', password: 'pw'),
+        throwsA(isA<AuthSessionNotGrantedException>()),
+      );
+      await pumpEventQueue();
+      repo.cookieClearedInAnotherTab();
+      reconcile.complete(_noSession());
+
+      await signingIn;
+    });
+
+    test('twice while a sign-in here settles asks again each time', () async {
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) async => _noSession());
+      await repo.getSession();
+      final first = Completer<Response<String>>();
+      final second = Completer<Response<String>>();
+      final answers = [
+        first.future,
+        second.future,
+        Future.value(_noSession()),
+      ];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+      stubSignIn(_grantFor('user-a'));
+
+      final signingIn = expectLater(
+        repo.signIn(email: 'a@example.com', password: 'pw'),
+        throwsA(isA<AuthSupersededException>()),
+      );
+      await pumpEventQueue();
+      repo.cookieClearedInAnotherTab();
+      first.complete(_sessionFor('user-a'));
+      await pumpEventQueue();
+      repo.cookieClearedInAnotherTab();
+      second.complete(_sessionFor('user-a'));
+
+      await signingIn;
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+
+    test('while a sign-in here settles keeps its grant when the read asked '
+        'again cannot be answered', () async {
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) async => _noSession());
+      await repo.getSession();
+      final reconcile = Completer<Response<String>>();
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => reconcile.future);
+      stubSignIn(_grantFor('user-a'));
+
+      final signingIn = repo.signIn(email: 'a@example.com', password: 'pw');
+      await pumpEventQueue();
+      clearInteractions(dio);
+      repo.cookieClearedInAnotherTab();
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenThrow(unreachable());
+      reconcile.complete(_sessionFor('user-a'));
+
+      expect((await signingIn).user.id, 'user-a');
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(1);
+      expect(repo.currentAuthState, isA<AuthStateAuthenticated>());
+    });
+
+    test("while this tab's settle read is out discards it, so its older "
+        'answer does not undo the read after it', () async {
+      stubSession('user-a');
+      await repo.getSession();
+      final revocation = Completer<Response<String>>();
+      when(() => dio.post<String>(_kSignOut, options: any(named: 'options')))
+          .thenAnswer((_) => revocation.future);
+      final settle = Completer<Response<String>>();
+      final answers = [settle.future, Future.value(_noSession())];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+
+      final signingOut = repo.signOut();
+      repo.signedInInAnotherTab();
+      revocation.complete(
+        Response(statusCode: 503, requestOptions: RequestOptions()),
+      );
+      await pumpEventQueue();
+      repo.cookieClearedInAnotherTab();
+      await repo.rereadSession();
+      settle.complete(_sessionFor('user-b'));
+      await signingOut;
+
+      expect(answers, isEmpty);
+      expect(repo.currentAuthState, const AuthStateUnauthenticated());
+    });
+  });
+
   group('rereadSession', () {
     test('a read a sign-in overtook does not undo it', () async {
       // The tab is on the sign-in form.
@@ -703,7 +811,8 @@ void main() {
       await pumpEventQueue();
       expect(announced, [SessionChange.signedOut]);
       await signingOut;
-      expect(announced, [SessionChange.signedOut]);
+      await pumpEventQueue();
+      expect(announced, [SessionChange.signedOut, SessionChange.cookieCleared]);
     });
 
     test('a sign-in whose grant carries a session is announced', () async {
@@ -762,7 +871,11 @@ void main() {
       await signingOut;
       await pumpEventQueue();
 
-      expect(announced, [SessionChange.signedOut, SessionChange.signedOut]);
+      expect(announced, [
+        SessionChange.signedOut,
+        SessionChange.cookieCleared,
+        SessionChange.signedOut,
+      ]);
     });
 
     test('a revocation that lands before any newer sign-in is announced '
@@ -777,6 +890,30 @@ void main() {
       await repo.signOut();
       await pumpEventQueue();
 
+      expect(announced, [SessionChange.signedOut, SessionChange.cookieCleared]);
+    });
+
+    // Neither response is known to have cleared the cookie (#552).
+    test('a revocation the server refused, or that never landed, announces no '
+        'cookieCleared', () async {
+      final announced = <SessionChange>[];
+      repo.localChanges.listen(announced.add);
+      when(() => dio.post<String>(_kSignOut, options: any(named: 'options')))
+          .thenAnswer(
+            (_) async =>
+                Response(statusCode: 503, requestOptions: RequestOptions()),
+          );
+
+      await repo.signOut();
+      await pumpEventQueue();
+      expect(announced, [SessionChange.signedOut]);
+
+      announced.clear();
+      when(() => dio.post<String>(_kSignOut, options: any(named: 'options')))
+          .thenThrow(unreachable());
+
+      await repo.signOut();
+      await pumpEventQueue();
       expect(announced, [SessionChange.signedOut]);
     });
 

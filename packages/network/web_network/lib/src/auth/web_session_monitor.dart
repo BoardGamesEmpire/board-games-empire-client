@@ -21,8 +21,9 @@ import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 ///   ends the session here with the latch up
 ///   ([WebAuthRepositoryImpl.signedOutInAnotherTab]); a sign-in counts as a
 ///   grant and re-reads the cookie
-///   ([WebAuthRepositoryImpl.signedInInAnotherTab]). This tab's own changes
-///   go out the same way.
+///   ([WebAuthRepositoryImpl.signedInInAnotherTab]). A cleared cookie only
+///   re-reads it ([WebAuthRepositoryImpl.cookieClearedInAnotherTab], #552).
+///   This tab's own changes go out the same way.
 /// - **The page regaining attention** — focus, or turning visible. Delivery
 ///   is not guaranteed to a frozen or discarded page, so this re-reads the
 ///   cookie as the backstop. Not past a sign-out heard here, though: its
@@ -170,6 +171,13 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
       case SessionChange.signedIn:
         _repository.signedInInAnotherTab();
         unawaited(_rereadAfterEvent());
+      case SessionChange.cookieCleared:
+        _repository.cookieClearedInAnotherTab();
+        // Every ordinary sign-out reaches a tab already latched by it, where
+        // the read would only be refused. Nothing is owed either: the tab is
+        // signed out, and whatever signs it in again reads for itself. A
+        // sign-in here during its own sign-out is read when that resolves.
+        if (!_repository.refusesSessionReads) unawaited(_rereadAfterEvent());
     }
   }
 
