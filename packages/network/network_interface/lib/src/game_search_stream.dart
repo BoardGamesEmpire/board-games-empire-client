@@ -116,8 +116,9 @@ abstract interface class GameSearchChannel {
   ///   unreadable REST body is. A session that can't be confirmed as this
   ///   user's, which only web asks about, is transient: the search isn't
   ///   sent, or what it found since is dropped (#666). Once this server's
-  ///   half has finished, only a session found to be another's fails it. One
-  ///   that could not be asked about ends it early, as above.
+  ///   half has finished, a session found to be another's, or no one's after
+  ///   a sign-out, still fails it. Only one that could not be asked about
+  ///   ends it early, as above.
   Stream<GameSearchProgress> search(
     String query, {
     int limit = GamesRemoteDataSource.searchPageSize,

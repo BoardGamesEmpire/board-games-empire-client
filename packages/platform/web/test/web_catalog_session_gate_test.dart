@@ -73,17 +73,18 @@ const Map<String, Object?> _platformGameRow = {
   'platform': {'id': 'plat_1', 'name': 'Tabletop', 'platformType': 'Tabletop'},
 };
 
+/// The game as the server's search finds it.
+const Map<String, Object?> _searchHit = {
+  'externalId': _gameId,
+  'gameId': _gameId,
+  'inSystem': true,
+  'title': 'As the server has it',
+  'contentType': 'BaseGame',
+};
+
 const Map<String, Object?> _searchResults = {
   'resultsBySource': {
-    'local': [
-      {
-        'externalId': _gameId,
-        'gameId': _gameId,
-        'inSystem': true,
-        'title': 'As the server has it',
-        'contentType': 'BaseGame',
-      },
-    ],
+    'local': [_searchHit],
   },
 };
 
@@ -760,9 +761,10 @@ void main() {
 
     test('keeps the results on screen when no one can say whose session it '
         'is any more', () async {
-      // Asked before the search, about its first answer, and about the next.
+      // Asked before the search, about each of its first two answers, and
+      // about the next.
       final remote = await signIn(
-        ScriptedSessionGuard([_confirmed, _confirmed, _unanswered]),
+        ScriptedSessionGuard([_confirmed, _confirmed, _confirmed, _unanswered]),
       );
       final channel = scope.get<GameSearchStreamSource>().open();
       socket.accept();
@@ -776,6 +778,11 @@ void main() {
 
       final correlationId = socket.correlationId;
       socket
+        ..hear('search:result', {
+          'source': 'local',
+          'correlationId': correlationId,
+          'games': [_searchHit],
+        })
         ..hear('search:source_done', {
           'source': 'local',
           'correlationId': correlationId,
@@ -791,7 +798,12 @@ void main() {
         isA<GameSearchReady>()
             .having((s) => s.fromCache, 'fromCache', isFalse)
             .having((s) => s.streamed, 'streamed', isTrue)
-            .having((s) => s.cutShort, 'cutShort', isTrue),
+            .having((s) => s.cutShort, 'cutShort', isTrue)
+            .having(
+              (s) => s.onServer.single.title,
+              'shown',
+              _searchHit['title'],
+            ),
       );
       verifyNever(
         () => cache.searchGames(

@@ -49,7 +49,7 @@ final BgeLogger _log = BgeLogger('bge.network.session_gate');
 /// answer was confirmed as this user's and nothing since says otherwise, so
 /// the search ends as one the connection dropped does: with the same answer
 /// again, its last, marked [GameSearchProgress.cutShort]. A session found to
-/// be someone else's still fails the search.
+/// be someone else's, or no one's, still fails the search.
 ///
 /// A listener that pauses holds back both the questions and what they are
 /// about. An answer already asked about when it pauses is passed on when it
@@ -58,7 +58,10 @@ final BgeLogger _log = BgeLogger('bge.network.session_gate');
 ///
 /// Cancelling the subscription cancels the search behind it in the same turn,
 /// a question out or not, and whatever the guard then answers changes
-/// nothing. Closing the channel ends its searches the same way.
+/// nothing. Closing the channel ends its searches the same way. A search
+/// listened to once it has closed fails as the channel's own does, with
+/// [RealtimeUnavailableException], unasked: it is not sent, so no session has
+/// a say in it, and that failure is what sends a caller to REST.
 ///
 /// ## What stays open
 ///
@@ -97,6 +100,8 @@ final class _ConfirmedChannel implements GameSearchChannel {
   /// The searches listened to that haven't ended.
   final Set<_ConfirmedSearch> _running = {};
 
+  bool _closed = false;
+
   @override
   Stream<GameSearchProgress> search(
     String query, {
@@ -117,6 +122,7 @@ final class _ConfirmedChannel implements GameSearchChannel {
         includeExternal: includeExternal,
       ),
       ask: _ask,
+      closed: () => _closed,
       onListened: () => _running.add(search),
       onEnded: () => _running.remove(search),
     );
@@ -128,6 +134,7 @@ final class _ConfirmedChannel implements GameSearchChannel {
     // Ended here, rather than by the inner channel's close: a search waiting
     // on the guard would still pass on the answer it holds. And ended first,
     // while the inner channel has the lease the cancels go out on.
+    _closed = true;
     for (final search in [..._running]) {
       unawaited(search.end());
     }
@@ -141,6 +148,7 @@ final class _ConfirmedSearch {
   _ConfirmedSearch(
     this._inner, {
     required this._ask,
+    required this._closed,
     required this._onListened,
     required this._onEnded,
   });
@@ -150,6 +158,9 @@ final class _ConfirmedSearch {
 
   /// Asks the guard whose session it is.
   final Future<SessionConfirmation> Function() _ask;
+
+  /// Whether the channel has closed.
+  final bool Function() _closed;
 
   /// Told once the search is listened to, and once it has ended.
   final void Function() _onListened;
@@ -209,6 +220,15 @@ final class _ConfirmedSearch {
   }
 
   void _listened() {
+    if (_closed()) {
+      _answers.addError(
+        const RealtimeUnavailableException(
+          'This game search channel is closed',
+        ),
+      );
+      unawaited(end());
+      return;
+    }
     _onListened();
     unawaited(_ifConfirmed(_hear));
   }

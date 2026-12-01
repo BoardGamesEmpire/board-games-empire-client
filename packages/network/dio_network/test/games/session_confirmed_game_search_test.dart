@@ -928,6 +928,25 @@ void main() {
 
       expect(heard.events, ['done']);
     });
+
+    // As the channel's own search does once it has closed: no session has a
+    // say in that, and it is what sends a caller to REST.
+    test('a search listened to once it has closed fails as unavailable, '
+        'unasked and unheard', () async {
+      final guard = ScriptedSessionGuard([_notThisUser]);
+      final channel = channelWith(guard);
+      final madeBefore = channel.search('catan');
+
+      await channel.close();
+      final heard = [_Heard(madeBefore), _Heard(channel.search('azul'))];
+      await pumpEventQueue();
+
+      for (final search in heard) {
+        expect(search.events, [isA<RealtimeUnavailableException>(), 'done']);
+      }
+      expect(guard.asked, isEmpty);
+      expect(inner.searches.map((search) => search.listens), [0, 0]);
+    });
   });
 
   // What a refusal, a cancel and a close come to on the wire.
