@@ -159,6 +159,58 @@
       }
     }
   },
+  "notificationGameImportedTitle": "{gameTitle} was imported",
+  "@notificationGameImportedTitle": {
+    "description": "Title of a notification telling the user that a game reached the server for the first time through an import. Tapping it opens the game. {gameTitle} is the game's title as the server gives it, inserted as it is and never translated.",
+    "placeholders": {
+      "gameTitle": {
+        "type": "String",
+        "example": "Catan"
+      }
+    }
+  },
+  "notificationExpansionImportedTitle": "The expansion {gameTitle} was imported",
+  "@notificationExpansionImportedTitle": {
+    "description": "Title of a notification telling the user that an expansion reached the server for the first time through an import. Tapping it opens the expansion's own page. {gameTitle} is the expansion's title as the server gives it, inserted as it is and never translated.",
+    "placeholders": {
+      "gameTitle": {
+        "type": "String",
+        "example": "Catan: Seafarers"
+      }
+    }
+  },
+  "notificationWatchedExpansionImportedTitle": "{baseGameTitle} has a new expansion: {gameTitle}",
+  "@notificationWatchedExpansionImportedTitle": {
+    "description": "Title of a notification telling the user that a game they watch gained an expansion, which was imported. Tapping it opens the expansion, not the game they watch. {baseGameTitle} is the title of the game they watch. {gameTitle} is the expansion's title. Both are as the server gives them, inserted as they are and never translated.",
+    "placeholders": {
+      "baseGameTitle": {
+        "type": "String",
+        "example": "Catan"
+      },
+      "gameTitle": {
+        "type": "String",
+        "example": "Catan: Seafarers"
+      }
+    }
+  },
+  "notificationImportFailedTitle": "An import failed",
+  "@notificationImportFailedTitle": {
+    "description": "Title of a notification telling the user that an import failed. It opens nothing: the app has no page for an import yet. The text under it, when there is any, is the error the server gave, as it wrote it, and the Notifications page offers a button to copy it."
+  },
+  "notificationGameShareReceivedTitle": "{sharerName} shared {gameTitle} with you",
+  "@notificationGameShareReceivedTitle": {
+    "description": "Title of a notification telling the user that another person shared a game with them, when the share took effect. Tapping it opens the game. {sharerName} is the name of the person who shared it. {gameTitle} is the game's title. Both are as the server gives them, inserted as they are and never translated.",
+    "placeholders": {
+      "sharerName": {
+        "type": "String",
+        "example": "Ana"
+      },
+      "gameTitle": {
+        "type": "String",
+        "example": "Catan"
+      }
+    }
+  },
   "notificationUsernameVariantAssignedTitle": "Your username is {username}, because {requestedUsername} was taken",
   "@notificationUsernameVariantAssignedTitle": {
     "description": "Title of a notification sent to a new user whose first sign-in through a provider brought a username that another account already had, so the server gave them the nearest free one. {username} is the username the account got, such as jason-2. {requestedUsername} is the one the provider offered, which was taken. Both are user data, inserted as they are and never translated.",
@@ -203,7 +255,7 @@
   },
   "notificationCopyError": "Copy error",
   "@notificationCopyError": {
-    "description": "Button under a notification on the Notifications page whose quoted text is an error message, as when a DataGateway was switched off after repeated failures. It copies that message, exactly as the server sent it, to the clipboard, so a server admin can look it up or report it."
+    "description": "Button under a notification on the Notifications page whose quoted text is an error message, as when a DataGateway was switched off after repeated failures or an import failed. It copies that message, exactly as the server sent it, to the clipboard, so the user can look it up or report it."
   },
   "notificationErrorCopied": "Error copied",
   "@notificationErrorCopied": {

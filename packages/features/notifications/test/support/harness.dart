@@ -29,6 +29,19 @@ UserNotification serverText(
   target: target,
 );
 
+/// A failed import, whose server error is [error]: a row that opens nothing
+/// and quotes it as an error (#1158).
+UserNotification failedImport(
+  String id, {
+  String error = 'BoardGameGeek did not answer.',
+}) => UserNotification(
+  id: id,
+  type: 'ImportFailed',
+  payload: {'jobId': 'j1', 'batchId': 'b1', 'error': error},
+  read: false,
+  createdAt: DateTime.utc(2026, 11, 26, 12),
+);
+
 /// [serverText] with [unbrokenTitle] and [unbrokenBody].
 UserNotification unbrokenServerText(
   String id, {

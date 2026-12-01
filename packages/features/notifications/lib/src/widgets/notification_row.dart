@@ -11,13 +11,14 @@ import 'package:ui/ui.dart';
 /// notification id, and where focus goes when the control that had it
 /// leaves its row.
 ///
-/// The "Mark read" of a row that opens nothing goes as the row turns read, and
-/// the row has nothing else that takes focus, so the keyboard's focus would
+/// The "Mark read" of a row that opens nothing goes as the row turns read. A
+/// row with nothing else that takes focus would leave the keyboard's focus to
 /// fall to the route's scope, and the user's place with it (STYLE_GUIDE §5).
 /// So a Mark read pressed with focus in its row hands focus on once the frame
 /// that takes the button away is built:
 ///
-/// 1. to the row itself, if it now takes focus;
+/// 1. to the row's own first control that is left, if there is one, such as
+///    the Copy error of a failed import's error;
 /// 2. else to the first control in a row after it, the next a Tab would
 ///    reach in the list, if one is built;
 /// 3. else to [heading].

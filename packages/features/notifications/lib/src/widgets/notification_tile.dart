@@ -13,15 +13,16 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// A row whose presentation has a target is one tap target, and a tap runs
 /// [onOpen], online or not. A row that opens nothing offers a "Mark read"
-/// button under it while unread, which runs [onMarkRead], and once read it
-/// offers nothing. Marking read is a direct write: offline the button is
+/// button under it while unread, which runs [onMarkRead], and once read it no
+/// longer offers it. Marking read is a direct write: offline the button is
 /// disabled and says why.
 ///
-/// A quote that is an error, a DataGateway's upstream error (#545), gets a
-/// "Copy error" button under the row where [offersCopy] is set, as on the
-/// page. On a touch platform the app leaves text unselectable (#322), so
-/// the button is how it is copied there; on a pointer platform it copies
-/// the whole error, where a drag might take part of it.
+/// A quote that is an error, such as a DataGateway's upstream error (#545) or
+/// a failed import's (#1158), gets a "Copy error" button under the row where
+/// [offersCopy] is set, as on the page. On a touch platform the app leaves
+/// text unselectable (#322), so the button is how it is copied there; on a
+/// pointer platform it copies the whole error, where a drag might take part
+/// of it.
 ///
 /// An unread row's title is bold, and a screen reader hears "Unread" before
 /// it. The title, detail, quote and date are one semantics node, with the

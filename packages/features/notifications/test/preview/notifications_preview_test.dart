@@ -520,6 +520,20 @@ void main() {
     });
   });
 
+  testWidgets('a failed import offers Mark read, and no Copy error, which '
+      'the page offers (#1158)', (tester) async {
+    remote.scriptPages([
+      page([failedImport('f')]),
+    ]);
+    await open(tester, unread: 1);
+
+    expect(find.text('An import failed'), findsOneWidget);
+    expect(find.text('BoardGameGeek did not answer.'), findsOneWidget);
+    expect(tileOf(tester, 'f').offersCopy, isFalse);
+    expect(find.text('Mark read'), findsOneWidget);
+    expect(find.text('Copy error'), findsNothing);
+  });
+
   testWidgets('Mark all read sets the count to zero', (tester) async {
     remote
       ..scriptPages([
