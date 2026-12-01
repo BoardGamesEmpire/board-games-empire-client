@@ -39,8 +39,10 @@ this package browser-only.
 - No at-rest encryption on web (#63) — the browser origin sandbox is the
   security boundary. The reasoning lives on `WebWasmExecutorFactory`.
 - The per-user session scope (repositories keyed to the signed-in user) is
-  **not** here yet: that is #137, over #289's scope primitive. This package
-  registers the `ServerDatabase` those repositories will be built on.
+  `buildWebUserScopeInstallers` here (#137), over #289's scope primitive. Most
+  of its entries are native's own. `SessionRemotesInstaller`, from
+  `web_network`, is web's: the session's remote data sources send only while
+  the cookie every tab shares is still this user's (#587).
 
 ## Entry point
 

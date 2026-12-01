@@ -8,11 +8,10 @@ final BgeLogger _log = BgeLogger('bge.web.network.session_gate');
 /// Sends a request only while the session is still that of the user its web
 /// user scope belongs to (#587).
 ///
-/// On web every tab shares one session cookie, and a sign-in in another tab
-/// moves it to another user under a tab still presenting the first (#432).
-/// A request sent then acts as the other user. So this asks the
-/// [SessionIdentityGuard] first, for the one user it was built for, and
-/// refuses the request on anything but [SessionConfirmation.confirmed].
+/// A request sent once a sign-in in another tab has moved the session cookie
+/// (#432) acts as the other user. So this asks the [SessionIdentityGuard]
+/// first, for the one user it was built for, and refuses the request on
+/// anything but [SessionConfirmation.confirmed].
 ///
 /// Bound to a user and not to whoever is signed in: a screen left over from
 /// the previous user after a switch in place holds that user's Dio, and its
@@ -101,16 +100,9 @@ class SessionRequestGate extends Interceptor {
 ///
 /// ## What stays open
 ///
-/// Three windows. The guard answers from what this tab last heard, so a
-/// cookie that moved since, whose broadcast has not arrived, still passes
-/// both halves. And a request does not leave in the turn
-/// [SessionRequestGate] is answered in: the interceptors behind it run
-/// first, each in a turn of its own. A change this tab hears of in that gap
-/// does not stop the request, which is sent on the moved cookie, and only
-/// its answer is dropped. And each half asks whose the session is now, so a
-/// cookie that moved away and back while a request was out passes both. Only
-/// the server can close these, by refusing a request whose session is not the
-/// user the client meant (backend#793).
+/// `WebSessionMonitor` lists it. Here, a request does not leave in the turn
+/// [SessionRequestGate] is answered in because the interceptors behind it run
+/// first, each in a turn of its own.
 class SessionAnswerGate extends Interceptor {
   /// A gate that asks `guard` whether the session is `userId`'s, and, for a
   /// write's answer, again after each of `asksAgain` while it has not answered.

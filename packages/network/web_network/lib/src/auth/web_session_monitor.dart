@@ -34,7 +34,8 @@ import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 ///   in this tab only ([WebAuthRepositoryImpl.endSessionHere], #541), whose
 ///   cookie is live and which this tab could not start, unless a sign-in
 ///   heard since, which the cookie may now be, is still to be read.
-/// - **[confirm]**, asked by work about to send as the session.
+/// - **[confirm]**, asked by work about to send as the session, and again by
+///   work about to use what came back ([SessionIdentityGuard] lists both).
 ///
 /// A re-read moves the repository to whatever the cookie says. `AuthBloc`
 /// mirrors the repository, so a new user reaches the shell, which switches
@@ -47,9 +48,24 @@ import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 ///
 /// ## What [confirm] leaves open
 ///
-/// A request already on its way when the cookie changes. Its window is as
-/// long as a broadcast takes to arrive, and only the server can close it:
-/// backend#793 lets a request name the user it means to act as.
+/// - **A cookie that moved unheard.** [confirm] answers from what this tab
+///   last heard, so a cookie that moved since still passes: for as long as
+///   the broadcast takes to arrive or, where it is missed, until the page
+///   regains attention.
+/// - **A change heard once a caller was answered.** A caller does not send in
+///   the turn it is answered in, so a change heard before the request leaves
+///   does not stop it. Asking again before its answer is used drops only the
+///   answer (#587).
+/// - **A search confirmed before its socket was ready,** the longest such
+///   wait: up to `RealtimeConnection.connectTimeout` (#666).
+/// - **A cookie that moved away and back** while a request was out. Each
+///   question is whose the session is now, so both are confirmed, though the
+///   server answered as another user.
+/// - **A socket that connected on a moved cookie.** It keeps the user it
+///   connected as until it reconnects, though the cookie is confirmed (#666).
+///
+/// Only the server can close the first two, and the fourth where the move was
+/// unheard: backend#793 lets a request name the user it means to act as.
 class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   WebSessionMonitor({
     required this._repository,
@@ -109,13 +125,20 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   /// since the last event has settled it.
   ///
   /// Calls made together share one read, and the answer holds until the
-  /// page regains attention or a broadcast arrives. One given while the
-  /// repository has a session read of its own pending is not held at all, and
-  /// the next call reads again ([_verified]). A failed read answers the calls
-  /// of the next [failedReadHold] too, unless an event or a change of this
-  /// tab's own comes first, and a call after that reads again. This tab's own
-  /// sign-in and sign-out need no read: they set the repository's state from
-  /// the cookie they changed.
+  /// page regains attention or a broadcast arrives. So the first request
+  /// after either waits for a read of the session, and once one succeeds
+  /// those after it wait for no round trip. While reads fail, no request is
+  /// sent. One given while the repository has a session read of its own
+  /// pending is not held at all, and the next call reads again ([_verified]).
+  /// A failed read answers the calls of the next [failedReadHold] too, unless
+  /// an event or a change of this tab's own comes first, and a call after that
+  /// reads again. A page load's first data request waits too, for a second
+  /// read after the startup check's, which verifies nothing here. This tab's
+  /// own sign-in and sign-out need no read: they set the repository's state
+  /// from the cookie they changed.
+  ///
+  /// The read goes over the server's own Dio and must never pass the session
+  /// gate, which asks this and would wait on itself (#587).
   ///
   /// It waits one task before looking. The rehydrate trigger hears focus
   /// through Flutter's lifecycle and this class through its own listener,

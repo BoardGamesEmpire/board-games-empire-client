@@ -12,11 +12,10 @@ final BgeLogger _log = BgeLogger('bge.network.session_gate');
 /// A [GameSearchStreamSource] whose channels search only while the session is
 /// still that of the user its user scope belongs to (#666).
 ///
-/// On web every tab shares one session cookie, and a sign-in in another tab
-/// moves it to another user under a tab still presenting the first (#432).
-/// The session gate under the remote data sources asks about that before
-/// each request and again before its answer is used (#587), on a Dio that a
-/// search over the socket never passes. This asks for it, through the
+/// A sign-in in another tab can move the session cookie to another user
+/// (#432). The session gate under the remote data sources asks about that
+/// before each request and again before its answer is used (#587), on a Dio
+/// that a search over the socket never passes. This asks for it, through the
 /// [SessionIdentityGuard], and for the one user it was built for, whoever
 /// has signed in since.
 ///
@@ -63,17 +62,10 @@ final BgeLogger _log = BgeLogger('bge.network.session_gate');
 ///
 /// ## What stays open
 ///
-/// A socket keeps the user it connected as. One that connected while the
-/// cookie was another user's searches as that user until it reconnects,
-/// though the guard confirms the cookie.
-///
-/// The search behind this one sends once its socket is connected, which it
-/// waits for, up to [RealtimeConnection.connectTimeout], after the guard
-/// confirmed. A cookie that moves during that wait does not stop it. Its
-/// answers are still asked about, and dropped.
-///
-/// And the guard answers from what this tab last heard, so a cookie that
-/// moved since still passes, as it does for a request (backend#793).
+/// `WebSessionMonitor`, in `web_network`, lists it. Two of those are a
+/// search's own: a socket that connected on a moved cookie, and a search
+/// confirmed before its socket was ready, whose answers are still asked about,
+/// and dropped.
 final class SessionConfirmedGameSearchSource implements GameSearchStreamSource {
   /// A source that asks `guard` whether the session is `userId`'s, around
   /// `inner`.
