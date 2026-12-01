@@ -55,16 +55,28 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
     required this._repository,
     required this._channel,
     required Stream<void> attention,
-  }) {
+    Duration Function()? elapsed,
+  }) : _elapsed = elapsed ?? _stopwatch() {
     _subscriptions
       ..add(_channel.changes.listen(_onBroadcast))
-      ..add(_repository.localChanges.listen(_channel.post))
+      ..add(_repository.localChanges.listen(_onLocalChange))
       ..add(attention.listen((_) => _onAttention()))
       ..add(_repository.sessionReadsSettled.listen((_) => _onReadsSettled()));
   }
 
+  /// How long a failed read of the session answers [confirm] for.
+  ///
+  /// Short enough that a retry a user makes is rarely met by it, and long
+  /// enough that one tab's polls and retries stay far below the server's rate
+  /// limit on session reads: a hundred in ten seconds by default, shared by
+  /// every tab behind one address.
+  static const Duration failedReadHold = Duration(seconds: 2);
+
   final WebAuthRepositoryImpl _repository;
   final SessionChannel _channel;
+
+  /// Time since this began, which no change of the clock moves.
+  final Duration Function() _elapsed;
   final List<StreamSubscription<Object?>> _subscriptions = [];
   final BgeLogger _log = BgeLogger('bge.web.auth.session_monitor');
 
@@ -85,6 +97,10 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   Future<void>? _inFlight;
   int _inFlightEpoch = -1;
 
+  /// When the last read of this epoch failed. Null once one succeeds, and from
+  /// the next event or change of this tab's own.
+  Duration? _failedAt;
+
   /// Whether an event is owed a read, to be paid once the session reads out
   /// have settled ([_onReadsSettled]).
   bool _rereadOwed = false;
@@ -95,9 +111,11 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   /// Calls made together share one read, and the answer holds until the
   /// page regains attention or a broadcast arrives. One given while the
   /// repository has a session read of its own pending is not held at all, and
-  /// the next call reads again ([_verified]). This tab's own sign-in and
-  /// sign-out need no read: they set the repository's state from the cookie
-  /// they changed.
+  /// the next call reads again ([_verified]). A failed read answers the calls
+  /// of the next [failedReadHold] too, unless an event or a change of this
+  /// tab's own comes first, and a call after that reads again. This tab's own
+  /// sign-in and sign-out need no read: they set the repository's state from
+  /// the cookie they changed.
   ///
   /// It waits one task before looking. The rehydrate trigger hears focus
   /// through Flutter's lifecycle and this class through its own listener,
@@ -111,6 +129,7 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
     while (true) {
       final epoch = _epoch;
       if (!_verified) {
+        if (_holdingOff) return SessionConfirmation.unanswered;
         try {
           await _sharedRead();
         } on Object catch (error) {
@@ -132,9 +151,24 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
     }
   }
 
+  static Duration Function() _stopwatch() {
+    final stopwatch = Stopwatch()..start();
+    return () => stopwatch.elapsed;
+  }
+
+  /// Whether a read that has just failed answers for the next one, which is
+  /// then not sent. Not while another is already out: that one is joined.
+  bool get _holdingOff {
+    final failedAt = _failedAt;
+    return failedAt != null &&
+        _elapsed() - failedAt < failedReadHold &&
+        (_inFlight == null || _inFlightEpoch != _epoch);
+  }
+
   void _invalidate() {
     _epoch += 1;
     _verified = false;
+    _failedAt = null;
   }
 
   /// Reads the session, or joins a read already asked for since the last
@@ -162,8 +196,22 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
       // Its own callers hear how it ended.
       await previous.then<void>((_) {}, onError: (Object _) {});
     }
-    await _repository.rereadSession();
-    if (epoch == _epoch && !_repository.sessionReadPending) _verified = true;
+    try {
+      await _repository.rereadSession();
+    } on Object {
+      if (epoch == _epoch) _failedAt = _elapsed();
+      rethrow;
+    }
+    if (epoch != _epoch) return;
+    _failedAt = null;
+    if (!_repository.sessionReadPending) _verified = true;
+  }
+
+  // A sign-in here starts a session whose first reads go out at once, and an
+  // older failure says nothing about it.
+  void _onLocalChange(SessionChange change) {
+    _failedAt = null;
+    _channel.post(change);
   }
 
   void _onBroadcast(SessionChange change) {
