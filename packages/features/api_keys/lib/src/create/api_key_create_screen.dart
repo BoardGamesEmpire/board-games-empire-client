@@ -103,7 +103,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// The page makes its own [ApiKeyCreateBloc], and a new [remote] makes a
 /// new page, form and bloc, so one server's secret never shows under
-/// another's.
+/// another's. On web each user session has a remote of its own (#587), so
+/// nor does one session's.
 class ApiKeyCreateScreen extends StatelessWidget {
   const ApiKeyCreateScreen({
     required this.remote,
@@ -144,8 +145,8 @@ class ApiKeyCreateScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _ApiKeyCreate(
-    // A new remote is another server: a new form and a new bloc, and never
-    // the last one's secret.
+    // A new remote is another server, or on web another session (#587): a
+    // new form and a new bloc, and never the last one's secret.
     key: ObjectKey(remote),
     screen: this,
   );

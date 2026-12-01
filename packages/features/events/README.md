@@ -133,11 +133,11 @@ trigger back for a drain that cannot do better until the list changes.
   status and the refresher, and registers the pass for re-runs.
 
 The remote is `EventRemoteDataSource` in `network_interface`, implemented in
-`dio_network` and registered per server on both platforms. The cache is
-`EventRepository` in `interfaces`, implemented in `drift_storage` and
-registered in the user-session scope. The installer runs after the
-user-session storage installer and the rehydrator's, in both composition
-roots, `native_platform` and `web_platform`.
+`dio_network` and registered per server on both platforms, and again in each
+web user session (#587). The cache is `EventRepository` in `interfaces`,
+implemented in `drift_storage` and registered in the user-session scope. The
+installer runs after the user-session storage installer and the rehydrator's,
+in both composition roots, `native_platform` and `web_platform`.
 
 ## The overview
 

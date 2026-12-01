@@ -25,7 +25,11 @@ import 'package:network_interface/network_interface.dart';
 /// the web stack has no `TokenInterceptor`, and everything ahead of this
 /// there — `NetworkLogInterceptor` (#282) and Dio's own
 /// `ImplyContentTypeInterceptor` — is synchronous, so nothing async
-/// precedes the stamp on that platform either.
+/// precedes the stamp on that platform either. A web user session's copy
+/// of the stack does wait, on the session guard (#587), in an interceptor
+/// placed first for this reason: the stamp is taken after that wait. Its
+/// second wait, before the answer is handed over, is placed last, behind
+/// the receive stamp.
 ///
 /// Residual widening of the measured window
 /// (serialization, TCP dispatch) is sub-millisecond and shifts the

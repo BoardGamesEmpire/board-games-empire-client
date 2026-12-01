@@ -15,6 +15,7 @@ import 'package:game_collection/game_collection.dart';
 import 'package:household/household.dart';
 import 'package:models/domain.dart';
 import 'package:sync_queue/sync_queue.dart';
+import 'package:web_network/web_network.dart' show SessionRemotesInstaller;
 import 'package:web_platform/web.dart';
 
 void main() {
@@ -27,18 +28,46 @@ void main() {
       // Order is structural: the re-hydrate registry has to exist before any
       // hydrating installer can register itself with it (#302), and each
       // hydrate installer resolves a repository the tier above it registers.
-      expect(installers, hasLength(11));
+      expect(installers, hasLength(12));
       expect(installers[0], isA<SessionRehydratorInstaller>());
-      expect(installers[1], isA<RealtimeInstaller>());
-      expect(installers[2], isA<UserSessionScopeInstaller>());
-      expect(installers[3], isA<HouseholdHydrateInstaller>());
-      expect(installers[4], isA<GameCollectionHydrateInstaller>());
-      expect(installers[5], isA<EventHydrateInstaller>());
-      expect(installers[6], isA<CallerAccessInstaller>());
-      expect(installers[7], isA<DataGatewaySearchGrantInstaller>());
-      expect(installers[8], isA<SyncSenderInstaller>());
-      expect(installers[9], isA<SyncQueueDrainInstaller>());
-      expect(installers[10], isA<PersistentStorageRequestInstaller>());
+      expect(installers[1], isA<SessionRemotesInstaller>());
+      expect(installers[2], isA<RealtimeInstaller>());
+      expect(installers[3], isA<UserSessionScopeInstaller>());
+      expect(installers[4], isA<HouseholdHydrateInstaller>());
+      expect(installers[5], isA<GameCollectionHydrateInstaller>());
+      expect(installers[6], isA<EventHydrateInstaller>());
+      expect(installers[7], isA<CallerAccessInstaller>());
+      expect(installers[8], isA<DataGatewaySearchGrantInstaller>());
+      expect(installers[9], isA<SyncSenderInstaller>());
+      expect(installers[10], isA<SyncQueueDrainInstaller>());
+      expect(installers[11], isA<PersistentStorageRequestInstaller>());
+    });
+
+    test('runs SessionRemotesInstaller before every installer that resolves a '
+        'remote (#587)', () {
+      // An installer keeps the remote it resolves for the session's life: a
+      // hydrate, the access read, the sync sender. Each has to find the
+      // session's own, which asks whose session it is (#587), and not fall
+      // through to the server's, which sends nothing.
+      final installers = buildWebUserScopeInstallers(
+        requestPersistentStorage: () async {},
+      );
+
+      final remotes = installers.indexWhere(
+        (i) => i is SessionRemotesInstaller,
+      );
+
+      expect(installers.whereType<SessionRemotesInstaller>(), hasLength(1));
+      expect(remotes, isNonNegative);
+      for (final resolver in [
+        installers.indexWhere((i) => i is HouseholdHydrateInstaller),
+        installers.indexWhere((i) => i is GameCollectionHydrateInstaller),
+        installers.indexWhere((i) => i is EventHydrateInstaller),
+        installers.indexWhere((i) => i is CallerAccessInstaller),
+        installers.indexWhere((i) => i is SyncSenderInstaller),
+      ]) {
+        expect(resolver, greaterThan(remotes));
+      }
     });
 
     test('has one RealtimeInstaller, after the rehydrator, so the session owns '

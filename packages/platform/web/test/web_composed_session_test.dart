@@ -39,6 +39,8 @@ import 'package:household/household.dart';
 import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
+import 'package:network_interface/network_interface.dart'
+    show GamesRemoteDataSource;
 import 'package:sync_queue/sync_queue.dart';
 import 'package:web_platform/web_storage_composition.dart';
 
@@ -193,6 +195,42 @@ void main() {
             'holds it too (#135)',
       );
     }
+  });
+
+  // `SessionRemotesInstaller` registers nothing of its own to look for: the
+  // remote data sources it registers are in the server scope too. What shows
+  // it took effect is whose a session resolves. It does so only where the
+  // server scope has a session guard, so this also pins that the browser
+  // composition has one.
+  test("a session's remote data sources are its own, and the server's again "
+      'once it ends (#587)', () async {
+    final container = await signIn();
+    final own = container.get<GamesRemoteDataSource>();
+    // So no hydrate is mid-write when the scope closes under it.
+    await awaitHydrated(container);
+    final session = container.get<UserSessionScope>();
+
+    await session.deactivate();
+    final servers = container.get<GamesRemoteDataSource>();
+
+    expect(
+      own,
+      isNot(same(servers)),
+      reason:
+          "the session read through the server's remote, which sends "
+          'nothing',
+    );
+
+    await session.activate(kWebUserId);
+    final reopened = container.get<GamesRemoteDataSource>();
+
+    expect(reopened, isNot(same(servers)));
+    expect(
+      reopened,
+      isNot(same(own)),
+      reason: "the reopened scope reused the closed one's remote",
+    );
+    await awaitHydrated(container);
   });
 
   test('the user scope closes and opens again over the shipped '

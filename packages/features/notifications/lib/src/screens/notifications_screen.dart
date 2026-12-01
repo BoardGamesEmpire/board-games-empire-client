@@ -56,7 +56,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// marks read. Without one it reads and marks the list alone.
 ///
 /// The screen makes its own [NotificationListBloc], and a new [remote] makes
-/// a new one, so one server's notifications never show under another's.
+/// a new one, so one server's notifications never show under another's. On
+/// web each user session has a remote of its own (#587), so nor do one
+/// session's.
 class NotificationsScreen extends StatelessWidget {
   const NotificationsScreen({
     required this.remote,
@@ -107,8 +109,8 @@ class NotificationsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => BlocProvider<NotificationListBloc>(
-    // A new remote is another server's notifications: a new list, not the
-    // old rows.
+    // A new remote is another server's notifications, or on web another
+    // session's (#587): a new list, not the old rows.
     key: ObjectKey(remote),
     create: (context) {
       final count = _countOf(context);

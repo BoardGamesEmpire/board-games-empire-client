@@ -922,9 +922,9 @@ class _BgeAppState extends State<BgeApp> {
   /// Notifications page's gate ([_notificationsRemote]), so the bell in each
   /// top-level header and the page pushed under the shell share it. Its host
   /// is keyed by the server and the session's lease, as the API key list is
-  /// ([_buildApiKeysRoute]): the server's remote is the same object for every
-  /// user who signs in to it, and a new session starts from an unknown count
-  /// rather than the last user's.
+  /// ([_buildApiKeysRoute]): on native the server's remote is the same object
+  /// for every user who signs in to it, and a new session starts from an
+  /// unknown count rather than the last user's.
   Widget _navigationFor(
     BuildContext context,
     ActiveServer active,
@@ -1415,10 +1415,10 @@ class _BgeAppState extends State<BgeApp> {
   }
 
   /// Home's "Recently added" row (#615), for a [container] holding the
-  /// [GamesRemoteDataSource]. The remote is the server's and outlives a user,
-  /// so the row is keyed on the session's games cache: another user's session
-  /// is a new row. `canConnect` offers the #617 card on a server with no
-  /// games.
+  /// [GamesRemoteDataSource]. On native the remote is the server's and
+  /// outlives a user (a web session has its own, #587), so the row is keyed
+  /// on the session's games cache: another user's session is a new row.
+  /// `canConnect` offers the #617 card on a server with no games.
   ///
   /// Resolves what the row reads now, and returns it for a `canConnect`. That
   /// follows the session's access, so home builds the row again as the answer
@@ -1449,10 +1449,11 @@ class _BgeAppState extends State<BgeApp> {
   }
 
   /// Home's "Something to play" row (#616), for a [container] holding the
-  /// [GamesRemoteDataSource]. The remote outlives a user, so the row is keyed
-  /// on the session's [GameCollectionRepository], where half of its draw comes
-  /// from: another user's session is a new row. Without one, on the session's
-  /// games cache as [_buildNewestGames]'s is, and without that, on the remote.
+  /// [GamesRemoteDataSource]. On native the remote outlives a user (a web
+  /// session has its own, #587), so the row is keyed on the session's
+  /// [GameCollectionRepository], where half of its draw comes from: another
+  /// user's session is a new row. Without one, on the session's games cache
+  /// as [_buildNewestGames]'s is, and without that, on the remote.
   /// A cover opens the game's quick look: see [_openQuickLook].
   Widget _buildSomethingToPlay(DependencyContainer container) {
     final remote = container.get<GamesRemoteDataSource>();
@@ -3110,10 +3111,10 @@ class _BgeAppState extends State<BgeApp> {
   /// above it.
   ///
   /// Keyed by the server and the user session's lease, as the API key list
-  /// is ([_buildApiKeysRoute]): the server's remote is the same object for
-  /// every user who signs in to it, so the page's own key, the remote, can't
-  /// tell their sessions apart, and a new session must never see the last
-  /// one's rows.
+  /// is ([_buildApiKeysRoute]): on native the server's remote is the same
+  /// object for every user who signs in to it, so the page's own key, the
+  /// remote, can't tell their sessions apart, and a new session must never
+  /// see the last one's rows.
   Widget? _buildNotificationsRoute(BuildContext context) {
     final active = widget.bootstrapCubit.activeServerScope?.active;
     if (active == null) return null;
@@ -3587,9 +3588,12 @@ class _BgeAppState extends State<BgeApp> {
   }
 
   /// The API key list (#1028), keyed by the server and the user session's
-  /// lease ([_sessionLease]) for [_buildDataExportRoute]'s reasons. The
-  /// server's remote is the same object for every user who signs in to it,
-  /// so the list's own key, the remote, can't tell their sessions apart.
+  /// lease ([_sessionLease]) for [_buildDataExportRoute]'s reasons. On native
+  /// the server's remote is the same object for every user who signs in to
+  /// it, so the list's own key, the remote, can't tell their sessions apart.
+  /// On web each session has its own remote, which sends only while the
+  /// session cookie is still that user's (#587), and the lease is still the
+  /// key that holds on both.
   ///
   /// A key's page, and the page that makes one, are pushed, and the list
   /// reads itself again once either has gone.

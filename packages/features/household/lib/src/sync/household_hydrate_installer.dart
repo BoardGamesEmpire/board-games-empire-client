@@ -28,7 +28,9 @@ import 'package:observability/observability.dart';
 ///
 /// This installer must run **after** `UserSessionScopeInstaller` in whichever
 /// list holds it; installers run in list order and may resolve what a
-/// predecessor registered.
+/// predecessor registered. On web that includes `SessionRemotesInstaller`,
+/// which registers the session's own [HouseholdRemoteDataSource] for the
+/// view to find ahead of the server's (#587).
 ///
 /// ## Nothing here may throw
 ///

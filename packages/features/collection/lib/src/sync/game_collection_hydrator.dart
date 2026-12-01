@@ -53,14 +53,14 @@ enum CollectionHydrateOutcome {
 ///
 /// ## A page for another user ends the pass
 ///
-/// The remote is per server, and attaches whichever token the server's
-/// store holds when it sends, not this session's. So a page requested as
-/// one user's session ends and the next one signs in can come back as the
-/// next user's. Merging it would throw, but only after its summaries were
-/// recorded for this session's user, giving them another user's games
-/// (#434). So every entry's `userId` is checked against [userId] before
-/// any of the page is written, and a page holding anyone else's ends the
-/// pass as failed.
+/// On native the remote is per server, and attaches whichever token the
+/// server's store holds when it sends, not this session's (a web session has
+/// its own, #587). So a page requested as one user's session ends and the
+/// next one signs in can come back as the next user's. Merging it would
+/// throw, but only after its summaries were recorded for this session's
+/// user, giving them another user's games (#434). So every entry's `userId`
+/// is checked against [userId] before any of the page is written, and a page
+/// holding anyone else's ends the pass as failed.
 ///
 /// ## The drain, then one catch-up pass
 ///

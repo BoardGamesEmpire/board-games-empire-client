@@ -24,6 +24,7 @@ import 'package:web_network/src/auth/session_channel.dart';
 import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 import 'package:web_network/src/auth/web_session_monitor.dart';
 import 'package:web_network/src/network/register_session_remotes.dart';
+import 'package:web_network/src/network/session_gate_interceptors.dart';
 import 'package:web_network/src/network/web_clock_skew_diagnostic_interceptor.dart';
 import 'package:web_network/src/network/web_dio_factory.dart';
 
@@ -49,8 +50,11 @@ import 'package:web_network/src/network/web_dio_factory.dart';
 /// which `web_platform` supplies and this package cannot name. With it, a
 /// [WebSessionMonitor] is registered as the [SessionIdentityGuard], beside
 /// the repository it drives — the same reason the clock sits beside the Dio
-/// that feeds it. Without it, as in every VM suite and the storage-less
-/// bootstrap, none is, and callers read every session as confirmed.
+/// that feeds it. The remote data sources registered here then send nothing,
+/// and a user scope's `SessionRemotesInstaller` registers the ones that do
+/// (#587). Without it, as in every VM suite and the storage-less bootstrap,
+/// there is no guard, callers read every session as confirmed, and the remote
+/// data sources here are the ones every session uses.
 ///
 /// [providerSignIn] is the browser half of a provider sign-in (#583), which
 /// `web_platform` captures in `main()` and this package cannot name either:
@@ -128,7 +132,9 @@ void registerServerNetworkWeb({
       // async token-storage read; on web there is nothing async to sit behind
       // — the browser attaches the cookie itself, and both interceptors
       // above pass a request on synchronously — so the stamp is still taken
-      // immediately before dispatch.
+      // immediately before dispatch. A user scope's copy of this Dio waits on
+      // the session guard (#587), ahead of this stamp and again behind the
+      // receive stamp, so neither wait is in a sample.
       ClockSkewInterceptor(recorder: clock),
       // #281: reports once if this origin's responses carry no readable
       // `Date`, which on web means a misconfiguration rather than the benign
@@ -187,5 +193,14 @@ void registerServerNetworkWeb({
   // web-specific. Same installer-placement rationale as the native leg.
   container.registerSingleton<FeedbackTransport>(FeedbackDioTransport(dio));
 
-  registerSessionRemotes(container, dio);
+  // #587: each user session registers its own remotes over these, so these
+  // are only ever reached with no session live, and where there is a guard to
+  // say whose session it is, they send nothing. Without one, sessions read
+  // through these, as native's do. The copy is never closed: it shares this
+  // Dio's adapter.
+  final remotesDio = sessionBindings == null ? dio : dio.clone();
+  if (sessionBindings != null) {
+    remotesDio.interceptors.insert(0, NoSessionGate());
+  }
+  registerSessionRemotes(container, remotesDio);
 }

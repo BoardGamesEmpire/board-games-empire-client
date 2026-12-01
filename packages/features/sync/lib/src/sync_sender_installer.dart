@@ -21,9 +21,10 @@ import 'package:sync_queue/src/sync_operation_sender_impl.dart';
 /// `UserSessionScopeInstaller` registers, and the three remotes the network
 /// installer registers per server, which the user-scope container view falls
 /// through to. So it must run after `UserSessionScopeInstaller` in whichever
-/// list holds it. The network installer registers the event remote on native
-/// and web alike, so requiring it (#499) strands no household or collection
-/// op on either.
+/// list holds it. On web the view finds the session's own remotes first,
+/// which `SessionRemotesInstaller` registers ahead of this (#587). The
+/// network installer registers the event remote on native and web alike, so
+/// requiring it (#499) strands no household or collection op on either.
 ///
 /// ## Nothing here may throw
 ///

@@ -262,9 +262,10 @@ model reads neither, so nothing here could show or log one.
   search.
 
 The remote is `DataGatewayRemoteDataSource` in `network_interface`,
-implemented in `dio_network` and registered per server on both platforms. It
-also carries the interview, the capability write, the language links and the
-language catalogue the picker searches.
+implemented in `dio_network` and registered per server on both platforms, and
+again in each web user session (#587). It also carries the interview, the
+capability write, the language links and the language catalogue the picker
+searches.
 
 ## Wiring (owned by `app_shell` and the platform compositions)
 

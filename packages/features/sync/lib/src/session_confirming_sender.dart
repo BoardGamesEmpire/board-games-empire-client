@@ -25,11 +25,13 @@ import 'package:models/domain.dart';
 ///
 /// Known gap: the guard answers before [_inner] claims the entry and sends
 /// it, and each step awaits. A sign-in in another tab that lands in that
-/// window still sends the op as the other user. Asking again after the claim
-/// would narrow the window, but not close it, since the cookie can still
-/// change before the request leaves. Only the server can close it, by
-/// refusing a request whose session is not the user the client meant
-/// (backend#793).
+/// window is caught further down: on web the remotes [_inner] sends through
+/// ask the guard again themselves, just before the request leaves and again
+/// before its answer is used (#587). A refusal there reads as a request that
+/// got no answer, [SyncFailure.unreachable], and the op goes back to the
+/// queue. What stays open is a cookie that changed without this tab having
+/// heard of it yet. Only the server can close that, by refusing a request
+/// whose session is not the user the client meant (backend#793).
 class SessionConfirmingSender implements SyncOperationSender {
   const SessionConfirmingSender({
     required this._inner,
