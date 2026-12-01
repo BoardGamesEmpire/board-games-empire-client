@@ -39,6 +39,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// before it is counted. The heading then counts what is listed. A copy that
 /// is counted just before it is listed shows the line for as long.
 ///
+/// A row kept though its copy has gone ([CollectionEntryCopy.kept]) is drawn
+/// and counted beside the copies owned. It stands in for none of them, listed
+/// or not cached.
+///
 /// ## Where rows keep their place
 ///
 /// Each row is keyed by [CollectionEntryCopy.rowId], the id its copy was first
@@ -47,7 +51,15 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// The rows are laid out whole: an entry owns at most
 /// `GameCollectionRepository.maxCopies`.
-class CopiesSection extends StatelessWidget {
+///
+/// ## Where a row's focus goes with it
+///
+/// A row whose copy goes hands the focus it has to the next row still there,
+/// else to the one before it, else to "Add a copy", so a user stays among the
+/// copies. So does the row whose copy's page has just closed, its copy removed
+/// from there, whether or not it had the focus: a screen reader's tap gives it
+/// none. Focus anywhere else on the page is left alone.
+class CopiesSection extends StatefulWidget {
   const CopiesSection({
     required this.entry,
     required this.copies,
@@ -86,14 +98,93 @@ class CopiesSection extends StatelessWidget {
   final void Function(BuildContext context)? onAddCopy;
 
   @override
+  State<CopiesSection> createState() => _CopiesSectionState();
+}
+
+class _CopiesSectionState extends State<CopiesSection> {
+  /// Each row's node, by its [CollectionEntryCopy.rowId]. The rows own them.
+  final Map<String, FocusNode> _rowFocus = {};
+
+  final FocusNode _addFocus = FocusNode(debugLabel: 'Add a copy');
+
+  /// The row whose copy's page was opened from here, until the page with this
+  /// section on it is the top one again.
+  String? _opened;
+
+  /// Whether a row was pressed in this frame.
+  bool _opening = false;
+
+  List<String> get _rowIds => _rowIdsOf(widget);
+
+  static List<String> _rowIdsOf(CopiesSection section) => [
+    for (final row in section.copies ?? const <CollectionEntryCopy>[])
+      row.rowId,
+  ];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // After [didUpdateWidget], in a frame that does both.
+    if (ModalRoute.isCurrentOf(context) ?? true) _opened = null;
+  }
+
+  @override
+  void didUpdateWidget(CopiesSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = _rowIdsOf(oldWidget);
+    final left = before.toSet().difference(_rowIds.toSet());
+    final from = before.indexWhere(
+      (rowId) =>
+          left.contains(rowId) &&
+          (rowId == _opened || (_rowFocus[rowId]?.hasFocus ?? false)),
+    );
+    if (from == -1) return;
+    handFocusOnAfterFrame(context, to: () => _inPlaceOf(before, from));
+  }
+
+  /// What takes the focus of the row that was at [from] in [before].
+  FocusNode? _inPlaceOf(List<String> before, int from) {
+    final rowIds = _rowIds;
+    final rowId =
+        before.skip(from + 1).where(rowIds.contains).firstOrNull ??
+        before.take(from).where(rowIds.contains).lastOrNull ??
+        rowIds.firstOrNull;
+    if (rowId != null) return _rowFocus[rowId];
+    return widget.onAddCopy == null ? null : _addFocus;
+  }
+
+  @override
+  void dispose() {
+    _addFocus.dispose();
+    super.dispose();
+  }
+
+  /// Opens [row]'s copy, unless one is being opened.
+  ///
+  /// A router's page is there a frame after its push, and till then nothing
+  /// says it is coming. By the end of that frame it is over this one, or never
+  /// will be, as where the push failed or led elsewhere, and the rows open
+  /// again.
+  void _open(CollectionEntryCopy row) {
+    if (_opening || anyRouteOver(context)) return;
+    _opening = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _opening = false)
+      ..ensureVisualUpdate();
+    _opened = row.rowId;
+    widget.onOpenCopy!(context, row.copy.id);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
     final theme = Theme.of(context);
-    final copies = this.copies;
+    final CopiesSection(:entry, :copies, :held) = widget;
     final listed = copies?.length ?? 0;
-    final owned = math.max(entry.quantity, listed);
-    final open = onOpenCopy;
-    final add = onAddCopy;
+    final kept = copies?.where((row) => row.kept).length ?? 0;
+    final owned = math.max(entry.quantity, listed - kept) + kept;
+    final opens = widget.onOpenCopy != null;
+    final add = widget.onAddCopy;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -112,19 +203,21 @@ class CopiesSection extends StatelessWidget {
           children: [
             for (final (index, row) in (copies ?? const []).indexed)
               _CopyRow(
-                key: rowKey(row.rowId),
+                key: CopiesSection.rowKey(row.rowId),
+                rowId: row.rowId,
+                focusNodes: _rowFocus,
                 copy: row.copy,
                 entry: entry,
                 number: index + 1,
                 owned: owned,
                 held: held,
-                onOpen: open == null ? null : () => open(context, row.copy.id),
+                onOpen: opens ? () => _open(row) : null,
               ),
           ],
         ),
         if (copies != null && listed < owned)
           Text(
-            key: notCachedKey,
+            key: CopiesSection.notCachedKey,
             l10n.collectionCopiesNotCached,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
@@ -135,7 +228,8 @@ class CopiesSection extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: HeldButton(
-              buttonKey: addKey,
+              buttonKey: CopiesSection.addKey,
+              focusNode: _addFocus,
               label: l10n.collectionCopiesAdd,
               outlined: true,
               onPressed: held ? null : () => add(context),
@@ -155,6 +249,8 @@ class CopiesSection extends StatelessWidget {
 /// own would say it is enabled, with a tap to offer.
 class _CopyRow extends StatefulWidget {
   const _CopyRow({
+    required this.rowId,
+    required this.focusNodes,
     required this.copy,
     required this.entry,
     required this.number,
@@ -164,13 +260,20 @@ class _CopyRow extends StatefulWidget {
     super.key,
   });
 
+  /// The row's own id, which its key says too.
+  final String rowId;
+
+  /// Where the row keeps its focus node, under its id, for as long as it is
+  /// there.
+  final Map<String, FocusNode> focusNodes;
+
   final CollectionCopy copy;
   final GameCollection entry;
 
   /// The copy's place in the list, from 1.
   final int number;
 
-  /// The copies the entry owns, listed or not.
+  /// The copies the entry owns, listed or not, and the rows kept beside them.
   final int owned;
 
   final bool held;
@@ -190,7 +293,14 @@ class _CopyRowState extends State<_CopyRow> {
   static void _ignore() {}
 
   @override
+  void initState() {
+    super.initState();
+    widget.focusNodes[widget.rowId] = _focusNode;
+  }
+
+  @override
   void dispose() {
+    widget.focusNodes.remove(widget.rowId);
     _focusNode.dispose();
     super.dispose();
   }

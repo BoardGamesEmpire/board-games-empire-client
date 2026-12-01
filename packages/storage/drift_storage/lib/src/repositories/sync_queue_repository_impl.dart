@@ -462,6 +462,7 @@ class SyncQueueRepositoryImpl
     copyId: copyId,
     reason: op.reason,
     removedOn: op.removedOn,
+    removedOnAssumed: op.removedOnAssumed,
   );
 
   @override

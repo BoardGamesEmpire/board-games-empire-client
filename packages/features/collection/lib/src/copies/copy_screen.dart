@@ -10,6 +10,8 @@ import 'package:game_collection/src/copies/copy_form_sheet.dart';
 import 'package:game_collection/src/copies/copy_state.dart';
 import 'package:game_collection/src/copies/edition_label.dart';
 import 'package:game_collection/src/entry/held_button.dart';
+import 'package:game_collection/src/entry/remove_from_collection_dialog.dart';
+import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:game_collection/src/sync_label.dart';
 import 'package:game_collection/src/values/money_format.dart';
 import 'package:game_collection/src/values/partial_date_format.dart';
@@ -37,32 +39,48 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// They follow the fields rather than sit in the app bar, where there is no
 /// room to say why Edit is unavailable. A removal is queued, so it works
-/// offline. An edit goes straight to the server, so Edit needs a connection,
-/// and a copy the server already has: until it has synced Edit is disabled, and
-/// says why under it and as its hint. It keeps the user's place through both
-/// (`BgeOnlineOnly`).
+/// offline, and on a copy that hasn't synced. An edit goes straight to the
+/// server, so Edit needs a connection, and a copy the server already has: until
+/// it has synced Edit is disabled, and says why under it and as its hint. One
+/// whose add is stuck never will by itself, so it points to the changes that
+/// couldn't sync. Edit keeps the user's place through both (`BgeOnlineOnly`),
+/// and through a removal.
+///
+/// Remove asks first, why and when too ([showRemoveFromCollectionDialog]).
 ///
 /// While an edit is on its way, its sheet dismissed, both stay in place but do
-/// nothing, and Edit says "Saving…".
+/// nothing, and Edit says "Saving…". While a removal is, Remove says
+/// "Removing…" and keeps the focus, and Edit is unavailable.
 ///
 /// ## What it says
 ///
-/// An edit that lands is said here, in a SnackBar on the messenger above the
-/// route; one that changed nothing says nothing. A failed edit is the open
-/// sheet's to show. One that fails after its sheet was dismissed, or after the
-/// page was left, is said here, so it is never silent. Nothing is said once
-/// [session] has ended (#694). The page holds its bloc until an edit under way
-/// has settled, as the entry's does.
+/// Every outcome is said in a SnackBar on the messenger above the route, and
+/// none once [session] has ended (#694).
+///
+/// - An edit that lands is said here; one that changed nothing says nothing. A
+///   failed edit is the open sheet's to show. One that fails after its sheet
+///   was dismissed, or after the page was left, is said here, so it is never
+///   silent.
+/// - A removal that lands while this is the top page closes it, and the entry's
+///   page with it where the game has left the collection ([closeWithEntry]). It
+///   is said over the page beneath. One that lands while another page covers
+///   this one is said over that, and this one shows the copy gone, with nothing
+///   held. A failed removal is said, and the page stays.
+///
+/// The page holds its bloc until an edit or a removal under way has settled, as
+/// the entry's does. What settles once the user has left closes nothing.
 ///
 /// ## A copy that goes
 ///
 /// A copy that isn't there, whether it goes while the page is open or never
 /// was, shows the gone state, with a way back to the entry. The page doesn't
-/// leave on its own: it says why the copy went. The ids it follows are
-/// [CopyBloc]'s.
+/// leave on its own: it says why the copy went. Its own removal is the one
+/// exception, above. The ids it follows are [CopyBloc]'s.
 ///
 /// An edit of a copy the server no longer has closes its sheet onto that state,
-/// which says it once, with the focus on the way back.
+/// which says it once, with the focus on the way back. So does the remove
+/// dialog as it closes, over a copy that went meanwhile: there is nothing left
+/// to remove, whatever its user answered.
 class CopyScreen extends StatefulWidget {
   const CopyScreen({
     required this.repository,
@@ -71,6 +89,7 @@ class CopyScreen extends StatefulWidget {
     required this.session,
     required this.entryId,
     required this.copyId,
+    required this.closeWithEntry,
     this.hydration,
     this.confirmSession,
     this.refresh,
@@ -100,20 +119,21 @@ class CopyScreen extends StatefulWidget {
 
   /// The user-session collection repository.
   ///
-  /// It and [sender] must be the active session's: the caller resolves them
-  /// per route build. One held across a session change is disposed, and
-  /// throws.
+  /// It, [remote] and [sender] must be the active session's: the caller
+  /// resolves them per route build. One held across a session change is
+  /// disposed, and throws.
   final GameCollectionRepository repository;
 
   /// The server's collection client, which an edit goes to.
   final GameCollectionRemoteDataSource remote;
 
-  /// Sends what the page queues at once, as every write that queues does.
+  /// Sends a removal at once, as every write that queues one does.
   final SyncOperationSender sender;
 
   /// The user session this page was opened in, from the same container as
-  /// [repository] and [sender]. An outcome that settles after the page is gone
-  /// is said only while it is live (#694).
+  /// [repository], [remote] and [sender]. The outcome of an edit or a removal
+  /// is said only while it is live, whether the page is there still or gone
+  /// (#694).
   final SessionLease session;
 
   /// The entry the copy is of.
@@ -125,6 +145,11 @@ class CopyScreen extends StatefulWidget {
   /// for, and go_router keeps the page as one copy's location replaces
   /// another's.
   final String copyId;
+
+  /// Closes this page, the one on top, and its entry's under it, once the
+  /// game's last copy was removed from here and the game has left the
+  /// collection with it. Called with this page's context.
+  final void Function(BuildContext context) closeWithEntry;
 
   /// The collection hydrate's status, or null where the composition runs
   /// none. Read once, when the screen is first built.
@@ -181,6 +206,7 @@ class _CopyScreenState extends State<CopyScreen> {
     _bloc = CopyBloc(
       repository: widget.repository,
       remote: widget.remote,
+      sender: widget.sender,
       entryId: widget.entryId,
       copyId: widget.copyId,
       hydration: widget.hydration,
@@ -198,13 +224,15 @@ class _CopyScreenState extends State<CopyScreen> {
 
   @override
   void dispose() {
-    // Left with an edit under way: it settles, is said while the session
-    // lives, and the bloc closes then.
+    // Left with an edit or a removal under way: it settles, is said while the
+    // session lives, and the bloc closes then.
     unawaited(
       closeWhenSettled<CopyState>(
         current: _bloc.state,
         states: _bloc.stream,
-        underWay: (state) => state.action == CopyAction.saving,
+        underWay: (state) =>
+            state.action == CopyAction.saving ||
+            state.action == CopyAction.removing,
         outcomeOf: _outcomeOf,
         say: _messenger.say,
         close: _bloc.close,
@@ -215,11 +243,30 @@ class _CopyScreenState extends State<CopyScreen> {
     super.dispose();
   }
 
-  String? _outcomeOf(CopyState state) => switch (state.action) {
-    CopyAction.saved => state.changed ? _l10n.collectionEntrySaved : null,
-    CopyAction.saveFailed => _l10n.editCollectionFailedTitle,
-    CopyAction.idle || CopyAction.saving => null,
-  };
+  String? _outcomeOf(CopyState state) {
+    final l10n = _l10n;
+    // Read only for a removal's outcome, which needs an item to begin.
+    String title() => state.item!.title;
+
+    return switch (state.action) {
+      CopyAction.saved => state.changed ? l10n.collectionEntrySaved : null,
+      CopyAction.saveFailed => l10n.editCollectionFailedTitle,
+      CopyAction.removed => switch (state.sync) {
+        CollectionSync.refused => l10n.collectionEntryRefused,
+        CollectionSync.queued =>
+          state.leftCollection
+              ? l10n.collectionEntryRemovedQueued(title())
+              : l10n.collectionCopyRemovedQueued(title()),
+        // Null where it was removed already, which is what was asked.
+        CollectionSync.synced || null =>
+          state.leftCollection
+              ? l10n.collectionEntryRemoved(title())
+              : l10n.collectionCopyRemoved(title()),
+      },
+      CopyAction.removeFailed => l10n.collectionCopyRemoveFailed(title()),
+      CopyAction.idle || CopyAction.saving || CopyAction.removing => null,
+    };
+  }
 
   Future<void> _edit() async {
     // A second press before the sheet is up, while its currency is read.
@@ -234,18 +281,47 @@ class _CopyScreenState extends State<CopyScreen> {
     } finally {
       _editing = false;
     }
-    // Edit went while the sheet had the focus, so there is nothing for it to
-    // go back to. It goes to what the page focused before Edit, if anything,
-    // which is no choice of the user's.
-    if (!mounted || _bloc.state.view != CopyView.gone) return;
+    if (mounted) _onPopUpClosed();
+  }
+
+  Future<void> _remove() async {
+    if (_bloc.state.view != CopyView.ready) return;
+    final choice = await showRemoveFromCollectionDialog<CopyState>(
+      context,
+      bloc: _bloc,
+      // The bloc keeps its copy and its entry once it has them.
+      subjectOf: (state) => RemovalSubject.copy(
+        title: state.item!.title,
+        acquiredOn: state.copy!.acquiredOn,
+        isOnly: state.item!.entry.quantity <= 1,
+      ),
+      today: widget.repository.today(),
+      latestToday: widget.repository.latestToday,
+    );
+    if (!mounted) return;
+    _onPopUpClosed();
+    if (choice == null) return;
+    _bloc.add(
+      CopyRemoveConfirmed(
+        // An untouched today goes as none, as the entry page sends it.
+        removedOn: choice.removedOnAssumed ? null : choice.removedOn,
+        reason: choice.reason,
+      ),
+    );
+  }
+
+  /// Hands the focus on from a pop-up of this page's own that has closed, where
+  /// the copy went under it. The button that opened it went too, so there is
+  /// nothing for focus to go back to. It goes to what the page focused before,
+  /// if anything, which is no choice of the user's.
+  void _onPopUpClosed() {
+    if (_bloc.state.view != CopyView.gone) return;
     handFocusOnAfterFrame(
       context,
       to: () => _backFocus,
       untouched: FocusScope.of(context, createDependency: false).focusedChild,
     );
   }
-
-  void _remove() {}
 
   void _onAction(BuildContext context, CopyState state) {
     // Popped or removed, and mounted only for its exit: the user has left, so
@@ -255,7 +331,7 @@ class _CopyScreenState extends State<CopyScreen> {
       return;
     }
     switch (state.action) {
-      case CopyAction.idle || CopyAction.saving:
+      case CopyAction.idle || CopyAction.saving || CopyAction.removing:
         return;
       case CopyAction.saveFailed when _editing:
         // The open sheet shows it.
@@ -263,7 +339,23 @@ class _CopyScreenState extends State<CopyScreen> {
       case CopyAction.saveFailed when state.failure == CopyEditFailure.gone:
         // The gone state says it.
         return;
-      case CopyAction.saved || CopyAction.saveFailed:
+      case CopyAction.removed:
+        // Only from the top. A pop takes whichever route is on top, so a
+        // covered page would pop another.
+        if (ModalRoute.isCurrentOf(context) ?? true) {
+          if (state.leftCollection) {
+            widget.closeWithEntry(context);
+          } else {
+            Navigator.of(context).pop();
+          }
+          _messenger.say(_outcomeOf(state));
+          return;
+        }
+        _messenger.say(_outcomeOf(state));
+        // Covered: it stays, so nothing may stay held. The bloc shows the copy
+        // gone once it is.
+        _bloc.add(const CopyActionCleared());
+      case CopyAction.saved || CopyAction.saveFailed || CopyAction.removeFailed:
         _messenger.say(_outcomeOf(state));
         // Each outcome is said once. Cleared, the next one is a change the
         // listener sees, even when it equals this one.
@@ -276,10 +368,23 @@ class _CopyScreenState extends State<CopyScreen> {
   void _back() => Navigator.of(context).maybePop();
 
   /// Edit and Remove go with the copy, and one that has the focus hands it to
-  /// the way back.
-  void _onGone(BuildContext context, CopyState state) {
-    if (!_actionsFocus.hasFocus) return;
-    handFocusOnAfterFrame(context, to: () => _backFocus);
+  /// the way back. They come back with it, as where its removal is discarded,
+  /// and the way back hands it to the first of them that can take it.
+  void _onViewChanged(BuildContext context, CopyState state) {
+    switch (state.view) {
+      case CopyView.gone when _actionsFocus.hasFocus:
+        handFocusOnAfterFrame(context, to: () => _backFocus);
+      case CopyView.ready when _backFocus.hasFocus:
+        handFocusOnAfterFrame(
+          context,
+          to: () => _actionsFocus.traversalDescendants.firstOrNull,
+        );
+      case CopyView.gone ||
+          CopyView.ready ||
+          CopyView.loading ||
+          CopyView.error:
+        break;
+    }
   }
 
   @override
@@ -291,9 +396,8 @@ class _CopyScreenState extends State<CopyScreen> {
       child: MultiBlocListener(
         listeners: [
           BlocListener<CopyBloc, CopyState>(
-            listenWhen: (previous, current) =>
-                previous.view != current.view && current.view == CopyView.gone,
-            listener: _onGone,
+            listenWhen: (previous, current) => previous.view != current.view,
+            listener: _onViewChanged,
           ),
           BlocListener<CopyBloc, CopyState>(
             listenWhen: (previous, current) =>
@@ -331,10 +435,10 @@ class _CopyScreenState extends State<CopyScreen> {
               CopyView.ready => _Copy(
                 copy: state.copy!,
                 item: state.item!,
-                saving: state.action == CopyAction.saving,
+                action: state.action,
                 actionsFocus: _actionsFocus,
                 onEdit: () => unawaited(_edit()),
-                onRemove: _remove,
+                onRemove: () => unawaited(_remove()),
               ),
             },
           ),
@@ -346,7 +450,12 @@ class _CopyScreenState extends State<CopyScreen> {
 
 /// There is no such copy, or no longer. Names the game, when it is known,
 /// above why.
-class _Gone extends StatelessWidget {
+///
+/// It is one announcement, heard as it appears. A pop-up over the page hides it
+/// from a screen reader, which hears it as news again as the pop-up closes. So
+/// once it has been heard it says nothing by itself, and one the pop-up hid
+/// from the start is heard then.
+class _Gone extends StatefulWidget {
   const _Gone({
     required this.title,
     required this.backFocus,
@@ -358,10 +467,35 @@ class _Gone extends StatelessWidget {
   final VoidCallback onBack;
 
   @override
+  State<_Gone> createState() => _GoneState();
+}
+
+class _GoneState extends State<_Gone> {
+  /// Whether it has been there to be heard.
+  bool _heard = false;
+
+  bool _announce = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Its own route, and the one holding the shell's navigator, which a pop-up
+    // on the root one covers.
+    final uncovered =
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        (BgeOuterRoute.maybeOf(context)?.current ?? true);
+    if (uncovered) {
+      _heard = true;
+    } else if (_heard) {
+      _announce = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
     final theme = Theme.of(context);
-    final title = this.title;
+    final title = widget.title;
 
     return Column(
       key: CopyScreen.goneKey,
@@ -378,14 +512,14 @@ class _Gone extends StatelessWidget {
           ),
           const BgeGap.md(),
         ],
-        // One announcement, heard as it appears.
         BgeEmptyState(
           title: l10n.collectionCopyGoneTitle,
           body: l10n.collectionCopyGoneBody,
+          announce: _announce,
           action: OutlinedButton(
             key: CopyScreen.backKey,
-            focusNode: backFocus,
-            onPressed: onBack,
+            focusNode: widget.backFocus,
+            onPressed: widget.onBack,
             child: Text(
               l10n.collectionCopyGoneBack,
               textAlign: TextAlign.center,
@@ -402,7 +536,7 @@ class _Copy extends StatelessWidget {
   const _Copy({
     required this.copy,
     required this.item,
-    required this.saving,
+    required this.action,
     required this.actionsFocus,
     required this.onEdit,
     required this.onRemove,
@@ -411,16 +545,12 @@ class _Copy extends StatelessWidget {
   final CollectionCopy copy;
   final GameCollectionListItem item;
 
-  /// Whether an edit is on its way.
-  final bool saving;
+  /// What its edit or its removal is doing.
+  final CopyAction action;
 
   final FocusNode actionsFocus;
   final VoidCallback onEdit;
   final VoidCallback onRemove;
-
-  /// [text] as written, or null where it is blank.
-  static String? _written(String? text) =>
-      text == null || text.trim().isEmpty ? null : text;
 
   @override
   Widget build(BuildContext context) {
@@ -473,7 +603,7 @@ class _Copy extends StatelessWidget {
         ),
         _Field(
           label: l10n.collectionCopyFromLabel,
-          value: _written(copy.acquiredFrom),
+          value: CopyDraft.writtenOrNone(copy.acquiredFrom),
           unset: l10n.collectionCopyFromNone,
         ),
         _Field(
@@ -488,14 +618,16 @@ class _Copy extends StatelessWidget {
               : formatMoney(currentValue, locale),
           unset: l10n.collectionCopyCurrentValueNone,
         ),
-        _Note(note: _written(copy.note)),
+        _Note(note: CopyDraft.writtenOrNone(copy.note)),
         const BgeGap.lg(),
         Focus(
           focusNode: actionsFocus,
           includeSemantics: false,
           child: _Actions(
-            unsynced: copy.isLocalOnly,
-            saving: saving,
+            sync: _syncStateOf(context, copy),
+            saving: action == CopyAction.saving,
+            removing:
+                action == CopyAction.removing || action == CopyAction.removed,
             onEdit: onEdit,
             onRemove: onRemove,
           ),
@@ -505,6 +637,15 @@ class _Copy extends StatelessWidget {
   }
 }
 
+/// Where [copy] stands on its way to the server, or null once it has it.
+///
+/// Looked up under the copy's own id, which a stuck add names, as on its row:
+/// the entry's is there while any change to it is stuck.
+BgeSyncState? _syncStateOf(BuildContext context, CollectionCopy copy) =>
+    copy.isLocalOnly
+    ? BgeSyncStatusScope.stateOf(context, recordId: copy.id, unsynced: true)
+    : null;
+
 /// Where the copy stands on its way to the server, or nothing once it has it.
 class _SyncLine extends StatelessWidget {
   const _SyncLine({required this.copy});
@@ -513,14 +654,7 @@ class _SyncLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!copy.isLocalOnly) return const SizedBox.shrink();
-    // Under the copy's own id, which a stuck add names, as on its row: the
-    // entry's is there while any change to it is stuck.
-    final state = BgeSyncStatusScope.stateOf(
-      context,
-      recordId: copy.id,
-      unsynced: true,
-    );
+    final state = _syncStateOf(context, copy);
     if (state == null) return const SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.only(top: BgeTokens.of(context).spaceXs),
@@ -645,17 +779,23 @@ class _Note extends StatelessWidget {
 /// Edit, with why it is unavailable under it, and Remove.
 class _Actions extends StatelessWidget {
   const _Actions({
-    required this.unsynced,
+    required this.sync,
     required this.saving,
+    required this.removing,
     required this.onEdit,
     required this.onRemove,
   });
 
-  /// Whether the server has yet to get the copy, so it can't be edited there.
-  final bool unsynced;
+  /// Where the copy stands on its way to the server, or null once it has it. It
+  /// can't be edited there until then.
+  final BgeSyncState? sync;
 
   /// Whether an edit is on its way, when neither does anything.
   final bool saving;
+
+  /// Whether a removal is, or has landed with the page about to close, when
+  /// neither does either.
+  final bool removing;
 
   final VoidCallback onEdit;
   final VoidCallback onRemove;
@@ -665,7 +805,13 @@ class _Actions extends StatelessWidget {
     final l10n = GameCollectionLocalizations.of(context);
     final theme = Theme.of(context);
     final offline = BgeConnectivityScope.offlineOf(context);
-    final reason = l10n.collectionCopyEditUnsynced;
+    final unsynced = sync != null;
+    final reason = switch (sync) {
+      BgeSyncState.waiting => l10n.collectionCopyEditUnsynced,
+      // It won't sync on its own.
+      BgeSyncState.stuck => l10n.collectionCopyEditStuck,
+      null => null,
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -676,20 +822,18 @@ class _Actions extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             BgeOnlineOnly(
-              // Saving, it is drawn muted, and the text-contrast check reads
-              // this node's flags rather than the inert button's.
-              enabled: !unsynced && !saving,
+              enabled: !unsynced && !removing,
               child: Semantics(
-                hint: unsynced ? reason : null,
+                hint: reason,
                 child: _edit(
                   context,
-                  // Disabled by the connection or the copy, and inert by its
-                  // own press.
-                  onPressed: offline || unsynced ? null : onEdit,
+                  // Disabled by the connection, the copy or its removal, and
+                  // inert by its own press.
+                  onPressed: offline || unsynced || removing ? null : onEdit,
                 ),
               ),
             ),
-            if (unsynced)
+            if (reason != null)
               // The button says it, as its hint.
               ExcludeSemantics(
                 child: Text(
@@ -705,8 +849,9 @@ class _Actions extends StatelessWidget {
         HeldButton(
           buttonKey: CopyScreen.removeKey,
           label: l10n.collectionCopyRemove,
+          progressLabel: removing ? l10n.collectionEntryRemoving : null,
           outlined: true,
-          onPressed: saving ? null : onRemove,
+          onPressed: saving || removing ? null : onRemove,
         ),
       ],
     );
@@ -724,7 +869,9 @@ class _Actions extends StatelessWidget {
       builder: (context, focusNode, onPressed) => OutlinedButton(
         key: CopyScreen.editKey,
         focusNode: focusNode,
-        style: saving ? HeldButton.heldStyle(context, outlined: true) : null,
+        style: saving
+            ? HeldButton.heldStyle(context, outlined: true, muted: false)
+            : null,
         onPressed: onPressed,
         child: Text(label),
       ),

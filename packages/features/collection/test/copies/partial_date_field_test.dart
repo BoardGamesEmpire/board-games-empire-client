@@ -213,6 +213,89 @@ void main() {
       expect(control.value, PartialDate.day(2027, 5, 4));
     });
 
+    group('is refused only where it ends before what it cannot be before,', () {
+      for (final (floor, wire, refused) in [
+        ('2019-03-02', '2019-03-01', true),
+        ('2019-03-02', '2019-03-02', false),
+        ('2019-03-02', '2019-03', false),
+        ('2019-03-02', '2019', false),
+        ('2019-03-02', '2019-02', true),
+        ('2019-03-02', '2018', true),
+        ('2019-03', '2019', false),
+        ('2019-03', '2019-03-01', false),
+        ('2019-03', '2019-02-28', true),
+        ('2019', '2018-12-31', true),
+        ('2019', '2019-01-01', false),
+      ]) {
+        test('$wire against $floor: ${refused ? 'refused' : 'taken'}', () {
+          final date = PartialDate.tryParse(wire)!;
+          final control = PartialDateControl(
+            initial: PartialDate.day(2026, 11, 30),
+            latest: () => _latest,
+            notBefore: () => PartialDate.tryParse(floor),
+          );
+          say(
+            control,
+            precision: date.precision,
+            year: wire.substring(0, 4),
+            month: date.month,
+            day: '${date.day ?? ''}',
+          );
+
+          final last = switch (date.precision) {
+            DatePrecision.year => PartialDateControl.year,
+            DatePrecision.month => PartialDateControl.month,
+            DatePrecision.day => PartialDateControl.day,
+          };
+          expect(control.group.valid, !refused);
+          expect(
+            errorsOf(control),
+            refused ? {last: PartialDateErrors.tooEarly} : isEmpty,
+          );
+        });
+      }
+
+      test('the date it started with too, once it is checked again', () {
+        PartialDate? floor;
+        final control = PartialDateControl(
+          initial: PartialDate.day(2019, 3, 2),
+          latest: () => _latest,
+          notBefore: () => floor,
+        );
+        expect(control.group.valid, isTrue);
+
+        floor = PartialDate.day(2019, 3, 3);
+        control.check();
+        expect(errorsOf(control), {
+          PartialDateControl.day: PartialDateErrors.tooEarly,
+        });
+
+        floor = null;
+        control.check();
+        expect(control.group.valid, isTrue);
+      });
+
+      // A device whose clock is behind: the date that hasn't come for it can
+      // still be one that has gone.
+      test('and that is said of it before that it has not come', () {
+        final control = PartialDateControl(
+          initial: PartialDate.day(2027, 5, 4),
+          latest: () => _latest,
+          notBefore: () => PartialDate.day(2027, 5, 4),
+        );
+        expect(control.group.valid, isTrue);
+
+        control.group.control(PartialDateControl.day).value = '3';
+        expect(errorsOf(control), {
+          PartialDateControl.day: PartialDateErrors.tooEarly,
+        });
+        control.group.control(PartialDateControl.day).value = '5';
+        expect(errorsOf(control), {
+          PartialDateControl.day: PartialDateErrors.inFuture,
+        });
+      });
+    });
+
     test('a refusal of the whole date lands on its last part, and goes with '
         'the next change of any part', () {
       for (final (date, last) in [
@@ -243,7 +326,11 @@ void main() {
     late PartialDateControl control;
     late FormGroup form;
 
-    Widget app({bool readOnly = false, ThemeData? theme}) => MaterialApp(
+    Widget app({
+      bool readOnly = false,
+      bool canBeUnknown = true,
+      ThemeData? theme,
+    }) => MaterialApp(
       theme: theme ?? BgeTheme.light(),
       localizationsDelegates:
           GameCollectionLocalizations.localizationsDelegates,
@@ -262,6 +349,7 @@ void main() {
                 day: 'Day acquired',
               ),
               readOnly: readOnly,
+              canBeUnknown: canBeUnknown,
               messages: {'order': (_) => 'Too late.'},
             ),
           ),
@@ -273,12 +361,15 @@ void main() {
       WidgetTester tester, {
       PartialDate? initial,
       bool readOnly = false,
+      bool canBeUnknown = true,
       ThemeData? theme,
     }) async {
       control = controlOf(initial);
       form = FormGroup({_name: control.group});
       addTearDown(form.dispose);
-      await tester.pumpWidget(app(readOnly: readOnly, theme: theme));
+      await tester.pumpWidget(
+        app(readOnly: readOnly, canBeUnknown: canBeUnknown, theme: theme),
+      );
       await tester.pumpAndSettle();
     }
 
@@ -306,6 +397,14 @@ void main() {
       await tester.enterText(find.byKey(field), text);
       await tester.pumpAndSettle();
     }
+
+    /// What an open menu offers, in order.
+    List<String?> offered(WidgetTester tester) => [
+      for (final item in tester.widgetList<MenuItemButton>(
+        find.byType(MenuItemButton),
+      ))
+        ((item.child! as Semantics).child! as Text).data,
+    ];
 
     testWidgets('asks how exactly the date is known, and only the parts that '
         'asks for', (tester) async {
@@ -342,15 +441,21 @@ void main() {
       await tester.tap(find.byKey(precisionKey));
       await tester.pumpAndSettle();
 
-      expect(
-        [
-          for (final item in tester.widgetList<MenuItemButton>(
-            find.byType(MenuItemButton),
-          ))
-            ((item.child! as Semantics).child! as Text).data,
-        ],
-        ['Unknown', 'Year', 'Month', 'Day'],
+      expect(offered(tester), ['Unknown', 'Year', 'Month', 'Day']);
+    });
+
+    testWidgets('offers no Unknown for a date that has to be given', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        initial: PartialDate.day(2019, 3, 2),
+        canBeUnknown: false,
       );
+      await tester.tap(find.byKey(precisionKey));
+      await tester.pumpAndSettle();
+
+      expect(offered(tester), ['Year', 'Month', 'Day']);
     });
 
     testWidgets('says the date that was typed', (tester) async {

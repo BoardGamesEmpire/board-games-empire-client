@@ -9,6 +9,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
+import 'package:game_collection/src/copies/copies_section.dart';
+import 'package:game_collection/src/copies/copy_form.dart';
+import 'package:game_collection/src/copies/partial_date_field.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
@@ -78,6 +81,8 @@ void main() {
     copies = FakeCopies();
     when(() => repository.watchCopies('gc_1'))
         .thenAnswer((_) => copies.watch());
+    when(repository.today).thenReturn(PartialDate.day(2026, 11, 30));
+    when(repository.latestToday).thenReturn(PartialDate.day(2026, 12, 1));
     when(() => sender.deliver(any(), any()))
         .thenAnswer((_) async => const SyncDelivered());
     when(
@@ -783,6 +788,207 @@ void main() {
       expect(snackBarText(_removedCopy), findsOneWidget);
     });
 
+    /// Every removal that was queued, as the repository was asked for it.
+    List<(GameRemovalReason?, PartialDate?)> removals() {
+      final captured = verify(
+        () => repository.removeFromCollection(
+          'gc_1',
+          reason: captureAny(named: 'reason'),
+          removedOn: captureAny(named: 'removedOn'),
+        ),
+      ).captured;
+      return [
+        for (var i = 0; i < captured.length; i += 2)
+          (
+            captured[i] as GameRemovalReason?,
+            captured[i + 1] as PartialDate?,
+          ),
+      ];
+    }
+
+    void answerAnyRemoval() => when(
+      () => repository.removeFromCollection(
+        'gc_1',
+        reason: any(named: 'reason'),
+        removedOn: any(named: 'removedOn'),
+      ),
+    ).thenAnswer((_) async => (syncQueueId: 'sq_2', operation: _removeOp));
+
+    Future<void> openRemove(WidgetTester tester) async {
+      await tester.tap(find.byKey(CollectionEntryScreen.removeKey));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pick(WidgetTester tester, Key field, String label) async {
+      await tapInView(tester, find.byKey(field));
+      await tapInView(
+        tester,
+        find.descendant(
+          of: find.byType(MenuItemButton),
+          matching: find.text(label),
+        ),
+      );
+    }
+
+    final precisionKey = PartialDateField.precisionKey(
+      RemoveFromCollectionDialog.removedOn,
+    );
+    final yearKey = PartialDateField.yearKey(
+      RemoveFromCollectionDialog.removedOn,
+    );
+
+    testWidgets('says why and when, as the dialog was told', (tester) async {
+      answerAnyRemoval();
+      await showPushed(tester);
+      await openRemove(tester);
+      await pick(tester, RemoveFromCollectionDialog.reasonKey, 'Traded');
+      await pick(tester, precisionKey, 'Year');
+      await type(tester, yearKey, '2019');
+      await tapInView(
+        tester,
+        find.byKey(RemoveFromCollectionDialog.confirmKey),
+      );
+
+      expect(removals(), [(GameRemovalReason.traded, PartialDate.year(2019))]);
+      expect(find.byType(CollectionEntryScreen), findsNothing);
+    });
+
+    // Only a date the user gave is sent as one: one they didn't can go out
+    // without it, where the server refuses it.
+    testWidgets('gives no date where nobody changed the one it started with', (
+      tester,
+    ) async {
+      answerAnyRemoval();
+      await showPushed(tester);
+      await openRemove(tester);
+      await pick(tester, RemoveFromCollectionDialog.reasonKey, 'Lost');
+      await tapInView(
+        tester,
+        find.byKey(RemoveFromCollectionDialog.confirmKey),
+      );
+
+      expect(removals(), [(GameRemovalReason.lost, null)]);
+    });
+
+    GameCollectionListItem owning(int quantity) =>
+        listItem('gc_1', title: 'Wingspan', quantity: quantity);
+
+    // The copies owned, whether or not this device holds each of them.
+    for (final (quantity, held) in [
+      (1, const [CollectionCopy(id: 'c1')]),
+      (2, const [CollectionCopy(id: 'c1')]),
+      (3, const <CollectionCopy>[]),
+    ]) {
+      testWidgets('says it takes all $quantity, with ${held.length} held', (
+        tester,
+      ) async {
+        copies.add(held);
+        await showPushed(tester, item: owning(quantity));
+        await openRemove(tester);
+
+        expect(
+          find.textContaining('This removes'),
+          quantity == 1 ? findsNothing : findsOneWidget,
+        );
+        if (quantity > 1) {
+          expect(
+            find.text('This removes all $quantity of your copies.'),
+            findsOneWidget,
+          );
+        }
+      });
+    }
+
+    testWidgets('says what it takes as that changes under the dialog', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await showPushed(tester, item: owning(2));
+      await openRemove(tester);
+      watch.add(owning(3));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.semantics.byPredicate(
+          (node) =>
+              node.label == 'This removes all 3 of your copies.' &&
+              node.getSemanticsData().flagsCollection.isLiveRegion,
+        ),
+        findsOne,
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('is refused before any of the copies here was acquired', (
+      tester,
+    ) async {
+      answerAnyRemoval();
+      copies.add([
+        CollectionCopy(id: 'c1', acquiredOn: PartialDate.year(2018)),
+        CollectionCopy(id: 'c2', acquiredOn: PartialDate.month(2020, 3)),
+        const CollectionCopy(id: 'c3'),
+      ]);
+      await showPushed(tester);
+      await openRemove(tester);
+      await pick(tester, precisionKey, 'Year');
+      await type(tester, yearKey, '2019');
+      await tapInView(
+        tester,
+        find.byKey(RemoveFromCollectionDialog.confirmKey),
+      );
+
+      expect(
+        find.text('You got one of your copies later: March 2020.'),
+        findsOneWidget,
+      );
+      verifyNever(
+        () => repository.removeFromCollection(
+          any(),
+          reason: any(named: 'reason'),
+          removedOn: any(named: 'removedOn'),
+        ),
+      );
+
+      await type(tester, yearKey, '2020');
+      await tapInView(
+        tester,
+        find.byKey(RemoveFromCollectionDialog.confirmKey),
+      );
+      expect(removals(), [(null, PartialDate.year(2020))]);
+    });
+
+    testWidgets('a second press on Remove, and on its confirm, removes once', (
+      tester,
+    ) async {
+      final held = holdRemoval();
+      await showPushed(tester);
+      final l10n = l10nOf(tester);
+      focusOf(
+        tester,
+        CollectionEntryScreen.removeKey,
+        l10n.collectionEntryRemove,
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(RemoveFromCollectionDialog), findsOneWidget);
+
+      tester.widget<TextButton>(
+          find.byKey(RemoveFromCollectionDialog.confirmKey),
+        )
+        ..onPressed!()
+        ..onPressed!();
+      await tester.pumpAndSettle();
+      expect(find.byType(RemoveFromCollectionDialog), findsNothing);
+      expect(find.byType(CollectionEntryScreen), findsOneWidget);
+
+      held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+      await tester.pumpAndSettle();
+      verify(() => repository.removeFromCollection('gc_1')).called(1);
+      expect(find.text(_listCopy), findsOneWidget);
+    });
+
     testWidgets('a Tabletop · Digital entry can be removed (#797)', (
       tester,
     ) async {
@@ -859,6 +1065,11 @@ void main() {
       expect(find.text('Wingspan'), findsOneWidget);
 
       held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      // As it is on its way out.
+      expect(blocOf(tester).state.action, CollectionEntryAction.removed);
+      expect(find.text(l10n.collectionEntryRemoving), findsOneWidget);
       await tester.pumpAndSettle();
 
       expect(find.byType(CollectionEntryScreen), findsNothing);
@@ -965,6 +1176,42 @@ void main() {
       expect(find.byType(CollectionEntryScreen), findsNothing);
       expect(snackBarText(_removedCopy), findsOneWidget);
       semantics.dispose();
+    });
+
+    // "Add a copy", pressed first, reads its currency before its sheet is up.
+    testWidgets('no sheet opens over it to add a copy, its currency read '
+        'meanwhile', (tester) async {
+      final reading = Completer<String?>();
+      when(repository.lastCopyCurrency).thenAnswer((_) => reading.future);
+      final held = holdRemoval();
+      await showPushed(tester);
+      await tapInView(tester, find.byKey(CopiesSection.addKey));
+      await confirmRemove(tester);
+      expect(blocOf(tester).state.action, CollectionEntryAction.removing);
+
+      reading.complete('USD');
+      await tester.pumpAndSettle();
+      expect(find.byKey(CopyForm.sheetKey), findsNothing);
+
+      held.complete((syncQueueId: 'sq_2', operation: _removeOp));
+      await tester.pumpAndSettle();
+      expect(find.byType(CollectionEntryScreen), findsNothing);
+      expect(snackBarText(_removedCopy), findsOneWidget);
+    });
+
+    testWidgets('a sheet opens to add a copy once one has failed, its currency '
+        'read by then', (tester) async {
+      final reading = Completer<String?>();
+      when(repository.lastCopyCurrency).thenAnswer((_) => reading.future);
+      when(() => repository.removeFromCollection('gc_1'))
+          .thenThrow(StateError('disposed'));
+      await showPushed(tester);
+      await tapInView(tester, find.byKey(CopiesSection.addKey));
+      await confirmRemove(tester);
+
+      reading.complete('USD');
+      await tester.pumpAndSettle();
+      expect(find.byKey(CopyForm.sheetKey), findsOneWidget);
     });
 
     // The removal takes the copies with the row, and the screen shows them
@@ -1125,6 +1372,617 @@ void main() {
       expect(find.byKey(CollectionEntryScreen.editKey), findsOneWidget);
       expect(find.byKey(CollectionEntryScreen.removeKey), findsOneWidget);
       expect(blocOf(tester).state.action, CollectionEntryAction.idle);
+    });
+  });
+
+  // A copy's own page covers this one as it removes the copy, and with the
+  // last one closes both.
+  group('while a page covers it', () {
+    void cover(WidgetTester tester) =>
+        Navigator.of(tester.element(find.byType(CollectionEntryDetail))).push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                Scaffold(appBar: AppBar(), body: const Text(_coveringCopy)),
+          ),
+        );
+
+    Finder goneState() =>
+        find.byKey(CollectionEntryScreen.goneKey, skipOffstage: false);
+
+    testWidgets('the entry going is not shown, nor said, if both close', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      copies.add(const [CollectionCopy(id: 'c1')]);
+      await showPushed(tester, onOpenCopy: (_, _) {});
+      cover(tester);
+      await tester.pumpAndSettle();
+
+      watch.add(null);
+      copies.add(const []);
+      await tester.pumpAndSettle();
+      expect(goneState(), findsNothing);
+
+      Navigator.of(tester.element(find.text(_coveringCopy)))
+        ..pop()
+        ..pop();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(goneState(), findsNothing);
+        expect(
+          find.semantics.byPredicate(
+            (node) =>
+                node.getSemanticsData().flagsCollection.isLiveRegion &&
+                node.label.isNotEmpty,
+          ),
+          findsNothing,
+        );
+        // Its copy is on it as long as it is.
+        expect(
+          find.text('Copy 1', skipOffstage: false).evaluate().length,
+          find
+              .byType(CollectionEntryScreen, skipOffstage: false)
+              .evaluate()
+              .length,
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(CollectionEntryScreen), findsNothing);
+      expect(find.text(_listCopy), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('the entry going is shown as that page closes alone', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await showPushed(tester);
+      cover(tester);
+      await tester.pumpAndSettle();
+      watch.add(null);
+      await tester.pumpAndSettle();
+
+      await tester.pageBack();
+      await tester.pump();
+      expect(goneState(), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.getSemanticsData().flagsCollection.isLiveRegion,
+        ),
+        findsOne,
+      );
+      expect(find.byKey(CollectionEntryScreen.editKey), findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets('one it was opened under is read, and stays if both close', (
+      tester,
+    ) async {
+      // As a location that names a copy opens them together.
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: BgeTheme.light(),
+          localizationsDelegates:
+              GameCollectionLocalizations.localizationsDelegates,
+          supportedLocales: GameCollectionLocalizations.supportedLocales,
+          home: const Scaffold(body: Text(_listCopy)),
+        ),
+      );
+      navigator.currentState!
+        ..push(MaterialPageRoute<void>(builder: (_) => screen()))
+        ..push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text(_coveringCopy)),
+          ),
+        );
+      await tester.pump();
+      watch.add(fullRow());
+      await tester.pumpAndSettle();
+      watch.add(null);
+      await tester.pumpAndSettle();
+
+      navigator.currentState!
+        ..pop()
+        ..pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(goneState(), findsNothing);
+      expect(
+        find.byKey(CollectionEntryScreen.loadingKey, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.text('Wingspan', skipOffstage: false), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+
+    /// The copies' rows as they are drawn, covered or not.
+    List<String?> rows(WidgetTester tester) => [
+      for (final row in tester.widgetList<BgeOutlinedRow>(
+        find.byType(BgeOutlinedRow, skipOffstage: false),
+      ))
+        tester
+            .widget<Text>(
+              find
+                  .descendant(
+                    of: find.byWidget(row, skipOffstage: false),
+                    matching: find.byType(Text, skipOffstage: false),
+                    skipOffstage: false,
+                  )
+                  .first,
+            )
+            .data,
+    ];
+
+    CollectionCopy edition(String id, String name) => CollectionCopy(
+      id: id,
+      release: CopyRelease(id: 'r-$id', editionName: name),
+    );
+
+    testWidgets('what it gains and what changes is drawn at once', (
+      tester,
+    ) async {
+      copies.add([edition('c1', 'First')]);
+      await showPushed(tester);
+      cover(tester);
+      await tester.pumpAndSettle();
+
+      copies.add([edition('c1', 'First, again'), edition('c2', 'Second')]);
+      watch.add(fullRow(comment: 'Best with two.'));
+      await tester.pumpAndSettle();
+
+      expect(rows(tester), ['First, again', 'Second']);
+      expect(
+        find.text('Best with two.', skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a copy that goes is drawn where it was until then, and the '
+        'others as they change', (tester) async {
+      final a = edition('a', 'A');
+      final b = edition('b', 'B');
+      final c = edition('c', 'C');
+      copies.add([a, b, c]);
+      await showPushed(
+        tester,
+        item: listItem('gc_1', title: 'Wingspan', quantity: 3),
+      );
+      cover(tester);
+      await tester.pumpAndSettle();
+
+      // One goes as another changes.
+      copies.add([a, edition('c', 'C, as new')]);
+      watch.add(listItem('gc_1', title: 'Wingspan', quantity: 2));
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['A', 'B', 'C, as new']);
+      expect(find.text('Copies (3)', skipOffstage: false), findsOneWidget);
+      expect(
+        find.byKey(CopiesSection.notCachedKey, skipOffstage: false),
+        findsNothing,
+      );
+
+      // Another changes later, one more arrives, and the first one goes.
+      copies.add([edition('c', 'C, worn'), edition('d', 'D')]);
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['A', 'B', 'C, worn', 'D']);
+
+      // One comes back, as it is now.
+      copies.add([
+        edition('b', 'B, back'),
+        edition('c', 'C, worn'),
+        edition('d', 'D'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['A', 'B, back', 'C, worn', 'D']);
+
+      await tester.pageBack();
+      await tester.pump();
+      expect(rows(tester), ['B, back', 'C, worn', 'D']);
+      await tester.pumpAndSettle();
+    });
+
+    for (final (first, changes) in [
+      (
+        'listed',
+        (int quantity, List<CollectionCopy> held) {
+          copies.add(held);
+          watch.add(listItem('gc_1', title: 'Wingspan', quantity: quantity));
+        },
+      ),
+      (
+        'counted',
+        (int quantity, List<CollectionCopy> held) {
+          watch.add(listItem('gc_1', title: 'Wingspan', quantity: quantity));
+          copies.add(held);
+        },
+      ),
+    ]) {
+      testWidgets('a copy that goes is counted until then, and stands in for '
+          'none that is not cached, whichever is $first first', (tester) async {
+        final a = edition('a', 'A');
+        final b = edition('b', 'B');
+        void expectCopies(
+          List<String> names, {
+          required int owned,
+          required bool notCached,
+        }) {
+          expect(rows(tester), names);
+          expect(
+            find.text('Copies ($owned)', skipOffstage: false),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(CopiesSection.notCachedKey, skipOffstage: false),
+            notCached ? findsOneWidget : findsNothing,
+          );
+        }
+
+        copies.add([a, b]);
+        await showPushed(
+          tester,
+          item: listItem('gc_1', title: 'Wingspan', quantity: 3),
+        );
+        expectCopies(['A', 'B'], owned: 3, notCached: true);
+        cover(tester);
+        await tester.pumpAndSettle();
+
+        changes(2, [a]);
+        await tester.pumpAndSettle();
+        expectCopies(['A', 'B'], owned: 3, notCached: true);
+
+        // Both gone, and the one that isn't cached still owned.
+        changes(1, const []);
+        await tester.pumpAndSettle();
+        expectCopies(['A', 'B'], owned: 3, notCached: true);
+
+        // It is read, and the first one comes back.
+        changes(2, [a, edition('c', 'C')]);
+        await tester.pumpAndSettle();
+        expectCopies(['A', 'B', 'C'], owned: 3, notCached: false);
+
+        changes(3, [a, edition('c', 'C')]);
+        await tester.pumpAndSettle();
+        expectCopies(['A', 'B', 'C'], owned: 4, notCached: true);
+
+        await tester.pageBack();
+        await tester.pump();
+        expectCopies(['A', 'C'], owned: 3, notCached: true);
+        await tester.pumpAndSettle();
+      });
+    }
+
+    testWidgets('a copy that goes and comes back under the id its add gave it '
+        'is drawn once, and one that went stays after it', (tester) async {
+      when(() => repository.reconciledCopyId(any())).thenReturn(null);
+      copies.add([edition('local', 'Mine'), edition('b', 'B')]);
+      await showPushed(tester);
+      when(() => repository.reconciledCopyId('local')).thenReturn('server');
+      copies.add([edition('server', 'Mine'), edition('b', 'B')]);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(CopiesSection.rowKey('local')),
+        findsOneWidget,
+        reason: 'it keeps its row as it moves',
+      );
+      cover(tester);
+      await tester.pumpAndSettle();
+
+      copies.add([edition('b', 'B')]);
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['Mine', 'B']);
+
+      // Its removal is discarded, say, and the other one is removed.
+      copies.add([edition('server', 'Mine, back')]);
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['Mine, back', 'B']);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['Mine, back']);
+    });
+
+    testWidgets('a copy that moves to the id its add gave it keeps its row', (
+      tester,
+    ) async {
+      when(() => repository.reconciledCopyId(any())).thenReturn(null);
+      copies.add([edition('local', 'Mine'), edition('b', 'B')]);
+      await showPushed(tester);
+      cover(tester);
+      await tester.pumpAndSettle();
+
+      when(() => repository.reconciledCopyId('local')).thenReturn('server');
+      copies.add([edition('server', 'Mine, synced'), edition('b', 'B')]);
+      await tester.pumpAndSettle();
+
+      expect(rows(tester), ['Mine, synced', 'B']);
+      expect(
+        find.byKey(CopiesSection.rowKey('local'), skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the last copy going is drawn until then, as is the entry', (
+      tester,
+    ) async {
+      copies.add([edition('a', 'A')]);
+      await showPushed(
+        tester,
+        item: listItem('gc_1', title: 'Wingspan'),
+      );
+      cover(tester);
+      await tester.pumpAndSettle();
+
+      copies.add(const []);
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['A']);
+      watch.add(null);
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['A']);
+      expect(goneState(), findsNothing);
+
+      // It comes back with another copy, which is drawn beside it.
+      watch.add(listItem('gc_1', title: 'Wingspan', rating: 9));
+      copies.add([edition('b', 'B')]);
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['A', 'B']);
+      expect(find.text('9/10', skipOffstage: false), findsOneWidget);
+    });
+
+    // Hosted without its page, which makes a new detail as its view changes.
+    testWidgets('an entry that had gone already and comes back is drawn as it '
+        'is, with no row of before', (tester) async {
+      final bloc = CollectionEntryBloc(
+        repository: repository,
+        sender: sender,
+        entryId: 'gc_1',
+      );
+      addTearDown(bloc.close);
+      copies.add([edition('a', 'A')]);
+      watch.add(listItem('gc_1', title: 'Wingspan'));
+      await tester.pumpWidget(
+        app(
+          Scaffold(
+            body: BlocProvider<CollectionEntryBloc>.value(
+              value: bloc,
+              child: const SingleChildScrollView(
+                child: CollectionEntryDetail(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      watch.add(null);
+      await tester.pumpAndSettle();
+      expect(goneState(), findsOneWidget);
+      cover(tester);
+      await tester.pumpAndSettle();
+
+      copies.add([edition('b', 'B')]);
+      watch.add(listItem('gc_1', title: 'Wingspan'));
+      await tester.pumpAndSettle();
+
+      expect(goneState(), findsNothing);
+      expect(rows(tester), ['B']);
+    });
+
+    // The swipe shows the page beneath before it is let go.
+    testWidgets('swiped part of the way back, it shows what it is now, and '
+        'keeps a copy that went', (tester) async {
+      copies.add([edition('a', 'Old edition'), edition('b', 'B')]);
+      watch.add(fullRow());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: BgeTheme.light().copyWith(platform: TargetPlatform.iOS),
+          localizationsDelegates:
+              GameCollectionLocalizations.localizationsDelegates,
+          supportedLocales: GameCollectionLocalizations.supportedLocales,
+          home: screen(onOpenCopy: (_, _) {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      cover(tester);
+      await tester.pumpAndSettle();
+      copies.add([edition('a', 'New edition')]);
+      await tester.pumpAndSettle();
+
+      final swipe = await tester.startGesture(const Offset(5, 300));
+      await swipe.moveBy(const Offset(20, 0));
+      await swipe.moveBy(const Offset(300, 0));
+      await tester.pump();
+
+      // On screen beneath the page that is being swiped off.
+      expect(find.text(_coveringCopy), findsOneWidget);
+      expect(find.text('New edition'), findsOneWidget);
+      expect(find.text('Old edition'), findsNothing);
+      expect(find.text('B'), findsOneWidget);
+
+      await swipe.moveBy(const Offset(300, 0));
+      await swipe.up();
+      await tester.pumpAndSettle();
+      expect(find.text(_coveringCopy), findsNothing);
+      expect(find.text('New edition'), findsOneWidget);
+      expect(find.text('B'), findsNothing);
+    });
+
+    testWidgets('what changes meanwhile is shown as it closes', (tester) async {
+      copies.add(const [CollectionCopy(id: 'c1'), CollectionCopy(id: 'c2')]);
+      await showPushed(tester);
+      cover(tester);
+      await tester.pumpAndSettle();
+      watch.add(fullRow(comment: 'Best with two.'));
+      copies.add(const [CollectionCopy(id: 'c2')]);
+      await tester.pumpAndSettle();
+
+      await tester.pageBack();
+      await tester.pump();
+
+      expect(find.text('Best with two.'), findsOneWidget);
+      expect(find.text('Copy 2'), findsNothing);
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group("as a copy's page closes, its copy removed there,", () {
+    const three = [
+      CollectionCopy(
+        id: 'c1',
+        release: CopyRelease(id: 'r1', releaseYear: 1),
+      ),
+      CollectionCopy(
+        id: 'c2',
+        release: CopyRelease(id: 'r2', releaseYear: 2),
+      ),
+      CollectionCopy(
+        id: 'c3',
+        release: CopyRelease(id: 'r3', releaseYear: 3),
+      ),
+    ];
+    const pageCopy = 'A page of its own';
+
+    /// The page the entry's copies open, one at a time.
+    void openPage(BuildContext context, String copyId) =>
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text(pageCopy)),
+          ),
+        );
+
+    Future<void> showThree(WidgetTester tester, {bool game = false}) async {
+      copies.add(three);
+      await showPushed(
+        tester,
+        onOpenCopy: openPage,
+        onOpenGame: game ? (_, _) {} : null,
+      );
+    }
+
+    FocusNode rowFocus(WidgetTester tester, String text) =>
+        Focus.of(tester.element(find.text(text)));
+
+    Future<void> openFromKey(WidgetTester tester, String row) async {
+      await tester.ensureVisible(find.text(row));
+      rowFocus(tester, row).requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text(pageCopy), findsOneWidget);
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      Navigator.of(tester.element(find.text(pageCopy))).pop();
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> removed(
+      WidgetTester tester,
+      List<CollectionCopy> left,
+    ) async {
+      copies.add(left);
+      watch.add(fullRow());
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('focus lands on the copy that takes its place', (tester) async {
+      await showThree(tester);
+      await openFromKey(tester, '2 edition');
+      await removed(tester, [three[0], three[2]]);
+      await close(tester);
+
+      expect(rowFocus(tester, '3 edition').hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('focus lands on the copy before it, if it was the last', (
+      tester,
+    ) async {
+      await showThree(tester);
+      await openFromKey(tester, '3 edition');
+      await removed(tester, [three[0], three[1]]);
+      await close(tester);
+
+      expect(rowFocus(tester, '2 edition').hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('focus lands there over what the page focused before', (
+      tester,
+    ) async {
+      await showThree(tester, game: true);
+      await tester.ensureVisible(
+        find.byKey(CollectionEntryScreen.gameDetailsKey),
+      );
+      focusOf(
+        tester,
+        CollectionEntryScreen.gameDetailsKey,
+        'Game details',
+      ).requestFocus();
+      await tester.pumpAndSettle();
+      await openFromKey(tester, '2 edition');
+      await removed(tester, [three[0], three[2]]);
+      await close(tester);
+
+      expect(rowFocus(tester, '3 edition').hasPrimaryFocus, isTrue);
+    });
+
+    // A screen reader's tap gives the row no focus.
+    testWidgets('focus lands there for a row opened by a screen reader', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await showThree(tester);
+      await tester.ensureVisible(find.text('2 edition'));
+      await tester.pumpAndSettle();
+      find.semantics
+          .byLabel(RegExp('^Copy 2 of 3'))
+          .evaluate()
+          .single
+          .owner!
+          .performAction(
+            find.semantics.byLabel(RegExp('^Copy 2 of 3')).evaluate().single.id,
+            SemanticsAction.tap,
+          );
+      await tester.pumpAndSettle();
+      expect(find.text(pageCopy), findsOneWidget);
+      await removed(tester, [three[0], three[2]]);
+      await close(tester);
+
+      expect(rowFocus(tester, '3 edition').hasPrimaryFocus, isTrue);
+      semantics.dispose();
+    });
+
+    testWidgets('focus lands on "Add a copy" where no copy is left here', (
+      tester,
+    ) async {
+      await showThree(tester);
+      await openFromKey(tester, '2 edition');
+      await removed(tester, const []);
+      await close(tester);
+
+      expect(
+        focusOf(tester, CopiesSection.addKey, 'Add a copy').hasPrimaryFocus,
+        isTrue,
+      );
+    });
+
+    testWidgets('focus goes back to the row where its copy stayed', (
+      tester,
+    ) async {
+      await showThree(tester);
+      await openFromKey(tester, '2 edition');
+      await removed(tester, [three[1], three[2]]);
+      await close(tester);
+
+      expect(rowFocus(tester, '2 edition').hasPrimaryFocus, isTrue);
+
+      // It is done with the row: gone later, with no focus on it, it moves
+      // none.
+      FocusManager.instance.primaryFocus!.enclosingScope!.requestScopeFocus();
+      await tester.pumpAndSettle();
+      await removed(tester, [three[2]]);
+      expect(rowFocus(tester, '3 edition').hasPrimaryFocus, isFalse);
     });
   });
 

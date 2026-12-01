@@ -178,9 +178,12 @@ abstract class GameCollectionRepository {
 
   /// Removes one copy from an entry (#1134): it was sold, given away or lost.
   ///
-  /// [removedOn] is the day it left, as exactly as the user knows it, and
-  /// [today] for one leaving now. It is queued with the removal, so a removal
-  /// made offline and sent days later still records it.
+  /// [removedOn] is the day it left, as exactly as the user knows it. It is
+  /// queued with the removal, so a removal made offline and sent days later
+  /// still records it. Null records [today], for one leaving now, and the
+  /// operation says that date was assumed
+  /// ([RemoveCopyOperation.removedOnAssumed]), so it can be sent without it
+  /// where the server refuses that day, as on a device whose clock runs fast.
   ///
   /// The copy is marked as being removed, not deleted, until the server
   /// confirms it. It leaves [watchCopies] at once, and the entry's quantity
@@ -205,7 +208,7 @@ abstract class GameCollectionRepository {
   Future<QueuedCollectionOp?> removeCopy({
     required String collectionId,
     required String copyId,
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   });
 

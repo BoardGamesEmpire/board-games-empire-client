@@ -2134,6 +2134,19 @@ void main() {
 
         expect(capturedDeleteQuery(), equals({'removedOn': '2020'}));
       });
+
+      test('a copy removal with no date sends none, for the server to '
+          'date', () async {
+        stubDelete(_resp({'copy': _copyJson()}));
+
+        await remote.removeCopy(
+          'gc_1',
+          'copy_1',
+          reason: GameRemovalReason.sold,
+        );
+
+        expect(capturedDeleteQuery(), equals({'reason': 'Sold'}));
+      });
     });
 
     group('addCopy', () {

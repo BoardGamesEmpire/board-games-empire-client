@@ -46,9 +46,16 @@ final class CollectionEntryRetried extends CollectionEntryEvent {
   const CollectionEntryRetried();
 }
 
-/// The user confirmed removing the entry.
+/// The user confirmed removing the entry, with every copy of it.
 final class CollectionEntryRemoveConfirmed extends CollectionEntryEvent {
-  const CollectionEntryRemoveConfirmed();
+  const CollectionEntryRemoveConfirmed({this.reason, this.removedOn});
+
+  /// Why the copies left, or null for no reason given (#1134).
+  final GameRemovalReason? reason;
+
+  /// When they left, or null where the user left it at today, so that the
+  /// removal is dated as it is queued and says nobody chose that.
+  final PartialDate? removedOn;
 }
 
 /// The screen has shown a failed or finished save or removal and is done with

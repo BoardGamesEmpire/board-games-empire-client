@@ -375,7 +375,7 @@ class FakeCollectionRemote implements GameCollectionRemoteDataSource {
   Future<CollectionCopy> removeCopy(
     String entryId,
     String copyId, {
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   }) => _writeCopy((
     method: 'DELETE',

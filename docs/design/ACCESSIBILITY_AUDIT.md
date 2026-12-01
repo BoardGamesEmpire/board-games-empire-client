@@ -901,6 +901,7 @@ count them; they are listed after the audited screens.
 | `AuthScreen` | `packages/features/auth/test/widgets/auth_screen_test.dart` | audited |
 | `BootstrapErrorScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `CollectionEntryScreen` | `packages/features/collection/test/widgets/collection_entry_screen_test.dart` | audited |
+| `CopyScreen` | `packages/features/collection/test/copies/copy_screen_test.dart`, for an edit on its way, `packages/features/collection/test/copies/edit_copy_sheet_test.dart` and, for its removal, `packages/features/collection/test/copies/remove_copy_test.dart` | audited |
 | `CreateEventScreen` | `packages/features/events/test/widgets/create_event_screen_test.dart` | audited |
 | `CreateHouseholdScreen` | `packages/features/household/test/widgets/create_household_screen_test.dart` | audited |
 | `DataGatewayDetailScreen` | `packages/features/data_gateway/test/widgets/data_gateway_detail_screen_test.dart` | audited |

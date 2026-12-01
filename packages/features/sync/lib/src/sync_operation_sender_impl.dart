@@ -396,12 +396,7 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     RemoveCopyOperation op,
   ) async {
     try {
-      await _collectionRemote.removeCopy(
-        op.collectionId,
-        op.copyId,
-        removedOn: op.removedOn,
-        reason: op.reason,
-      );
+      await _removeOneCopy(op);
     } on GameCollectionCopyNotFoundException {
       // A re-sent removal the server had already applied, or a copy removed
       // or taken back on another device: there is nothing left to remove.
@@ -411,6 +406,36 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       return _failedRequest(entryId, error);
     }
     return _acknowledgeReadBack(entryId, op.collectionId);
+  }
+
+  /// Sends a copy's removal, dated as [op] says.
+  ///
+  /// The server refuses a date that ends before the copy was acquired, or has
+  /// begun nowhere on Earth yet. A date the user never gave can be that only by
+  /// accident, as for an entry's removal ([_removeEntry]): a device clock that
+  /// ran fast, or a copy acquired later on another device. The removal then
+  /// goes out with none, and the server dates it itself (#1134). A date the
+  /// user gave stays refused, for them to see.
+  Future<void> _removeOneCopy(RemoveCopyOperation op) async {
+    try {
+      await _collectionRemote.removeCopy(
+        op.collectionId,
+        op.copyId,
+        removedOn: op.removedOn,
+        reason: op.reason,
+      );
+      return;
+    } on GameCollectionRemotePermanentException catch (refusal) {
+      final refusedForItsDate =
+          refusal.code == CollectionErrorCode.dateOrder ||
+          refusal.code == CollectionErrorCode.dateInFuture;
+      if (!op.removedOnAssumed || !refusedForItsDate) rethrow;
+    }
+    await _collectionRemote.removeCopy(
+      op.collectionId,
+      op.copyId,
+      reason: op.reason,
+    );
   }
 
   /// Settles a copy removal the server answers with [refusal], its entry not

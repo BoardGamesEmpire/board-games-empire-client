@@ -2135,6 +2135,7 @@ class _BgeAppState extends State<BgeApp> {
       session: _sessionLease(container),
       entryId: entryId,
       copyId: copyId,
+      closeWithEntry: _closeCopyAndEntry,
       hydration: container.isRegistered<GameCollectionHydrationStatus>()
           ? container.get<GameCollectionHydrationStatus>().watch()
           : null,
@@ -2142,6 +2143,14 @@ class _BgeAppState extends State<BgeApp> {
       refresh: _collectionRefreshAfterChange(container),
     );
   }
+
+  /// Closes a copy's page and its entry's, which the game's last copy took with
+  /// it. The entry's is under the copy's however the copy was opened: it is a
+  /// child of the entry's route, and only the entry's page pushes it. So the
+  /// user is back where the entry was opened from, the list or another page.
+  static void _closeCopyAndEntry(BuildContext context) => Navigator.of(context)
+    ..pop()
+    ..pop();
 
   /// What the detail can do with the collection (#45, #708): watch what the
   /// user owns of the game, add it, and open an owned copy. Null, so the

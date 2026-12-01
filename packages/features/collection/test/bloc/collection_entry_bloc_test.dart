@@ -677,6 +677,87 @@ void main() {
     );
 
     blocTest<CollectionEntryBloc, CollectionEntryState>(
+      'says why and when, as it was told',
+      setUp: () => when(
+        () => repository.removeFromCollection(
+          any(),
+          reason: any(named: 'reason'),
+          removedOn: any(named: 'removedOn'),
+        ),
+      ).thenAnswer((_) async => (syncQueueId: 'sq_2', operation: _removeOp)),
+      build: build,
+      act: (bloc) async {
+        await show(bloc, row());
+        bloc.add(
+          CollectionEntryRemoveConfirmed(
+            reason: GameRemovalReason.sold,
+            removedOn: PartialDate.month(2019, 3),
+          ),
+        );
+      },
+      verify: (_) => verify(
+        () => repository.removeFromCollection(
+          'gc_1',
+          reason: GameRemovalReason.sold,
+          removedOn: PartialDate.month(2019, 3),
+        ),
+      ).called(1),
+    );
+
+    // Storage errors print the values a statement was bound to, and the queued
+    // removal holds when the copies left.
+    for (final (name, arrange, level) in [
+      (
+        'that could not be written',
+        () => when(
+          () => repository.removeFromCollection('gc_1'),
+        ).thenThrow(Exception('bound to 2019-03-02')),
+        'warn',
+      ),
+      (
+        'that could not be claimed',
+        () {
+          when(() => repository.removeFromCollection('gc_1')).thenAnswer(
+            (_) async => (syncQueueId: 'sq_2', operation: _removeOp),
+          );
+          when(() => sender.deliver(any(), any()))
+              .thenThrow(Exception('bound to 2019-03-02'));
+        },
+        'error',
+      ),
+    ]) {
+      blocTest<CollectionEntryBloc, CollectionEntryState>(
+        '$name is logged by its type alone',
+        setUp: arrange,
+        build: build,
+        act: (bloc) async {
+          await show(bloc, row());
+          bloc.add(const CollectionEntryRemoveConfirmed());
+        },
+        verify: (_) {
+          final logged = verify(
+            () => level == 'warn'
+                ? logger.warn(
+                    captureAny(),
+                    error: captureAny(named: 'error'),
+                    stackTrace: any(named: 'stackTrace'),
+                    context: captureAny(named: 'context'),
+                  )
+                : logger.error(
+                    captureAny(),
+                    error: captureAny(named: 'error'),
+                    stackTrace: any(named: 'stackTrace'),
+                    context: captureAny(named: 'context'),
+                  ),
+          ).captured;
+          expect(logged, hasLength(3));
+          expect('$logged', isNot(contains('2019')));
+          expect('$logged', contains('Exception'));
+        },
+      );
+    }
+
+    blocTest<CollectionEntryBloc, CollectionEntryState>(
       'that returns null ends removed with no send',
       setUp: () =>
           when(() => repository.removeFromCollection('gc_1'))

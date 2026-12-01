@@ -34,6 +34,9 @@ const _openKey = Key('test.open_copy');
 const _entryCopy = 'The entry beneath';
 const _offlineReason = "You're offline. Connect to change this.";
 const _unsyncedReason = 'You can edit this copy once it has synced.';
+const _stuckReason =
+    "This copy couldn't sync, so you can't edit it yet. See changes that "
+    "couldn't sync.";
 const _goneTitle = 'This copy is no longer here';
 const _goneBody =
     'It may have been removed, perhaps on another device, or listed again '
@@ -71,12 +74,16 @@ void main() {
   late FakeCopies copies;
   late ValueNotifier<bool> offline;
 
+  /// The records whose changes are stuck.
+  late ValueNotifier<Set<String>> stuck;
+
   setUp(() {
     repository = _MockGameCollectionRepository();
     remote = _MockRemote();
     entries = StreamController<GameCollectionListItem?>();
     copies = FakeCopies();
     offline = ValueNotifier(false);
+    stuck = ValueNotifier(const {});
     when(() => repository.watchCollectionListItem('gc_1'))
         .thenAnswer((_) => entries.stream);
     when(() => repository.watchCopies('gc_1'))
@@ -87,6 +94,7 @@ void main() {
     unawaited(entries.close());
     unawaited(copies.close());
     offline.dispose();
+    stuck.dispose();
   });
 
   Widget app(Widget home, {ThemeData? theme}) => MaterialApp(
@@ -101,7 +109,16 @@ void main() {
         onlineOnlyReason: _offlineReason,
         child: child!,
       ),
-      child: child,
+      child: ValueListenableBuilder(
+        valueListenable: stuck,
+        builder: (context, recordIds, child) => BgeSyncStatusScope(
+          waiting: 0,
+          stuck: recordIds.length,
+          stuckRecordIds: recordIds,
+          child: child!,
+        ),
+        child: child,
+      ),
     ),
     home: home,
   );
@@ -117,6 +134,7 @@ void main() {
     session: FakeSessionLease(),
     entryId: entryId,
     copyId: copyId,
+    closeWithEntry: (_) => fail('nothing is removed here'),
   );
 
   /// The page over [copy], as the app's home.
@@ -416,26 +434,13 @@ void main() {
 
     testWidgets('says its own add could not sync, and no other change to its '
         'entry', (tester) async {
-      Future<void> stuck(String recordId) async {
-        await tester.pumpWidget(
-          app(
-            BgeSyncStatusScope(
-              waiting: 0,
-              stuck: 1,
-              stuckRecordIds: {recordId},
-              child: screen(),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-      }
-
-      entries.add(listItem('gc_1'));
-      copies.add(const [_unsynced]);
-      await stuck('gc_1');
+      await show(tester, _unsynced);
+      stuck.value = {'gc_1'};
+      await tester.pumpAndSettle();
       expect(find.text('Not yet synced'), findsOneWidget);
 
-      await stuck('c1');
+      stuck.value = {'c1'};
+      await tester.pumpAndSettle();
       expect(find.text("Couldn't sync"), findsOneWidget);
     });
   });
@@ -541,6 +546,65 @@ void main() {
       expect(hint, contains(_unsyncedReason));
       expect(hint, contains(_offlineReason));
       semantics.dispose();
+    });
+
+    testWidgets('of a copy whose add could not sync points to the changes that '
+        'could not, once', (tester) async {
+      final semantics = tester.ensureSemantics();
+      stuck.value = {'c1'};
+      await show(tester, _unsynced);
+
+      expect(editOf(tester).onPressed, isNull);
+      expect(find.text(_stuckReason), findsOneWidget);
+      expect(find.text(_unsyncedReason), findsNothing);
+      expect(
+        nodeOf(tester, CopyScreen.editKey),
+        isSemantics(
+          label: 'Edit',
+          hint: _stuckReason,
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: false,
+          hasTapAction: false,
+        ),
+      );
+      expect(find.semantics.byLabel(_stuckReason), findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets('of a copy that has not synced says which, as its add gets '
+        'stuck and is tried again, the same button and node', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester, _unsynced);
+      final element = tester.element(find.byKey(CopyScreen.editKey));
+      final node = nodeOf(tester, CopyScreen.editKey);
+
+      // Another change to its entry is stuck, and its own add only waits.
+      for (final (recordIds, reason, other) in [
+        ({'gc_1'}, _unsyncedReason, _stuckReason),
+        ({'c1'}, _stuckReason, _unsyncedReason),
+        (const <String>{}, _unsyncedReason, _stuckReason),
+      ]) {
+        stuck.value = recordIds;
+        await tester.pumpAndSettle();
+
+        expect(find.text(reason), findsOneWidget);
+        expect(find.text(other), findsNothing);
+        expect(nodeOf(tester, CopyScreen.editKey).hint, reason);
+        expect(editOf(tester).onPressed, isNull);
+        expect(tester.element(find.byKey(CopyScreen.editKey)), same(element));
+        expect(nodeOf(tester, CopyScreen.editKey).id, node.id);
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('of a copy the server has says nothing of a stuck change that '
+        'names it', (tester) async {
+      stuck.value = {'c1'};
+      await show(tester, _bare);
+
+      expect(editOf(tester).onPressed, isNotNull);
+      expect(find.text(_stuckReason), findsNothing);
     });
 
     testWidgets('becomes available as the copy syncs, the same button and '
@@ -1005,10 +1069,12 @@ void main() {
       String description, {
       required CollectionCopy copy,
       bool isOffline = false,
+      bool isStuck = false,
       Future<void> Function(WidgetTester)? then,
     }) {
       Future<void> pump(WidgetTester tester, ThemeData theme) async {
         offline.value = isOffline;
+        stuck.value = {if (isStuck) copy.id};
         await showPushed(tester, copy, theme: theme);
       }
 
@@ -1029,6 +1095,7 @@ void main() {
     auditCopy('a short note', copy: _bare.copyWith(note: 'Ok'));
     auditCopy('no field', copy: _bare);
     auditCopy('not synced', copy: _unsynced);
+    auditCopy('could not sync', copy: _unsynced, isStuck: true);
     auditCopy(
       'not synced, offline',
       copy: _full.copyWith(isLocalOnly: true),

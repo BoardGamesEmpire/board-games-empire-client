@@ -378,6 +378,7 @@ final class RemoveCopyOperation extends SyncOperation {
     required this.copyId,
     required this.removedOn,
     this.reason,
+    this.removedOnAssumed = false,
   });
 
   factory RemoveCopyOperation.fromJson(Map<String, dynamic> json) =>
@@ -386,6 +387,7 @@ final class RemoveCopyOperation extends SyncOperation {
         copyId: json['copy_id'] as String,
         reason: GameRemovalReason.fromWireOrNull(json['reason'] as String?),
         removedOn: _requiredDate(json['removed_on']),
+        removedOnAssumed: json['removed_on_assumed'] as bool? ?? false,
       );
 
   static const String type = 'remove_collection_copy';
@@ -404,6 +406,12 @@ final class RemoveCopyOperation extends SyncOperation {
   final GameRemovalReason? reason;
   final PartialDate removedOn;
 
+  /// True when the person gave no date, and [removedOn] is the day the removal
+  /// was queued. The sender may then leave the date out where the server
+  /// refuses it, as for [RemoveFromCollectionOperation.removedOnAssumed]:
+  /// nobody chose it, so nobody could correct it. Client-internal: never sent.
+  final bool removedOnAssumed;
+
   @override
   String get recordId => collectionId;
 
@@ -414,6 +422,7 @@ final class RemoveCopyOperation extends SyncOperation {
     'copy_id': copyId,
     'reason': ?reason?.toWire(),
     'removed_on': removedOn.toWire(),
+    if (removedOnAssumed) 'removed_on_assumed': true,
   };
 }
 

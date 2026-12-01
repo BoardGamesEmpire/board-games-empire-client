@@ -1933,6 +1933,94 @@ void main() {
       expect((await h.entry(removal.id)).isExhausted, isTrue);
       expect(h.collectionRemote.requests, hasLength(1));
     });
+
+    group('of a date the user left at today', () {
+      GameCollectionRemotePermanentException refusal(
+        CollectionErrorCode code,
+      ) => GameCollectionRemotePermanentException(
+        'Copy removal returned 400',
+        statusCode: 400,
+        code: code,
+      );
+
+      List<Object?> sentDates() => [
+        for (final write in h.collectionRemote.copyWrites)
+          write.fields['removedOn'],
+      ];
+
+      /// The removal of `copy-second`, dated by nobody.
+      Future<({RemoveCopyOperation op, String id})> queuedUndated() async {
+        await h.confirmedEntry(copies: ['copy-first', 'copy-second']);
+        final queued = await h.collection.removeCopy(
+          collectionId: 'gc-server',
+          copyId: 'copy-second',
+          reason: GameRemovalReason.sold,
+        );
+        return (
+          op: queued!.operation as RemoveCopyOperation,
+          id: queued.syncQueueId,
+        );
+      }
+
+      for (final code in [
+        CollectionErrorCode.dateOrder,
+        CollectionErrorCode.dateInFuture,
+      ]) {
+        test('${code.wire} is sent again with no date', () async {
+          // A device clock a day fast: the server's today is still the day
+          // before.
+          final removal = await queuedUndated();
+          final today = h.collection.today();
+          expect(removal.op.removedOn, today);
+          expect(removal.op.removedOnAssumed, isTrue);
+          h.collectionRemote.respondCopy = (write) =>
+              write.fields['removedOn'] == null
+              ? CollectionCopy(
+                  id: write.copyId!,
+                  removedAt: DateTime.utc(2026, 10, 3),
+                )
+              : throw refusal(code);
+
+          final delivery = await h.sender.deliver(removal.id, removal.op);
+
+          expect(delivery, isA<SyncDelivered>());
+          expect(sentDates(), [today, null]);
+          expect(
+            h.collectionRemote.copyWrites.last.fields['reason'],
+            GameRemovalReason.sold,
+          );
+          expect((await h.entry(removal.id)).status, SyncStatus.completed);
+        });
+      }
+
+      test('any other refusal parks it, sent once', () async {
+        final removal = await queuedUndated();
+        h.collectionRemote.respondCopy = (_) =>
+            throw const GameCollectionRemotePermanentException(
+              'Copy removal returned 400',
+              statusCode: 400,
+            );
+
+        final delivery = await h.sender.deliver(removal.id, removal.op);
+
+        expect(delivery, isA<SyncParked>());
+        expect(sentDates(), hasLength(1));
+      });
+
+      test('a second request answered as already removed settles', () async {
+        final removal = await queuedUndated();
+        h.collectionRemote
+          ..entries['gc-server'] = serverSnapshot()
+          ..respondCopy = (write) => throw write.fields['removedOn'] == null
+              ? copyGone
+              : refusal(CollectionErrorCode.dateInFuture);
+
+        final delivery = await h.sender.deliver(removal.id, removal.op);
+
+        expect(delivery, isA<SyncDelivered>());
+        expect(sentDates(), hasLength(2));
+      });
+    });
   });
 
   group('a copy op is held back (#1134)', () {

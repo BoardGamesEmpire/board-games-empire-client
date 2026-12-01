@@ -11,6 +11,7 @@ import 'package:game_collection/src/entry/collection_entry_state.dart';
 import 'package:game_collection/src/entry/edit_collection_entry_sheet.dart';
 import 'package:game_collection/src/entry/held_button.dart';
 import 'package:game_collection/src/entry/remove_from_collection_dialog.dart';
+import 'package:game_collection/src/entry/shown_entry_builder.dart';
 import 'package:game_collection/src/medium_label.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:hydration/hydration.dart';
@@ -75,6 +76,22 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// whether the screen is gone or still leaving: it is no news to whoever
 /// signs in next (#694). The bloc closes either way. A removal that settles
 /// after the user left closes nothing.
+///
+/// Remove asks first, why the game left and when too
+/// ([showRemoveFromCollectionDialog], #1134), and says how many copies go where
+/// there are several. A date the user left at today goes unsaid to the
+/// repository, which dates the removal itself and lets the server correct it.
+/// So it is recorded on the day it is queued, which past midnight is not the
+/// one the dialog showed. A date left where the dialog started it later than
+/// today, at a copy acquired further east, is sent as it was shown: today would
+/// end before that copy was acquired, and the dialog refuses it.
+///
+/// ## Under a copy's page
+///
+/// A copy's page opens over this one, and so can the game's. Nothing drawn here
+/// goes while one does ([ShownEntryBuilder]), so an entry that goes with its
+/// last copy, removed from that copy's page, is never seen or heard to go: both
+/// pages close together. What else changes meanwhile is drawn at once.
 ///
 /// ## Removed elsewhere
 ///
@@ -271,6 +288,8 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
         entryId: _bloc.entryId,
         title: item.title,
         medium: item.entry.medium,
+        // It would open over a page about to close.
+        canOpen: () => !_removalBegun(_bloc.state.action),
       );
     } finally {
       _adding = false;
@@ -281,14 +300,30 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
     // Read before the dialog opens: the screen can go while it is up, and
     // take its context with it.
     final bloc = _bloc;
-    final title = bloc.state.item?.title;
-    if (title == null) return;
-    final confirmed = await showRemoveFromCollectionDialog(
+    if (bloc.state.item == null) return;
+    final choice = await showRemoveFromCollectionDialog<CollectionEntryState>(
       context,
-      title: title,
+      bloc: bloc,
+      subjectOf: (state) => RemovalSubject.game(
+        // The bloc keeps its item once it has one.
+        title: state.item!.title,
+        copies: state.item!.entry.quantity,
+        acquired: [
+          for (final row in state.copies ?? const <CollectionEntryCopy>[])
+            row.copy.acquiredOn,
+        ],
+      ),
+      today: widget.repository.today(),
+      latestToday: widget.repository.latestToday,
     );
-    if (!confirmed || !mounted) return;
-    bloc.add(const CollectionEntryRemoveConfirmed());
+    if (choice == null || !mounted) return;
+    bloc.add(
+      CollectionEntryRemoveConfirmed(
+        reason: choice.reason,
+        // Today, where nobody chose it, is the repository's to say.
+        removedOn: choice.removedOnAssumed ? null : choice.removedOn,
+      ),
+    );
   }
 
   void _onAction(BuildContext context, CollectionEntryState state) {
@@ -339,7 +374,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
       child: BlocListener<CollectionEntryBloc, CollectionEntryState>(
         listenWhen: (previous, current) => previous.action != current.action,
         listener: _onAction,
-        child: BlocBuilder<CollectionEntryBloc, CollectionEntryState>(
+        child: ShownEntryBuilder(
           buildWhen: (previous, current) =>
               previous.view != current.view ||
               previous.action != current.action,
@@ -347,9 +382,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
             final action = state.action;
             final ready = state.view == CollectionEntryView.ready;
             final saving = action == CollectionEntryAction.saving;
-            final removing =
-                action == CollectionEntryAction.removing ||
-                action == CollectionEntryAction.removed;
+            final removing = _removalBegun(action);
             final held = saving || removing;
 
             return BgePage(
@@ -397,6 +430,12 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
     );
   }
 }
+
+/// Whether the entry's removal is under way, or has landed with the page about
+/// to close.
+bool _removalBegun(CollectionEntryAction action) =>
+    action == CollectionEntryAction.removing ||
+    action == CollectionEntryAction.removed;
 
 /// One collection entry's content, without its page (#46).
 ///
@@ -456,7 +495,7 @@ class CollectionEntryDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
 
-    return BlocBuilder<CollectionEntryBloc, CollectionEntryState>(
+    return ShownEntryBuilder(
       buildWhen: (previous, current) =>
           previous.view != current.view ||
           previous.item != current.item ||
@@ -558,9 +597,7 @@ class _Entry extends StatelessWidget {
   static Widget _heldByRemoval(
     Widget Function(BuildContext context, {required bool held}) builder,
   ) => BlocSelector<CollectionEntryBloc, CollectionEntryState, bool>(
-    selector: (state) =>
-        state.action == CollectionEntryAction.removing ||
-        state.action == CollectionEntryAction.removed,
+    selector: (state) => _removalBegun(state.action),
     builder: (context, held) => builder(context, held: held),
   );
 

@@ -947,21 +947,32 @@ void main() {
 
     test('a removal records the day it was made', () async {
       clock.current = lateOnThe5th;
-      await seedEntry(quantity: 2, copyIds: ['copy-1', 'copy-2']);
+      await seedEntry(quantity: 3, copyIds: ['copy-1', 'copy-2', 'copy-3']);
 
       await repo.removeCopy(
         collectionId: _kEntryId,
         copyId: 'copy-1',
         removedOn: repo.today(),
       );
+      await repo.removeCopy(collectionId: _kEntryId, copyId: 'copy-2');
       await repo.removeFromCollection(_kEntryId);
 
       // Sent days later, each op still names that day.
       clock.current = lateOnThe5th.add(const Duration(days: 4));
-      final [copyRemoval, entryRemoval] = await ops();
+      final [copyRemoval, undatedCopyRemoval, entryRemoval] = await ops();
       expect(
         (copyRemoval as RemoveCopyOperation).removedOn.toWire(),
         '2026-03-05',
+      );
+      expect(copyRemoval.removedOnAssumed, isFalse, reason: 'it was given');
+      expect(
+        (undatedCopyRemoval as RemoveCopyOperation).removedOn.toWire(),
+        '2026-03-05',
+      );
+      expect(
+        undatedCopyRemoval.removedOnAssumed,
+        isTrue,
+        reason: 'none was given',
       );
       expect(
         (entryRemoval as RemoveFromCollectionOperation).removedOn?.toWire(),

@@ -29,6 +29,10 @@ import 'package:ui/ui.dart';
 ///
 /// Completes as the sheet closes, without waiting for such an add.
 ///
+/// The sheet opens once the currency to start in has been read. [canOpen] is
+/// asked then, and nothing opens on a no, as where the entry is being removed
+/// by then. Nor does it over another route.
+///
 /// [repository] and [sender] must be the active session's, resolved at the
 /// press, and [session] the lease of that same session.
 Future<void> showAddCopySheet(
@@ -39,6 +43,7 @@ Future<void> showAddCopySheet(
   required String entryId,
   required String title,
   required GameMedium medium,
+  bool Function()? canOpen,
 }) async {
   // Taken now: the sheet's own context is gone by the time the add settles.
   final messenger = SessionMessenger(sessionIsLive: () => session.isLive)
@@ -46,6 +51,7 @@ Future<void> showAddCopySheet(
   final l10n = GameCollectionLocalizations.of(context);
   final currencies = await _currencies(context, repository);
   if (!context.mounted || anyRouteOver(context)) return;
+  if (canOpen != null && !canOpen()) return;
   // Held here rather than by the sheet, so an add still running when the sheet
   // is dismissed settles and says so.
   final bloc = AddCopyBloc(
@@ -57,9 +63,9 @@ Future<void> showAddCopySheet(
     CollectionSync.synced => l10n.addToCollectionCopiesAdded(title, 1),
     CollectionSync.queued => l10n.addCopyQueued(title),
     CollectionSync.refused => l10n.addCopyRefused(title),
-    null when state.status == AddCopyStatus.gone =>
-      '${l10n.addCopyDismissedFailed(title)} '
-          '${l10n.editCollectionFailedGoneBody}',
+    null when state.status == AddCopyStatus.gone => l10n.addCopyDismissedGone(
+      title,
+    ),
     null => l10n.addCopyDismissedFailed(title),
   };
   try {
@@ -100,7 +106,8 @@ Future<void> showAddCopySheet(
 /// kept until the server has it. The sheet starts from the copy as it is when
 /// this is called, and never takes the values of a later one: what the user is
 /// typing isn't replaced under them. Nothing opens while [bloc] has no copy to
-/// show.
+/// show, or once its removal has begun, which can be while the currency to
+/// start in is read: the page is about to close, and an edit would not be sent.
 ///
 /// It closes itself when the save lands, and when the server has no such copy
 /// any more, which the page beneath says. [bloc] belongs to the caller, who
@@ -113,8 +120,9 @@ Future<void> showEditCopySheet(
 }) async {
   final currencies = await _currencies(context, repository);
   if (!context.mounted || anyRouteOver(context)) return;
-  final CopyState(:view, :copy, :item) = bloc.state;
+  final CopyState(:view, :copy, :item, :action) = bloc.state;
   if (view != CopyView.ready || copy == null || item == null) return;
+  if (action == CopyAction.removing || action == CopyAction.removed) return;
   await _openSheet(
     context,
     BlocProvider<CopyBloc>.value(
@@ -331,7 +339,14 @@ class _EditCopySheetState extends State<_EditCopySheet> {
         setState(() => _landed = true);
       case CopyAction.saveFailed when _submitted:
         _onFailed(context, state.failure!, state.sent);
-      case CopyAction.saveFailed || CopyAction.idle || CopyAction.saving:
+      case CopyAction.saveFailed ||
+          CopyAction.idle ||
+          CopyAction.saving ||
+          // No removal is under way while the sheet is up: it opens over
+          // none, and covers the button that asks for one.
+          CopyAction.removing ||
+          CopyAction.removed ||
+          CopyAction.removeFailed:
         break;
     }
   }

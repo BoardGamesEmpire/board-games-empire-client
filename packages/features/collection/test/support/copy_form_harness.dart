@@ -79,6 +79,7 @@ class CopyFormHarness {
     when(() => repository.watchCopies('gc_1'))
         .thenAnswer((_) => copies.watch());
     when(repository.lastCopyCurrency).thenAnswer((_) async => 'USD');
+    when(repository.today).thenReturn(PartialDate.day(2026, 11, 30));
     when(repository.latestToday).thenReturn(PartialDate.day(2026, 12, 1));
     when(() => repository.writeOwnedCopy(any(), any()))
         .thenAnswer((_) async {});
@@ -94,6 +95,8 @@ class CopyFormHarness {
     registerFallbackValue(
       const RemoveFromCollectionOperation(collectionId: 'gc_1'),
     );
+    registerFallbackValue(PartialDate.day(2026, 11, 30));
+    registerFallbackValue(GameMedium.physical);
   }
 
   final repository = MockGameCollectionRepository();
@@ -125,9 +128,11 @@ class CopyFormHarness {
       child: child,
     ),
     // As the shell's pages are: on a navigator of their own, under the root one
-    // the sheets go on.
-    home: Navigator(
-      onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => home),
+    // the pop-ups go on.
+    home: BgeOuterRoute(
+      child: Navigator(
+        onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => home),
+      ),
     ),
   );
 
@@ -285,8 +290,12 @@ Future<void> dismissing(WidgetTester tester) async {
 /// The real repository and queue over an in-memory database, for the whole of
 /// a form: from what is typed to the rows drift stores and the op the queue
 /// holds.
+///
+/// On a clock that stands still, so no test's day can end under it.
 class StoredCollection {
   static const _userId = 'user-abc';
+
+  static final _clock = LocalClockService(() => DateTime.utc(2026, 11, 30, 12));
 
   late final ServerDatabase db;
   late final SyncQueueRepositoryImpl queue;
@@ -295,16 +304,12 @@ class StoredCollection {
   /// Opens it over an entry that holds [held].
   Future<void> open(WidgetTester tester, List<CollectionCopy> held) async {
     db = inMemoryServerDatabase();
-    queue = SyncQueueRepositoryImpl(
-      db,
-      const LocalClockService(),
-      userId: _userId,
-    );
+    queue = SyncQueueRepositoryImpl(db, _clock, userId: _userId);
     collection = GameCollectionRepositoryImpl(
       db: db,
       syncQueue: queue,
       currentUserId: _userId,
-      clock: const LocalClockService(),
+      clock: _clock,
     );
     await tester.runAsync(() async {
       await GameRepositoryImpl(

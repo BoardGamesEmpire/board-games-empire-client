@@ -34,6 +34,20 @@ void main() {
       expect(CopyDraft.fromJson(const {'condition': 'Mint'}).condition, isNull);
     });
 
+    test('text with nothing but spaces in it is none', () {
+      for (final blank in [null, '', '   ', ' \n\t ']) {
+        expect(CopyDraft.trimmedOrNone(blank), isNull, reason: '"$blank"');
+        expect(CopyDraft.writtenOrNone(blank), isNull, reason: '"$blank"');
+      }
+    });
+
+    test('other text is trimmed, or as it is written', () {
+      const text = '  **Missing**\n\na feeder.  ';
+
+      expect(CopyDraft.trimmedOrNone(text), '**Missing**\n\na feeder.');
+      expect(CopyDraft.writtenOrNone(text), text);
+    });
+
     test('toLocalCopy is the copy as said, not yet on the server', () {
       final at = DateTime.utc(2026, 10);
 

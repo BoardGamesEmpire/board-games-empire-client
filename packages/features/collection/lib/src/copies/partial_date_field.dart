@@ -20,6 +20,10 @@ abstract final class PartialDateErrors {
 
   /// On the last part asked for, of a date that hasn't come yet.
   static const inFuture = 'dateInFuture';
+
+  /// On the last part asked for, of a date that ends before one it can't. What
+  /// to say of it is the form's ([PartialDateField.messages]).
+  static const tooEarly = 'dateTooEarly';
 }
 
 /// A partial date's controls (#1134): how exactly the date is known, and the
@@ -38,11 +42,14 @@ abstract final class PartialDateErrors {
 /// first possible day is after [latest], as the server has it: "2026" is not
 /// in the future in 2026, whatever the month.
 ///
-/// The date it started with is never refused as one that hasn't come. It is
-/// not sent again, and the server took it, so a device whose clock is behind
-/// must not let it stop a change to something else.
+/// The date it started with is never refused as one that hasn't come. The
+/// server has taken it, or it is today as this device has it, so a device whose
+/// clock is wrong must not let it stop a change to something else.
+///
+/// With a [notBefore], a date that ends before that one began, the date it
+/// started with too ([PartialDate.endsBefore]): "2019" can be after March 2019.
 final class PartialDateControl {
-  PartialDateControl({required this.latest, this.initial});
+  PartialDateControl({required this.latest, this.initial, this.notBefore});
 
   static const String precision = 'precision';
   static const String year = 'year';
@@ -55,6 +62,10 @@ final class PartialDateControl {
   /// The last day a date can be on, asked at each check:
   /// `GameCollectionRepository.latestToday`.
   final PartialDate Function() latest;
+
+  /// The date that the date can't end before, or null for none, asked at each
+  /// check.
+  final PartialDate? Function()? notBefore;
 
   /// The controls. Its check is on the group, not on the parts: each part's
   /// depends on the precision and on the others, and a part's own check runs
@@ -73,6 +84,10 @@ final class PartialDateControl {
 
   /// The date said, or null when it is unknown or isn't one.
   PartialDate? get value => _dateOf(group);
+
+  /// Checks the date again, for a [notBefore] or a [latest] that may have
+  /// changed.
+  void check() => group.updateValueAndValidity();
 
   /// Puts [error] on the last part asked for, as a refusal of the whole date,
   /// until any part changes. False, and nothing, for an unknown date, which
@@ -142,6 +157,9 @@ final class PartialDateControl {
       if (parts.contains(day) && !_isADay(control)) day: PartialDateErrors.day,
       if (date != null && date != initial && _isInFuture(date))
         parts.last: PartialDateErrors.inFuture,
+      // Over the one above: a date that can't be isn't one to wait for.
+      if (date != null && _isTooEarly(date))
+        parts.last: PartialDateErrors.tooEarly,
     };
     for (final part in const [year, month, day]) {
       final problem = problems[part];
@@ -168,6 +186,11 @@ final class PartialDateControl {
 
   bool _isInFuture(PartialDate date) =>
       date.firstDay.isAfter(latest().firstDay);
+
+  bool _isTooEarly(PartialDate date) {
+    final floor = notBefore?.call();
+    return floor != null && date.endsBefore(floor);
+  }
 }
 
 /// What a [PartialDateField]'s fields are called: each is read on its own, so
@@ -188,7 +211,8 @@ final class PartialDateLabels {
 }
 
 /// A date known as exactly as its owner knows it (#1134): a menu of Unknown,
-/// Year, Month and Day, then a field for each part that asks for.
+/// where it can be, Year, Month and Day, then a field for each part that asks
+/// for.
 ///
 /// Reads the [PartialDateControl] whose group the enclosing form holds as
 /// [name]. Nothing else of the date is asked: its parts are typed or chosen,
@@ -198,6 +222,7 @@ class PartialDateField extends StatelessWidget {
     required this.name,
     required this.labels,
     this.readOnly = false,
+    this.canBeUnknown = true,
     this.messages = const {},
     super.key,
   });
@@ -215,8 +240,12 @@ class PartialDateField extends StatelessWidget {
   /// Whether a submit is in flight.
   final bool readOnly;
 
-  /// What to say for an error the form itself puts on the date
-  /// ([PartialDateControl.refuse]).
+  /// Whether the menu offers Unknown. Where it doesn't, the date has to start
+  /// as one.
+  final bool canBeUnknown;
+
+  /// What to say for [PartialDateErrors.tooEarly], and for an error the form
+  /// itself puts on the date ([PartialDateControl.refuse]).
   final Map<String, String Function(Object)> messages;
 
   String _part(String part) => '$name.$part';
@@ -245,7 +274,8 @@ class PartialDateField extends StatelessWidget {
               label: labels.precision,
               readOnly: readOnly,
               items: [
-                BgeDropdownItem(value: null, label: l10n.copyDateUnknown),
+                if (canBeUnknown)
+                  BgeDropdownItem(value: null, label: l10n.copyDateUnknown),
                 BgeDropdownItem(
                   value: DatePrecision.year,
                   label: l10n.copyDateYear,

@@ -146,7 +146,7 @@ class CopyFormState extends State<CopyForm> {
       validators: [
         _capped(
           GameCollectionRemoteDataSource.maxAcquiredFromLength,
-          _trimmed,
+          CopyDraft.trimmedOrNone,
           widget.base?.acquiredFrom,
         ),
       ],
@@ -158,7 +158,7 @@ class CopyFormState extends State<CopyForm> {
       validators: [
         _capped(
           GameCollectionRemoteDataSource.maxNoteLength,
-          _asWritten,
+          CopyDraft.writtenOrNone,
           widget.base?.note,
         ),
       ],
@@ -204,16 +204,6 @@ class CopyFormState extends State<CopyForm> {
     _form.dispose();
     super.dispose();
   }
-
-  /// [text] as where a copy came from is sent, or null for none.
-  static String? _trimmed(String? text) {
-    final trimmed = text?.trim() ?? '';
-    return trimmed.isEmpty ? null : trimmed;
-  }
-
-  /// [text] as a note is sent, or null for none.
-  static String? _asWritten(String? text) =>
-      _trimmed(text) == null ? null : text;
 
   /// At most [max], counted as the server counts it, of what is sent. What is
   /// [stored] already isn't.
@@ -280,10 +270,12 @@ class CopyFormState extends State<CopyForm> {
     // As it was, where the form has no field for it.
     condition: _form.control(_condition).value as GameCondition?,
     acquiredOn: _acquired.value,
-    acquiredFrom: _trimmed(_form.control(_from).value as String?),
+    acquiredFrom: CopyDraft.trimmedOrNone(
+      _form.control(_from).value as String?,
+    ),
     pricePaid: _pricePaid.value,
     currentValue: _currentValue.value,
-    note: _asWritten(_form.control(_note).value as String?),
+    note: CopyDraft.writtenOrNone(_form.control(_note).value as String?),
   );
 
   bool _offline(BuildContext context) =>

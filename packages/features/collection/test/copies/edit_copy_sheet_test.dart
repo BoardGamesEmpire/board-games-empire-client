@@ -101,6 +101,7 @@ void main() {
     session: lease,
     entryId: 'gc_1',
     copyId: 'c1',
+    closeWithEntry: (_) => fail('nothing is removed here'),
     refresh: () async => refreshes++,
   );
 
@@ -802,11 +803,21 @@ void main() {
       await type(tester, priceKey, '99');
       await submit(tester);
       await dismiss(tester);
+      // The read it asked for finds that it had landed.
+      copies.add([
+        fullCopy.copyWith(
+          pricePaid: const Money(amount: 9900, currency: 'USD'),
+        ),
+      ]);
+      await tester.pumpAndSettle();
       await tapInView(tester, find.byKey(CopyScreen.editKey));
+      expect(editable(tester, priceKey).controller.text, '99.00');
+
+      // So there is nothing left to send.
       answering(() async => fullCopy);
       await submit(tester);
-
       expect(sent(), hasLength(1));
+      expectSheet(tester, open: false);
     });
   });
 
@@ -955,6 +966,27 @@ void main() {
           matching: find.text('Saving…'),
         ),
         findsOneWidget,
+      );
+      // Busy with its own press, which its label says, so it is not drawn as
+      // unavailable, nor said to be by the gate round it.
+      final edit = find.byKey(CopyScreen.editKey);
+      expect(
+        tester
+            .widget<BgeOnlineOnly>(
+              find.ancestor(of: edit, matching: find.byType(BgeOnlineOnly)),
+            )
+            .enabled,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<RichText>(
+              find.descendant(of: edit, matching: find.byType(RichText)),
+            )
+            .text
+            .style!
+            .color,
+        Theme.of(tester.element(edit)).colorScheme.primary,
       );
       await tapInView(tester, find.byKey(CopyScreen.editKey));
       expectSheet(tester, open: false);
@@ -1441,6 +1473,7 @@ void main() {
           session: lease,
           entryId: 'gc_1',
           copyId: 'c1',
+          closeWithEntry: (_) => fail('nothing is removed here'),
         ),
       );
       await stored.settle(tester);

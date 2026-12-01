@@ -49,6 +49,18 @@ abstract class CopyDraft with _$CopyDraft {
   /// A copy of which nothing is said.
   static const CopyDraft empty = CopyDraft();
 
+  /// [text] without the spaces around it, or null where that leaves nothing:
+  /// blank text is none. How [acquiredFrom] is sent.
+  static String? trimmedOrNone(String? text) {
+    final trimmed = text?.trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// [text] as it is written, or null where it is blank. How [note] is sent,
+  /// since its spaces can be Markdown.
+  static String? writtenOrNone(String? text) =>
+      trimmedOrNone(text) == null ? null : text;
+
   /// The fields this draft says something about.
   Set<CopyField> get fields => {
     if (condition != null) CopyField.condition,

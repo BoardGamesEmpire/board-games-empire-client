@@ -23,6 +23,7 @@ class HeldButton extends StatefulWidget {
     required this.onPressed,
     this.progressLabel,
     this.outlined = false,
+    this.focusNode,
     super.key,
   });
 
@@ -41,17 +42,25 @@ class HeldButton extends StatefulWidget {
   /// text one in the app bar, whose label is one line.
   final bool outlined;
 
-  /// Drawn as a disabled button is, and with no answer to a press or a
-  /// hover. The focus overlay stays, since it is how a keyboard user sees
-  /// where they are.
+  /// The button's focus node, where a caller moves focus to it, or null for one
+  /// of its own. The caller that gives one disposes of it.
+  final FocusNode? focusNode;
+
+  /// With no answer to a press or a hover, and, [muted], drawn as a disabled
+  /// button is. A `BgeInertButton` busy with its own press isn't muted, since
+  /// its label says why a press does nothing. The focus overlay stays, since it
+  /// is how a keyboard user sees where they are.
   static ButtonStyle heldStyle(
     BuildContext context, {
     required bool outlined,
+    bool muted = true,
   }) {
     final color = Theme.of(context).disabledColor;
     return ButtonStyle(
-      foregroundColor: WidgetStatePropertyAll(color),
-      side: outlined ? WidgetStatePropertyAll(BorderSide(color: color)) : null,
+      foregroundColor: muted ? WidgetStatePropertyAll(color) : null,
+      side: muted && outlined
+          ? WidgetStatePropertyAll(BorderSide(color: color))
+          : null,
       overlayColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.focused)
             ? null
@@ -68,15 +77,18 @@ class HeldButton extends StatefulWidget {
 }
 
 class _HeldButtonState extends State<HeldButton> {
-  // Owned here to say whether it has focus, which the node here has to report
+  // Held here to say whether it has focus, which the node here has to report
   // now that the one `Focus` builds is excluded.
-  final FocusNode _focusNode = FocusNode(debugLabel: 'Collection entry action');
+  FocusNode? _own;
+  FocusNode get _focusNode =>
+      widget.focusNode ??
+      (_own ??= FocusNode(debugLabel: 'Collection entry action'));
 
   static void _ignore() {}
 
   @override
   void dispose() {
-    _focusNode.dispose();
+    _own?.dispose();
     super.dispose();
   }
 

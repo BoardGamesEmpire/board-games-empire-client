@@ -627,6 +627,26 @@ void main() {
       });
     });
 
+    test('round-trips that its date was assumed, and writes that only when '
+        'it was', () {
+      final assumed = RemoveCopyOperation(
+        collectionId: 'col_1',
+        copyId: 'copy_1',
+        removedOn: PartialDate.day(2024, 6, 1),
+        removedOnAssumed: true,
+      );
+
+      final round =
+          SyncOperation.deserialize(assumed.serialized) as RemoveCopyOperation;
+
+      expect(round.removedOn, PartialDate.day(2024, 6, 1));
+      expect(round.removedOnAssumed, isTrue);
+      expect(round.serialized, assumed.serialized);
+      final given =
+          SyncOperation.deserialize(op.serialized) as RemoveCopyOperation;
+      expect(given.removedOnAssumed, isFalse);
+    });
+
     test('a removal with no reason writes none', () {
       final plain = RemoveCopyOperation(
         collectionId: 'col_1',

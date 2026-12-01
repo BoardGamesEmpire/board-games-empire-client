@@ -541,9 +541,10 @@ abstract class GameCollectionRemoteDataSource {
   /// Removes one copy from an entry the acting user owns.
   ///
   /// [reason] and [removedOn] go as the `reason` and `removedOn` query
-  /// parameters. [removedOn] is required: it is the date the copy left, as
-  /// exactly as the person knows it. The server refuses one on a day that has
-  /// begun nowhere on Earth yet, a day after today at UTC+14
+  /// parameters. [removedOn] is the date the copy left, as exactly as the
+  /// person knows it. Left out, the server dates the removal today (UTC), or
+  /// on the copy's acquisition day where that is later. It refuses a date on a
+  /// day that has begun nowhere on Earth yet, a day after today at UTC+14
   /// ([CollectionErrorCode.dateInFuture]), or before the copy was acquired
   /// ([CollectionErrorCode.dateOrder]), both 400.
   ///
@@ -557,7 +558,7 @@ abstract class GameCollectionRemoteDataSource {
   Future<CollectionCopy> removeCopy(
     String entryId,
     String copyId, {
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   });
 }

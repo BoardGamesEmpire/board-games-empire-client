@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/src/copies/copy_event.dart';
 import 'package:game_collection/src/copies/copy_state.dart';
+import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:interfaces/sync.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
-/// Drives one copy's page (#1134).
+/// Drives one copy's page (#1134): what it shows, its edit and its removal.
 ///
 /// ## What it watches
 ///
@@ -74,12 +76,36 @@ import 'package:observability/observability.dart';
 /// asked before an edit goes out. A no, or a throw, sends nothing and is
 /// [CopyEditFailure.failed]. Null, as on native, is always yes.
 ///
-/// Nothing here logs what an edit holds, nor the text of an error that could:
-/// a failed statement prints the values it was bound to.
+/// ## A removal
+///
+/// A queued write: [GameCollectionRepository.removeCopy] writes it and queues
+/// the op that makes it, and the bloc sends that at once
+/// ([SendQueuedOpNow.sendNow]), as every write that queues one does. So it
+/// works with no connection, and whatever the send's outcome
+/// ([CopyState.sync]) the copy is removed here. A removal of a copy already
+/// removed queues nothing and ends `removed` with no sync.
+///
+/// It removes the copy the page shows, under the id that has by then, and no
+/// other. One whose add was acknowledged in the moment before, so that the
+/// repository has it under the server's id alone, is followed there. Where the
+/// repository knows no such move, the copy stands for nothing, and no other is
+/// taken in its place.
+///
+/// From when it begins, the copy and the entry going are its own doing, and not
+/// shown as `gone`. The entry goes with the last copy owned, which the page is
+/// told ([CopyState.leftCollection]). That is read once the send has settled,
+/// since the server's answer can bring a copy this device didn't have.
+///
+/// A removal that couldn't be written is `removeFailed`, or `removed` where the
+/// copy isn't there by then, which is what was asked.
+///
+/// Nothing here logs what an edit or a removal holds, nor the text of an error
+/// that could: a failed statement prints the values it was bound to.
 class CopyBloc extends Bloc<CopyEvent, CopyState> {
   CopyBloc({
     required this._repository,
     required this._remote,
+    required this._sender,
     required String entryId,
     required this._copyId,
     Stream<Hydration>? hydration,
@@ -95,6 +121,7 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
     on<CopyWatchEnded>(_onWatchEnded);
     on<CopyRetried>(_onRetried);
     on<CopyEditSubmitted>(_onEditSubmitted);
+    on<CopyRemoveConfirmed>(_onRemoveConfirmed);
     on<CopyActionCleared>(_onActionCleared);
     on<CopyHydrationUpdated>(_onHydrationUpdated);
     on<CopyHydrationEnded>(_onHydrationEnded);
@@ -132,6 +159,7 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
 
   final GameCollectionRepository _repository;
   final GameCollectionRemoteDataSource _remote;
+  final SyncOperationSender _sender;
   final Future<bool> Function()? _confirmSession;
 
   /// Reads the collection again, in a pass that starts after the call. Null
@@ -160,6 +188,19 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
   /// Whether each watch failed, and hasn't answered since.
   bool _entryFailed = false;
   bool _copiesFailed = false;
+
+  bool get _removalBegun =>
+      state.action == CopyAction.removing || state.action == CopyAction.removed;
+
+  bool get _busy => state.action == CopyAction.saving || _removalBegun;
+
+  /// Whether a watch last said that there is no such entry, or no such copy of
+  /// it.
+  bool get _absent {
+    final copies = _copies;
+    return (_entryRead && _item == null) ||
+        (copies != null && _copyIn(copies) == null);
+  }
 
   /// Whether the copy has ever been shown. See "Before the cache has it".
   bool _everReady = false;
@@ -278,6 +319,8 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
       _everReady = true;
       return emit(state.withView(CopyView.ready, copy: copy, item: item));
     }
+    // The bloc's own removal takes the copy, and the entry with its last one.
+    if (_removalBegun) return;
     // Not in the cache yet is not removed: loading until the hydrate settles,
     // as it is again once the watch that failed has answered.
     if (_mayStillArrive) {
@@ -331,13 +374,14 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
     _copiesWatch = _watchCopies();
   }
 
-  /// Guarded by the state rather than `droppable()`: `saving` is the page's
-  /// busy flag, not this handler's alone.
+  /// Guarded by the state rather than `droppable()`: the page is busy with an
+  /// edit or a removal, whichever handler runs it, and `removed` outlives its
+  /// own.
   Future<void> _onEditSubmitted(
     CopyEditSubmitted event,
     Emitter<CopyState> emit,
   ) async {
-    if (state.action == CopyAction.saving) return;
+    if (_busy) return;
     final (:set, :clear) = _changes(event);
     final sent = {...set.fields, ...clear};
     if (sent.isEmpty) {
@@ -440,10 +484,8 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
       };
 
   /// What [event]'s form changes in its base, what it sets and what it clears,
-  /// with the fields it sends whether they changed or not. Blank text of the
-  /// base is none, and where it came from is compared without the spaces around
-  /// it, as the form sends it. The note is compared as it is written, since its
-  /// spaces can be Markdown.
+  /// with the fields it sends whether they changed or not. The base's text is
+  /// compared as the form sends it, so blank text of it is none.
   static ({CopyDraft set, Set<CopyField> clear}) _changes(
     CopyEditSubmitted event,
   ) {
@@ -456,8 +498,6 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
       return now;
     }
 
-    final from = base.acquiredFrom?.trim() ?? '';
-    final note = base.note;
     final set = CopyDraft(
       condition: change(CopyField.condition, base.condition, draft.condition),
       acquiredOn: change(
@@ -467,7 +507,7 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
       ),
       acquiredFrom: change(
         CopyField.acquiredFrom,
-        from.isEmpty ? null : from,
+        CopyDraft.trimmedOrNone(base.acquiredFrom),
         draft.acquiredFrom,
       ),
       pricePaid: change(CopyField.pricePaid, base.pricePaid, draft.pricePaid),
@@ -478,7 +518,7 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
       ),
       note: change(
         CopyField.note,
-        note == null || note.trim().isEmpty ? null : note,
+        CopyDraft.writtenOrNone(base.note),
         draft.note,
       ),
     );
@@ -505,9 +545,97 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
         context: {'error': '${error.runtimeType}'},
       );
 
+  Future<void> _onRemoveConfirmed(
+    CopyRemoveConfirmed event,
+    Emitter<CopyState> emit,
+  ) async {
+    final item = state.item;
+    // One that went while the dialog was up is shown gone, and isn't asked for
+    // again.
+    if (_busy || item == null || state.view == CopyView.gone) return;
+    emit(state.withAction(CopyAction.removing));
+
+    final QueuedCollectionOp? removed;
+    try {
+      removed = await _remove(event);
+    } on Object catch (error, stackTrace) {
+      _warn('Removing a copy failed', error, stackTrace);
+      if (_absent) return _emitRemoved(emit, item);
+      return emit(state.withAction(CopyAction.removeFailed));
+    }
+    // Already removed: nothing was queued, so nothing is sent.
+    if (removed == null) return _emitRemoved(emit, item);
+
+    final delivery = await _sender.sendNow(
+      removed.syncQueueId,
+      removed.operation,
+      onClaimFailed: (error, stackTrace) => _logger.error(
+        'Could not claim the queued removal of a copy; left queued',
+        stackTrace: stackTrace,
+        context: {'error': '${error.runtimeType}'},
+      ),
+    );
+    await _emitRemoved(emit, item, sync: CollectionSync.of(delivery));
+  }
+
+  /// Queues the removal of the copy the page shows.
+  Future<QueuedCollectionOp?> _remove(CopyRemoveConfirmed event) async {
+    Future<QueuedCollectionOp?> remove(String copyId) => _repository.removeCopy(
+      collectionId: _entryId,
+      copyId: copyId,
+      removedOn: event.removedOn,
+      reason: event.reason,
+    );
+    final copyId = _copyId;
+    try {
+      return await remove(copyId);
+    } on Object {
+      // Not under that id, perhaps: where it has moved, it is there instead.
+      final movedTo = _repository.reconciledCopyId(copyId);
+      if (movedTo == null) rethrow;
+      return remove(movedTo);
+    }
+  }
+
+  Future<void> _emitRemoved(
+    Emitter<CopyState> emit,
+    GameCollectionListItem item, {
+    CollectionSync? sync,
+  }) async {
+    final left = await _hasLeft(item.entry);
+    emit(
+      state.withAction(CopyAction.removed, sync: sync, leftCollection: left),
+    );
+  }
+
+  /// Whether the game of [entry] isn't in the collection any more.
+  Future<bool> _hasLeft(GameCollection entry) async {
+    try {
+      final left = await _repository.getCollectionEntry(
+        platformGameId: entry.platformGameId,
+        medium: entry.medium,
+      );
+      return left == null;
+    } on Object catch (error, stackTrace) {
+      _warn('Reading the entry of a removed copy failed', error, stackTrace);
+      return _item == null;
+    }
+  }
+
   void _onActionCleared(CopyActionCleared event, Emitter<CopyState> emit) {
-    if (state.action == CopyAction.saving) return;
-    emit(state.withAction(CopyAction.idle));
+    switch (state.action) {
+      case CopyAction.saving || CopyAction.removing:
+        return;
+      case CopyAction.removed:
+        emit(state.withAction(CopyAction.idle));
+        // What the removal hid until now.
+        _show(emit);
+      case CopyAction.idle ||
+          CopyAction.saved ||
+          CopyAction.saveFailed ||
+          CopyAction.removeFailed:
+        emit(state.withAction(CopyAction.idle));
+    }
   }
 
   void _onHydrationUpdated(

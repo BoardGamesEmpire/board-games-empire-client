@@ -498,7 +498,7 @@
   },
   "editCollectionFailedGoneBody": "It's no longer in your collection, perhaps removed on another device.",
   "@editCollectionFailedGoneBody": {
-    "description": "Body of the failure in a sheet over an entry's page, the one that edits the entry or the one that adds a copy to it (#1134), when it failed because the entry was removed while the sheet was open. Trying again can't succeed. The app can't tell where it was removed, so it says 'perhaps'. Also said after addCopyDismissedFailed, for an add whose sheet was closed."
+    "description": "Body of the failure in a sheet over an entry's page, the one that edits the entry or the one that adds a copy to it (#1134), when it failed because the entry was removed while the sheet was open. Trying again can't succeed. The app can't tell where it was removed, so it says 'perhaps'."
   },
   "removeFromCollectionTitle": "Remove {title}?",
   "@removeFromCollectionTitle": {
@@ -514,13 +514,119 @@
   "@removeFromCollectionBody": {
     "description": "Body of the remove-from-collection confirm dialog: removing marks the game as no longer owned, and keeps its plays, rating and comment for if it is added again."
   },
+  "removeFromCollectionCopies": "{count, plural, =1{This removes your only copy.} other{This removes all {count} of your copies.}}",
+  "@removeFromCollectionCopies": {
+    "description": "Under removeFromCollectionBody in the dialog that removes a whole game from the collection, where the user owns several copies of it (#1134): it removes every one. Announced to screen readers when the number changes while the dialog is open, as when another device adds or removes a copy. The case of one is said only after such a change.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "removeFromCollectionConfirm": "Remove",
   "@removeFromCollectionConfirm": {
-    "description": "Label of the remove-from-collection dialog's confirm button."
+    "description": "Label of the confirm button of the dialog that removes a game or one copy of it (#1134) from the collection."
   },
   "removeFromCollectionCancel": "Keep it",
   "@removeFromCollectionCancel": {
-    "description": "Label of the remove-from-collection dialog's cancel button, which leaves the game in the collection."
+    "description": "Label of the cancel button of the dialog that removes a game or one copy of it (#1134) from the collection. It leaves the game, or the copy, in the collection."
+  },
+  "removeCopyTitle": "Remove this copy?",
+  "@removeCopyTitle": {
+    "description": "Title of the dialog that asks the user to confirm removing one copy of a game from their collection (#1134), opened from that copy's page. Where they own others it is all the dialog says to start with. Where it is the only one, removeCopyOnlyBody follows it."
+  },
+  "removeCopyOnlyBody": "This is your only copy, so {title} leaves your collection. Its plays, rating and comment are kept for if you add it again.",
+  "@removeCopyOnlyBody": {
+    "description": "Body of the dialog that removes one copy of a game (#1134), where the user owns no other: the game leaves the collection with it. Announced to screen readers when it appears while the dialog is open, as when another device removes the other copy.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "removeCopyStaysBody": "You own another copy now, so {title} stays in your collection.",
+  "@removeCopyStaysBody": {
+    "description": "Takes the place of removeCopyOnlyBody in the dialog that removes one copy of a game (#1134) when the user gets another copy while it is open, as when another device adds one. Announced to screen readers as it appears.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "removalReasonLabel": "Reason",
+  "@removalReasonLabel": {
+    "description": "Label of the menu for why a game or a copy of it is leaving the collection, in the dialog that removes it (#1134). Its choices are removalReasonNone and the removalReasonSold to removalReasonOther strings."
+  },
+  "removalReasonNone": "No reason given",
+  "@removalReasonNone": {
+    "description": "The first choice of removalReasonLabel, which is the one chosen to start with: the user doesn't say why."
+  },
+  "removalReasonSold": "Sold",
+  "@removalReasonSold": {
+    "description": "Why a copy of a game left the user's collection: they sold it."
+  },
+  "removalReasonTraded": "Traded",
+  "@removalReasonTraded": {
+    "description": "Why a copy of a game left the user's collection: they traded it for something else."
+  },
+  "removalReasonGifted": "Given away",
+  "@removalReasonGifted": {
+    "description": "Why a copy of a game left the user's collection: they gave it to someone."
+  },
+  "removalReasonLost": "Lost",
+  "@removalReasonLost": {
+    "description": "Why a copy of a game left the user's collection: they lost it."
+  },
+  "removalReasonStolen": "Stolen",
+  "@removalReasonStolen": {
+    "description": "Why a copy of a game left the user's collection: it was stolen."
+  },
+  "removalReasonDestroyed": "Destroyed",
+  "@removalReasonDestroyed": {
+    "description": "Why a copy of a game left the user's collection: it was destroyed."
+  },
+  "removalReasonOther": "Other",
+  "@removalReasonOther": {
+    "description": "Why a copy of a game left the user's collection: for a reason none of the other choices is."
+  },
+  "removalDateLabel": "Date removed",
+  "@removalDateLabel": {
+    "description": "Label of the menu that says how exactly the date a game or a copy of it left the collection is known: copyDateYear, copyDateMonth or copyDateDay. The parts it names are asked for under it."
+  },
+  "removalDateYearLabel": "Year removed",
+  "@removalDateYearLabel": {
+    "description": "Label of the field for the year a game or a copy of it left the collection."
+  },
+  "removalDateMonthLabel": "Month removed",
+  "@removalDateMonthLabel": {
+    "description": "Label of the menu for the month a game or a copy of it left the collection."
+  },
+  "removalDateDayLabel": "Day removed",
+  "@removalDateDayLabel": {
+    "description": "Label of the field for the day of the month a game or a copy of it left the collection."
+  },
+  "removalDateBeforeCopy": "You got this copy later: {date}.",
+  "@removalDateBeforeCopy": {
+    "description": "Error under the date a copy of a game left the collection, when it is before the date that copy was acquired, which it names as exactly as it is known: a year, a month and year, or a day.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "March 2, 2019"
+      }
+    }
+  },
+  "removalDateBeforeAnyCopy": "You got one of your copies later: {date}.",
+  "@removalDateBeforeAnyCopy": {
+    "description": "Error under the date a whole game left the collection, when it is before the date one of its copies was acquired. Names the latest such date as exactly as it is known: a year, a month and year, or a day.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "March 2, 2019"
+      }
+    }
   },
   "collectionEntryPlays": "{count, plural, =0{No plays recorded} =1{1 play} other{{count} plays}}",
   "@collectionEntryPlays": {
@@ -577,11 +683,11 @@
   },
   "collectionEntryRefused": "The server didn't accept this change. See changes that couldn't sync.",
   "@collectionEntryRefused": {
-    "description": "SnackBar after the server refused an edit to, or the removal of, a collection entry. The change is kept on this device, and the list of changes that couldn't sync is where the user retries or discards it."
+    "description": "SnackBar after the server refused an edit to, or the removal of, a collection entry, or the removal of one of its copies (#1134). The change is kept on this device, and the list of changes that couldn't sync is where the user retries or discards it."
   },
   "collectionEntryRemoved": "Removed {title}",
   "@collectionEntryRemoved": {
-    "description": "SnackBar after a game was removed from the user's collection and the server has it, naming the game. Shown on the screen the user goes back to.",
+    "description": "SnackBar after a game was removed from the user's collection and the server has it, naming the game: the game itself, or the only copy of it (#1134). Shown on the screen the user goes back to.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -591,7 +697,7 @@
   },
   "collectionEntryRemovedQueued": "Removed {title} on this device. It will sync when it can.",
   "@collectionEntryRemovedQueued": {
-    "description": "SnackBar after a game was removed from the user's collection on this device but the removal couldn't be sent to the server yet, naming the game. It is sent later without the user doing anything. Shown on the screen the user goes back to.",
+    "description": "SnackBar after a game, or the only copy of it (#1134), was removed from the user's collection on this device but the removal couldn't be sent to the server yet, naming the game. It is sent later without the user doing anything. Shown on the screen the user goes back to.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -611,7 +717,7 @@
   },
   "collectionEntryRemoving": "Removing…",
   "@collectionEntryRemoving": {
-    "description": "Replaces the Remove button's label on a collection entry's detail while the removal is being saved and sent, and is the button's accessible name meanwhile. Announced to screen readers as it appears."
+    "description": "Replaces the Remove button's label on a collection entry's detail, or on a copy's page (#1134), while the removal is being saved and sent, and is the button's accessible name meanwhile. Announced to screen readers as it appears."
   },
   "collectionEntryLoading": "Loading this entry…",
   "@collectionEntryLoading": {
@@ -837,9 +943,43 @@
   "@collectionCopyEditUnsynced": {
     "description": "Why a copy's Edit is unavailable while the server doesn't have the copy yet. Drawn under the button, and said by a screen reader as its hint."
   },
+  "collectionCopyEditStuck": "This copy couldn't sync, so you can't edit it yet. See changes that couldn't sync.",
+  "@collectionCopyEditStuck": {
+    "description": "Takes the place of collectionCopyEditUnsynced where the copy's add was refused by the server or ran out of attempts, so it won't sync on its own. The list of changes that couldn't sync is where the user retries or discards it."
+  },
   "collectionCopyRemove": "Remove",
   "@collectionCopyRemove": {
     "description": "Button on a copy's page: removes this one copy from the user's collection."
+  },
+  "collectionCopyRemoved": "Removed a copy of {title}",
+  "@collectionCopyRemoved": {
+    "description": "SnackBar after one copy of a game was removed from the user's collection and the server has it, where they still own another, naming the game. Shown on the screen the user goes back to.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "collectionCopyRemovedQueued": "Removed a copy of {title} on this device. It will sync when it can.",
+  "@collectionCopyRemovedQueued": {
+    "description": "SnackBar after one copy of a game was removed from the user's collection on this device, where they still own another, but the removal couldn't be sent to the server yet, naming the game. It is sent later without the user doing anything. Shown on the screen the user goes back to.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "collectionCopyRemoveFailed": "Couldn't remove your copy of {title}.",
+  "@collectionCopyRemoveFailed": {
+    "description": "SnackBar when removing one copy of a game from the user's collection failed, naming the game. Nothing was removed, and the copy's page stays open.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
   },
   "addCopyTitle": "Add a copy of {title}",
   "@addCopyTitle": {
@@ -866,6 +1006,16 @@
   "addCopyDismissedFailed": "Couldn't add another copy of {title}.",
   "@addCopyDismissedFailed": {
     "description": "Message on the page beneath when a copy's add fails after its sheet was closed.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Wingspan"
+      }
+    }
+  },
+  "addCopyDismissedGone": "Couldn't add another copy of {title}. It's no longer in your collection, perhaps removed on another device.",
+  "@addCopyDismissedGone": {
+    "description": "Takes the place of addCopyDismissedFailed where the add failed because the game was removed from the collection while the sheet was open. Trying again can't succeed. The app can't tell where it was removed, so it says 'perhaps'. Its second sentence is editCollectionFailedGoneBody's.",
     "placeholders": {
       "title": {
         "type": "String",

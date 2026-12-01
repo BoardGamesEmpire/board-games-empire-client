@@ -39,8 +39,25 @@ final class CopyEditSubmitted extends CopyEvent {
   List<Object?> get props => [base, draft, resend];
 }
 
-/// The page has said how an edit ended, and is done with it. Does nothing while
-/// one is under way.
+/// The user confirmed removing the copy, which left on [removedOn], and for
+/// [reason] where they gave one.
+final class CopyRemoveConfirmed extends CopyEvent {
+  const CopyRemoveConfirmed({this.removedOn, this.reason});
+
+  /// Null where the user left the date at today: the repository records the
+  /// day the removal is queued, and the server may date it instead.
+  final PartialDate? removedOn;
+  final GameRemovalReason? reason;
+
+  @override
+  List<Object?> get props => [removedOn, reason];
+}
+
+/// The page has said how an edit or a removal ended, and is done with it. Does
+/// nothing while one is under way.
+///
+/// A page clears a removal that landed only when it couldn't close on it,
+/// because another route covered it. It is then gone once the copy is.
 final class CopyActionCleared extends CopyEvent {
   const CopyActionCleared();
 }

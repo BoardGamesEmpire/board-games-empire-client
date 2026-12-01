@@ -302,6 +302,49 @@ void main() {
     });
   });
 
+  group('a row kept though its copy has gone', () {
+    Future<void> showKept(
+      WidgetTester tester, {
+      required int quantity,
+      required List<CollectionEntryCopy> copies,
+    }) => tester.pumpWidget(
+      app(
+        CopiesSection(
+          entry: listItem('gc_1', quantity: quantity).entry,
+          copies: copies,
+          held: false,
+        ),
+      ),
+    );
+
+    for (final (quantity, owned, notCached) in [
+      (1, 2, false),
+      (2, 3, true),
+      // Listed before it is counted.
+      (0, 2, false),
+    ]) {
+      testWidgets('is one more than the $quantity the entry counts', (
+        tester,
+      ) async {
+        await showKept(
+          tester,
+          quantity: quantity,
+          copies: [
+            CollectionEntryCopy(_copy('a')),
+            CollectionEntryCopy(_copy('b'), kept: true),
+          ],
+        );
+
+        expect(find.text('Copies ($owned)'), findsOneWidget);
+        expect(nodeOf(tester, 1).label, startsWith('Copy 2 of $owned'));
+        expect(
+          find.byKey(CopiesSection.notCachedKey),
+          notCached ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+  });
+
   group('copies not cached yet', () {
     testWidgets('are said where none is held', (tester) async {
       await tester.pumpWidget(app(section([], quantity: 2)));
@@ -463,6 +506,66 @@ void main() {
       semantics.dispose();
     });
 
+    // The page it opens is there a frame later, to a router's push.
+    testWidgets('on a row opens one copy, though it or another row is pressed '
+        'again in the frame', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(app(section([_copy('a'), _copy('b')])));
+
+      await tester.tap(find.text('Copy 1'));
+      await tester.tap(find.text('Copy 1'));
+      await tester.tap(find.text('Copy 2'));
+      tester.semantics.tap(find.semantics.byLabel('Copy 2 of 2'));
+      expect(opened, ['a']);
+      semantics.dispose();
+    });
+
+    testWidgets('on a row that opened nothing opens it the next time', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app(section([_copy('a'), _copy('b')])));
+
+      for (final text in ['Copy 1', 'Copy 1', 'Copy 2']) {
+        await tester.tap(find.text(text));
+        await tester.pump();
+      }
+      expect(opened, ['a', 'a', 'b']);
+    });
+
+    testWidgets('on a row that threw opens it the next time', (tester) async {
+      await tester.pumpWidget(
+        app(
+          CopiesSection(
+            entry: listItem('gc_1').entry,
+            copies: [CollectionEntryCopy(_copy('a'))],
+            held: false,
+            onOpenCopy: (_, copyId) {
+              opened.add(copyId);
+              if (opened.length == 1) throw StateError('no such route');
+            },
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Copy 1'));
+      await tester.pump();
+      expect(tester.takeException(), isStateError);
+      await tester.tap(find.text('Copy 1'));
+      expect(opened, ['a', 'a']);
+    });
+
+    testWidgets('on a row under a page opens nothing', (tester) async {
+      await tester.pumpWidget(app(section([_copy('a')])));
+      final open = tester.widget<ListTile>(find.byType(ListTile)).onTap!;
+      Navigator.of(tester.element(find.byType(CopiesSection))).push(
+        MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+      );
+      await tester.pumpAndSettle();
+
+      open();
+      expect(opened, isEmpty);
+    });
+
     testWidgets('on "Add a copy" adds one', (tester) async {
       await tester.pumpWidget(app(section([_copy('a')])));
 
@@ -594,6 +697,141 @@ void main() {
       // It opens the copy as it is now.
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       expect(opened, ['server']);
+    });
+  });
+
+  group('focus on a row whose copy goes lands on', () {
+    final a = _copy('a', edition: 'First');
+    final b = _copy('b', edition: 'Second');
+    final c = _copy('c', edition: 'Third');
+    final d = _copy('d', edition: 'Fourth');
+
+    for (final (name, before, on, after, quantity, lands) in [
+      ('the row that takes its place', [a, b, c], 'Second', [a, c], 2, 'Third'),
+      (
+        'the one before, if it was last',
+        [a, b, c],
+        'Third',
+        [a, b],
+        2,
+        'Second',
+      ),
+      (
+        'the first still there after it',
+        [a, b, c, d],
+        'Second',
+        [a, d],
+        2,
+        'Fourth',
+      ),
+      (
+        'the nearest before it, with none after',
+        [a, b, c, d],
+        'Third',
+        [a],
+        1,
+        'First',
+      ),
+      ('one that arrives as it goes', [a], 'First', [d], 1, 'Fourth'),
+      (
+        '"Add a copy", with no row left',
+        [a],
+        'First',
+        <CollectionCopy>[],
+        1,
+        _add,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        await tester.pumpWidget(app(section(before)));
+        focusOf(tester, on).requestFocus();
+        await tester.pump();
+
+        await tester.pumpWidget(app(section(after, quantity: quantity)));
+        await tester.pumpAndSettle();
+
+        expect(focusOf(tester, lands).hasPrimaryFocus, isTrue);
+      });
+    }
+
+    testWidgets('nothing, with nothing left to take it', (tester) async {
+      await tester.pumpWidget(app(section([a], adds: false)));
+      focusOf(tester, 'First').requestFocus();
+      await tester.pump();
+
+      await tester.pumpWidget(
+        app(section(const [], quantity: 1, adds: false)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        FocusManager.instance.primaryFocus,
+        isA<FocusScopeNode>(),
+      );
+    });
+
+    testWidgets('its place though the rows are held', (tester) async {
+      await tester.pumpWidget(app(section([a, b], held: true)));
+      focusOf(tester, 'First').requestFocus();
+      await tester.pump();
+
+      await tester.pumpWidget(app(section([b], held: true)));
+      await tester.pumpAndSettle();
+
+      expect(focusOf(tester, 'Second').hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('the row as its copy moves at the same time', (tester) async {
+      Widget under(List<(CollectionCopy, String)> rows) => app(
+        CopiesSection(
+          entry: listItem('gc_1', quantity: rows.length).entry,
+          copies: [
+            for (final (copy, rowId) in rows)
+              CollectionEntryCopy(copy, rowId: rowId),
+          ],
+          held: false,
+          onOpenCopy: (_, copyId) => opened.add(copyId),
+        ),
+      );
+      await tester.pumpWidget(
+        under([
+          (a, 'a'),
+          (_copy('local', edition: 'Mine'), 'local'),
+        ]),
+      );
+      focusOf(tester, 'First').requestFocus();
+      await tester.pump();
+
+      await tester.pumpWidget(
+        under([(_copy('server', edition: 'Mine'), 'local')]),
+      );
+      await tester.pumpAndSettle();
+
+      expect(focusOf(tester, 'Mine').hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(opened, ['server']);
+    });
+
+    testWidgets("nothing of the section's, where it is elsewhere", (
+      tester,
+    ) async {
+      await tester.pumpWidget(app(section([a, b, c])));
+      final node = focusOf(tester, 'Third')..requestFocus();
+      await tester.pump();
+
+      await tester.pumpWidget(app(section([c])));
+      await tester.pumpAndSettle();
+
+      expect(node.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('nothing, where there was none', (tester) async {
+      await tester.pumpWidget(app(section([a, b])));
+      await tester.pumpWidget(app(section([b])));
+      await tester.pumpAndSettle();
+
+      expect(focusOf(tester, 'Second').hasPrimaryFocus, isFalse);
+      expect(focusOf(tester, _add).hasPrimaryFocus, isFalse);
     });
   });
 

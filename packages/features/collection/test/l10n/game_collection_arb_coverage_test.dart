@@ -66,6 +66,22 @@ void main() {
       );
     });
 
+    test('the template defines a key per removal reason (#1134)', () {
+      // One per GameRemovalReason, as for the conditions.
+      expect(
+        report.templateKeys,
+        containsAll(<String>[
+          'removalReasonSold',
+          'removalReasonTraded',
+          'removalReasonGifted',
+          'removalReasonLost',
+          'removalReasonStolen',
+          'removalReasonDestroyed',
+          'removalReasonOther',
+        ]),
+      );
+    });
+
     test('the template defines the search, filter and sort key surface '
         '(#715)', () {
       // One sort key per CollectionSort: the menu's switch is exhaustive,

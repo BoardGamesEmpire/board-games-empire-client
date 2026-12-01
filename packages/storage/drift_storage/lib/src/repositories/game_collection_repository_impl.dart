@@ -642,7 +642,7 @@ class GameCollectionRepositoryImpl
   Future<QueuedCollectionOp?> removeCopy({
     required String collectionId,
     required String copyId,
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   }) async {
     checkNotDisposed();
@@ -685,7 +685,8 @@ class GameCollectionRepositoryImpl
           collectionId: target,
           copyId: copyId,
           reason: reason,
-          removedOn: removedOn,
+          removedOn: removedOn ?? today(),
+          removedOnAssumed: removedOn == null,
         ),
       );
     });

@@ -200,13 +200,14 @@ class SyncRecovery {
   /// something, else null. Drafts that differ only by date, price or condition
   /// read alike.
   static String? _detailOf(CopyDraft draft) {
-    final from = draft.acquiredFrom?.trim() ?? '';
-    if (from.isNotEmpty) return from;
+    final from = CopyDraft.trimmedOrNone(draft.acquiredFrom);
+    if (from != null) return from;
     final line = (draft.note ?? '')
         .split('\n')
-        .map((line) => line.trim())
-        .firstWhere((line) => line.isNotEmpty, orElse: () => '');
-    if (line.isEmpty) return null;
+        .map(CopyDraft.trimmedOrNone)
+        .nonNulls
+        .firstOrNull;
+    if (line == null) return null;
     // By grapheme cluster, so no character as the user sees it (a joined
     // emoji, a flag, an accented letter) is cut in two.
     final shown = line.characters;

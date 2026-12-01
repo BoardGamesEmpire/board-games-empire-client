@@ -1030,6 +1030,7 @@ void main() {
             copyId: 'copy-2',
             reason: GameRemovalReason.sold,
             removedOn: removedOn,
+            removedOnAssumed: true,
           ),
         ];
         for (final op in opsOn('local-1')) {

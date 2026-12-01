@@ -379,7 +379,7 @@ class GameCollectionRemoteDataSourceImpl
   Future<CollectionCopy> removeCopy(
     String entryId,
     String copyId, {
-    required PartialDate removedOn,
+    PartialDate? removedOn,
     GameRemovalReason? reason,
   }) async {
     _checkEntryId(entryId);
@@ -393,7 +393,7 @@ class GameCollectionRemoteDataSourceImpl
         options: _plainBody,
         queryParameters: {
           'reason': ?reason?.toWire(),
-          'removedOn': removedOn.toWire(),
+          'removedOn': ?removedOn?.toWire(),
         },
       ),
       action: action,

@@ -11,6 +11,7 @@ import 'package:game_collection/src/copies/copy_event.dart';
 import 'package:game_collection/src/copies/copy_state.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -23,6 +24,8 @@ class _MockGameCollectionRepository extends Mock
     implements GameCollectionRepository {}
 
 class _MockRemote extends Mock implements GameCollectionRemoteDataSource {}
+
+class _MockSender extends Mock implements SyncOperationSender {}
 
 class _MockBgeLogger extends Mock implements BgeLogger {}
 
@@ -73,6 +76,7 @@ void main() {
   }) => CopyBloc(
     repository: repository,
     remote: remote,
+    sender: _MockSender(),
     entryId: 'gc_1',
     copyId: copyId,
     hydration: hydration,
@@ -1367,6 +1371,7 @@ void main() {
       final bloc = CopyBloc(
         repository: collection,
         remote: remote,
+        sender: _MockSender(),
         entryId: entryId,
         copyId: localId,
         logger: logger,

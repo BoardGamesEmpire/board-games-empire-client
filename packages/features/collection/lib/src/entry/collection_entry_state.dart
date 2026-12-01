@@ -47,7 +47,8 @@ enum CollectionEntryAction {
 /// One copy of the entry, and the row it is shown in (#1134).
 final class CollectionEntryCopy extends Equatable {
   /// A [copy] in the row [rowId], the copy's own id unless given.
-  CollectionEntryCopy(this.copy, {String? rowId}) : rowId = rowId ?? copy.id;
+  CollectionEntryCopy(this.copy, {String? rowId, this.kept = false})
+    : rowId = rowId ?? copy.id;
 
   final CollectionCopy copy;
 
@@ -56,8 +57,16 @@ final class CollectionEntryCopy extends Equatable {
   /// and keeps its row. No two rows have the same.
   final String rowId;
 
+  /// Whether the copy has gone, and its row is only kept drawn
+  /// (`ShownEntryBuilder`). The entry no longer counts it.
+  final bool kept;
+
+  /// This row, kept though its copy has gone.
+  CollectionEntryCopy get asKept =>
+      CollectionEntryCopy(copy, rowId: rowId, kept: true);
+
   @override
-  List<Object?> get props => [copy, rowId];
+  List<Object?> get props => [copy, rowId, kept];
 }
 
 /// What the collection entry screen is showing (#46).

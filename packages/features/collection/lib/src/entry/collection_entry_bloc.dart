@@ -114,7 +114,8 @@ import 'package:observability/observability.dart';
 /// ([SendQueuedOpNow.sendNow]), as every write that queues one does. Whatever
 /// the send's outcome ([CollectionEntryState.sync]), the change is in the
 /// entry. A removal of an entry already removed queues nothing and ends
-/// `removed` with no sync.
+/// `removed` with no sync. A removal says why the copies left and when, where
+/// the user said (#1134).
 ///
 /// An edit or a removal submitted while either is under way, or after the
 /// removal, is ignored.
@@ -123,10 +124,11 @@ import 'package:observability/observability.dart';
 ///
 /// A write that throws (the session ended, or the entry was removed
 /// elsewhere) is logged and ends `saveFailed` or `removeFailed`; nothing is
-/// thrown out of the bloc. A removal that throws once the
-/// watch has answered null, before the removal (`gone`) or while it was under
-/// way, ends `removed` instead, with no sync: the entry is not in the
-/// collection, which is what was asked.
+/// thrown out of the bloc. A removal's is logged by its type alone, since its
+/// text can hold the date. A removal that throws once the watch has answered
+/// null, before the removal (`gone`) or while it was under way, ends `removed`
+/// instead, with no sync: the entry is not in the collection, which is what was
+/// asked.
 class CollectionEntryBloc
     extends Bloc<CollectionEntryEvent, CollectionEntryState> {
   CollectionEntryBloc({
@@ -473,10 +475,14 @@ class CollectionEntryBloc
       return emit(state.withAction(CollectionEntryAction.saveFailed));
     }
 
-    final delivery = await _send(
+    final delivery = await _sender.sendNow(
       updated.syncQueueId,
       updated.operation,
-      'edit',
+      onClaimFailed: (error, stackTrace) => _logger.error(
+        'Could not claim the queued edit; left queued',
+        error: error,
+        stackTrace: stackTrace,
+      ),
     );
     emit(
       state.withAction(
@@ -496,12 +502,18 @@ class CollectionEntryBloc
     final ({String syncQueueId, RemoveFromCollectionOperation operation})?
     removed;
     try {
-      removed = await _repository.removeFromCollection(_entryId);
+      removed = await _repository.removeFromCollection(
+        _entryId,
+        reason: event.reason,
+        removedOn: event.removedOn,
+      );
     } on Object catch (error, stackTrace) {
+      // The type alone: a failed statement prints the values it was bound to,
+      // and the removal's date is the owner's.
       _logger.warn(
         'Removing the collection entry failed',
-        error: error,
         stackTrace: stackTrace,
+        context: {'error': '${error.runtimeType}'},
       );
       // Removed elsewhere and purged, while the confirm was up (`gone`) or
       // while this removal waited (its null ignored, as `removing`): it is
@@ -521,10 +533,14 @@ class CollectionEntryBloc
       return emit(state.withAction(CollectionEntryAction.removed));
     }
 
-    final delivery = await _send(
+    final delivery = await _sender.sendNow(
       removed.syncQueueId,
       removed.operation,
-      'removal',
+      onClaimFailed: (error, stackTrace) => _logger.error(
+        'Could not claim the queued removal; left queued',
+        stackTrace: stackTrace,
+        context: {'error': '${error.runtimeType}'},
+      ),
     );
     emit(
       state.withAction(
@@ -558,20 +574,6 @@ class CollectionEntryBloc
         break;
     }
   }
-
-  Future<SyncDelivery> _send(
-    String queueId,
-    SyncOperation operation,
-    String what,
-  ) => _sender.sendNow(
-    queueId,
-    operation,
-    onClaimFailed: (error, stackTrace) => _logger.error(
-      'Could not claim the queued $what; left queued',
-      error: error,
-      stackTrace: stackTrace,
-    ),
-  );
 
   @override
   Future<void> close() async {

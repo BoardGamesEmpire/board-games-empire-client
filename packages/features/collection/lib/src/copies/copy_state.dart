@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:models/domain.dart';
 
 /// What a copy's page knows of it.
@@ -16,12 +17,13 @@ enum CopyView {
   error,
 }
 
-/// What a copy's edit is doing.
+/// What a copy's edit or removal is doing.
 enum CopyAction {
   /// Nothing under way.
   idle,
 
-  /// An edit is on its way to the server. Another is dropped meanwhile.
+  /// An edit is on its way to the server. Another, or a removal, is dropped
+  /// meanwhile.
   saving,
 
   /// The server has the edit, or there was nothing to send. See
@@ -31,6 +33,16 @@ enum CopyAction {
   /// The edit didn't land, as far as this device knows. See
   /// [CopyState.failure].
   saveFailed,
+
+  /// The removal is being written and sent. Another, or an edit, is dropped
+  /// from now on.
+  removing,
+
+  /// The copy is removed. See [CopyState.sync] and [CopyState.leftCollection].
+  removed,
+
+  /// The removal wasn't written.
+  removeFailed,
 }
 
 /// Why a copy's edit didn't land.
@@ -66,6 +78,8 @@ final class CopyState extends Equatable {
     this.failure,
     this.sent = const {},
     this.changed = true,
+    this.sync,
+    this.leftCollection = false,
   });
 
   final CopyView view;
@@ -89,6 +103,14 @@ final class CopyState extends Equatable {
   /// False on a [CopyAction.saved] that sent nothing because nothing differed.
   final bool changed;
 
+  /// What became of the send, set with [CopyAction.removed] after one, and null
+  /// otherwise.
+  final CollectionSync? sync;
+
+  /// Whether the game left the collection with the copy, its last, set with
+  /// [CopyAction.removed] and false otherwise.
+  final bool leftCollection;
+
   /// This state with a new view, and a new copy and item if they are given,
   /// keeping the action.
   CopyState withView(
@@ -103,15 +125,20 @@ final class CopyState extends Equatable {
     failure: failure,
     sent: sent,
     changed: changed,
+    sync: sync,
+    leftCollection: leftCollection,
   );
 
-  /// This state at [action], keeping the view, copy and item. [failure], [sent]
-  /// and [changed] go with the action and are not carried over.
+  /// This state at [action], keeping the view, copy and item. [failure],
+  /// [sent], [changed], [sync] and [leftCollection] go with the action and are
+  /// not carried over.
   CopyState withAction(
     CopyAction action, {
     CopyEditFailure? failure,
     Set<CopyField> sent = const {},
     bool changed = true,
+    CollectionSync? sync,
+    bool leftCollection = false,
   }) => CopyState(
     view: view,
     copy: copy,
@@ -120,8 +147,20 @@ final class CopyState extends Equatable {
     failure: failure,
     sent: sent,
     changed: changed,
+    sync: sync,
+    leftCollection: leftCollection,
   );
 
   @override
-  List<Object?> get props => [view, copy, item, action, failure, sent, changed];
+  List<Object?> get props => [
+    view,
+    copy,
+    item,
+    action,
+    failure,
+    sent,
+    changed,
+    sync,
+    leftCollection,
+  ];
 }
