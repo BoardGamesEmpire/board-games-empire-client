@@ -166,6 +166,7 @@ void main() {
       await repoA.onDispose();
 
       await expectLater(repoA.getCollection(), throwsStateError);
+      await expectLater(repoA.lastCopyCurrency(), throwsStateError);
       await expectLater(
         repoA.getCollectionEntry(
           platformGameId: kFixturePlatformGameId,

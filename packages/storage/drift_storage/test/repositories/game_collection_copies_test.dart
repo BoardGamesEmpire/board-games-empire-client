@@ -892,6 +892,170 @@ void main() {
     });
   });
 
+  group('lastCopyCurrency()', () {
+    final at = DateTime.utc(2026, 5, 1, 12);
+
+    Future<void> insertCopy(
+      String id, {
+      String entryId = _kEntryId,
+      DateTime? createdAt,
+      Money? price,
+      Money? value,
+      DateTime? removedAt,
+    }) => db
+        .into(db.collectionCopiesTable)
+        .insert(
+          CollectionCopiesTableCompanion.insert(
+            id: id,
+            entryId: entryId,
+            pricePaidAmount: Value(price?.amount),
+            pricePaidCurrency: Value(price?.currency),
+            currentValueAmount: Value(value?.amount),
+            currentValueCurrency: Value(value?.currency),
+            removedAt: Value(removedAt),
+            createdAt: Value(createdAt),
+          ),
+        );
+
+    Money money(String currency) => Money(amount: 100, currency: currency);
+
+    test('is null while no copy has money', () async {
+      expect(await repo.lastCopyCurrency(), isNull);
+
+      await seedEntry(copyIds: ['copy-1']);
+
+      expect(await repo.lastCopyCurrency(), isNull);
+    });
+
+    test('is the newest copy with money, over every entry', () async {
+      await seedEntry(quantity: 3);
+      await seedEntry(id: 'gc-digital', medium: 'Digital');
+      await insertCopy('copy-a', createdAt: at, price: money('EUR'));
+      await insertCopy(
+        'copy-b',
+        entryId: 'gc-digital',
+        createdAt: at.add(_second),
+        price: money('JPY'),
+      );
+      await insertCopy('copy-bare', createdAt: at.add(_second * 2));
+      await insertCopy(
+        'copy-c',
+        createdAt: at.subtract(_second),
+        price: money('USD'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'JPY');
+    });
+
+    test('is the price paid, else the current value', () async {
+      await seedEntry(quantity: 2);
+      await insertCopy('copy-a', createdAt: at, value: money('GBP'));
+
+      expect(await repo.lastCopyCurrency(), 'GBP');
+
+      await insertCopy(
+        'copy-b',
+        createdAt: at.add(_second),
+        price: money('CAD'),
+        value: money('USD'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'CAD');
+    });
+
+    test('breaks a tie by the last id, and puts an undated copy before every '
+        'other', () async {
+      await seedEntry(quantity: 4);
+      await insertCopy('copy-z', price: money('USD'));
+
+      expect(await repo.lastCopyCurrency(), 'USD');
+
+      await insertCopy('copy-b', createdAt: at, price: money('JPY'));
+      await insertCopy('copy-a', createdAt: at, price: money('EUR'));
+
+      expect(await repo.lastCopyCurrency(), 'JPY');
+
+      // One millisecond, so a tie, though the text of the two dates differs
+      // (#441).
+      await insertCopy(
+        'copy-c',
+        createdAt: at.add(const Duration(microseconds: 1)),
+        price: money('CHF'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'CHF');
+    });
+
+    test('leaves out a copy being removed, one of a removed entry, and '
+        "another user's", () async {
+      await seedEntry();
+      await insertCopy('copy-old', createdAt: at, price: money('EUR'));
+      await insertCopy(
+        'copy-removed',
+        createdAt: at.add(_second),
+        price: money('USD'),
+        removedAt: _kNow,
+      );
+      await seedEntry(id: 'gc-gone', medium: 'Digital', deletedAt: _kNow);
+      await insertCopy(
+        'copy-gone',
+        entryId: 'gc-gone',
+        createdAt: at.add(_second),
+        price: money('JPY'),
+      );
+      await seedEntry(id: 'gc-theirs', userId: 'user-other');
+      await insertCopy(
+        'copy-theirs',
+        entryId: 'gc-theirs',
+        createdAt: at.add(_second),
+        price: money('GBP'),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'EUR');
+    });
+
+    test('leaves out half a price', () async {
+      await seedEntry();
+      await db
+          .into(db.collectionCopiesTable)
+          .insert(
+            CollectionCopiesTableCompanion.insert(
+              id: 'copy-half',
+              entryId: _kEntryId,
+              pricePaidCurrency: const Value('USD'),
+              currentValueAmount: const Value(100),
+              createdAt: Value(at),
+            ),
+          );
+
+      expect(await repo.lastCopyCurrency(), isNull);
+
+      await db
+          .update(db.collectionCopiesTable)
+          .write(
+            const CollectionCopiesTableCompanion(
+              currentValueCurrency: Value('NOK'),
+            ),
+          );
+
+      expect(await repo.lastCopyCurrency(), 'NOK');
+    });
+
+    test('is the currency of a copy added here and not sent yet', () async {
+      await seedEntry();
+      await insertCopy('copy-old', createdAt: at, price: money('EUR'));
+
+      await repo.addCopy(
+        collectionId: _kEntryId,
+        draft: const CopyDraft(
+          pricePaid: Money(amount: 5000, currency: 'SEK'),
+        ),
+      );
+
+      expect(await repo.lastCopyCurrency(), 'SEK');
+    });
+  });
+
   group('watchCopies()', () {
     Future<void> insertCopy(
       String id, {

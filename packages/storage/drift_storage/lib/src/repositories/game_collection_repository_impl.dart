@@ -2379,6 +2379,12 @@ class GameCollectionRepositoryImpl
       );
 
   @override
+  Future<String?> lastCopyCurrency() async {
+    checkNotDisposed();
+    return _copies.newestCurrency(userId: _userId);
+  }
+
+  @override
   String? reconciledCollectionEntryId(String localId) => _moves[localId];
 
   @override

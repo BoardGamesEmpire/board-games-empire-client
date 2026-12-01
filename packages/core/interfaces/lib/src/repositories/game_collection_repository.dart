@@ -1029,6 +1029,23 @@ abstract class GameCollectionRepository {
   /// the repository is disposed.
   Stream<List<CollectionCopy>> watchCopies(String collectionId);
 
+  /// The currency the user last gave a copy's money in (#1134), as a default
+  /// for the next amount, or null when no copy has any.
+  ///
+  /// It is the currency of the newest owned copy that has money, over all of
+  /// this user's entries, and of its price paid where it also has a current
+  /// value. Newest is by when the copy was recorded and then by id; a copy the
+  /// server did not date is older than any. One added here and not sent yet
+  /// counts.
+  ///
+  /// A copy being removed does not count, nor one of a removed entry: both are
+  /// deleted once the server confirms, and the answer is the same before that
+  /// as after.
+  ///
+  /// Only copies cached on this device are asked. The code is as the server
+  /// gave it, which need not be one this client knows the decimals of.
+  Future<String?> lastCopyCurrency();
+
   /// Whether a collection pass has completed for this user on this device,
   /// in this session or an earlier one (#771).
   ///

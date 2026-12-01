@@ -8,8 +8,8 @@ import 'package:models/domain.dart';
 /// For `GameCollectionRepositoryImpl`, which decides what each means for the
 /// entry. Nothing here moves an entry's quantity, opens a transaction or checks
 /// whose entry a copy is of: a caller has found the entry, for its user, in the
-/// transaction it calls these in. [watchOwned] is the exception and filters by
-/// the user itself.
+/// transaction it calls these in. [watchOwned] and [newestCurrency] are the
+/// exceptions and filter by the user themselves.
 final class CollectionCopiesDao {
   CollectionCopiesDao(this._db);
 
@@ -204,6 +204,38 @@ final class CollectionCopiesDao {
         )
         .watch()
         .map((rows) => [for (final row in rows) fromRow(copies.map(row.data))]);
+  }
+
+  /// The currency of the newest owned copy of [userId]'s live entries that has
+  /// money, its price paid before its current value, or null when none has.
+  ///
+  /// Newest is by date and then by id, an undated copy last. The date is
+  /// compared as [watchOwned] compares it.
+  ///
+  /// An amount with no currency, or a currency with no amount, is no money, as
+  /// in [fromRow].
+  Future<String?> newestCurrency({required String userId}) async {
+    final row = await _db
+        .customSelect(
+          'SELECT CASE WHEN c.price_paid_amount IS NOT NULL '
+          'AND c.price_paid_currency IS NOT NULL '
+          'THEN c.price_paid_currency '
+          'ELSE c.current_value_currency END AS currency '
+          'FROM collection_copies c '
+          'JOIN game_collections g ON g.id = c.entry_id '
+          'WHERE g.user_id = ?1 AND g.deleted_at IS NULL '
+          'AND c.removed_at IS NULL '
+          'AND ((c.price_paid_amount IS NOT NULL '
+          'AND c.price_paid_currency IS NOT NULL) '
+          'OR (c.current_value_amount IS NOT NULL '
+          'AND c.current_value_currency IS NOT NULL)) '
+          'ORDER BY JULIANDAY(c.created_at) DESC NULLS LAST, c.id DESC '
+          'LIMIT 1',
+          variables: [Variable.withString(userId)],
+          readsFrom: {_db.collectionCopiesTable, _db.gameCollectionsTable},
+        )
+        .getSingleOrNull();
+    return row?.read<String>('currency');
   }
 
   /// The copy a stored row holds. A condition or date this build can't read,
