@@ -33,23 +33,38 @@ final List<OidcStrategy> _strategies = [
 
 void main() {
   late MockAuthRepository repo;
+  final asked = <int>[];
 
   setUpAll(() => registerFallbackValue(_strategies.first));
 
   setUp(() {
+    asked.clear();
     repo = MockAuthRepository();
     when(() => repo.providerLinkSupported).thenReturn(true);
     when(() => repo.takeProviderLinkReturn()).thenReturn(null);
     when(() => repo.listSignInMethods()).thenAnswer((_) async => [_password]);
   });
 
-  SignInMethodsBloc build({bool passwordSignInOffered = true}) =>
-      SignInMethodsBloc(
-        repository: repo,
-        strategies: _strategies,
-        passwordSignInOffered: passwordSignInOffered,
-        returnPath: '/settings/sign-in-methods',
-      );
+  SignInMethodsBloc build({
+    bool passwordSignInOffered = true,
+    Future<bool> Function()? confirmSession,
+  }) => SignInMethodsBloc(
+    repository: repo,
+    strategies: _strategies,
+    passwordSignInOffered: passwordSignInOffered,
+    returnPath: '/settings/sign-in-methods',
+    confirmSession: confirmSession,
+  );
+
+  /// A `confirmSession` that gives [answers] in turn, and records each ask
+  /// in [asked].
+  Future<bool> Function() answering(List<bool> answers) {
+    var i = 0;
+    return () async {
+      asked.add(i);
+      return answers[i++];
+    };
+  }
 
   SignInMethodsState loaded(
     List<SignInMethod> methods, {
@@ -563,6 +578,506 @@ void main() {
           () => repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
         ),
       );
+    });
+
+    group('the session (#587)', () {
+      final row = describeSignInMethods(
+        [_password, _authentik],
+        _strategies,
+        passwordSignInOffered: true,
+      ).rows[1];
+
+      Future<bool> Function() throwing() =>
+          () async => throw StateError('no answer');
+
+      group('list', () {
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a no before sends nothing and is loadFailed',
+          build: () => build(confirmSession: answering([false])),
+          act: (b) => b.add(const SignInMethodsRequested()),
+          expect: () => [
+            loading,
+            loading.copyWith(status: SignInMethodsStatus.loadFailed),
+          ],
+          verify: (_) => verifyNever(() => repo.listSignInMethods()),
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a no after the answer is loadFailed and shows no rows',
+          build: () => build(confirmSession: answering([true, false])),
+          act: (b) => b.add(const SignInMethodsRequested()),
+          expect: () => [
+            loading,
+            loading.copyWith(status: SignInMethodsStatus.loadFailed),
+          ],
+          verify: (b) {
+            verify(() => repo.listSignInMethods()).called(1);
+            expect(b.state.rows, isEmpty);
+          },
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a refused list still shows the outcome the link return carried',
+          setUp: () => when(() => repo.takeProviderLinkReturn()).thenReturn(
+            const ProviderLinkSucceeded('authentik'),
+          ),
+          build: () => build(confirmSession: answering([false])),
+          act: (b) => b.add(const SignInMethodsRequested()),
+          expect: () => [
+            loading.copyWith(
+              outcome: () => const SignInMethodLinked('authentik'),
+            ),
+            loading.copyWith(
+              status: SignInMethodsStatus.loadFailed,
+              outcome: () => const SignInMethodLinked('authentik'),
+            ),
+          ],
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a throw before is a no',
+          build: () => build(confirmSession: throwing()),
+          act: (b) => b.add(const SignInMethodsRequested()),
+          expect: () => [
+            loading,
+            loading.copyWith(status: SignInMethodsStatus.loadFailed),
+          ],
+          verify: (_) => verifyNever(() => repo.listSignInMethods()),
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a throw after the answer is a no',
+          build: () {
+            var asks = 0;
+            return build(
+              confirmSession: () async {
+                if (asks++ == 0) return true;
+                throw StateError('no answer');
+              },
+            );
+          },
+          act: (b) => b.add(const SignInMethodsRequested()),
+          expect: () => [
+            loading,
+            loading.copyWith(status: SignInMethodsStatus.loadFailed),
+          ],
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a yes before and after loads the rows, asking twice',
+          build: () => build(confirmSession: answering([true, true])),
+          act: (b) => b.add(const SignInMethodsRequested()),
+          expect: () => [
+            loading,
+            loaded([_password]),
+          ],
+          verify: (_) => expect(asked, [0, 1]),
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'no confirmSession is a yes',
+          build: build,
+          act: (b) => b.add(const SignInMethodsRequested()),
+          expect: () => [
+            loading,
+            loaded([_password]),
+          ],
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a refused answer is not kept for the next read to fall back on',
+          setUp: () {
+            var reads = 0;
+            when(() => repo.listSignInMethods()).thenAnswer((_) async {
+              return switch (reads++) {
+                0 => [_password, _authentik],
+                1 => [_password, _authentik, _method('x', 'google')],
+                _ => throw const AuthNetworkException(message: 'offline'),
+              };
+            });
+            when(() => repo.unlinkSignInMethod(any())).thenAnswer((_) async {});
+          },
+          // Two asks for the load, two for the second read (the last no),
+          // one for the unlink, and one before its read, which throws, so its
+          // answer is never asked about.
+          build: () => build(
+            confirmSession: answering([true, true, true, false, true, true]),
+          ),
+          act: (b) async {
+            b.add(const SignInMethodsRequested());
+            await b.stream.firstWhere(
+              (s) => s.status == SignInMethodsStatus.loaded,
+            );
+            b.add(const SignInMethodsRequested());
+            await b.stream.firstWhere(
+              (s) => s.status == SignInMethodsStatus.loadFailed,
+            );
+            b.add(SignInMethodUnlinkRequested(row));
+          },
+          skip: 5,
+          expect: () => [
+            loaded([_password], outcome: SignInMethodUnlinked(row.label)),
+          ],
+        );
+
+        test('closing while the read is out asks nothing more', () async {
+          final read = Completer<List<SignInMethod>>();
+          when(() => repo.listSignInMethods()).thenAnswer((_) => read.future);
+          final b = build(confirmSession: answering([true, true]))
+            ..add(const SignInMethodsRequested());
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          await b.close();
+          read.complete([_password]);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(asked, [0]);
+        });
+
+        test(
+          'closing while the first ask is out sends and emits nothing',
+          () async {
+            final gate = Completer<bool>();
+            final b = build(confirmSession: () => gate.future);
+            final states = <SignInMethodsState>[];
+            final sub = b.stream.listen(states.add);
+            b.add(const SignInMethodsRequested());
+            await Future<void>.delayed(Duration.zero);
+            await b.close();
+            gate.complete(true);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            await sub.cancel();
+            verifyNever(() => repo.listSignInMethods());
+            expect(
+              states.where((s) => s.status != SignInMethodsStatus.loading),
+              isEmpty,
+            );
+          },
+        );
+
+        test('closing while the second ask is out emits nothing', () async {
+          final gate = Completer<bool>();
+          var asks = 0;
+          final b = build(
+            confirmSession: () {
+              if (asks++ == 0) return Future.value(true);
+              return gate.future;
+            },
+          );
+          final states = <SignInMethodsState>[];
+          final sub = b.stream.listen(states.add);
+          b.add(const SignInMethodsRequested());
+          await Future<void>.delayed(Duration.zero);
+          await Future<void>.delayed(Duration.zero);
+          expect(asks, 2);
+          await b.close();
+          gate.complete(false);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await sub.cancel();
+          expect(
+            states.where((s) => s.status != SignInMethodsStatus.loading),
+            isEmpty,
+          );
+        });
+      });
+
+      group('link', () {
+        setUp(() {
+          when(
+            () =>
+                repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
+          ).thenAnswer((_) async {});
+        });
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a no sends nothing, clears linkingProviderId and fails generically',
+          build: () => build(confirmSession: answering([false])),
+          seed: () => loaded([_password]),
+          act: (b) => b.add(SignInMethodLinkRequested(_strategies.first)),
+          expect: () => [
+            loaded([_password], linkingProviderId: 'authentik'),
+            loaded(
+              [_password],
+              outcome: const SignInMethodLinkFailed(
+                'authentik',
+                ProviderLinkFailureReason.generic,
+              ),
+            ),
+          ],
+          verify: (_) => verifyNever(
+            () =>
+                repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
+          ),
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a throw is a no',
+          build: () => build(confirmSession: throwing()),
+          seed: () => loaded([_password]),
+          act: (b) => b.add(SignInMethodLinkRequested(_strategies.first)),
+          skip: 1,
+          expect: () => [
+            loaded(
+              [_password],
+              outcome: const SignInMethodLinkFailed(
+                'authentik',
+                ProviderLinkFailureReason.generic,
+              ),
+            ),
+          ],
+          verify: (_) => verifyNever(
+            () =>
+                repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
+          ),
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a yes sends the link',
+          build: () => build(confirmSession: answering([true])),
+          seed: () => loaded([_password]),
+          act: (b) => b.add(SignInMethodLinkRequested(_strategies.first)),
+          expect: () => [
+            loaded([_password], linkingProviderId: 'authentik'),
+            loaded([_password]),
+          ],
+          verify: (_) => verify(
+            () =>
+                repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
+          ).called(1),
+        );
+
+        test('closing while the ask is out sends nothing', () async {
+          final gate = Completer<bool>();
+          final b = build(confirmSession: () => gate.future)
+            ..emit(loaded([_password]))
+            ..add(SignInMethodLinkRequested(_strategies.first));
+          await Future<void>.delayed(Duration.zero);
+          await b.close();
+          gate.complete(true);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          verifyNever(
+            () =>
+                repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
+          );
+        });
+      });
+
+      group('unlink', () {
+        setUp(() {
+          when(() => repo.unlinkSignInMethod(any())).thenAnswer((_) async {});
+          when(
+            () => repo.listSignInMethods(),
+          ).thenAnswer((_) async => [_password]);
+        });
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a no sends nothing, clears unlinkingId, keeps the rows and fails '
+          'generically',
+          build: () => build(confirmSession: answering([false])),
+          seed: () => loaded([_password, _authentik]),
+          act: (b) => b.add(SignInMethodUnlinkRequested(row)),
+          expect: () => [
+            loaded([_password, _authentik], unlinkingId: 'row-a'),
+            loaded(
+              [_password, _authentik],
+              outcome: const SignInMethodUnlinkFailed(
+                ProviderLinkFailureReason.generic,
+              ),
+            ),
+          ],
+          verify: (_) {
+            verifyNever(() => repo.unlinkSignInMethod(any()));
+            verifyNever(() => repo.listSignInMethods());
+          },
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a throw is a no',
+          build: () => build(confirmSession: throwing()),
+          seed: () => loaded([_password, _authentik]),
+          act: (b) => b.add(SignInMethodUnlinkRequested(row)),
+          skip: 1,
+          expect: () => [
+            loaded(
+              [_password, _authentik],
+              outcome: const SignInMethodUnlinkFailed(
+                ProviderLinkFailureReason.generic,
+              ),
+            ),
+          ],
+          verify: (_) => verifyNever(() => repo.unlinkSignInMethod(any())),
+        );
+
+        // Loads [_password] and [_authentik], which takes two asks, then
+        // unlinks [row]. Rows come from the load: a refused read drops the
+        // row from them.
+        Future<void> Function(SignInMethodsBloc) loadThenUnlink() => (b) async {
+          b.add(const SignInMethodsRequested());
+          await b.stream.firstWhere(
+            (s) => s.status == SignInMethodsStatus.loaded,
+          );
+          b.add(SignInMethodUnlinkRequested(row));
+        };
+
+        void stubReads(Future<List<SignInMethod>> Function() afterUnlink) {
+          var reads = 0;
+          when(() => repo.listSignInMethods()).thenAnswer((_) {
+            if (reads++ == 0) return Future.value([_password, _authentik]);
+            return afterUnlink();
+          });
+        }
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a no before the list read after it sends no read and drops the '
+          'row locally',
+          setUp: () => stubReads(
+            () async => [_password, _authentik, _method('x', 'google')],
+          ),
+          build: () => build(
+            confirmSession: answering([true, true, true, false]),
+          ),
+          act: loadThenUnlink(),
+          skip: 3,
+          expect: () => [
+            loaded([_password], outcome: SignInMethodUnlinked(row.label)),
+          ],
+          verify: (_) {
+            // The load's read, and no other.
+            verify(() => repo.listSignInMethods()).called(1);
+            expect(asked, [0, 1, 2, 3]);
+          },
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a no on the list read after it drops the row locally and shows '
+          'none of the answer',
+          setUp: () => stubReads(
+            () async => [_password, _authentik, _method('x', 'google')],
+          ),
+          build: () => build(
+            confirmSession: answering([true, true, true, true, false]),
+          ),
+          act: loadThenUnlink(),
+          skip: 3,
+          expect: () => [
+            loaded([_password], outcome: SignInMethodUnlinked(row.label)),
+          ],
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a throw on the list read after it is a no',
+          setUp: () => stubReads(
+            () async => [_password, _authentik, _method('x', 'google')],
+          ),
+          build: () {
+            var asks = 0;
+            return build(
+              confirmSession: () async {
+                if (asks++ < 4) return true;
+                throw StateError('no answer');
+              },
+            );
+          },
+          act: loadThenUnlink(),
+          skip: 3,
+          expect: () => [
+            loaded([_password], outcome: SignInMethodUnlinked(row.label)),
+          ],
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a failed list read asks nothing more',
+          setUp: () => stubReads(
+            () async => throw const AuthNetworkException(message: 'offline'),
+          ),
+          build: () => build(
+            confirmSession: answering([true, true, true, true]),
+          ),
+          act: loadThenUnlink(),
+          skip: 3,
+          expect: () => [
+            loaded([_password], outcome: SignInMethodUnlinked(row.label)),
+          ],
+          verify: (_) => expect(asked, [0, 1, 2, 3]),
+        );
+
+        blocTest<SignInMethodsBloc, SignInMethodsState>(
+          'a yes throughout reloads the rows',
+          build: () => build(confirmSession: answering([true, true, true])),
+          seed: () => loaded([_password, _authentik]),
+          act: (b) => b.add(SignInMethodUnlinkRequested(row)),
+          expect: () => [
+            loaded([_password, _authentik], unlinkingId: 'row-a'),
+            loaded([_password], outcome: SignInMethodUnlinked(row.label)),
+          ],
+        );
+
+        test('closing while the first ask is out sends nothing', () async {
+          final gate = Completer<bool>();
+          final b = build(confirmSession: () => gate.future)
+            ..emit(loaded([_password, _authentik]))
+            ..add(SignInMethodUnlinkRequested(row));
+          await Future<void>.delayed(Duration.zero);
+          await b.close();
+          gate.complete(true);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          verifyNever(() => repo.unlinkSignInMethod(any()));
+        });
+
+        test('closing while the list read is out asks nothing more', () async {
+          final read = Completer<List<SignInMethod>>();
+          when(() => repo.listSignInMethods()).thenAnswer((_) => read.future);
+          final b = build(confirmSession: answering([true, true, true]))
+            ..emit(loaded([_password, _authentik]))
+            ..add(SignInMethodUnlinkRequested(row));
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          await b.close();
+          read.complete([_password]);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(asked, [0, 1]);
+        });
+
+        test(
+          'closing before the list read is confirmed reads nothing',
+          () async {
+            final gate = Completer<bool>();
+            var asks = 0;
+            final b =
+                build(
+                    confirmSession: () =>
+                        asks++ == 0 ? Future.value(true) : gate.future,
+                  )
+                  ..emit(loaded([_password, _authentik]))
+                  ..add(SignInMethodUnlinkRequested(row));
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+            expect(asks, 2);
+            await b.close();
+            gate.complete(true);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            verifyNever(() => repo.listSignInMethods());
+          },
+        );
+
+        test('closing while the list read is being checked emits nothing '
+            'more', () async {
+          final gate = Completer<bool>();
+          var asks = 0;
+          final b = build(
+            confirmSession: () {
+              if (asks++ < 2) return Future.value(true);
+              return gate.future;
+            },
+          )..emit(loaded([_password, _authentik]));
+          final states = <SignInMethodsState>[];
+          final sub = b.stream.listen(states.add);
+          b.add(SignInMethodUnlinkRequested(row));
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          expect(asks, 3);
+          await b.close();
+          gate.complete(true);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await sub.cancel();
+          expect(states.where((s) => s.outcome != null), isEmpty);
+        });
+      });
     });
 
     blocTest<SignInMethodsBloc, SignInMethodsState>(

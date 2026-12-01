@@ -2806,24 +2806,34 @@ class _BgeAppState extends State<BgeApp> {
   /// Asks the server's [SessionIdentityGuard] whether the session is still
   /// the user whose scope the screen was built in (#432), as the event
   /// hydrate asks for its pass: the event screens before their reads and
-  /// writes, and the profile and a copy before their saves. Null where the
-  /// server has no guard, as on native.
+  /// writes, the profile and a copy before their saves, and the sign-in
+  /// methods before each action (#587). Null where the server has no guard, as
+  /// on native.
   ///
   /// The user is the session scope's when the route is built, which is the
   /// screen's repository's: a user switch tears that scope down, and ends the
-  /// screen's cache with it. With no user scope to name one, every answer is
-  /// no.
+  /// screen's cache with it.
+  ///
+  /// A route built while that scope is still being installed has the
+  /// session's lease, but no user yet, and nothing builds it again once there
+  /// is one. So it takes the user from the scope at the first ask that finds
+  /// one, and only while the lease it was built under is live: a later
+  /// session's user is never taken for this one's. Until then, and with no
+  /// session to name a user at all, every answer is no.
   static Future<bool> Function()? _confirmSession(
     DependencyContainer container,
   ) {
     if (!container.isRegistered<SessionIdentityGuard>()) return null;
     final guard = container.get<SessionIdentityGuard>();
-    final userId = container.isRegistered<UserSessionScope>()
-        ? container.get<UserSessionScope>().activeUserId
-        : null;
-    if (userId == null) return () async => false;
-    return () async =>
-        await guard.confirm(userId) == SessionConfirmation.confirmed;
+    if (!container.isRegistered<UserSessionScope>()) return () async => false;
+    final scope = container.get<UserSessionScope>();
+    final lease = _sessionLease(container);
+    var userId = scope.activeUserId;
+    return () async {
+      final user = userId ??= lease.isLive ? scope.activeUserId : null;
+      return user != null &&
+          await guard.confirm(user) == SessionConfirmation.confirmed;
+    };
   }
 
   /// The user's role in a household, from the cached memberships, or null
@@ -3561,7 +3571,9 @@ class _BgeAppState extends State<BgeApp> {
   /// The sign-in methods screen (#582), keyed by the server and the user
   /// session's lease ([_sessionLease]) for [_buildDataExportRoute]'s reasons:
   /// each session on each server starts a fresh screen and bloc, holding
-  /// nothing the last one read or started.
+  /// nothing the last one read or started. Its requests go through the auth
+  /// repository, over the server's own Dio, which is not gated, so it asks
+  /// [_confirmSession] itself (#587).
   Widget? _buildSignInMethodsRoute(BuildContext context) {
     final deps = _signInMethodsDeps();
     if (deps == null) return null;
@@ -3572,6 +3584,7 @@ class _BgeAppState extends State<BgeApp> {
       passwordSignInOffered:
           deps.active.identity.emailAndPasswordStrategy != null,
       returnPath: AppRoutes.settingsSignInMethods,
+      confirmSession: _confirmSession(deps.active.container),
     );
   }
 
