@@ -46,3 +46,21 @@ enum SessionConfirmation {
   /// next trigger.
   unanswered,
 }
+
+/// What a refusal carries as its error when the work that asked
+/// [SessionIdentityGuard] could not go on (#432).
+///
+/// Raised by whatever refuses on the guard's answer: the sync sender
+/// before a delivery, or a gate below the screens that call the server
+/// directly (#587).
+final class SessionNotConfirmedException implements Exception {
+  const SessionNotConfirmedException(this.answer);
+
+  /// What the guard said instead of confirming.
+  final SessionConfirmation answer;
+
+  @override
+  String toString() =>
+      'SessionNotConfirmedException: the session could not be confirmed as '
+      "this scope's user (${answer.name})";
+}

@@ -65,16 +65,3 @@ class SessionConfirmingSender implements SyncOperationSender {
     };
   }
 }
-
-/// What a [SessionConfirmingSender] refusal carries as its error (#432).
-final class SessionNotConfirmedException implements Exception {
-  const SessionNotConfirmedException(this.answer);
-
-  /// What the guard said instead of confirming.
-  final SessionConfirmation answer;
-
-  @override
-  String toString() =>
-      'SessionNotConfirmedException: the session could not be confirmed as '
-      "this scope's user (${answer.name})";
-}
