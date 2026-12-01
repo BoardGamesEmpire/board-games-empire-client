@@ -1302,6 +1302,63 @@ void main() {
           ],
         );
 
+        // On web the page regaining focus re-reads the session after a check
+        // that failed (#552), so the check's answer can come through here.
+        blocTest<AuthBloc, AuthBlocState>(
+          'a provider-return failure at startup outlives a check that failed, '
+          'for the repository unauthenticated that answers it',
+          build: () {
+            when(() => mockRepo.getSession())
+                .thenThrow(const AuthNetworkException(message: 'offline'));
+            when(() => mockRepo.restoreCachedSession())
+                .thenAnswer((_) async => null);
+            when(() => mockRepo.takeProviderSignInReturn()).thenReturn(
+              const AuthProviderSignInException(
+                ProviderSignInFailureReason.accountNotLinked,
+              ),
+            );
+            return AuthBloc(authRepository: mockRepo);
+          },
+          act: (b) async {
+            b.add(const AuthSessionCheckRequested());
+            await pumpEventQueue();
+            repoStates.add(const AuthStateUnauthenticated());
+          },
+          expect: () => [
+            const AuthSessionCheckInProgress(),
+            const AuthSessionCheckFailed(
+              kind: SessionCheckFailureKind.unreachable,
+            ),
+            const AuthFailureProviderSignIn(
+              ProviderSignInFailureReason.accountNotLinked,
+            ),
+          ],
+        );
+
+        blocTest<AuthBloc, AuthBlocState>(
+          'a check that failed is answered by the session the repository '
+          'finds later (#552)',
+          build: () {
+            when(() => mockRepo.getSession())
+                .thenThrow(const AuthNetworkException(message: 'offline'));
+            when(() => mockRepo.restoreCachedSession())
+                .thenAnswer((_) async => null);
+            return AuthBloc(authRepository: mockRepo);
+          },
+          act: (b) async {
+            b.add(const AuthSessionCheckRequested());
+            await pumpEventQueue();
+            repoStates.add(AuthStateAuthenticated(session: testAuthResponse()));
+          },
+          expect: () => [
+            const AuthSessionCheckInProgress(),
+            const AuthSessionCheckFailed(
+              kind: SessionCheckFailureKind.unreachable,
+            ),
+            AuthAuthenticated(session: testAuthResponse()),
+          ],
+        );
+
         blocTest<AuthBloc, AuthBlocState>(
           'sign-out from a failure state still flips it',
           build: () {

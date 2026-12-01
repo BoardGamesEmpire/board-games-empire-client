@@ -70,11 +70,13 @@ Response<String> _noSession() => Response(
 Response<String> _ok() =>
     Response(statusCode: 200, requestOptions: RequestOptions());
 
-/// The two entry points another tab's broadcast drives (#432).
+/// The two entry points another tab's broadcast drives (#432), what this tab
+/// announces to the others, and what the session monitor reads with and
+/// waits on (#552).
 ///
 /// Every tab holds its own copy of this repository over one shared cookie.
 /// A sign-out or sign-in in one tab reaches the others only as a broadcast,
-/// and these are what a receiving tab does with it.
+/// and the entry points are what a receiving tab does with it.
 void main() {
   late MockDio dio;
   late WebAuthRepositoryImpl repo;
@@ -92,6 +94,11 @@ void main() {
     when(() => dio.get<String>(_kSession, options: any(named: 'options')))
         .thenAnswer((_) async => _sessionFor(userId));
   }
+
+  DioException unreachable() => DioException(
+    type: DioExceptionType.connectionError,
+    requestOptions: RequestOptions(path: _kSession),
+  );
 
   void stubSignIn(Response<String> grant) {
     when(
@@ -488,6 +495,195 @@ void main() {
     );
   });
 
+  // What the session monitor holds its own reads back on (#552).
+  group('sessionReadPending', () {
+    /// How often [WebAuthRepositoryImpl.sessionReadsSettled] fired, once the
+    /// event queue has run.
+    late int settled;
+
+    setUp(() {
+      settled = 0;
+      repo.sessionReadsSettled.listen((_) => settled += 1);
+    });
+
+    test('is true before any read, and false once the first settled', () async {
+      expect(repo.sessionReadPending, isTrue);
+
+      stubSession('user-a');
+      await repo.getSession();
+
+      expect(repo.sessionReadPending, isFalse);
+    });
+
+    test('is false once a first read has failed', () async {
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenThrow(unreachable());
+
+      await expectLater(
+        repo.getSession(),
+        throwsA(isA<AuthNetworkException>()),
+      );
+
+      expect(repo.sessionReadPending, isFalse);
+    });
+
+    test('is true while one of two overlapping reads is out, and the settle '
+        'fires once, after both', () async {
+      final first = Completer<Response<String>>();
+      final second = Completer<Response<String>>();
+      final answers = [first.future, second.future];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+
+      final reads = [repo.getSession(), repo.getSession()];
+      second.complete(_sessionFor('user-a'));
+      await reads[1];
+      await pumpEventQueue();
+      expect(repo.sessionReadPending, isTrue);
+      expect(settled, 0);
+
+      first.complete(_sessionFor('user-a'));
+      await reads[0];
+      await pumpEventQueue();
+      expect(repo.sessionReadPending, isFalse);
+      expect(settled, 1);
+    });
+
+    test('a later read makes it true again until that read settles', () async {
+      stubSession('user-a');
+      await repo.getSession();
+      final later = Completer<Response<String>>();
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => later.future);
+
+      final reading = repo.getSession();
+      expect(repo.sessionReadPending, isTrue);
+      later.complete(_sessionFor('user-a'));
+      await reading;
+
+      expect(repo.sessionReadPending, isFalse);
+    });
+
+    test('the settle fires once for a read that throws', () async {
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenThrow(unreachable());
+
+      await expectLater(
+        repo.getSession(),
+        throwsA(isA<AuthNetworkException>()),
+      );
+      await pumpEventQueue();
+
+      expect(settled, 1);
+    });
+
+    test('the settle fires once for a read the latch refuses', () async {
+      repo.signedOutInAnotherTab();
+
+      expect(await repo.getSession(), isNull);
+      await pumpEventQueue();
+
+      verifyNever(() => dio.get<String>(any(), options: any(named: 'options')));
+      expect(settled, 1);
+      expect(repo.sessionReadPending, isFalse);
+    });
+
+    // `AuthBloc` awaits the startup check's read, and what the settle starts
+    // must not overtake the state the check lands on.
+    test('whoever awaited a read hears how it ended before the settle, '
+        'answered, failed or refused', () async {
+      final order = <String>[];
+      repo.sessionReadsSettled.listen((_) => order.add('settled'));
+      final answered = Completer<Response<String>>();
+      final failed = Completer<Response<String>>();
+      final answers = [answered.future, failed.future];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+      Future<void> read() async {
+        try {
+          final session = await repo.getSession();
+          order.add(session == null ? 'refused' : 'answered');
+        } on AuthNetworkException {
+          order.add('failed');
+        }
+      }
+
+      final first = read();
+      answered.complete(_sessionFor('user-a'));
+      await first;
+      await pumpEventQueue();
+      final second = read();
+      failed.completeError(unreachable());
+      await second;
+      await pumpEventQueue();
+      repo.signedOutInAnotherTab();
+      await read();
+      await pumpEventQueue();
+
+      expect(order, [
+        'answered',
+        'settled',
+        'failed',
+        'settled',
+        'refused',
+        'settled',
+      ]);
+    });
+
+    // `AuthBloc` bounds the check by a budget when a session is cached.
+    test('a caller that bounds its wait hears how the read ended before the '
+        'settle too', () async {
+      final order = <String>[];
+      repo.sessionReadsSettled.listen((_) => order.add('settled'));
+      final out = Completer<Response<String>>();
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => out.future);
+      Future<void> read() async {
+        await repo.getSession().timeout(const Duration(seconds: 4));
+        order.add('answered');
+      }
+
+      final reading = read();
+      out.complete(_sessionFor('user-a'));
+      await reading;
+      await pumpEventQueue();
+
+      expect(order, ['answered', 'settled']);
+    });
+
+    test('rereadSession counts as no read', () async {
+      stubSession('user-a');
+      await repo.getSession();
+      await pumpEventQueue();
+      final reread = Completer<Response<String>>();
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => reread.future);
+
+      final rereading = repo.rereadSession();
+      expect(repo.sessionReadPending, isFalse);
+      reread.complete(_sessionFor('user-a'));
+      await rereading;
+      await pumpEventQueue();
+
+      expect(settled, 1);
+    });
+
+    test('a read that settles after dispose answers as it would have, and '
+        'fires nothing', () async {
+      final out = Completer<Response<String>>();
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => out.future);
+
+      final reading = repo.getSession();
+      await repo.onDispose();
+      out.complete(_sessionFor('user-a'));
+
+      expect((await reading)?.user.id, 'user-a');
+      await pumpEventQueue();
+      expect(settled, 0);
+    });
+  });
+
   group('localChanges', () {
     test('a sign-out here is announced before its revocation resolves, so '
         'other tabs stop presenting the session at once', () async {
@@ -696,6 +892,29 @@ void main() {
       await returned.getSession();
       await pumpEventQueue();
 
+      expect(announced, [SessionChange.signedIn]);
+    });
+
+    // After a check that failed, the read that finds the session can be the
+    // session monitor's (#552).
+    test('a re-read after a check that failed announces the session it '
+        'finds, once', () async {
+      final returned = returnedTo(const WebProviderSignInReturn());
+      final announced = announcedBy(returned);
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenThrow(unreachable());
+      await expectLater(
+        returned.getSession(),
+        throwsA(isA<AuthNetworkException>()),
+      );
+
+      stubSession('user-a');
+      await returned.rereadSession();
+      await pumpEventQueue();
+      expect(announced, [SessionChange.signedIn]);
+
+      await returned.getSession();
+      await pumpEventQueue();
       expect(announced, [SessionChange.signedIn]);
     });
 

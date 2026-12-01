@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart'
-    show AuthState, AuthStateAuthenticated, AuthStateUnknown;
+    show AuthStateAuthenticated, AuthStateUnknown;
 import 'package:observability/observability.dart';
 
 import 'package:web_network/src/auth/session_channel.dart';
@@ -56,7 +56,7 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
       ..add(_channel.changes.listen(_onBroadcast))
       ..add(_repository.localChanges.listen(_channel.post))
       ..add(attention.listen((_) => _onAttention()))
-      ..add(_repository.watchAuthState().listen(_onAuthState));
+      ..add(_repository.sessionReadsSettled.listen((_) => _onReadsSettled()));
   }
 
   final WebAuthRepositoryImpl _repository;
@@ -71,23 +71,29 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
 
   /// Whether a read of the session finished since the last event, so the
   /// repository's state is the cookie's answer rather than an older one.
+  ///
+  /// A read that finishes while the repository has one of its own pending
+  /// ([WebAuthRepositoryImpl.sessionReadPending]) does not count. That one may
+  /// have left before the event, and its older answer land afterwards (#552).
   bool _verified = false;
 
   /// The read every caller of the current epoch shares.
   Future<void>? _inFlight;
   int _inFlightEpoch = -1;
 
-  /// Whether a sign-in broadcast arrived during the startup check, which
-  /// then owes a read once it has decided.
+  /// Whether an event is owed a read, to be paid once the session reads out
+  /// have settled ([_onReadsSettled]).
   bool _rereadOwed = false;
 
   /// Whether the cookie is [userId]'s, by the repository's state once a read
   /// since the last event has settled it.
   ///
   /// Calls made together share one read, and the answer holds until the
-  /// page regains attention or a broadcast arrives. This tab's own sign-in
-  /// and sign-out need no read: they set the repository's state from the
-  /// cookie they changed.
+  /// page regains attention or a broadcast arrives. One given while the
+  /// repository has a session read of its own pending is not held at all, and
+  /// the next call reads again ([_verified]). This tab's own sign-in and
+  /// sign-out need no read: they set the repository's state from the cookie
+  /// they changed.
   ///
   /// It waits one task before looking. The rehydrate trigger hears focus
   /// through Flutter's lifecycle and this class through its own listener,
@@ -153,7 +159,7 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
       await previous.then<void>((_) {}, onError: (Object _) {});
     }
     await _repository.rereadSession();
-    if (epoch == _epoch) _verified = true;
+    if (epoch == _epoch && !_repository.sessionReadPending) _verified = true;
   }
 
   void _onBroadcast(SessionChange change) {
@@ -163,14 +169,7 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
         _repository.signedOutInAnotherTab();
       case SessionChange.signedIn:
         _repository.signedInInAnotherTab();
-        // The startup check's read may have left before the other tab's
-        // cookie existed, so its answer can be the old one. Read again once
-        // it has decided ([_onAuthState]).
-        if (_repository.currentAuthState is AuthStateUnknown) {
-          _rereadOwed = true;
-        } else {
-          unawaited(_rereadAfterEvent());
-        }
+        unawaited(_rereadAfterEvent());
     }
   }
 
@@ -178,56 +177,57 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   // the visibilitychange and focus of one return into one. A read still out
   // from an earlier return may have left before the cookie changed, so it
   // cannot answer for this one.
+  //
+  // Except the startup check's, still to decide: that read is fresh enough
+  // for a return to the page, so it is owed no other.
   void _onAttention() {
     _invalidate();
+    if (_repository.sessionReadPending &&
+        _repository.currentAuthState is AuthStateUnknown) {
+      return;
+    }
     unawaited(_rereadAfterEvent());
   }
 
-  /// Pays the read a sign-in broadcast during the startup check owed, once
-  /// the check has decided.
+  /// Pays the read an event was owed, now that the session reads out have
+  /// settled, failed or not.
   ///
-  /// The repository decides inside the check's own read, a moment before
-  /// the bloc's check emits. The read this starts is a round trip later,
-  /// by which time the bloc mirrors the repository again.
-  void _onAuthState(AuthState state) {
-    if (!_rereadOwed || state is AuthStateUnknown) return;
+  /// Whoever asked for those reads has heard how they ended by now
+  /// ([WebAuthRepositoryImpl.sessionReadsSettled]), and the read this starts
+  /// is a round trip later. A startup check that failed still has to ask for
+  /// a cached session, which on web answers at once
+  /// ([WebAuthRepositoryImpl.restoreCachedSession], until #144). So the check
+  /// has ended by the time this read lands, and the bloc mirrors the
+  /// repository again. A slower restore would need the settle to wait for it.
+  ///
+  /// A read that then fails is not owed again: the next event reads.
+  void _onReadsSettled() {
+    if (!_rereadOwed) return;
     _rereadOwed = false;
     unawaited(_rereadAfterEvent());
   }
 
   /// Re-reads the session, which moves the repository to whatever the cookie
-  /// now says.
+  /// now says, or owes that read while the repository has one of its own
+  /// pending ([WebAuthRepositoryImpl.sessionReadPending]).
   ///
-  /// Not while the startup check is still deciding (the repository still
-  /// unknown). `AuthBloc` ignores the repository until that check ends, so
-  /// a read landing first would move the repository and leave the bloc
-  /// behind, and nothing would bring them back together. A sign-in
-  /// broadcast is read again once the check has decided; for focus, the
-  /// check's own read is fresh enough.
+  /// That read may be the startup check's. `AuthBloc` ignores the repository
+  /// until that check ends, so a read landing first would move the
+  /// repository and leave the bloc behind, and nothing would bring them back
+  /// together. The check's own answer cannot stand in for this one: it may
+  /// have left before the event's cookie existed.
   ///
-  /// Known gap: a startup check that fails (the server unreachable) leaves
-  /// the repository unknown, so this skips every read from then on and a
-  /// read owed in [_onBroadcast] is never paid. The tab stays on the failed
-  /// startup screen over another tab's sign-in until the user presses Retry
-  /// or reloads, both of which read the cookie. `AuthBloc` does mirror the
-  /// repository again after the failure, so the guard is wider than it needs
-  /// to be. A possible fix: have the repository expose the startup check's
-  /// read while it is out, hold off only while it is, and pay an owed read
-  /// when it completes, failed or not. Mind the moment before the bloc has
-  /// asked for that read at all.
-  ///
-  /// The same guard has a second face: unknown is not the only state the
-  /// check can be running in. A sign-out broadcast while its read is out
-  /// moves the repository to unauthenticated, so a sign-in broadcast after it
-  /// reads at once instead of owing the read. `AuthBloc` ignores that answer
-  /// during the check, and the check's own read, superseded by the sign-out,
-  /// then ends it unauthenticated. The tab shows the sign-in form over another
-  /// tab's live session until its next focus read. The same fix covers it:
-  /// hold off while the check's read is out, whatever the state says.
+  /// A check the user asks for again can still start while this read is out.
+  /// This read is then owed once more, for the bloc to hear should that
+  /// check fail.
   Future<void> _rereadAfterEvent() async {
-    if (_repository.currentAuthState is AuthStateUnknown) return;
+    if (_repository.sessionReadPending) {
+      _rereadOwed = true;
+      return;
+    }
     try {
       await _sharedRead();
+      if (_repository.sessionReadPending) _rereadOwed = true;
     } on Object catch (error) {
       _log.warn(
         'Could not re-read the session; this tab keeps its current state',

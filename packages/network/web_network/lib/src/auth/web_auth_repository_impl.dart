@@ -131,18 +131,20 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// the page came back to is one the other tabs already know.
   ///
   /// The server set the cookie on its own callback, before this page loaded,
-  /// so no grant here saw it and nothing announced it. The first [getSession]
-  /// that answers settles it. One that finds a session announces
-  /// [SessionChange.signedIn], once. One that finds none drops it: a session
-  /// found later belongs to a newer sign-in, which announces itself. A read
-  /// that cannot be answered leaves it for the next one.
+  /// so no grant here saw it and nothing announced it. The first session read
+  /// that answers settles it ([_settleProviderReturn]). One that finds a
+  /// session announces [SessionChange.signedIn], once. One that finds none
+  /// drops it: a session found later belongs to a newer sign-in, which
+  /// announces itself. A read that cannot be answered leaves it for the next
+  /// one.
   ///
   /// Dropped as well when the cookie changes before a read has answered:
   /// this tab's own grant announces itself ([_reconcileCredentialGrant]), and
   /// another tab's sign-in is never announced back ([signedInInAnotherTab]).
   ///
-  /// On [getSession] alone, because that is the startup check's read, and the
-  /// session monitor's reads wait for the startup check to decide.
+  /// Settled by [getSession], the startup check's read, and by
+  /// [rereadSession]: after a check that failed, the next read can be the
+  /// session monitor's (#552).
   bool _providerReturnUnannounced = false;
 
   /// Behind [localChanges]. Asynchronous, unlike [_stateController]: a
@@ -150,6 +152,17 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// synchronous prologue, which is ordered with care.
   final StreamController<SessionChange> _localChanges =
       StreamController<SessionChange>.broadcast();
+
+  /// How many [getSession] calls are out (#552).
+  int _sessionReadsOut = 0;
+
+  /// Whether a [getSession] has settled yet, however it ended (#552).
+  bool _sessionReadHasSettled = false;
+
+  /// Behind [sessionReadsSettled]. Asynchronous, unlike [_stateController]:
+  /// whoever awaited the read has to hear before a listener here does.
+  final StreamController<void> _readsSettledController =
+      StreamController<void>.broadcast();
 
   /// The JSON decode behind [decodeAuthBody]. Always `decodeJsonBody` in
   /// production; injectable for the same reason as the native twin's — the
@@ -344,6 +357,27 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// What another tab did is never announced back.
   Stream<SessionChange> get localChanges => _localChanges.stream;
 
+  /// Whether a [getSession] is out, or none has settled yet (#552).
+  ///
+  /// `AuthBloc` ignores this repository while its startup check runs, and
+  /// this class cannot tell that check's read from any other, a Retry's or a
+  /// 401's. So the session monitor holds its own reads back while any is
+  /// out. It holds them back before the first, too: the bloc has yet to ask
+  /// for it.
+  ///
+  /// [rereadSession], the monitor's own read, does not count. Neither does
+  /// the read that settles a credential grant or a late revocation, which
+  /// no startup check waits for.
+  bool get sessionReadPending =>
+      !_sessionReadHasSettled || _sessionReadsOut > 0;
+
+  /// Fires when the last [getSession] out settles, whether it answered,
+  /// threw or was refused (#552). Reads that overlap settle once, together.
+  ///
+  /// Whoever awaited the last of them hears how it ended first, so a read
+  /// this starts lands after the state they drew from it.
+  Stream<void> get sessionReadsSettled => _readsSettledController.stream;
+
   @override
   Future<AuthResponse> signIn({
     required String email,
@@ -402,16 +436,27 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   }
 
   @override
-  Future<AuthResponse?> getSession() async {
+  Future<AuthResponse?> getSession() {
+    _sessionReadsOut += 1;
+    // Not a `finally` inside the read: a refused read's caller would hear
+    // after [sessionReadsSettled] fired.
+    return _readSession().whenComplete(_onSessionReadSettled);
+  }
+
+  Future<AuthResponse?> _readSession() async {
     if (_refusingSessionReads()) return null;
     final session = await _getSessionUnlatched();
-
-    // A read that threw never gets here, and leaves the announcement owed.
-    if (_providerReturnUnannounced) {
-      _providerReturnUnannounced = false;
-      if (session != null) _announce(SessionChange.signedIn);
-    }
+    _settleProviderReturn(session);
     return session;
+  }
+
+  void _onSessionReadSettled() {
+    _sessionReadsOut -= 1;
+    _sessionReadHasSettled = true;
+    // A read can outlive this repository.
+    if (_sessionReadsOut == 0 && !_readsSettledController.isClosed) {
+      _readsSettledController.add(null);
+    }
   }
 
   /// Re-reads the session for `WebSessionMonitor`, which moves this
@@ -424,10 +469,21 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// emitting it would sign the user out of the session they just created.
   /// [getSession] has no such checkpoint because its callers read its
   /// answer, and a discarded read answers null, which they would take for
-  /// "no session". Nothing reads this one's answer.
+  /// "no session". Only [_settleProviderReturn] reads this one's, and a grant
+  /// that discards a read has settled that already.
   Future<void> rereadSession() async {
     if (_refusingSessionReads()) return;
-    await _getSessionUnlatched(grantsAtEntry: _credentialGrants);
+    _settleProviderReturn(
+      await _getSessionUnlatched(grantsAtEntry: _credentialGrants),
+    );
+  }
+
+  /// Settles what [_providerReturnUnannounced] owes, by what a session read
+  /// found. A read that threw never gets here, and leaves it owed.
+  void _settleProviderReturn(AuthResponse? session) {
+    if (!_providerReturnUnannounced) return;
+    _providerReturnUnannounced = false;
+    if (session != null) _announce(SessionChange.signedIn);
   }
 
   /// Whether a session read must not be asked for at all just now, which is
@@ -2014,13 +2070,14 @@ class WebAuthRepositoryImpl implements AuthRepository, Disposable {
   /// requests, as #877 does, still gives each file its own getter.
   static Options get _plainBody => Options(responseType: ResponseType.plain);
 
-  /// Tears down auth-state streaming and [localChanges]. Does not close the
-  /// injected [Dio] — that is a shared per-server resource owned and disposed
-  /// by the container.
+  /// Tears down auth-state streaming, [localChanges] and
+  /// [sessionReadsSettled]. Does not close the injected [Dio] — that is a
+  /// shared per-server resource owned and disposed by the container.
   @override
   Future<void> onDispose() async {
     await _stateController.close();
     await _localChanges.close();
+    await _readsSettledController.close();
   }
 }
 

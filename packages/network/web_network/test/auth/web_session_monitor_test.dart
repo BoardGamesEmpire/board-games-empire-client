@@ -50,14 +50,6 @@ Response<String> _noSession() => Response(
   requestOptions: RequestOptions(),
 );
 
-/// The web session monitor (#432): what a tab does when another tab signs in
-/// or out, when the page regains attention, and when work asks whose session
-/// it is about to send as.
-///
-/// Driven against the real repository over a mocked Dio, because the
-/// behaviour that matters is the repository's — whether a read is refused,
-/// whose session it adopts — and a fake repository would assert the
-/// monitor against the author's model of it.
 /// Matches an authenticated state for [userId].
 Matcher isSessionOf(String userId) => isA<AuthStateAuthenticated>().having(
   (s) => s.session.user.id,
@@ -65,6 +57,15 @@ Matcher isSessionOf(String userId) => isA<AuthStateAuthenticated>().having(
   userId,
 );
 
+/// The web session monitor (#432): what a tab does when another tab signs in
+/// or out, when the page regains attention, and when work asks whose session
+/// it is about to send as, with any of these heard while the repository has
+/// a session read of its own out (#552).
+///
+/// Driven against the real repository over a mocked Dio, because the
+/// behaviour that matters is the repository's — whether a read is refused,
+/// whose session it adopts — and a fake repository would assert the
+/// monitor against the author's model of it.
 void main() {
   late MockDio dio;
   late WebAuthRepositoryImpl repo;
@@ -95,6 +96,16 @@ void main() {
   void stubSession(String userId) {
     when(() => dio.get<String>(_kSession, options: any(named: 'options')))
         .thenAnswer((_) async => _sessionFor(userId));
+  }
+
+  DioException unreachable() => DioException(
+    type: DioExceptionType.connectionError,
+    requestOptions: RequestOptions(),
+  );
+
+  void failSessionRead() {
+    when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+        .thenThrow(unreachable());
   }
 
   Future<void> signedInAs(String userId) async {
@@ -274,6 +285,86 @@ void main() {
           .called(1);
     });
 
+    test('after a startup check that failed, re-reads the cookie', () async {
+      failSessionRead();
+      await expectLater(
+        repo.getSession(),
+        throwsA(isA<AuthNetworkException>()),
+      );
+
+      stubSession('user-a');
+      attention.add(null);
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, isSessionOf('user-a'));
+    });
+
+    test(
+      'an attention event while a later session read is out is read once it '
+      'settles',
+      () async {
+        await signedInAs('user-a');
+        final later = Completer<Response<String>>();
+        final answers = [later.future, Future.value(_sessionFor('user-b'))];
+        when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+            .thenAnswer((_) => answers.removeAt(0));
+
+        final reading = repo.getSession();
+        attention.add(null);
+        await pumpEventQueue();
+        verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+            .called(1);
+
+        later.complete(_sessionFor('user-a'));
+        await reading;
+        await pumpEventQueue();
+
+        verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+            .called(1);
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+      },
+    );
+
+    // A click on Retry brings the page back too, so this read and the check
+    // Retry starts are out together. The bloc ignores the repository while
+    // the check runs, so if the check then fails, only another read tells
+    // it what this one found.
+    test('a re-read that lands while a later check is out is read again once '
+        'the check has failed', () async {
+      failSessionRead();
+      await expectLater(
+        repo.getSession(),
+        throwsA(isA<AuthNetworkException>()),
+      );
+      final reread = Completer<Response<String>>();
+      final check = Completer<Response<String>>();
+      final answers = [
+        reread.future,
+        check.future,
+        Future.value(_sessionFor('user-a')),
+      ];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+
+      attention.add(null);
+      await pumpEventQueue();
+      final failed = expectLater(
+        repo.getSession(),
+        throwsA(isA<AuthNetworkException>()),
+      );
+      reread.complete(_sessionFor('user-a'));
+      await pumpEventQueue();
+
+      final afterCheck = <AuthState>[];
+      final subscription = repo.watchAuthState().skip(1).listen(afterCheck.add);
+      addTearDown(subscription.cancel);
+      check.completeError(unreachable());
+      await failed;
+      await pumpEventQueue();
+
+      expect(afterCheck, [isSessionOf('user-a')]);
+    });
+
     // Each event is a separate return to the page; the bindings fold the
     // focus and visibilitychange of one return into one. The cookie can
     // change between two returns with no broadcast, from a build of the app
@@ -356,6 +447,149 @@ void main() {
       await repo.getSession();
       await pumpEventQueue();
 
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+
+    test('a sign-in during a startup check that then fails is read once it '
+        'has failed', () async {
+      final check = Completer<Response<String>>();
+      final answers = [check.future, Future.value(_sessionFor('user-b'))];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+
+      final failed = expectLater(
+        repo.getSession(),
+        throwsA(isA<AuthNetworkException>()),
+      );
+      channel.deliver(SessionChange.signedIn);
+      await pumpEventQueue();
+      check.completeError(unreachable());
+      await failed;
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+
+    test(
+      'a sign-in after a startup check that failed is read at once',
+      () async {
+        failSessionRead();
+        await expectLater(
+          repo.getSession(),
+          throwsA(isA<AuthNetworkException>()),
+        );
+
+        stubSession('user-b');
+        channel.deliver(SessionChange.signedIn);
+        await pumpEventQueue();
+
+        expect(repo.currentAuthState, isSessionOf('user-b'));
+      },
+    );
+
+    // The sign-out moves the repository to unauthenticated, so the state no
+    // longer says that the check is running. Its answer, overtaken by the
+    // sign-out, is discarded.
+    test('a sign-out then a sign-in during the startup check ends on the new '
+        'session', () async {
+      final check = Completer<Response<String>>();
+      final answers = [check.future, Future.value(_sessionFor('user-b'))];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+
+      final checking = repo.getSession();
+      channel
+        ..deliver(SessionChange.signedOut)
+        ..deliver(SessionChange.signedIn);
+      await pumpEventQueue();
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(1);
+
+      check.complete(_sessionFor('user-a'));
+      expect(await checking, isNull);
+      await pumpEventQueue();
+
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+
+    test('two sign-ins during one check owe one read', () async {
+      final check = Completer<Response<String>>();
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => check.future);
+
+      final checking = repo.getSession();
+      channel
+        ..deliver(SessionChange.signedIn)
+        ..deliver(SessionChange.signedIn);
+      await pumpEventQueue();
+      check.complete(_sessionFor('user-a'));
+      await checking;
+      await pumpEventQueue();
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(2);
+
+      // Paid, so a later read owes nothing.
+      await repo.getSession();
+      await pumpEventQueue();
+      verify(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .called(1);
+    });
+
+    // The read still out left under the old cookie, and can land after the
+    // confirmation's own read of the new one. It then puts the old user back
+    // until the read it owes has answered.
+    test('a confirmation given while a session read is out does not outlive '
+        "that read's older answer", () async {
+      await signedInAs('user-a');
+      final later = Completer<Response<String>>();
+      final owed = Completer<Response<String>>();
+      final answers = [
+        later.future,
+        Future.value(_sessionFor('user-b')),
+        owed.future,
+      ];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer((_) => answers.removeAt(0));
+
+      final reading = repo.getSession();
+      channel.deliver(SessionChange.signedIn);
+      expect(await monitor.confirm('user-b'), SessionConfirmation.confirmed);
+
+      later.complete(_sessionFor('user-a'));
+      await reading;
+      final confirming = monitor.confirm('user-a');
+      await pumpEventQueue();
+      owed.complete(_sessionFor('user-b'));
+
+      expect(await confirming, SessionConfirmation.notThisUser);
+      expect(repo.currentAuthState, isSessionOf('user-b'));
+    });
+
+    test('a confirmation given while two session reads are out does not '
+        'outlive the older answer of the first to settle', () async {
+      await signedInAs('user-a');
+      final first = Completer<Response<String>>();
+      final second = Completer<Response<String>>();
+      final answers = [first.future, second.future];
+      when(() => dio.get<String>(_kSession, options: any(named: 'options')))
+          .thenAnswer(
+            (_) => answers.isEmpty
+                ? Future.value(_sessionFor('user-b'))
+                : answers.removeAt(0),
+          );
+
+      final reads = [repo.getSession(), repo.getSession()];
+      channel.deliver(SessionChange.signedIn);
+      expect(await monitor.confirm('user-b'), SessionConfirmation.confirmed);
+
+      first.complete(_sessionFor('user-a'));
+      await reads[0];
+      expect(repo.currentAuthState, isSessionOf('user-a'));
+      expect(await monitor.confirm('user-a'), SessionConfirmation.notThisUser);
+
+      second.complete(_sessionFor('user-a'));
+      await reads[1];
+      await pumpEventQueue();
       expect(repo.currentAuthState, isSessionOf('user-b'));
     });
 

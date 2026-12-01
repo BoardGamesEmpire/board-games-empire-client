@@ -139,9 +139,9 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
     on<AuthFailureCleared>(_onFailureCleared);
 
     // Mirror repository-level state changes into the bloc stream: a session
-    // read that found the session over, the sync drain's revalidation after
-    // a 401, and on web another tab's sign-in or sign-out (#432). No
-    // interceptor reports a data request's 401 here; that gap is #484.
+    // read that found the session over, such as the one a data request's 401
+    // asks for (#484), and on web what another tab did to the shared cookie:
+    // a sign-in or a sign-out (#432), or a revocation that deleted it (#552).
     _authStateSubscription = _authRepository.watchAuthState().listen(
       (repoState) => add(AuthRepositoryStateChanged(repoState)),
     );
@@ -305,7 +305,8 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
     }
   }
 
-  /// What a startup check that found no session lands on (#583).
+  /// What a startup check that found no session lands on (#583), and the
+  /// failed-check screen once a later read finds none (#552).
   ///
   /// On web a provider sign-in finishes on a fresh page load, so a refusal
   /// arrives here as a pending return rather than from the handler.
@@ -685,7 +686,12 @@ class AuthBloc extends Bloc<AuthEvent, AuthBlocState> {
       case AuthStateUnauthenticated()
           when _grantInFlight && state is AuthLoading:
         break;
-      // By TYPE, unlike the case above; see [_mirrorUnauthenticated].
+      // The answer a failed startup check never got: on web the session is
+      // read again when the page regains focus or another tab signs in
+      // (#552). It lands where the check would have.
+      case AuthStateUnauthenticated() when state is AuthSessionCheckFailed:
+        emit(_noSessionState());
+      // By TYPE, unlike the authenticated case; see [_mirrorUnauthenticated].
       case AuthStateUnauthenticated():
         _mirrorUnauthenticated(emit);
       case AuthStateUnknown():
