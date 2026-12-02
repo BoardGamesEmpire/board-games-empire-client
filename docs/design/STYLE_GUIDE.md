@@ -304,7 +304,8 @@ bar or rail rather than leaving it live. `showBgeDialog` and `showBgePopup` do
 so already. `showModalBottomSheet` does not: under the shell it opens inside
 the page area, beside the bar, unless told `useRootNavigator: true` (#414).
 Its route is unnamed on iOS and macOS too, so no feature calls it: a sheet
-opens through `showBgePopup` (#762).
+opens through `showBgePopup`, and the design-system enforcement test fails a
+raw one outside `packages/ui` (#762).
 
 A `showBgePopup` pop-up is a sheet in a compact window and a dialog in a
 wider one, and it is redrawn as the other, at once and with its content's
@@ -1132,8 +1133,11 @@ legible body text on every surface role.
 - [ ] A top-level screen is a destination of the navigation shell or an entry
       of its menu, not only a button on another page, and its route wraps its
       page in `BgeTopLevelRoute` (#611)
-- [ ] A bottom sheet passes `useRootNavigator: true`, so its barrier covers
-      the bar or rail
+- [ ] A dialog opens through `showBgeDialog`, whose `AlertDialog` passes the
+      same `semanticLabel`, and a sheet or pop-up through `showBgePopup`. Both
+      go on the root navigator, over the shell's bar or rail (#414). The
+      enforcement test fails a raw `showDialog`, a raw `showModalBottomSheet`
+      or an `AlertDialog` without `semanticLabel` outside `packages/ui` (#762)
 - [ ] A list surface passes `semanticChildCount` — the count it currently
       holds, grown as pages arrive, never left null on a known list
 - [ ] A list whose rows can leave or move is a `BgeKeyedSliverList`, keyed by

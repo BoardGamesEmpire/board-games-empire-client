@@ -58,7 +58,8 @@ void main() {
             '  radii      -> BgeTokens.of(context).radiusMd\n'
             '  type       -> Theme.of(context).textTheme.<role>\n'
             '  widths     -> BgeTokens.of(context).contentMaxWidth\n'
-            '  sheets     -> showModalBottomSheet(useRootNavigator: true, …)\n'
+            '  dialogs    -> showBgeDialog(…)\n'
+            '  sheets     -> showBgePopup(…)\n'
             '  snack bars -> messenger.replaceSnackBar(message)\n\n'
             'If one is genuinely correct, add it to _allowlist in\n'
             'test/design_system_enforcement_test.dart WITH A REASON.\n',
@@ -110,12 +111,6 @@ void main() {
         // radius / width
         'BorderRadius.circular(12)': 'radius',
         'BoxConstraints(maxWidth: 480)': 'width',
-        // A sheet on the nearest navigator opens beside the navigation
-        // shell's bar or rail, which stay live under it (#414).
-        'showModalBottomSheet(context: context, builder: build)': 'root-modal',
-        'showModalBottomSheet<void>(context: context, '
-                'useRootNavigator: false, builder: (_) => f(x))':
-            'root-modal',
         // snackbar — bare, dotted and cascaded calls all queue, and so does
         // a tear-off once it is called
         'messenger.showSnackBar(SnackBar(content: Text(m)))': 'snackbar',
@@ -148,6 +143,33 @@ void main() {
         // The shared extended FAB carries the ring (#760).
         'FloatingActionButton.extended(onPressed: f, label: Text(l))':
             'raw-extended-fab',
+        // A raw dialog or sheet is unnamed on some platform, and ignores
+        // reduced motion; both go through the shared openers (#762).
+        'showDialog<bool>(context: c, builder: b)': 'raw-dialog',
+        'showModalBottomSheet(context: c, builder: b)': 'raw-modal-sheet',
+        // Neither a type argument nor the root-navigator flag excuses one.
+        'showModalBottomSheet<void>(builder: (_) => f(x), '
+                'useRootNavigator: true)':
+            'raw-modal-sheet',
+        // A type argument that nests another ends at its own `>>`.
+        'showModalBottomSheet<Set<String>>(context: c, builder: b)':
+            'raw-modal-sheet',
+        'showDialog<Map<String, int>>(context: c, builder: b)': 'raw-dialog',
+        // Every raw dialog opener, not only `showDialog`.
+        'showAdaptiveDialog<bool>(context: c, builder: b)': 'raw-dialog',
+        'showGeneralDialog(context: c, pageBuilder: p)': 'raw-dialog',
+        'showCupertinoDialog<void>(context: c, builder: b)': 'raw-dialog',
+        // An `AlertDialog` names its own route natively, so it passes the
+        // same `semanticLabel` as `showBgeDialog` does (#762).
+        'AlertDialog(title: t, actions: a)': 'alert-without-label',
+        'AlertDialog.adaptive(title: t)': 'alert-without-label',
+        // A `semanticLabel` nested in an argument is not the dialog's own.
+        'AlertDialog(title: t, content: f(semanticLabel: l))':
+            'alert-without-label',
+        'AlertDialog(actions: [B(semanticLabel: l)], title: t)':
+            'alert-without-label',
+        // Nor is one inside a string.
+        "AlertDialog(title: Text('semanticLabel: x'))": 'alert-without-label',
       };
 
       const shouldNotFire = <String>[
@@ -177,8 +199,6 @@ void main() {
         // The one sanctioned type override: a token reference, not a literal.
         'copyWith(fontFamily: BgeTypography.monospaceFamily)',
         'TextStyle(fontSize: size, height: height)',
-        // The flag after a builder whose nested call ends in a `)`.
-        'showModalBottomSheet(builder: (_) => f(x), useRootNavigator: true)',
         // The helper, and the call that only clears. A commented-out raw call
         // is not a call.
         'messenger.replaceSnackBar(message)',
@@ -201,6 +221,19 @@ void main() {
         // A `//` in a string starts no comment, so the string's line keeps
         // the bracket that closes `Text`.
         '$_urlTileOpen      onFocusChange: row.onFocusChange,\n$_urlTileClose',
+        // The shared openers, and a doc line that names the raw ones. A
+        // comment is not a call.
+        'showBgeDialog(context, semanticLabel: l, builder: b)',
+        'showBgePopup(context, semanticLabel: l, builder: b)',
+        '/// [showDialog] opens one, and leaves the route current',
+        '// showModalBottomSheet(context: c, builder: b)',
+        // A dialog that passes its own `semanticLabel`, first or last, after
+        // an argument that spans lines and nests a call.
+        'AlertDialog(semanticLabel: l, title: t)',
+        'AlertDialog.adaptive(title: t, semanticLabel: l)',
+        'AlertDialog(\n  content: f(\n    a,\n  ),\n  semanticLabel: l,\n)',
+        // Names that only contain a dialog's.
+        'AlertDialogTheme(data: d, child: c)',
       ];
 
       shouldFire.forEach((source, ruleId) {
@@ -220,6 +253,25 @@ void main() {
             _scanSource(source).map((v) => v.rule.id),
             isEmpty,
             reason: '"$source" is the sanctioned form and must be legal',
+          );
+        });
+      }
+
+      // The shared opener builds on the raw route functions, and the alert
+      // it opens is the caller's, so these rules end at `packages/ui`.
+      for (final source in [
+        'showDialog<T>(context: c, builder: b)',
+        'showModalBottomSheet(context: c, builder: b)',
+        'AlertDialog(title: t)',
+      ]) {
+        test('allows $source inside packages/ui', () {
+          expect(
+            _scanSource(
+              source,
+              path: 'packages/ui/widgets/lib/src/popups/bge_dialog.dart',
+            ).map((v) => v.rule.id),
+            isEmpty,
+            reason: 'the shared popups wrap "$source" themselves',
           );
         });
       }
@@ -395,13 +447,6 @@ final List<_Rule> _rules = [
     RegExp(r'''\bfontSize:\s*\d|\bfontFamily:\s*['"]'''),
     'literal type (font size or family)',
   ),
-  // Reached only via `_scanRootModals`: the flag is an argument anywhere in
-  // a call whose builder nests calls of its own.
-  const _Rule(
-    'root-modal',
-    null,
-    'bottom sheet off the root navigator (pass useRootNavigator: true)',
-  ),
   // Queued bars replay stale outcomes, so every bar goes through
   // `replaceSnackBar`. The pattern catches bare, dotted and cascaded calls,
   // and a tear-off, which queues as surely once it is called.
@@ -425,11 +470,52 @@ final List<_Rule> _rules = [
     RegExp(r'\bFloatingActionButton\.extended\s*\('),
     'raw extended FAB, which has no focus ring (use BgeExtendedFab, #760)',
   ),
+  // Outside `packages/ui` only. `showBgeDialog` names the route for a screen
+  // reader and follows reduced motion; a raw opener, `showDialog` or one of
+  // its kin, leaves the web's dialog unnamed and fades in full.
+  _Rule(
+    'raw-dialog',
+    RegExp(
+      r'\b(?:showDialog|showAdaptiveDialog|showGeneralDialog|'
+      r'showCupertinoDialog)\s*(?:<[^(]*>)?\s*\(',
+    ),
+    'raw dialog opener, which leaves the dialog unnamed on the web and '
+        'ignores reduced motion (use showBgeDialog, #762)',
+  ),
+  // Outside `packages/ui` only. A raw sheet has two faults: its route is
+  // unnamed on iOS and macOS, and under the shell it can open on the nearest
+  // navigator, inside the page area, so the navigation bar or rail beside it
+  // stays live, tappable and read out while the sheet is up (#414).
+  // `showBgePopup` has both right: it names the route and goes on the root
+  // navigator.
+  _Rule(
+    'raw-modal-sheet',
+    RegExp(r'\bshowModalBottomSheet\s*(?:<[^(]*>)?\s*\('),
+    'raw showModalBottomSheet, whose route is unnamed on iOS and macOS (use '
+        'showBgePopup, #762)',
+  ),
+  // Outside `packages/ui` only, reached only via `_scanAlertsWithoutLabel`.
+  // An `AlertDialog` names its own route natively, "Alert" on Android or its
+  // title on macOS, so `showBgeDialog`'s label reaches a screen reader only
+  // through the `AlertDialog`'s own `semanticLabel`. Whether it passes one is
+  // an argument anywhere in a call whose children nest calls of their own.
+  const _Rule(
+    'alert-without-label',
+    null,
+    'AlertDialog without semanticLabel, which leaves its route named "Alert" '
+        'or by its title natively (pass the same label as showBgeDialog, #762)',
+  ),
 ];
 
 /// Rules that hold outside `packages/ui` only. The shared widgets there are
 /// built from the raw controls these rules flag.
-const Set<String> _outsideUiRules = {'tile-without-ring', 'raw-extended-fab'};
+const Set<String> _outsideUiRules = {
+  'tile-without-ring',
+  'raw-extended-fab',
+  'raw-dialog',
+  'raw-modal-sheet',
+  'alert-without-label',
+};
 
 class _Violation {
   _Violation(this.file, this.line, this.rule, this.text);
@@ -671,25 +757,27 @@ int _stringEnd(String source, int start) {
   return source.length;
 }
 
-/// Finds bottom sheets opened off the root navigator (#414).
+/// Finds alerts that don't pass their own `semanticLabel` (#762).
 ///
-/// Every signed-in page sits in the navigation shell's nested navigator, so
-/// a sheet on the nearest navigator opens in the page area alone, and the
-/// bar or rail beside it stays live, tappable and read out, while the sheet
-/// is up. `showDialog` and `showBgePopup` go on the root navigator by
-/// default; `showModalBottomSheet` has to be told.
-List<_Violation> _scanRootModals(String source) {
+/// A bare `AlertDialog` names its route natively, as "Alert" on Android or by
+/// its title on macOS, so the name a screen reader gets is the one on the
+/// `AlertDialog` itself, equal to `showBgeDialog`'s. The check is only that
+/// the alert passes a `semanticLabel` of its own, whatever it is: one nested
+/// in an argument, such as a child's, names that child.
+List<_Violation> _scanAlertsWithoutLabel(String source) {
   final found = <_Violation>[];
-  final rule = _rules.firstWhere((r) => r.id == 'root-modal');
-  final opener = RegExp(r'\bshowModalBottomSheet\s*(?:<[^(]*>)?\s*\(');
-  final onRoot = RegExp(r'^\s*useRootNavigator\s*:\s*true\s*$');
+  final rule = _rules.firstWhere((r) => r.id == 'alert-without-label');
+  final opener = RegExp(r'\bAlertDialog(?:\.adaptive)?\s*\(');
+  final named = RegExp(r'^\s*(\w+)\s*:');
 
   for (final m in opener.allMatches(source)) {
     final end = _closingParen(source, m.end - 1);
     if (end == -1) continue;
-    if (_topLevelArgs(source.substring(m.end, end)).any(onRoot.hasMatch)) {
-      continue;
-    }
+    final names = {
+      for (final arg in _topLevelArgs(source.substring(m.end, end)))
+        ?named.firstMatch(arg)?.group(1),
+    };
+    if (names.contains('semanticLabel')) continue;
     final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
     found.add(_Violation('', line, rule, m.group(0)!));
   }
@@ -769,7 +857,7 @@ List<_Violation> _scanSource(
   final found = <_Violation>[
     for (final v in [
       ..._scanDimensionalConstructors(stripped),
-      ..._scanRootModals(stripped),
+      ..._scanAlertsWithoutLabel(stripped),
       ..._scanTilesWithoutRing(stripped),
     ])
       if (!skipped.contains(v.rule.id)) v,
