@@ -194,6 +194,29 @@ void main() {
     expect(notYetAvailable, findsOneWidget);
   });
 
+  // The app's alerts open through showBgeDialog (#762). Its route has no
+  // page of its own either, so the guard owns it as it owns showDialog's.
+  testWidgets('a go elsewhere with a showBgeDialog alert open removes the '
+      'alert', (tester) async {
+    final router = await pumpRouter(tester);
+    unawaited(
+      showBgeDialog<void>(
+        tester.element(home),
+        semanticLabel: 'Alert',
+        builder: (_) =>
+            const AlertDialog(semanticLabel: 'Alert', content: Text('Dialog')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(dialog, findsOneWidget);
+
+    router.go(AppRoutes.settings);
+    await tester.pumpAndSettle();
+
+    expect(dialog, findsNothing);
+    expect(notYetAvailable, findsOneWidget);
+  });
+
   // #707's hand-off: the pop-up waits for the page it opened to arrive.
   testWidgets('a pop-up stays when a page is pushed over its opener, and goes '
       'once it has arrived', (tester) async {

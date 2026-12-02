@@ -5,7 +5,8 @@
 /// title's fit is measured in (#710), the accessibility audit, the scrolling
 /// its below-the-fold calls arrange, and the keyboard-traversal helpers every
 /// screen suite calls (#50), and the hosting, mouse-drag and copy helpers
-/// that render a screen under the app's text-selection region (#338).
+/// that render a screen under the app's text-selection region (#338), and
+/// the lookup of the node that names a dialog's or a pop-up's route (#762).
 ///
 /// Needs `flutter_test`, which is why it is a separate library from
 /// `network.dart` (#354).
@@ -18,6 +19,7 @@ export 'src/widgets/focus_ring.dart';
 export 'src/widgets/fonts.dart';
 export 'src/widgets/keyboard_traversal.dart';
 export 'src/widgets/pixels.dart';
+export 'src/widgets/route_name.dart';
 export 'src/widgets/scroll_geometry.dart';
 export 'src/widgets/selection_region.dart';
 export 'src/widgets/semantics.dart';
