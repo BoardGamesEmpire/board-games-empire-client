@@ -299,8 +299,13 @@ class CopyFormState extends State<CopyForm> {
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
         key: CopyForm.sheetKey,
+        // As a dialog it has no drag handle above the heading, so it makes
+        // the room itself (#762).
         padding: EdgeInsets.only(
           left: tokens.spaceMd,
+          top: BgePopupForm.maybeOf(context) == BgePopupForm.dialog
+              ? tokens.spaceMd
+              : 0,
           right: tokens.spaceMd,
           bottom: tokens.spaceLg,
         ),

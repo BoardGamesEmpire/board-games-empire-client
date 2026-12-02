@@ -301,10 +301,10 @@ Use these. They exist because the hand-rolled versions drifted.
 
 Every pop-up goes on the root navigator, so its barrier covers the navigation
 bar or rail rather than leaving it live. `showBgeDialog` and `showBgePopup` do
-so already. `showModalBottomSheet` does not: pass `useRootNavigator: true` under
-the shell, or the sheet opens inside the page area, beside the bar. Three call
-sites do (#414), and the design-system enforcement test fails on one that
-doesn't.
+so already. `showModalBottomSheet` does not: under the shell it opens inside
+the page area, beside the bar, unless told `useRootNavigator: true` (#414).
+Its route is unnamed on iOS and macOS too, so no feature calls it: a sheet
+opens through `showBgePopup` (#762).
 
 A `showBgePopup` pop-up is a sheet in a compact window and a dialog in a
 wider one, and it is redrawn as the other, at once and with its content's

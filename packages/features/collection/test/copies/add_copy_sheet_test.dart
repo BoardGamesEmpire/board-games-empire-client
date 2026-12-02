@@ -125,6 +125,22 @@ void main() {
     expect(find.text('Added another copy of Wingspan.'), findsOneWidget);
   });
 
+  // A screen reader says the route's name as the sheet opens. Material's
+  // sheet left it empty on iOS and macOS (#762).
+  testWidgets("the sheet's route is named by its heading", (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+
+    expect(
+      routeNameNode(
+        tester,
+        'Add a copy of Wingspan',
+      ).flagsCollection.scopesRoute,
+      isTrue,
+    );
+    semantics.dispose();
+  }, variant: TargetPlatformVariant.all());
+
   testWidgets('queues all that was said', (tester) async {
     await open(tester);
     await pick(tester, CopyForm.conditionKey, 'Like new');

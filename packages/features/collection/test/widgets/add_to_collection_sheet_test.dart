@@ -335,8 +335,13 @@ void main() {
 
     expect(find.text(_heading), findsOneWidget);
     expect(find.text('Add Wingspan (Switch)'), findsNothing);
+    // The pop-up's own node carries the heading too, as its name (#762).
     expect(
-      find.semantics.byLabel(_heading).evaluate().single,
+      find.semantics
+          .byLabel(_heading)
+          .evaluate()
+          .where((node) => !node.getSemanticsData().flagsCollection.namesRoute)
+          .single,
       isSemantics(isHeader: true),
     );
     expect(shows(AddToCollectionSheet.platformKey, 'Platform'), findsOneWidget);
@@ -344,6 +349,16 @@ void main() {
     expect(find.text('Physical or digital'), findsNothing);
     semantics.dispose();
   });
+
+  // A screen reader says the route's name as the sheet opens. Material's
+  // sheet left it empty on iOS and macOS (#762).
+  testWidgets("the sheet's route is named by its heading", (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+
+    expect(routeNameNode(tester, _heading).flagsCollection.scopesRoute, isTrue);
+    semantics.dispose();
+  }, variant: TargetPlatformVariant.all());
 
   testWidgets('the platform field lists the options; one option is '
       'preselected', (tester) async {
