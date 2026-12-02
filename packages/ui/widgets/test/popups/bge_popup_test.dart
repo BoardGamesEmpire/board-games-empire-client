@@ -2618,6 +2618,25 @@ void main() {
   group("a pop-up's name", () {
     tearDown(() => debugBgeWebSemanticsOverride = null);
 
+    // A blank name would open the route unnamed, which is what the label is
+    // there to prevent (#762).
+    testWidgets('a blank semanticLabel is refused', (tester) async {
+      final app = _MotionApp();
+      await app.pump(tester, _narrow);
+
+      for (final blank in ['', '  ']) {
+        expect(
+          () => showBgePopup<void>(
+            app.pageContext,
+            semanticLabel: blank,
+            builder: (_) => const Text('content'),
+          ),
+          throwsAssertionError,
+          reason: 'semanticLabel "$blank"',
+        );
+      }
+    });
+
     for (final (from, to) in [
       (_narrow, _wide),
       (_wide, _narrow),

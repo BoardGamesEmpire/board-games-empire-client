@@ -57,7 +57,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// One opened after, while the page is still arriving, stays over it.
 ///
 /// [semanticLabel] names the pop-up to a screen reader as it opens, as
-/// `AlertDialog.semanticLabel` does. Natively the content's node names the
+/// `AlertDialog.semanticLabel` does, so a blank one is refused, as
+/// `showBgeDialog` refuses one. Natively the content's node names the
 /// route. On the web the pop-up's `dialog` element carries the name instead
 /// ([bgeWebSemantics]), since the web engine names that element only from
 /// its own node, and the content's node then names nothing, so the name is
@@ -67,6 +68,10 @@ Future<T?> showBgePopup<T>(
   required WidgetBuilder builder,
   required String semanticLabel,
 }) {
+  assert(
+    semanticLabel.trim().isNotEmpty,
+    'semanticLabel names the pop-up to a screen reader',
+  );
   final opener = Navigator.of(context);
   final navigator = Navigator.of(context, rootNavigator: true);
   // A pop-up opened from a pop-up has the root navigator for its opener,

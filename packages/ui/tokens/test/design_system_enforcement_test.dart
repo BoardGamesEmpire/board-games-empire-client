@@ -105,6 +105,8 @@ void main() {
         'backgroundColor: Colors.transparent': 'color',
         // type — both shapes, including the one that never says TextStyle
         "TextStyle(fontFamily: 'monospace', fontSize: 12)": 'type',
+        // A string's text is blanked before matching, but its quote stays.
+        "TextStyle(fontFamily: 'monospace')": 'type',
         'textTheme.bodySmall?.copyWith(fontSize: 12)': 'type',
         'TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12)':
             'type',
@@ -164,6 +166,10 @@ void main() {
         'showAdaptiveDialog<bool>(context: c, builder: b)': 'raw-dialog',
         'showGeneralDialog(context: c, pageBuilder: p)': 'raw-dialog',
         'showCupertinoDialog<void>(context: c, builder: b)': 'raw-dialog',
+        // A tear-off opens one as surely once it is called.
+        'final open = showDialog;': 'raw-dialog',
+        'final open = showModalBottomSheet;': 'raw-modal-sheet',
+        'future.then((_) => open(showDialog))': 'raw-dialog',
         // An `AlertDialog` names its own route natively, so it passes the
         // same `semanticLabel` as `showBgeDialog` does (#762).
         'AlertDialog(title: t, actions: a)': 'alert-without-label',
@@ -175,6 +181,10 @@ void main() {
             'alert-without-label',
         // Nor is one inside a string.
         "AlertDialog(title: Text('semanticLabel: x'))": 'alert-without-label',
+        // A literal null is no label at all.
+        'AlertDialog(title: t, semanticLabel: null)': 'alert-without-label',
+        'AlertDialog(\n  semanticLabel:\n    null,\n  title: t,\n)':
+            'alert-without-label',
       };
 
       const shouldNotFire = <String>[
@@ -239,6 +249,12 @@ void main() {
         'AlertDialog(\n  content: f(\n    a,\n  ),\n  semanticLabel: l,\n)',
         // Names that only contain a dialog's.
         'AlertDialogTheme(data: d, child: c)',
+        // A string holds text, not calls, whatever the text says.
+        "final example = 'showDialog(context: c, builder: b)';",
+        "Text('Opened with showModalBottomSheet(context: c)')",
+        'Text("Never call showSnackBar(bar)")',
+        "Text('''AlertDialog(title: t)''')",
+        "Text('ListTile(title: t, onTap: f)')",
       ];
 
       shouldFire.forEach((source, ruleId) {
@@ -477,14 +493,14 @@ final List<_Rule> _rules = [
   ),
   // Outside `packages/ui` only. `showBgeDialog` names the route for a screen
   // reader and follows reduced motion; a raw opener, `showDialog` or one of
-  // its kin, leaves the web's dialog unnamed and fades in full. The name
-  // followed by `<` or `(` is the call, whatever its type argument holds: a
-  // record or function type has parentheses of its own.
+  // its kin, leaves the web's dialog unnamed and fades in full. The name is
+  // enough, as for `showSnackBar`: a call, whatever its type argument holds,
+  // and a tear-off, which opens one as surely once it is called.
   _Rule(
     'raw-dialog',
     RegExp(
       r'\b(?:showDialog|showAdaptiveDialog|showGeneralDialog|'
-      r'showCupertinoDialog)\s*[<(]',
+      r'showCupertinoDialog)\b',
     ),
     'raw dialog opener, which leaves the dialog unnamed on the web and '
         'ignores reduced motion (use showBgeDialog, #762)',
@@ -494,10 +510,10 @@ final List<_Rule> _rules = [
   // navigator, inside the page area, so the navigation bar or rail beside it
   // stays live, tappable and read out while the sheet is up (#414).
   // `showBgePopup` has both right: it names the route and goes on the root
-  // navigator.
+  // navigator. As for `raw-dialog`, the name is enough.
   _Rule(
     'raw-modal-sheet',
-    RegExp(r'\bshowModalBottomSheet\s*[<(]'),
+    RegExp(r'\bshowModalBottomSheet\b'),
     'raw showModalBottomSheet, whose route is unnamed on iOS and macOS (use '
         'showBgePopup, #762)',
   ),
@@ -769,22 +785,23 @@ int _stringEnd(String source, int start) {
 /// A bare `AlertDialog` names its route natively, as "Alert" on Android or by
 /// its title on macOS, so the name a screen reader gets is the one on the
 /// `AlertDialog` itself, equal to `showBgeDialog`'s. The check is only that
-/// the alert passes a `semanticLabel` of its own, whatever it is: one nested
-/// in an argument, such as a child's, names that child.
+/// the alert passes a `semanticLabel` of its own that is not a literal
+/// `null`, which is the same as passing none: one nested in an argument,
+/// such as a child's, names that child.
 List<_Violation> _scanAlertsWithoutLabel(String source) {
   final found = <_Violation>[];
   final rule = _rules.firstWhere((r) => r.id == 'alert-without-label');
   final opener = RegExp(r'\bAlertDialog(?:\.adaptive)?\s*\(');
-  final named = RegExp(r'^\s*(\w+)\s*:');
+  final label = RegExp(r'^\s*semanticLabel\s*:\s*([\s\S]*)$');
 
   for (final m in opener.allMatches(source)) {
     final end = _closingParen(source, m.end - 1);
     if (end == -1) continue;
-    final names = {
+    final labels = [
       for (final arg in _topLevelArgs(source.substring(m.end, end)))
-        ?named.firstMatch(arg)?.group(1),
-    };
-    if (names.contains('semanticLabel')) continue;
+        ?label.firstMatch(arg)?.group(1)!.trim(),
+    ];
+    if (labels.any((value) => value != 'null')) continue;
     final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
     found.add(_Violation('', line, rule, m.group(0)!));
   }
@@ -860,12 +877,17 @@ List<_Violation> _scanSource(
   // own documentation gets switched off. Done by blanking the comment rather
   // than deleting the line, so line numbers survive.
   final stripped = _stripLineComments(source);
+  // A rule finds a call by its name, which a string can hold as text:
+  // `Text('Use showDialog(…)')` opens nothing. No rule reads a string's text,
+  // only its opening quote (`fontFamily: '…'`), so every rule gets the source
+  // with every string emptied.
+  final calls = _blankStrings(stripped);
 
   final found = <_Violation>[
     for (final v in [
-      ..._scanDimensionalConstructors(stripped),
-      ..._scanAlertsWithoutLabel(stripped),
-      ..._scanTilesWithoutRing(stripped),
+      ..._scanDimensionalConstructors(calls),
+      ..._scanAlertsWithoutLabel(calls),
+      ..._scanTilesWithoutRing(calls),
     ])
       if (!skipped.contains(v.rule.id)) v,
   ];
@@ -873,9 +895,8 @@ List<_Violation> _scanSource(
     if (skipped.contains(rule.id)) continue;
     final pattern = rule.pattern;
     if (pattern == null) continue;
-    for (final match in pattern.allMatches(stripped)) {
-      final line =
-          '\n'.allMatches(stripped.substring(0, match.start)).length + 1;
+    for (final match in pattern.allMatches(calls)) {
+      final line = '\n'.allMatches(calls.substring(0, match.start)).length + 1;
       found.add(_Violation('', line, rule, match.group(0)!));
     }
   }
@@ -903,6 +924,37 @@ String _stripLineComments(String source) {
       out.write(source[i]);
       i++;
     }
+  }
+  return out.toString();
+}
+
+/// [source] with the text of each string literal blanked to spaces.
+///
+/// The quotes stay, so a string is still a string to [_stringEnd], and so do
+/// newlines, so line numbers survive. A string's `$` interpolations go with
+/// its text: a call is never written inside one.
+String _blankStrings(String source) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < source.length) {
+    final string = _stringEnd(source, i);
+    if (string == -1) {
+      out.write(source[i]);
+      i++;
+      continue;
+    }
+    // An unclosed literal ends at its line's end with no closing quote.
+    final quote = source.startsWith(source[i] * 3, i) ? 3 : 1;
+    final body = i + quote;
+    final closed =
+        string - quote >= body &&
+        source.startsWith(source[i] * quote, string - quote);
+    final close = closed ? string - quote : string;
+    out
+      ..write(source.substring(i, body))
+      ..write(source.substring(body, close).replaceAll(RegExp(r'[^\n]'), ' '))
+      ..write(source.substring(close, string));
+    i = string;
   }
   return out.toString();
 }
