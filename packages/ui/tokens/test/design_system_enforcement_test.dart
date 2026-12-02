@@ -170,6 +170,9 @@ void main() {
         'final open = showDialog;': 'raw-dialog',
         'final open = showModalBottomSheet;': 'raw-modal-sheet',
         'future.then((_) => open(showDialog))': 'raw-dialog',
+        // A directive hides only its own names, not the call after it.
+        "import 'm.dart' hide showDialog;\nfinal open = showDialog;":
+            'raw-dialog',
         // An `AlertDialog` names its own route natively, so it passes the
         // same `semanticLabel` as `showBgeDialog` does (#762).
         'AlertDialog(title: t, actions: a)': 'alert-without-label',
@@ -255,6 +258,9 @@ void main() {
         'Text("Never call showSnackBar(bar)")',
         "Text('''AlertDialog(title: t)''')",
         "Text('ListTile(title: t, onTap: f)')",
+        // A directive names a call without making one.
+        "import 'm.dart'\n    hide showDialog, showModalBottomSheet;",
+        "export 'src/messenger.dart' hide showSnackBar;",
       ];
 
       shouldFire.forEach((source, ruleId) {
@@ -880,8 +886,9 @@ List<_Violation> _scanSource(
   // A rule finds a call by its name, which a string can hold as text:
   // `Text('Use showDialog(…)')` opens nothing. No rule reads a string's text,
   // only its opening quote (`fontFamily: '…'`), so every rule gets the source
-  // with every string emptied.
-  final calls = _blankStrings(stripped);
+  // with every string emptied. A directive's `show` and `hide` lists name a
+  // call without making one, so directives go too.
+  final calls = _blankDirectives(_blankStrings(stripped));
 
   final found = <_Violation>[
     for (final v in [
@@ -958,6 +965,16 @@ String _blankStrings(String source) {
   }
   return out.toString();
 }
+
+/// [source] with each import and export directive blanked to spaces.
+///
+/// `hide showDialog` keeps a raw opener out of a file; it opens nothing. The
+/// newlines stay, so line numbers survive. Run it after [_blankStrings]: a
+/// blanked URI holds no `;` to end a directive early.
+String _blankDirectives(String source) => source.replaceAllMapped(
+  RegExp(r'''^[ \t]*(?:import|export)\s+['"][^;]*;''', multiLine: true),
+  (m) => m.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
+);
 
 /// Walks up from the test's working directory to the pub workspace root.
 String _workspaceRoot() {
