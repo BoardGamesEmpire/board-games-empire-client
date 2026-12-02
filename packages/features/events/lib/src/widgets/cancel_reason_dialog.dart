@@ -25,8 +25,9 @@ Future<String?> showCancelReasonDialog(
   Key? reasonKey,
   Key? keepKey,
   Key? confirmKey,
-}) => showDialog<String>(
-  context: context,
+}) => showBgeDialog<String>(
+  context,
+  semanticLabel: title,
   builder: (_) => _CancelReasonDialog(
     title: title,
     body: body,
@@ -91,6 +92,7 @@ class _CancelReasonDialogState extends State<_CancelReasonDialog> {
       formGroup: _form,
       child: AlertDialog(
         scrollable: true,
+        semanticLabel: widget.title,
         title: Text(widget.title),
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

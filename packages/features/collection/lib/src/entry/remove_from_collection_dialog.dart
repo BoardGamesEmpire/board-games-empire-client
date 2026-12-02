@@ -99,8 +99,12 @@ Future<RemovalChoice?> showRemoveFromCollectionDialog<S>(
 }) async {
   // A second press before the first one's dialog is up.
   if (anyRouteOver(context)) return null;
-  return showDialog<RemovalChoice>(
-    context: context,
+  return showBgeDialog<RemovalChoice>(
+    context,
+    semanticLabel: _removalTitle(
+      GameCollectionLocalizations.of(context),
+      subjectOf(bloc.state),
+    ),
     builder: (_) => BlocSelector<StateStreamable<S>, S, RemovalSubject>(
       bloc: bloc,
       selector: subjectOf,
@@ -112,6 +116,15 @@ Future<RemovalChoice?> showRemoveFromCollectionDialog<S>(
     ),
   );
 }
+
+/// What the dialog asks, as its title says it and as its route is named
+/// (#762).
+String _removalTitle(
+  GameCollectionLocalizations l10n,
+  RemovalSubject subject,
+) => subject.isCopy
+    ? l10n.removeCopyTitle
+    : l10n.removeFromCollectionTitle(subject.title);
 
 /// The dialog behind [showRemoveFromCollectionDialog].
 ///
@@ -234,16 +247,14 @@ class _RemoveFromCollectionDialogState
     final l10n = GameCollectionLocalizations.of(context);
     final subject = widget.subject;
     final takes = _takes(l10n);
+    final title = _removalTitle(l10n, subject);
 
     return ReactiveForm(
       formGroup: _form,
       child: AlertDialog(
         scrollable: true,
-        title: Text(
-          subject.isCopy
-              ? l10n.removeCopyTitle
-              : l10n.removeFromCollectionTitle(subject.title),
-        ),
+        semanticLabel: title,
+        title: Text(title),
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,

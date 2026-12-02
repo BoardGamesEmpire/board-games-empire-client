@@ -438,6 +438,7 @@ void main() {
       await pressCreate(tester);
 
       expect(find.text(criticalQuestion), findsOneWidget);
+      routeNameNode(tester, criticalQuestion);
       // Named by what it lets a key do, in the dialog as well as on its row.
       expect(
         find.descendant(
@@ -1131,6 +1132,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(leaveQuestion), findsOneWidget);
+        routeNameNode(tester, leaveQuestion);
         expect(find.text("You won't see this key again."), findsOneWidget);
         expect(find.byKey(ApiKeyCreateScreen.leaveStayKey), findsOneWidget);
         expect(find.byKey(ApiKeyCreateScreen.leaveConfirmKey), findsOneWidget);

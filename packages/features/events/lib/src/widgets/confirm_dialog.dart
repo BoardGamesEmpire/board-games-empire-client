@@ -1,5 +1,6 @@
 import 'package:events/src/widgets/destructive_button_style.dart';
 import 'package:flutter/material.dart';
+import 'package:ui/ui.dart';
 
 /// Asks whether to go ahead, and answers whether the user did: one dialog
 /// for the date writes that ask first and for Reopen (#502), so they lay out
@@ -18,10 +19,12 @@ Future<bool> showConfirmDialog(
   Key? keepKey,
   Key? confirmKey,
 }) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
+  final confirmed = await showBgeDialog<bool>(
+    context,
+    semanticLabel: title,
     builder: (dialogContext) => AlertDialog(
       scrollable: true,
+      semanticLabel: title,
       title: Text(title),
       content: Text(body),
       actions: [

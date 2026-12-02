@@ -226,10 +226,13 @@ class _StuckRow extends StatelessWidget {
       StuckSyncOpKind.createEvent ||
       StuckSyncOpKind.unreadable => l10n.syncStuckDiscardBody,
     };
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final title = l10n.syncStuckDiscardTitle;
+    final confirmed = await showBgeDialog<bool>(
+      context,
+      semanticLabel: title,
       builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.syncStuckDiscardTitle),
+        semanticLabel: title,
+        title: Text(title),
         // A detail can be long, and 2x text longer.
         scrollable: true,
         content: Column(

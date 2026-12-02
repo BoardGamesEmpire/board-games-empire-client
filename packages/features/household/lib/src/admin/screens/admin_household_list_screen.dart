@@ -606,11 +606,14 @@ class _AdminHouseholdListViewState extends State<_AdminHouseholdListView> {
     final owners = _ownerNames(l10n, row);
     // Focus on Restore now comes back to it when the dialog closes.
     final returning = _restores[row.id]?.hasFocus ?? false;
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final title = l10n.adminHouseholdRestoreConfirmTitle(row.name);
+    final confirmed = await showBgeDialog<bool>(
+      context,
+      semanticLabel: title,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: Text(l10n.adminHouseholdRestoreConfirmTitle(row.name)),
+        semanticLabel: title,
+        title: Text(title),
         content: Text(
           owners.isEmpty
               ? l10n.adminHouseholdRestoreConfirmBodyNoOwners

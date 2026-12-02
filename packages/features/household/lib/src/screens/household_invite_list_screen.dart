@@ -283,14 +283,15 @@ class _HouseholdInviteListViewState extends State<_HouseholdInviteListView>
   ) async {
     final l10n = HouseholdLocalizations.of(context);
     final awaiting = invite.status == HouseholdInviteStatus.awaitingApproval;
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final title = awaiting
+        ? l10n.householdInviteTurnDownConfirmTitle
+        : l10n.householdInviteRevokeConfirmTitle;
+    final confirmed = await showBgeDialog<bool>(
+      context,
+      semanticLabel: title,
       builder: (dialogContext) => AlertDialog(
-        title: Text(
-          awaiting
-              ? l10n.householdInviteTurnDownConfirmTitle
-              : l10n.householdInviteRevokeConfirmTitle,
-        ),
+        semanticLabel: title,
+        title: Text(title),
         content: Text(
           awaiting
               ? l10n.householdInviteTurnDownConfirmBody

@@ -375,6 +375,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Discard this change?'), findsOneWidget);
+      routeNameNode(tester, 'Discard this change?');
       await tester.tap(find.text('Keep it'));
       await tester.pumpAndSettle();
 

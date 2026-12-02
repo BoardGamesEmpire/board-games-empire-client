@@ -185,6 +185,7 @@ void main() {
       await open(tester, _game());
 
       expect(find.text('Remove Wingspan?'), findsOneWidget);
+      routeNameNode(tester, 'Remove Wingspan?');
       expect(find.text(_owned), findsOneWidget);
       expect(find.text('Keep it'), findsOneWidget);
     });
@@ -257,6 +258,7 @@ void main() {
       await open(tester, _copy());
 
       expect(find.text('Remove this copy?'), findsOneWidget);
+      routeNameNode(tester, 'Remove this copy?');
       expect(find.text(_onlyCopy), findsNothing);
       expect(find.textContaining('Wingspan'), findsNothing);
       expect(find.text('Keep it'), findsOneWidget);

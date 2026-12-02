@@ -68,6 +68,8 @@
 /// `BgeOnlineOnlyNote`'s are inside this package's own widgets.
 /// `BgeMenuButton` is both of the navigation shell's menu buttons, a first
 /// page's and the rail's (#414).
+/// `showBgeDialog` opens every dialog the app pushes, at 24 call sites in
+/// `lib/`, all outside this package (#762, #1096).
 /// `replaceSnackBar`'s 4 uses are 3 method calls and the filter sheet's one
 /// tear-off. One of the calls is inside this package, in `SessionMessenger`,
 /// which every screen that saves and then leaves says its bars through.

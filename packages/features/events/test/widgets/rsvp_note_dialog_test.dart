@@ -64,6 +64,7 @@ void main() {
     await open(tester, note: 'Running late');
 
     expect(find.text('Your note'), findsOneWidget);
+    routeNameNode(tester, 'Your note');
     expect(
       find.text("Everyone who can see who's coming can read it."),
       findsOneWidget,

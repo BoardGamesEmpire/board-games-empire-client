@@ -2033,6 +2033,7 @@ void main() {
         );
 
         await choose(tester, 'u-2', HouseholdDetailScreen.changeRoleKey);
+        routeNameNode(tester, 'Change role');
 
         Finder option(HouseholdRole role) =>
             find.byKey(HouseholdDetailScreen.roleOptionKey(role));
@@ -2108,6 +2109,7 @@ void main() {
 
       await choose(tester, 'u-2', HouseholdDetailScreen.removeKey);
       expect(find.text('Remove Zed?'), findsOneWidget);
+      routeNameNode(tester, 'Remove Zed?');
       expect(
         find.text('They lose access to the household and its events.'),
         findsOneWidget,
@@ -2130,6 +2132,7 @@ void main() {
       await choose(tester, 'u-2', HouseholdDetailScreen.removeKey);
 
       expect(find.text('Remove this member?'), findsOneWidget);
+      routeNameNode(tester, 'Remove this member?');
     });
 
     testWidgets('confirming remove sends it and shows the outcome', (
@@ -2256,6 +2259,7 @@ void main() {
       await choose(tester, 'u-2', HouseholdDetailScreen.makeOwnerKey);
 
       expect(find.text('Make Zed the owner?'), findsOneWidget);
+      routeNameNode(tester, 'Make Zed the owner?');
       expect(
         find.text("You'll stop being an owner and become an admin."),
         findsOneWidget,
@@ -2285,6 +2289,7 @@ void main() {
       await choose(tester, 'u-2', HouseholdDetailScreen.makeOwnerKey);
       // Unnamed, so it asks about "this member".
       expect(find.text('Make this member the owner?'), findsOneWidget);
+      routeNameNode(tester, 'Make this member the owner?');
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();

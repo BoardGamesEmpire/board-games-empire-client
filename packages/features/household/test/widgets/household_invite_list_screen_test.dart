@@ -162,6 +162,7 @@ void main() {
     await tester.tap(turnDown);
     await tester.pumpAndSettle();
     expect(find.text('Turn down this invite?'), findsOneWidget);
+    routeNameNode(tester, 'Turn down this invite?');
     expect(remote.calls.where((c) => c.startsWith('revoke')), isEmpty);
 
     await tester.tap(find.byKey(HouseholdInviteListScreen.confirmKey));
@@ -169,6 +170,23 @@ void main() {
 
     expect(remote.calls.last, 'revoke(hh_1, i_1)');
     expect(find.text('Invite revoked.'), findsOneWidget);
+  });
+
+  testWidgets('Revoke on a pending invite is named by its own question '
+      '(#762)', (tester) async {
+    remote.listing([invite('i_1')]);
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(
+        HouseholdInviteTile.actionKey(HouseholdInviteRowAction.revoke, 'i_1'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Revoke this invite?'), findsOneWidget);
+    routeNameNode(tester, 'Revoke this invite?');
   });
 
   testWidgets('a refused action says why, in the banner', (tester) async {

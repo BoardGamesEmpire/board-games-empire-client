@@ -20,8 +20,11 @@ Future<LanguageTagRef?> showLanguageTagPicker(
   BuildContext context, {
   required DataGatewayRemoteDataSource remote,
   required String value,
-}) => showDialog<LanguageTagRef>(
-  context: context,
+}) => showBgeDialog<LanguageTagRef>(
+  context,
+  semanticLabel: DataGatewayLocalizations.of(
+    context,
+  ).dataGatewayLanguagePickerTitle(value),
   builder: (_) => BlocProvider<LanguageTagSearchCubit>(
     create: (_) => LanguageTagSearchCubit(remote: remote),
     child: LanguageTagPickerDialog(value: value),
@@ -92,8 +95,9 @@ class LanguageTagPickerDialog extends StatelessWidget {
     return AlertDialog(
       // Title and content scroll together; the actions stay below.
       scrollable: true,
-      // What a screen reader says as the dialog opens. Left out, Android
-      // says "Alert", and the title is not read until the reader finds it.
+      // What a screen reader says as the dialog opens: the label
+      // [showLanguageTagPicker] names the route with. Left out, Android says
+      // "Alert", and the title is not read until the reader finds it (#762).
       semanticLabel: title,
       title: Text(title),
       // Without a width of its own the dialog sizes itself to what its

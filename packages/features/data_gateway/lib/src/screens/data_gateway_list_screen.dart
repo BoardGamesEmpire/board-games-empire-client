@@ -533,10 +533,13 @@ class _RowMenu extends StatelessWidget {
     // Read before the dialog opens: a reload that fails meanwhile takes this
     // row, and the context it was asked from, off the screen.
     final bloc = context.read<DataGatewayListBloc>();
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final title = l10n.dataGatewayDeleteConfirmTitle(gateway.name);
+    final confirmed = await showBgeDialog<bool>(
+      context,
+      semanticLabel: title,
       builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.dataGatewayDeleteConfirmTitle(gateway.name)),
+        semanticLabel: title,
+        title: Text(title),
         content: Text(l10n.dataGatewayDeleteConfirmBody),
         actions: [
           TextButton(

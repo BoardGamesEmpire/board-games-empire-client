@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:sync_queue/l10n/sync_localizations.dart';
 import 'package:sync_queue/src/sign_out/unsent_changes.dart';
+import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// What the user chose when asked about signing out with unsent changes
@@ -36,8 +37,9 @@ Future<SignOutChoice> showSignOutUnsentDialog(
   required Future<void> sessionEnded,
 }) async {
   final choice = await Future.any<SignOutChoice?>([
-    showDialog<SignOutChoice>(
-      context: context,
+    showBgeDialog<SignOutChoice>(
+      context,
+      semanticLabel: SyncLocalizations.of(context).signOutUnsentTitle,
       builder: (_) => SignOutUnsentDialog(
         unsent: unsent,
         canReview: canReview,
@@ -117,6 +119,7 @@ class _SignOutUnsentDialogState extends State<SignOutUnsentDialog> {
 
     return AlertDialog(
       scrollable: true,
+      semanticLabel: l10n.signOutUnsentTitle,
       title: Text(l10n.signOutUnsentTitle),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

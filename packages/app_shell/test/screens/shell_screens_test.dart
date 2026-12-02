@@ -244,6 +244,7 @@ void main() {
 
       // Confirmation dialog spells out exactly what is deleted.
       expect(find.text('Delete local data?'), findsOneWidget);
+      routeNameNode(tester, 'Delete local data?');
       expect(
         find.textContaining('Data on your servers is not affected'),
         findsOneWidget,

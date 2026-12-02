@@ -541,6 +541,7 @@ void main() {
 
         await openConfirm(tester, 'row-a');
         expect(find.text('Unlink Authentik?'), findsOneWidget);
+        routeNameNode(tester, 'Unlink Authentik?');
         expect(
           find.text(
             "You won't be able to sign in with Authentik until you link it "
@@ -614,6 +615,10 @@ void main() {
         await pumpScreen(tester, methods: [_password, _retiredRow]);
 
         await openConfirm(tester, 'row-x');
+        routeNameNode(
+          tester,
+          'Unlink the sign-in provider this server no longer offers?',
+        );
         expect(
           find.text(
             'Unlink the sign-in provider this server no longer offers?',

@@ -405,8 +405,9 @@ Future<String?> showNominationNoteDialog(
   BuildContext context, {
   required String title,
   String? note,
-}) => showDialog<String>(
-  context: context,
+}) => showBgeDialog<String>(
+  context,
+  semanticLabel: EventsLocalizations.of(context).eventsVoteNoteTitle(title),
   builder: (_) => _NoteDialog(title: title, note: note),
 );
 
@@ -445,7 +446,7 @@ class _NoteDialogState extends State<_NoteDialog> {
       child: AlertDialog(
         // At 2.0 text the body and a long note can outgrow a phone's height.
         scrollable: true,
-        // Without it the dialog has no name on iOS and macOS (#762).
+        // The label [showNominationNoteDialog] names the route with (#762).
         semanticLabel: title,
         title: Text(title),
         content: Column(
