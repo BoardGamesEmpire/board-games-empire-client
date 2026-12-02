@@ -310,7 +310,12 @@ A `showBgePopup` pop-up is a sheet in a compact window and a dialog in a
 wider one, and it is redrawn as the other, at once and with its content's
 state and focus kept, when the window changes class while it is open (#733).
 Its entrance and exit animate in the form it has when they run: a sheet
-slides, and a dialog fades.
+slides, and a dialog fades. Under reduced motion neither form slides or
+fades, and a change to the setting while it is open governs the close. A
+sheet dragged down still follows the finger, and lands at once, open or
+closed, as it is let go (#1096). Its `semanticLabel` names it once to a
+screen reader on every platform, the web's `dialog` element included
+(#762).
 
 A shell whose pages open pop-ups needs both a `BgePopupCoverObserver` on its
 navigator, so that a page pushed there removes them (#414), and a

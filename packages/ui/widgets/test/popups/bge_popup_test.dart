@@ -568,6 +568,164 @@ List<String> _routeNames(WidgetTester tester) {
   return names;
 }
 
+/// The pop-up's dialog role node, which the web engine builds its `dialog`
+/// element from.
+SemanticsNode _dialogRoleSemanticsNode(WidgetTester tester) {
+  final found = <SemanticsNode>[];
+  void walk(SemanticsNode node) {
+    if (node.getSemanticsData().role == SemanticsRole.dialog) found.add(node);
+    node.visitChildren((child) {
+      walk(child);
+      return true;
+    });
+  }
+
+  tester.binding.rootPipelineOwner.visitChildren((owner) {
+    final root = owner.semanticsOwner?.rootSemanticsNode;
+    if (root != null) walk(root);
+  });
+  expect(found, hasLength(1), reason: 'one dialog role node');
+  return found.single;
+}
+
+SemanticsData _dialogRoleNode(WidgetTester tester) =>
+    _dialogRoleSemanticsNode(tester).getSemanticsData();
+
+/// How many of the nodes above [node] scope a route.
+int _routeScopesAbove(SemanticsNode node) {
+  var count = 0;
+  for (var above = node.parent; above != null; above = above.parent) {
+    if (above.getSemanticsData().flagsCollection.scopesRoute) count++;
+  }
+  return count;
+}
+
+/// A page under the app's theme, in a window whose reduced-motion setting,
+/// as `BgeMotion` reads it from the [MediaQuery], a test can switch while a
+/// pop-up is open (#1096).
+class _MotionApp {
+  /// Made in a test's body, which disposes of [reduceMotion] as it ends.
+  _MotionApp() {
+    addTearDown(reduceMotion.dispose);
+  }
+
+  final reduceMotion = ValueNotifier<bool>(false);
+
+  late BuildContext pageContext;
+
+  /// The pop-up's content's context, once it has been built.
+  BuildContext? popupContext;
+
+  bool closed = false;
+
+  Future<void> pump(
+    WidgetTester tester,
+    Size size, {
+    bool reduceMotion = false,
+  }) async {
+    useViewSize(tester, size);
+    this.reduceMotion.value = reduceMotion;
+    await tester.pumpWidget(
+      ValueListenableBuilder<bool>(
+        valueListenable: this.reduceMotion,
+        builder: (context, reduce, app) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: reduce),
+          child: app!,
+        ),
+        child: MaterialApp(
+          theme: BgeTheme.light().copyWith(platform: defaultTargetPlatform),
+          home: Scaffold(
+            key: _homeKey,
+            body: Builder(
+              builder: (context) {
+                pageContext = context;
+                return const Text('page');
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Opens the pop-up from the page by calling [showBgePopup], as a call
+  /// site does. Not by tapping an opener: its ink would still be animating.
+  void open() {
+    closed = false;
+    unawaited(
+      showBgePopup<void>(
+        pageContext,
+        semanticLabel: _label,
+        builder: (context) {
+          popupContext = context;
+          // Well over the 100 the drag test moves it, so the drag isn't
+          // cut short at the bottom edge.
+          return SizedBox(
+            key: _popupKey,
+            height: 300,
+            child: Text('A long description. ' * 10),
+          );
+        },
+      ).then((_) => closed = true),
+    );
+  }
+
+  /// The pop-up's route, while its content is built.
+  ModalRoute<Object?> get route => ModalRoute.of(popupContext!)!;
+}
+
+/// The ways a pop-up is closed: a pop from its content, a tap on the
+/// barrier, Escape, and the system's Back.
+enum _Close {
+  pop('Navigator.pop'),
+  barrier('a barrier tap'),
+  escape('Escape'),
+  back('Back');
+
+  const _Close(this.description);
+
+  final String description;
+
+  Future<void> on(WidgetTester tester, _MotionApp app) async {
+    switch (this) {
+      case _Close.pop:
+        Navigator.pop(app.popupContext!);
+      case _Close.barrier:
+        await tester.tapAt(const Offset(8, 8));
+      case _Close.escape:
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      case _Close.back:
+        await tester.binding.handlePopRoute();
+    }
+  }
+}
+
+/// Nothing is animating: no ticker is waiting for a frame.
+///
+/// Not `hasScheduledFrame`. A pop-up that opens or closes in no time still
+/// asks for one frame after it does, as `showDialog`'s own does with
+/// `AnimationStyle.noAnimation`: focus moving into it or back out, applied
+/// after the frame that moved it (#1096).
+void _expectStill(WidgetTester tester) => expect(
+  tester.hasRunningAnimations,
+  isFalse,
+  reason: 'a ticker is running, so something is animating',
+);
+
+/// The pop-up is open and whole: its entrance is over, and it is neither
+/// faint nor part of the way up.
+void _expectAtRest(WidgetTester tester, _MotionApp app) {
+  expect(find.byKey(_popupKey), findsOneWidget);
+  expect(app.route.animation!.isCompleted, isTrue);
+  expect(_popupFade(tester).opacity.value, 1);
+  if (find.byType(BottomSheet).evaluate().isNotEmpty) {
+    expect(
+      tester.getRect(find.byType(BottomSheet)).bottom,
+      tester.view.physicalSize.height,
+    );
+  }
+}
+
 void main() {
   group('showBgePopup', () {
     testWidgets('at 400 wide it opens a bottom sheet', (tester) async {
@@ -2309,9 +2467,10 @@ void main() {
       expect(app.closed, isFalse);
     });
 
-    // Reduced motion is the animation controller's own, in both forms, as
-    // it was for a sheet's route and a dialog's: it runs each at a
-    // twentieth of its time.
+    // The OS's own setting, as a device has it, reaches the pop-up through
+    // the window's MediaQuery, and the route takes no time in either form
+    // (#1096). The group 'a pop-up under reduced motion' holds that to no
+    // ticker at all.
     for (final (name, size) in [('sheet', _narrow), ('dialog', _wide)]) {
       testWidgets('under reduced motion a $name arrives and leaves within a '
           'frame', (tester) async {
@@ -2337,6 +2496,201 @@ void main() {
         expect(_anyPopup, findsNothing);
         expect(app.closed, isTrue);
       });
+    }
+  });
+
+  // Under reduced motion, as `BgeMotion` reads it, neither form slides or
+  // fades (#1096). Each test opens the pop-up by calling showBgePopup, and
+  // counts as still a frame with no ticker running.
+  group('a pop-up under reduced motion', () {
+    for (final (name, size) in [('sheet', _narrow), ('dialog', _wide)]) {
+      for (final close in _Close.values) {
+        testWidgets('under reduced motion a pop-up opens and closes with no '
+            'frames: a $name closed by ${close.description}', (tester) async {
+          final app = _MotionApp();
+          await app.pump(tester, size, reduceMotion: true);
+
+          app.open();
+          await tester.pump();
+
+          _expectStill(tester);
+          _expectAtRest(tester, app);
+
+          await close.on(tester, app);
+          await tester.pump();
+
+          _expectStill(tester);
+          expect(_anyPopup, findsNothing);
+          expect(app.closed, isTrue);
+        });
+
+        testWidgets('reduced motion switched on while open governs the '
+            'close: a $name closed by ${close.description}', (tester) async {
+          final app = _MotionApp();
+          await app.pump(tester, size);
+          app.open();
+          await tester.pumpAndSettle();
+
+          app.reduceMotion.value = true;
+          await tester.pump();
+          await close.on(tester, app);
+          await tester.pump();
+
+          _expectStill(tester);
+          expect(_anyPopup, findsNothing);
+          expect(app.closed, isTrue);
+        });
+      }
+
+      // The other way round: the close follows the setting it has as it
+      // runs, whichever way that changed. Escape, which leaves no ink.
+      testWidgets('reduced motion switched off while open lets a $name '
+          'leave as its form does', (tester) async {
+        final app = _MotionApp();
+        await app.pump(tester, size, reduceMotion: true);
+        app.open();
+        await tester.pump();
+        _expectAtRest(tester, app);
+
+        app.reduceMotion.value = false;
+        await tester.pump();
+        await _Close.escape.on(tester, app);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(tester.hasRunningAnimations, isTrue);
+        expect(find.byKey(_popupKey), findsOneWidget);
+        expect(app.route.animation!.value, inExclusiveRange(0, 1));
+
+        await tester.pumpAndSettle();
+
+        expect(_anyPopup, findsNothing);
+        expect(app.closed, isTrue);
+      });
+    }
+
+    // Only the settle after the finger lifts goes: the drag itself is the
+    // user's own motion (#1096).
+    for (final closes in [false, true]) {
+      testWidgets('a sheet dragged under reduced motion follows the finger, '
+          'and lands at once: ${closes ? 'closed' : 'open'}', (tester) async {
+        final app = _MotionApp();
+        await app.pump(tester, _narrow, reduceMotion: true);
+        app.open();
+        await tester.pumpAndSettle();
+        _expectSheet();
+        final rest = tester.getRect(find.byType(BottomSheet));
+
+        final gesture = await tester.startGesture(
+          rest.topCenter + const Offset(0, 24),
+        );
+        // The first move wins the drag, and moves nothing.
+        await gesture.moveBy(const Offset(0, 20));
+        await gesture.moveBy(const Offset(0, 100));
+        await tester.pump();
+
+        expect(
+          tester.getRect(find.byType(BottomSheet)).top,
+          moreOrLessEquals(rest.top + 100, epsilon: 1),
+        );
+
+        // Down past half its height, the sheet closes as it is let go.
+        if (closes) {
+          await gesture.moveBy(Offset(0, rest.height * 0.75 - 100));
+          await tester.pump();
+        }
+        await gesture.up();
+        await tester.pump();
+
+        _expectStill(tester);
+        if (closes) {
+          expect(_anyPopup, findsNothing);
+          expect(app.closed, isTrue);
+        } else {
+          _expectAtRest(tester, app);
+          expect(tester.getRect(find.byType(BottomSheet)), rest);
+          expect(app.closed, isFalse);
+        }
+      });
+    }
+  });
+
+  group("a pop-up's name", () {
+    tearDown(() => debugBgeWebSemanticsOverride = null);
+
+    for (final (from, to) in [
+      (_narrow, _wide),
+      (_wide, _narrow),
+    ]) {
+      final name = from == _narrow ? 'a sheet' : 'a dialog';
+
+      // The web engine names a dialog's element only from that element's
+      // own node, so the content's name, on a node inside it, left it
+      // unnamed there (#762). Each platform's browser builds the pop-up its
+      // own way, and a window resized across the breakpoint redraws it in
+      // the other form, whose role node must stay named.
+      testWidgets('on the web the dialog element carries the name: opened as '
+          '$name, and resized', (tester) async {
+        debugBgeWebSemanticsOverride = true;
+        final app = _MotionApp();
+        await app.pump(tester, from);
+        app.open();
+        await tester.pumpAndSettle();
+
+        expect(routeNameNode(tester, _label).role, SemanticsRole.dialog);
+
+        await _resize(tester, to);
+        await tester.pump();
+
+        if (to == _narrow) {
+          _expectSheet();
+        } else {
+          _expectDialog();
+        }
+        expect(routeNameNode(tester, _label).role, SemanticsRole.dialog);
+      }, variant: TargetPlatformVariant.all());
+
+      // A modal sheet's route names itself natively, "Dialog" or nothing by
+      // platform. On the web that put a second name on a role-less element,
+      // and an empty one, which the engine warns of, with a macOS or iOS
+      // user agent (#762). There the dialog element's name is the only one.
+      testWidgets("on the web only the dialog element names a sheet's route: "
+          'opened as $name', (tester) async {
+        debugBgeWebSemanticsOverride = true;
+        final app = _MotionApp();
+        await app.pump(tester, from);
+        app.open();
+        await tester.pumpAndSettle();
+
+        // A sheet as it opened, or as a dialog that became one.
+        await _resize(tester, _narrow);
+        _expectSheet();
+
+        final names = _routeNames(tester);
+        expect(names.where((name) => name != _label), isEmpty);
+        expect(names.where((name) => name.isEmpty), isEmpty);
+        expect(routeNameNode(tester, _label).role, SemanticsRole.dialog);
+        // The route's own node above it still scopes the route.
+        expect(_routeScopesAbove(_dialogRoleSemanticsNode(tester)), 1);
+      }, variant: TargetPlatformVariant.all());
+
+      testWidgets('natively the name is unchanged: opened as $name', (
+        tester,
+      ) async {
+        final app = _MotionApp();
+        await app.pump(tester, from);
+        app.open();
+        await tester.pumpAndSettle();
+
+        // The content's node names the route, as a screen reader hears it
+        // arrive, and the role node adds no second name.
+        final named = routeNameNode(tester, _label);
+        expect(named.flagsCollection.scopesRoute, isTrue);
+        expect(named.role, SemanticsRole.none);
+        final role = _dialogRoleNode(tester);
+        expect(role.flagsCollection.namesRoute, isFalse);
+        expect(role.label, isEmpty);
+      }, variant: TargetPlatformVariant.all());
     }
   });
 
