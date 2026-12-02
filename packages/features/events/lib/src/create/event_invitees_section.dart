@@ -161,6 +161,7 @@ class _Picked extends StatelessWidget {
               for (final user in picked)
                 InputChip(
                   key: EventInviteesSection.inviteeKey(user.id),
+                  chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
                   // A chip keeps to one line: a long name ends in an
                   // ellipsis, and is whole in its row and its button's name.
                   label: Text(user.label, overflow: TextOverflow.ellipsis),

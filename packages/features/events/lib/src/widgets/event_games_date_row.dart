@@ -185,6 +185,7 @@ class _EventGamesDateRowState extends State<EventGamesDateRow> {
             constraints: BoxConstraints(maxWidth: room),
             child: ChoiceChip(
               key: EventDetailScreen.dateChipKey(id),
+              chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
               focusNode: _node(id),
               label: FittedBox(
                 fit: BoxFit.scaleDown,

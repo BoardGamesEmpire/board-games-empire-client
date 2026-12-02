@@ -506,6 +506,7 @@ class _Head extends StatelessWidget {
                 for (final filter in LanguageLinkFilter.values)
                   FilterChip(
                     key: LanguageLinkWorklist.filterKey(filter),
+                    chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
                     focusNode: chips[filter],
                     label: Text(_filterLabel(l10n, filter)),
                     selected: filter == selected,

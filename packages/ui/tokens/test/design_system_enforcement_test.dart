@@ -188,6 +188,25 @@ void main() {
         'AlertDialog(title: t, semanticLabel: null)': 'alert-without-label',
         'AlertDialog(\n  semanticLabel:\n    null,\n  title: t,\n)':
             'alert-without-label',
+        // A chip passes the shared animation style, or it ignores
+        // `MediaQuery.disableAnimations` (#772).
+        'FilterChip(label: l, onSelected: f)': 'chip-without-motion',
+        'ActionChip.elevated(label: l, onPressed: f)': 'chip-without-motion',
+        'Chip(label: l)': 'chip-without-motion',
+        'ChoiceChip(label: l, selected: s, onSelected: f)':
+            'chip-without-motion',
+        'InputChip(label: l, onDeleted: f)': 'chip-without-motion',
+        'RawChip(label: l)': 'chip-without-motion',
+        'FilterChip.elevated(\n  label: l,\n  onSelected: f,\n)':
+            'chip-without-motion',
+        // A `chipAnimationStyle` nested in an argument is not the chip's own.
+        'FilterChip(label: Builder(builder: (c) => X(chipAnimationStyle: s)))':
+            'chip-without-motion',
+        // A style that is not the shared one keeps Material's times.
+        'FilterChip(label: l, chipAnimationStyle: null, onSelected: f)':
+            'chip-without-motion',
+        'ActionChip(label: l, chipAnimationStyle: ChipAnimationStyle())':
+            'chip-without-motion',
       };
 
       const shouldNotFire = <String>[
@@ -261,6 +280,19 @@ void main() {
         // A directive names a call without making one.
         "import 'm.dart'\n    hide showDialog, showModalBottomSheet;",
         "export 'src/messenger.dart' hide showSnackBar;",
+        // A chip that passes the style, in any constructor (#772).
+        'FilterChip(label: l, chipAnimationStyle: $_style, onSelected: f)',
+        'ActionChip.elevated(label: l, chipAnimationStyle: $_style)',
+        _styledChip,
+        // Names that only contain a chip's, and the theme around one.
+        'GameFilterChipLabel(name)',
+        'ChipTheme(data: d, child: c)',
+        'ChipThemeData(color: c)',
+        // A chip in prose is not a call.
+        '/// [FilterChip]',
+        '/// A FilterChip(label: l) with no style',
+        // Nor is a chip's name in a string.
+        "Text('Pick a FilterChip(s)')",
       ];
 
       shouldFire.forEach((source, ruleId) {
@@ -320,6 +352,18 @@ void main() {
           );
         });
       }
+
+      // A chip has no shared wrapper: every chip passes the style itself, so
+      // this rule holds inside `packages/ui` too (#772).
+      test('flags a chip without the style inside packages/ui', () {
+        expect(
+          _scanSource(
+            'FilterChip(label: l, onSelected: f)',
+            path: 'packages/ui/widgets/lib/src/chips/bge_chip.dart',
+          ).map((v) => v.rule.id),
+          contains('chip-without-motion'),
+        );
+      });
     });
 
     test('the allowlist has not gone stale', () {
@@ -365,6 +409,15 @@ void main() {
     });
   });
 }
+
+/// The shared chip style, the one value the chip rule accepts (#772).
+const _style = 'BgeMotion.chipAnimationStyleOf(context)';
+
+/// A chip that passes the shared style, as `dart format` lays it out (#772).
+const _styledChip =
+    'FilterChip(\n  label: l,\n'
+    '  chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),\n'
+    '  onSelected: f,\n)';
 
 /// Files exempted from specific rules, each with the reason it is exempt.
 ///
@@ -490,6 +543,16 @@ final List<_Rule> _rules = [
     null,
     'tappable list tile outside BgeRowFocusRing (pass its onFocusChange, '
         '#758)',
+  ),
+  // Reached only via `_scanChipsWithoutMotion`: a chip's
+  // `chipAnimationStyle` is an argument anywhere in a call whose children
+  // nest calls of their own.
+  const _Rule(
+    'chip-without-motion',
+    null,
+    'chip without BgeMotion.chipAnimationStyleOf(context) as its '
+        'chipAnimationStyle, which ignores MediaQuery.disableAnimations '
+        '(#772)',
   ),
   // Outside `packages/ui` only. `BgeExtendedFab` wraps the raw one in a ring.
   _Rule(
@@ -850,6 +913,39 @@ List<_Violation> _scanTilesWithoutRing(String source) {
   return found;
 }
 
+/// Flags a Material chip constructor whose top-level `chipAnimationStyle:`
+/// is missing or is not `BgeMotion.chipAnimationStyleOf(…)`.
+///
+/// A chip's select, enable and drawer animations ignore
+/// `MediaQuery.disableAnimations` unless the style says otherwise (#772), and
+/// any other value, `null` or a hand-built style, keeps Material's times. The
+/// word boundary and the exact names keep `GameFilterChipLabel(`,
+/// `ChipTheme(` and `ChipThemeData(` out; `.elevated` and the other named
+/// constructors are the chip's own.
+List<_Violation> _scanChipsWithoutMotion(String source) {
+  final found = <_Violation>[];
+  final rule = _rules.firstWhere((r) => r.id == 'chip-without-motion');
+  final opener = RegExp(
+    r'\b(?:Chip|FilterChip|ChoiceChip|InputChip|ActionChip|RawChip)'
+    r'(?:\.\w+)?\s*\(',
+  );
+  final shared = RegExp(
+    r'^\s*chipAnimationStyle\s*:\s*BgeMotion\s*\.\s*chipAnimationStyleOf\s*\(',
+  );
+
+  for (final m in opener.allMatches(source)) {
+    final end = _closingParen(source, m.end - 1);
+    if (end == -1) continue;
+    final passes = _topLevelArgs(
+      source.substring(m.end, end),
+    ).any(shared.hasMatch);
+    if (passes) continue;
+    final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
+    found.add(_Violation('', line, rule, m.group(0)!));
+  }
+  return found;
+}
+
 /// Scans one file's source. Exposed for the allowlist staleness check.
 ///
 /// [path] is the file's workspace-relative path. A file in `packages/ui`
@@ -895,6 +991,7 @@ List<_Violation> _scanSource(
       ..._scanDimensionalConstructors(calls),
       ..._scanAlertsWithoutLabel(calls),
       ..._scanTilesWithoutRing(calls),
+      ..._scanChipsWithoutMotion(calls),
     ])
       if (!skipped.contains(v.rule.id)) v,
   ];
