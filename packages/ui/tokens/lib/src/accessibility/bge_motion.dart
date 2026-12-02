@@ -1,11 +1,11 @@
-import 'package:flutter/material.dart' show Easing;
+import 'package:flutter/material.dart' show ChipAnimationStyle, Easing;
 import 'package:flutter/widgets.dart';
 
 /// Motion convention: reduced-motion handling, and the easing set (#32).
 ///
-/// No app animations exist yet. This class establishes the convention they
-/// must follow when they land — the same reason `BgeTokens` carries motion
-/// durations before anything animates.
+/// App animations resolve reduced motion through this class: plain durations
+/// through [durationOf], whole transitions through [reduceMotionOf], and chips
+/// through [chipAnimationStyleOf].
 ///
 /// ## Duration
 ///
@@ -38,6 +38,39 @@ abstract final class BgeMotion {
   /// [standard] normally; [Duration.zero] under OS reduced motion.
   static Duration durationOf(BuildContext context, Duration standard) =>
       reduceMotionOf(context) ? Duration.zero : standard;
+
+  /// The `chipAnimationStyle` for a Material chip: `null` (Material's own
+  /// times) normally, and every animation the style controls (select, enable
+  /// and both drawers) at [Duration.zero] whenever
+  /// `MediaQuery.disableAnimations` is true (#772).
+  ///
+  /// Pass it to every chip constructor. Without it a chip ignores
+  /// `MediaQuery.disableAnimations` for those animations.
+  ///
+  /// A chip reads the style once, when it is first built, so a change to the
+  /// setting reaches the chips built after it. A chip already on screen keeps
+  /// its times: when reduced motion comes on, the platform flag still cuts
+  /// them to about a twentieth, and when it goes off, the chip stays instant
+  /// until it is rebuilt from scratch. Keying chips on the setting would
+  /// rebuild them, but would drop the focus of a focused one just as the
+  /// user changes it.
+  ///
+  /// Two effects stay, because Flutter hard-codes them: the 75ms border and
+  /// colour morph of the chip's `Material` on select, and the 150ms fade where
+  /// a chip gains or loses its avatar or delete icon. The platform
+  /// reduce-motion flag shortens each of them but never removes them, and
+  /// neither moves anything.
+  static ChipAnimationStyle? chipAnimationStyleOf(BuildContext context) {
+    if (!reduceMotionOf(context)) {
+      return null;
+    }
+    return ChipAnimationStyle(
+      enableAnimation: AnimationStyle.noAnimation,
+      selectAnimation: AnimationStyle.noAnimation,
+      avatarDrawerAnimation: AnimationStyle.noAnimation,
+      deleteDrawerAnimation: AnimationStyle.noAnimation,
+    );
+  }
 
   /// Something arriving: a sheet opening, a banner appearing, a value
   /// settling. Decelerates into place, which reads as the element coming to
