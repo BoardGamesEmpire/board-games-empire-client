@@ -155,6 +155,11 @@ void main() {
         'showModalBottomSheet<Set<String>>(context: c, builder: b)':
             'raw-modal-sheet',
         'showDialog<Map<String, int>>(context: c, builder: b)': 'raw-dialog',
+        // A record or function type has parentheses of its own.
+        'showDialog<({bool keep})>(context: c, builder: b)': 'raw-dialog',
+        'showDialog<void Function()>(context: c, builder: b)': 'raw-dialog',
+        'showModalBottomSheet<(int, String)>(context: c, builder: b)':
+            'raw-modal-sheet',
         // Every raw dialog opener, not only `showDialog`.
         'showAdaptiveDialog<bool>(context: c, builder: b)': 'raw-dialog',
         'showGeneralDialog(context: c, pageBuilder: p)': 'raw-dialog',
@@ -472,12 +477,14 @@ final List<_Rule> _rules = [
   ),
   // Outside `packages/ui` only. `showBgeDialog` names the route for a screen
   // reader and follows reduced motion; a raw opener, `showDialog` or one of
-  // its kin, leaves the web's dialog unnamed and fades in full.
+  // its kin, leaves the web's dialog unnamed and fades in full. The name
+  // followed by `<` or `(` is the call, whatever its type argument holds: a
+  // record or function type has parentheses of its own.
   _Rule(
     'raw-dialog',
     RegExp(
       r'\b(?:showDialog|showAdaptiveDialog|showGeneralDialog|'
-      r'showCupertinoDialog)\s*(?:<[^(]*>)?\s*\(',
+      r'showCupertinoDialog)\s*[<(]',
     ),
     'raw dialog opener, which leaves the dialog unnamed on the web and '
         'ignores reduced motion (use showBgeDialog, #762)',
@@ -490,7 +497,7 @@ final List<_Rule> _rules = [
   // navigator.
   _Rule(
     'raw-modal-sheet',
-    RegExp(r'\bshowModalBottomSheet\s*(?:<[^(]*>)?\s*\('),
+    RegExp(r'\bshowModalBottomSheet\s*[<(]'),
     'raw showModalBottomSheet, whose route is unnamed on iOS and macOS (use '
         'showBgePopup, #762)',
   ),

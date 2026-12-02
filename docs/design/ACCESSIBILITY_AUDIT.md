@@ -1048,10 +1048,11 @@ Fixed after the run, so no longer in the findings table:
   accessible name on iOS and macOS. The sheet now opens through
   `showBgePopup` and every dialog through `showBgeDialog`, and each names
   its route on every platform: the sheet by its heading, a dialog by its
-  title. On the web the dialog element carries the name. Widget tests show
-  that through `debugBgeWebSemanticsOverride`; no browser has checked it yet
-  (#482, #641). The sheet's check in `game_search_screen_test.dart` is no
-  longer skipped.
+  title. On the web the dialog element carries the name, and an alert's
+  own node inside it keeps the name too, so it may be read twice. Widget
+  tests show that through `debugBgeWebSemanticsOverride`; no browser has
+  checked it yet (#482, #641). The sheet's check in
+  `game_search_screen_test.dart` is no longer skipped.
 
 Two failures the guidelines report are not defects, and §3 describes both: a
 disabled control's dimmed label, and a control clipped by the viewport's top

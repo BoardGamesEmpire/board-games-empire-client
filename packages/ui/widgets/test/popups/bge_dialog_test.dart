@@ -139,13 +139,15 @@ void _expectStill() => expect(
   reason: 'a ticker is running, so something is animating',
 );
 
-/// The dialog's role node, which the web engine builds its `alertdialog`
-/// element from.
-SemanticsData _alertDialogNode(WidgetTester tester) {
+/// Every semantics node in the tree that [test] holds for.
+List<SemanticsData> _nodesWhere(
+  WidgetTester tester,
+  bool Function(SemanticsData data) test,
+) {
   final found = <SemanticsData>[];
   void walk(SemanticsNode node) {
     final data = node.getSemanticsData();
-    if (data.role == SemanticsRole.alertDialog) found.add(data);
+    if (test(data)) found.add(data);
     node.visitChildren((child) {
       walk(child);
       return true;
@@ -156,9 +158,27 @@ SemanticsData _alertDialogNode(WidgetTester tester) {
     final root = owner.semanticsOwner?.rootSemanticsNode;
     if (root != null) walk(root);
   });
+  return found;
+}
+
+/// The dialog's role node, which the web engine builds its `alertdialog`
+/// element from.
+SemanticsData _alertDialogNode(WidgetTester tester) {
+  final found = _nodesWhere(
+    tester,
+    (data) => data.role == SemanticsRole.alertDialog,
+  );
   expect(found, hasLength(1), reason: 'one alertDialog role node');
   return found.single;
 }
+
+/// The nodes that name a route [label]. Each gets an element of its own,
+/// with that name, on the web.
+List<SemanticsData> _routeNames(WidgetTester tester, String label) =>
+    _nodesWhere(
+      tester,
+      (data) => data.flagsCollection.namesRoute && data.label == label,
+    );
 
 void main() {
   group('showBgeDialog', () {
@@ -197,6 +217,11 @@ void main() {
       final role = _alertDialogNode(tester);
       expect(role.flagsCollection.namesRoute, isTrue);
       expect(role.label, _label);
+      // The alert's own node keeps the name too, and the web engine gives it
+      // an element of its own inside the dialog's, so a browser may read the
+      // name twice. Nothing here can take it away without the caller's
+      // AlertDialog; no browser has checked it (#482).
+      expect(_routeNames(tester, _label), hasLength(2));
     }, variant: TargetPlatformVariant.all());
 
     for (final close in _Close.values) {

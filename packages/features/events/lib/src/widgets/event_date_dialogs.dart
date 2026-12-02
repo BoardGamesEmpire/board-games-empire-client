@@ -53,11 +53,14 @@ abstract final class EventDateDialogKeys {
 Future<EventOccurrenceDraft?> showAddDateDialog(
   BuildContext context, {
   required DateTime Function() now,
-}) => showBgeDialog<EventOccurrenceDraft>(
-  context,
-  semanticLabel: _dateDialogTitle(context, null, now),
-  builder: (_) => _DateDialog(now: now),
-);
+}) {
+  final title = _dateDialogTitle(context, null, now);
+  return showBgeDialog<EventOccurrenceDraft>(
+    context,
+    semanticLabel: title,
+    builder: (_) => _DateDialog(title: title, now: now),
+  );
+}
 
 /// Asks what to change of [occurrence]. Answers only what changed, or null
 /// when discarded.
@@ -71,11 +74,14 @@ Future<OccurrenceUpdate?> showEditDateDialog(
   BuildContext context,
   EventOccurrence occurrence, {
   required DateTime Function() now,
-}) => showBgeDialog<OccurrenceUpdate>(
-  context,
-  semanticLabel: _dateDialogTitle(context, occurrence, now),
-  builder: (_) => _DateDialog(now: now, editing: occurrence),
-);
+}) {
+  final title = _dateDialogTitle(context, occurrence, now);
+  return showBgeDialog<OccurrenceUpdate>(
+    context,
+    semanticLabel: title,
+    builder: (_) => _DateDialog(title: title, now: now, editing: occurrence),
+  );
+}
 
 /// Asks whether to confirm [dateName]. Confirming is for good: the date can
 /// be cancelled after, but not proposed again.
@@ -274,7 +280,11 @@ String _dateDialogTitle(
 /// submit refused for either shows the error and focuses its field, as the
 /// create form's does.
 class _DateDialog extends StatefulWidget {
-  const _DateDialog({required this.now, this.editing});
+  const _DateDialog({required this.title, required this.now, this.editing});
+
+  /// What it shows as its title and is named, as it opened (#762): an edited
+  /// date's name can say how far off it is, which moves on as time does.
+  final String title;
 
   final DateTime Function() now;
 
@@ -317,7 +327,7 @@ class _DateDialogState extends State<_DateDialog> {
     final editing = widget.editing;
     final start = _startControl;
     final end = _endControl;
-    final title = _dateDialogTitle(context, editing, widget.now);
+    final title = widget.title;
 
     return ReactiveForm(
       formGroup: _form,

@@ -8,7 +8,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// fade under reduced motion (#762, #1096).
 ///
 /// **[builder] returns an [AlertDialog] whose own `semanticLabel` is
-/// [semanticLabel]**, the string its title shows. Natively that names the
+/// [semanticLabel]**, the string its title shows. [semanticLabel] is read
+/// once, as the dialog opens, so a title that could change while it is open
+/// is worked out once too and passed to both. Natively that names the
 /// dialog's route once, from a node inside the dialog that a screen reader
 /// announces as the dialog arrives and doesn't stop on as it reads the
 /// dialog through. Nothing here can do it instead. An `AlertDialog` with no
@@ -23,7 +25,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// ([bgeWebSemantics]). The web engine gives a dialog's element a name only
 /// from that element's own node, and the alert's label is on a node inside
 /// it. Natively a name on that node would be one more stop that reads the
-/// label before the title, so it goes there on the web only.
+/// label before the title, so it goes there on the web only. The alert's
+/// own node keeps its label, which the web engine puts on an element inside
+/// the dialog's, so a browser may read the name twice. No browser has
+/// checked (#482).
 ///
 /// **It goes on the root navigator**, as `showDialog` puts a dialog, so its
 /// barrier covers the navigation shell's bar or rail as well as the page
