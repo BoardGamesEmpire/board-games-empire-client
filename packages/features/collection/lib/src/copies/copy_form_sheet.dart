@@ -9,6 +9,7 @@ import 'package:game_collection/src/copies/copy_event.dart';
 import 'package:game_collection/src/copies/copy_form.dart';
 import 'package:game_collection/src/copies/copy_state.dart';
 import 'package:game_collection/src/copies/money_field.dart';
+import 'package:game_collection/src/form/form_sheet.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:game_collection/src/values/money_format.dart';
 import 'package:interfaces/orchestration.dart';
@@ -69,7 +70,7 @@ Future<void> showAddCopySheet(
     null => l10n.addCopyDismissedFailed(title),
   };
   try {
-    await _openSheet(
+    await showFormSheet(
       context,
       label: l10n.addCopyTitle(title),
       sheet: BlocProvider<AddCopyBloc>.value(
@@ -124,7 +125,7 @@ Future<void> showEditCopySheet(
   final CopyState(:view, :copy, :item, :action) = bloc.state;
   if (view != CopyView.ready || copy == null || item == null) return;
   if (action == CopyAction.removing || action == CopyAction.removed) return;
-  await _openSheet(
+  await showFormSheet(
     context,
     label: GameCollectionLocalizations.of(context).editCopyTitle(item.title),
     sheet: BlocProvider<CopyBloc>.value(
@@ -153,60 +154,6 @@ Future<List<String>> _currencies(
   return [first, ?localCurrency(device)];
 }
 
-/// Opens [sheet] as a pop-up, which [label], the heading it shows, names to
-/// a screen reader on every platform (#762).
-Future<void> _openSheet(
-  BuildContext context, {
-  required String label,
-  required Widget sheet,
-}) => showBgePopup<void>(
-  context,
-  semanticLabel: label,
-  builder: (_) => sheet,
-);
-
-/// Closes the sheet round [child] once [landed] says what it was for is done:
-/// at once, or where something covers the sheet, once that has gone. A sheet on
-/// its way out is still mounted, and is left to it: pop takes whichever route
-/// is on top.
-class _ClosesOnceLanded extends StatefulWidget {
-  const _ClosesOnceLanded({required this.landed, required this.child});
-
-  final bool landed;
-  final Widget child;
-
-  @override
-  State<_ClosesOnceLanded> createState() => _ClosesOnceLandedState();
-}
-
-class _ClosesOnceLandedState extends State<_ClosesOnceLanded> {
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _closeIfLanded();
-  }
-
-  @override
-  void didUpdateWidget(_ClosesOnceLanded oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _closeIfLanded();
-  }
-
-  void _closeIfLanded() {
-    if (!widget.landed) return;
-    // Not while the tree is being built.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Where the sheet is covered, asking leaves a dependency, by which this
-      // hears of what covers it going.
-      if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
-      Navigator.of(context).pop();
-    }, debugLabel: 'CopyFormSheet.close');
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
-}
-
 class _AddCopySheet extends StatelessWidget {
   const _AddCopySheet({
     required this.title,
@@ -225,7 +172,7 @@ class _AddCopySheet extends StatelessWidget {
     final l10n = GameCollectionLocalizations.of(context);
 
     return BlocBuilder<AddCopyBloc, AddCopyState>(
-      builder: (context, state) => _ClosesOnceLanded(
+      builder: (context, state) => ClosesOnceLanded(
         landed: state.status == AddCopyStatus.added,
         child: CopyForm(
           title: l10n.addCopyTitle(title),
@@ -379,7 +326,7 @@ class _EditCopySheetState extends State<_EditCopySheet> {
       listenWhen: (previous, current) => previous.action != current.action,
       listener: _onAction,
       buildWhen: (previous, current) => previous.action != current.action,
-      builder: (context, state) => _ClosesOnceLanded(
+      builder: (context, state) => ClosesOnceLanded(
         landed: _landed,
         child: CopyForm(
           key: _form,
@@ -413,6 +360,7 @@ class _EditCopySheetState extends State<_EditCopySheet> {
       CopyEditFailure.gone => null,
       CopyEditFailure.failed => l10n.editCopyFailedBody,
       CopyEditFailure.rejected ||
+      CopyEditFailure.conditionDigital ||
       // Where no field could show them.
       CopyEditFailure.dateInFuture ||
       CopyEditFailure.dateOrder ||

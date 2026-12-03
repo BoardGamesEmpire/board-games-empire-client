@@ -4,7 +4,8 @@ import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/domain.dart';
 import 'package:bge_test_support/session.dart';
 import 'package:bloc_test/bloc_test.dart';
-import 'package:flutter/material.dart' show BottomSheet, Dialog, ListTile;
+import 'package:flutter/material.dart'
+    show BottomSheet, Dialog, ListTile, OutlinedButton, Scrollable;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_catalog/game_catalog.dart';
@@ -36,6 +37,8 @@ class _MockGameCollectionRepository extends Mock
 class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
 class _MockRemote extends Mock implements GameCollectionRemoteDataSource {}
+
+class _MockGameRepository extends Mock implements GameRepository {}
 
 /// A session guard that gives [answer] and records whom it was asked about.
 class _RecordingGuard implements SessionIdentityGuard {
@@ -224,6 +227,7 @@ void main() {
     SessionIdentityGuard? guard,
     List<CollectionCopy> copies = const [],
     GameCollectionRepository? collection,
+    GameRepository? gameRepository,
   }) async {
     final repository = collection ?? _MockGameCollectionRepository();
     when(repository.watchCollectionListItems).thenAnswer(
@@ -256,6 +260,7 @@ void main() {
       gamesRemoteDataSource: games,
       listLayoutRepository: layouts,
       userSessionScope: userSessionScope,
+      gameRepository: gameRepository,
     );
     if (lease != null) {
       active.container.registerSingleton<SessionLease>(lease);
@@ -650,6 +655,35 @@ void main() {
       expect(find.byType(GameDetailScreen), findsOneWidget);
     });
 
+    // The router's page is there a frame after the push (#1189).
+    testWidgets('game details pressed again before it is up opens it once, '
+        'and Back returns to the entry', (tester) async {
+      await pumpHome(tester, withSender: true, games: _EmptyCatalog());
+      await openTheList(tester);
+      await tester.tap(find.byKey(GameCollectionListScreen.rowKey('e-1')));
+      await tester.pumpAndSettle();
+      final button = find.byKey(CollectionEntryScreen.gameDetailsKey);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+
+      await tester.tap(button);
+      await tester.tap(button);
+      final press = tester.widget<OutlinedButton>(button).onPressed!;
+      // And in the frame it comes in.
+      await tester.pump();
+      press();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(GameDetailScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(GameDetailScreen), findsNothing);
+      expect(find.byType(CollectionEntryScreen), findsOneWidget);
+    });
+
     testWidgets('offers no game details where there is no catalog', (
       tester,
     ) async {
@@ -902,6 +936,92 @@ void main() {
       expect(screen.refresh, isNull);
     });
 
+    group('past (#1134)', () {
+      final sold = CollectionCopy(
+        id: 'c-9',
+        removedAt: DateTime.utc(2026, 5, 2),
+        removedOn: PartialDate.month(2024, 6),
+        removeReason: GameRemovalReason.sold,
+      );
+
+      testWidgets("its entry lists them through the session's caches and the "
+          "server's client, and one opens with the copy as read", (
+        tester,
+      ) async {
+        final remote = _MockRemote();
+        when(() => remote.fetchCopies('e-1')).thenAnswer((_) async => [sold]);
+        when(
+          () => remote.fetchCopyRevisions('e-1', 'c-9'),
+        ).thenAnswer((_) async => const []);
+        await pumpHome(
+          tester,
+          withSender: true,
+          remote: remote,
+          copies: copies,
+          gameRepository: _MockGameRepository(),
+        );
+        await openEntry(tester);
+        final row = find.text('Removed June 2024 · Sold');
+        await tester.scrollUntilVisible(
+          row,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+
+        expect(shown(tester), ('e-1', 'c-9'));
+        final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+        expect(screen.corrections, isNotNull);
+        expect(
+          screen.past,
+          PastCopy(
+            copy: sold,
+            title: 'Catan',
+            platformName: 'Board game',
+            medium: GameMedium.physical,
+          ),
+        );
+        expect(find.byKey(CopyScreen.goneKey), findsNothing);
+        expect(find.text('Removed June 2024 · Sold'), findsOneWidget);
+      });
+
+      testWidgets('a copy opened by its location carries none', (tester) async {
+        await pumpHome(
+          tester,
+          withSender: true,
+          remote: _MockRemote(),
+          copies: copies,
+          gameRepository: _MockGameRepository(),
+        );
+        await openTheList(tester);
+        await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
+
+        final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+        expect(screen.corrections, isNotNull);
+        expect(screen.past, isNull);
+      });
+
+      testWidgets('without the game cache, neither page offers them', (
+        tester,
+      ) async {
+        await pumpCopies(tester);
+        await openEntry(tester);
+
+        final entry = tester.widget<CollectionEntryScreen>(
+          find.byType(CollectionEntryScreen),
+        );
+        expect(entry.corrections, isNull);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
+        final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+        expect(screen.corrections, isNull);
+      });
+    });
+
     testWidgets("without the server's client its route is not available, and "
         'the entry offers none', (tester) async {
       await pumpHome(tester, withSender: true, copies: copies);
@@ -1099,6 +1219,127 @@ void main() {
 
       expect(find.byType(NotYetAvailableScreen), findsOneWidget);
       expect(find.byType(CopyScreen), findsNothing);
+    });
+  });
+
+  group('rating history (#1134)', () {
+    Future<void> openEntry(WidgetTester tester) async {
+      await openTheList(tester);
+      await tester.tap(find.byKey(GameCollectionListScreen.rowKey('e-1')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openHistory(WidgetTester tester) async {
+      await openEntry(tester);
+      final button = find.byKey(CollectionEntryScreen.ratingHistoryKey);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("its entry's button opens it over the entry, read through "
+        "the server's client, and Back returns to the entry", (tester) async {
+      final remote = _MockRemote();
+      when(() => remote.fetchRatings('e-1')).thenAnswer(
+        (_) async => [
+          RatingChange(
+            id: 'rc-1',
+            createdAt: DateTime.utc(2026),
+            rating: 7,
+            occurredOn: PartialDate.year(2019),
+          ),
+        ],
+      );
+      await pumpHome(tester, withSender: true, remote: remote);
+
+      await openHistory(tester);
+
+      final screen = tester.widget<RatingHistoryScreen>(
+        find.byType(RatingHistoryScreen),
+      );
+      expect(screen.entryId, 'e-1');
+      expect(find.text('7 out of 10'), findsOneWidget);
+      verify(() => remote.fetchRatings('e-1')).called(1);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(RatingHistoryScreen), findsNothing);
+      expect(find.byType(CollectionEntryScreen), findsOneWidget);
+    });
+
+    // The router's page is there a frame after the push.
+    testWidgets("its entry's button pressed again before it is up opens it "
+        'once, and Back returns to the entry', (tester) async {
+      final remote = _MockRemote();
+      when(() => remote.fetchRatings('e-1')).thenAnswer((_) async => []);
+      await pumpHome(tester, withSender: true, remote: remote);
+      await openEntry(tester);
+      final button = find.byKey(CollectionEntryScreen.ratingHistoryKey);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+
+      await tester.tap(button);
+      await tester.tap(button);
+      final press = tester.widget<OutlinedButton>(button).onPressed!;
+      // And in the frame it comes in.
+      await tester.pump();
+      press();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(RatingHistoryScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(RatingHistoryScreen), findsNothing);
+      expect(find.byType(CollectionEntryScreen), findsOneWidget);
+    });
+
+    testWidgets('opens by its location, and asks whose session it is before '
+        'it reads', (tester) async {
+      final remote = _MockRemote();
+      final guard = _RecordingGuard(SessionConfirmation.notThisUser);
+      await pumpHome(
+        tester,
+        withSender: true,
+        remote: remote,
+        guard: guard,
+        userSessionScope: _UserSessionScope(onActivate: (_) {})
+          ..activeUserId = 'u1',
+      );
+      await openTheList(tester);
+
+      GoRouter.of(
+        tester.element(find.byType(GameCollectionListScreen)),
+      ).go(AppRoutes.collectionRatingsOf('e-1'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RatingHistoryScreen), findsOneWidget);
+      expect(guard.asked, ['u1']);
+      verifyNever(() => remote.fetchRatings(any()));
+      expect(find.text("Couldn't load rating history."), findsOneWidget);
+    });
+
+    testWidgets("without the server's client its route is not available, and "
+        'the entry offers none', (tester) async {
+      await pumpHome(tester, withSender: true);
+      await openEntry(tester);
+
+      expect(
+        find.byKey(CollectionEntryScreen.ratingHistoryKey),
+        findsNothing,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      GoRouter.of(
+        tester.element(find.byType(GameCollectionListScreen)),
+      ).go(AppRoutes.collectionRatingsOf('e-1'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+      expect(find.byType(RatingHistoryScreen), findsNothing);
     });
   });
 

@@ -944,7 +944,7 @@ void main() {
       (CollectionErrorCode.dateInFuture, CopyEditFailure.dateInFuture),
       (CollectionErrorCode.dateOrder, CopyEditFailure.dateOrder),
       (CollectionErrorCode.currencyUnknown, CopyEditFailure.currencyUnknown),
-      (CollectionErrorCode.conditionDigital, CopyEditFailure.rejected),
+      (CollectionErrorCode.conditionDigital, CopyEditFailure.conditionDigital),
       (CollectionErrorCode.releaseNotFound, CopyEditFailure.rejected),
       (null, CopyEditFailure.rejected),
     ]) {

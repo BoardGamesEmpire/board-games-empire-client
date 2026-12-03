@@ -48,6 +48,26 @@ typedef GameCollectionWithSummary = ({
 /// | [addCopy] | `POST /api/game-collections/:id/copies` | 201 | `{ copy, message }` |
 /// | [updateCopy] | `PATCH /api/game-collections/:id/copies/:copyId` | 200 | `{ copy, message }` |
 /// | [removeCopy] | `DELETE /api/game-collections/:id/copies/:copyId` | 200 | `{ copy, message }` |
+/// | [fetchCopies] | `GET /api/game-collections/:id/copies` | 200 | `{ copies }` |
+/// | [takeBackCopy] | `POST /api/game-collections/:id/copies/:copyId/retraction` | 200 | `{ copy, message }` |
+/// | [undoTakeBackCopy] | `DELETE /api/game-collections/:id/copies/:copyId/retraction` | 200 | `{ copy, message }` |
+/// | [fetchCopyRevisions] | `GET /api/game-collections/:id/copies/:copyId/revisions` | 200 | `{ revisions }` |
+/// | [restoreCopyRevision] | `POST /api/game-collections/:id/copies/:copyId/revisions/:revisionId/restore` | 200 | `{ copy, message }` |
+/// | [fetchRatings] | `GET /api/game-collections/:id/ratings` | 200 | `{ ratings }` |
+/// | [addRating] | `POST /api/game-collections/:id/ratings` | 201 | `{ ratingChange, message }` |
+/// | [updateRating] | `PATCH /api/game-collections/:id/ratings/:ratingId` | 200 | `{ ratingChange, message }` |
+/// | [takeBackRating] | `POST /api/game-collections/:id/ratings/:ratingId/retraction` | 200 | `{ ratingChange, message }` |
+/// | [undoTakeBackRating] | `DELETE /api/game-collections/:id/ratings/:ratingId/retraction` | 200 | `{ ratingChange, message }` |
+/// | [fetchRatingRevisions] | `GET /api/game-collections/:id/ratings/:ratingId/revisions` | 200 | `{ revisions }` |
+/// | [restoreRatingRevision] | `POST /api/game-collections/:id/ratings/:ratingId/revisions/:revisionId/restore` | 200 | `{ ratingChange, message }` |
+///
+/// [fetchCopies] to [restoreCopyRevision] are a copy's history and its
+/// corrections (#1134). None is queued: a page sends each directly, and reads
+/// the entry again after a write, as its answer is the copy alone.
+///
+/// The last seven are the history of an entry's rating and its corrections
+/// (#1134). None is queued either, and none changes the entry's current
+/// rating, so nothing reads the entry again after one.
 ///
 /// Every returned [GameCollection] and [CollectionCopy] is server-confirmed
 /// state: `isDirty` and `isLocalOnly` are `false`.
@@ -176,7 +196,10 @@ typedef GameCollectionWithSummary = ({
 /// - [GameCollectionCopyNotFoundException]: a 404 from a copy route with the
 ///   code [CollectionErrorCode.copyNotFound]: the copy is not on the entry, or
 ///   is removed or taken back already, where the route takes no such copy.
-///   Permanent.
+///   Permanent. A rating route's 404 for its change or a version is read the
+///   same way by its code, and is a permanent failure carrying it
+///   ([CollectionErrorCode.ratingChangeNotFound],
+///   [CollectionErrorCode.revisionNotFound]).
 /// - [GameCollectionAlreadyRemovedException]: a 404 from [removeEntry] that
 ///   carries the API's error envelope (see below). **Not a failure to retry.**
 ///   The backend's delete filter includes `deletedAt: null`, so a re-sent
@@ -285,8 +308,12 @@ abstract class GameCollectionRemoteDataSource {
   static const int maxPageDepth = 100000;
 
   /// The server's length ceiling for the `clientRequestId` of
-  /// [addToCollection] and [addCopy].
+  /// [addToCollection], [addCopy] and [addRating].
   static const int maxClientRequestIdLength = 128;
+
+  /// The lowest and the highest rating the server takes (#1134).
+  static const int minRating = 1;
+  static const int maxRating = 10;
 
   /// The server's length ceiling for where a copy came from
   /// ([CopyDraft.acquiredFrom]), counted with `serverStringLength`.
@@ -561,6 +588,200 @@ abstract class GameCollectionRemoteDataSource {
     PartialDate? removedOn,
     GameRemovalReason? reason,
   });
+
+  /// Every copy of an entry the acting user owns (#1134): those owned, those
+  /// removed and those taken back, oldest first, as the server lists them.
+  /// The entry's owner alone reads them, an entry that is removed included.
+  ///
+  /// Not paged (backend#1591): it is read when a page that shows it opens.
+  ///
+  /// A 404 with [CollectionErrorCode.entryNotFound] is
+  /// [GameCollectionNotFoundException]. An [entryId] that isn't one path
+  /// segment throws [ArgumentError] before the request.
+  Future<List<CollectionCopy>> fetchCopies(String entryId);
+
+  /// Takes back a copy: the owner says they never had it (#1134). It then
+  /// counts as neither owned nor removed, and only [fetchCopies] lists it,
+  /// with its `retractedAt`.
+  ///
+  /// One taken back already is answered as it stands, and nothing is written,
+  /// so a repeat is harmless. A removed copy can be taken back.
+  ///
+  /// Answers the copy, and not the entry. Failures: the last copy the user
+  /// owns, a 409 with [CollectionErrorCode.lastCopy] on a
+  /// [GameCollectionRemotePermanentException]. A 404 is
+  /// [GameCollectionCopyNotFoundException] or
+  /// [GameCollectionNotFoundException]. An [entryId] or [copyId] that isn't
+  /// one path segment throws [ArgumentError] before the request.
+  Future<CollectionCopy> takeBackCopy(String entryId, String copyId);
+
+  /// Undoes a take-back (#1134): the copy counts again, as owned or as
+  /// removed, whichever it was. One owned again on a removed entry brings the
+  /// entry back.
+  ///
+  /// One not taken back is answered as it stands, and nothing is written, so a
+  /// repeat is harmless.
+  ///
+  /// Answers the copy, and not the entry. Failures: an entry that owns the
+  /// most copies it can already, a 409 with
+  /// [CollectionErrorCode.copyLimitReached]. A 404 is as for [takeBackCopy],
+  /// and so is an id that isn't one path segment.
+  Future<CollectionCopy> undoTakeBackCopy(String entryId, String copyId);
+
+  /// What a copy said before each of its owner's corrections, newest first
+  /// (#1134), each under the copy's own id. A taken-back copy's are readable
+  /// too. Not paged (backend#1591).
+  ///
+  /// A version this build can't read a value of reads that value as none, as a
+  /// copy does. One with no id fails the read as permanent. A 404 is as for
+  /// [takeBackCopy], and so is an id that isn't one path segment.
+  Future<List<CopyRevision>> fetchCopyRevisions(String entryId, String copyId);
+
+  /// Writes the version [revisionId] back to the copy (#1134). What the copy
+  /// says now is kept as a version of its own first, so a restore can be
+  /// undone the same way.
+  ///
+  /// A restore can move the copy between owned and removed, and so remove the
+  /// entry with its last owned copy, or bring it back.
+  ///
+  /// Answers the copy, and not the entry. Failures, on a
+  /// [GameCollectionRemotePermanentException]:
+  /// [CollectionErrorCode.revisionNotFound] (404), a version the copy doesn't
+  /// hold, or one the server can't read back;
+  /// [CollectionErrorCode.copyLimitReached] (409); values a copy can no
+  /// longer hold, [CollectionErrorCode.conditionDigital],
+  /// [CollectionErrorCode.dateOrder], [CollectionErrorCode.dateInFuture] and
+  /// [CollectionErrorCode.currencyUnknown] (400). A restore that would remove
+  /// the entry, by an actor that may not remove it, is a 403 with the API's
+  /// envelope: permanent, with no code. A taken-back copy is
+  /// [GameCollectionCopyNotFoundException]. Any id that isn't one path segment
+  /// throws [ArgumentError] before the request.
+  Future<CollectionCopy> restoreCopyRevision(
+    String entryId,
+    String copyId,
+    String revisionId,
+  );
+
+  /// Every change of the rating of an entry the acting user owns (#1134), as
+  /// the server lists them: those with no known date first, then oldest
+  /// first. Changes taken back are listed, with their `retractedAt`. The
+  /// entry's owner alone reads them, whatever its reach.
+  ///
+  /// Not paged (backend#1591): it is read when a page that shows it opens.
+  ///
+  /// A date this build can't read reads as unknown, as a copy's does. A change
+  /// with no id, no stamp, or a rating that is neither a whole number nor null,
+  /// fails the whole read as permanent. A 404 with
+  /// [CollectionErrorCode.entryNotFound] is [GameCollectionNotFoundException].
+  /// An [entryId] that isn't one path segment throws [ArgumentError] before the
+  /// request.
+  Future<List<RatingChange>> fetchRatings(String entryId);
+
+  /// Adds an earlier change of the rating (#1134): [rating] from [occurredOn]
+  /// on, for a rating given before the user used the app. Null is a change
+  /// that cleared the rating, and is sent as `null`. The date is required.
+  ///
+  /// It never changes the entry's current rating.
+  ///
+  /// [clientRequestId] makes the add safe to repeat (#252): a repeat under a
+  /// key the entry holds answers the change that key made, as it stands now,
+  /// taken back or corrected since included, and adds nothing. A key is the
+  /// entry's: the server finds one an add of a copy used, too. Rating changes
+  /// don't give their key back, so a caller that keeps the key for its
+  /// retries holds it itself.
+  ///
+  /// Failures: a date on a day that has begun nowhere on Earth yet, a 400 with
+  /// [CollectionErrorCode.dateInFuture]. A 404 is
+  /// [GameCollectionNotFoundException].
+  ///
+  /// Throws [ArgumentError] before the request for a [rating] outside
+  /// [minRating] to [maxRating], a [clientRequestId] the server would refuse
+  /// (empty after trimming, or over [maxClientRequestIdLength]), and an
+  /// [entryId] that isn't one path segment.
+  Future<RatingChange> addRating(
+    String entryId, {
+    required int? rating,
+    required PartialDate occurredOn,
+    required String clientRequestId,
+  });
+
+  /// Corrects one change of the rating (#1134): [rating], and [occurredOn] at
+  /// its own precision, where they are set. [clearRating] makes it a change
+  /// that cleared the rating, and [clearDate] makes its date unknown: each is
+  /// sent as `null`. What is neither set nor cleared keeps what it has.
+  ///
+  /// What the change said before is kept as a version of it, which can be
+  /// restored ([restoreRatingRevision]). It never changes the entry's current
+  /// rating.
+  ///
+  /// It carries absolute values, so sending the same correction again leaves
+  /// the change as the first did.
+  ///
+  /// Failures: a 400 with [CollectionErrorCode.dateInFuture]; a 404 with
+  /// [CollectionErrorCode.ratingChangeNotFound], a change the entry doesn't
+  /// hold or one taken back, on a [GameCollectionRemotePermanentException];
+  /// [GameCollectionNotFoundException] for the entry.
+  ///
+  /// Throws [ArgumentError] before the request when nothing is set or
+  /// cleared, which the server refuses, when a field is both, for a [rating]
+  /// outside [minRating] to [maxRating], and for an id that isn't one path
+  /// segment.
+  Future<RatingChange> updateRating(
+    String entryId,
+    String ratingId, {
+    int? rating,
+    bool clearRating = false,
+    PartialDate? occurredOn,
+    bool clearDate = false,
+  });
+
+  /// Takes back a change of the rating (#1134): its owner says it never
+  /// happened. It stays in the history with its `retractedAt`, and takes no
+  /// correction or restore until the take-back is undone. The entry's current
+  /// rating stays as it is.
+  ///
+  /// One taken back already is answered as it stands, and nothing is written,
+  /// so a repeat is harmless.
+  ///
+  /// Failures: a 404 with [CollectionErrorCode.ratingChangeNotFound] on a
+  /// [GameCollectionRemotePermanentException], or
+  /// [GameCollectionNotFoundException] for the entry. An id that isn't one
+  /// path segment throws [ArgumentError] before the request.
+  Future<RatingChange> takeBackRating(String entryId, String ratingId);
+
+  /// Undoes a take-back (#1134): the change counts again. One not taken back
+  /// is answered as it stands, and nothing is written, so a repeat is
+  /// harmless. Failures and ids are as for [takeBackRating].
+  Future<RatingChange> undoTakeBackRating(String entryId, String ratingId);
+
+  /// What a change of the rating said before each of its owner's corrections,
+  /// newest first (#1134). A taken-back change's are readable too. Not paged
+  /// (backend#1591).
+  ///
+  /// A date this build can't read reads as unknown. A version with no id or
+  /// no stamp fails the read as permanent. Failures and ids are as for
+  /// [takeBackRating].
+  Future<List<RatingRevision>> fetchRatingRevisions(
+    String entryId,
+    String ratingId,
+  );
+
+  /// Writes the version [revisionId] back to its change (#1134). What the
+  /// change says now is kept as a version of its own first, so a restore can
+  /// be undone the same way. It never changes the entry's current rating.
+  ///
+  /// Failures, on a [GameCollectionRemotePermanentException]:
+  /// [CollectionErrorCode.revisionNotFound] (404), a version the change doesn't
+  /// hold or one the server can't read back;
+  /// [CollectionErrorCode.ratingChangeNotFound] (404), a change taken back;
+  /// [CollectionErrorCode.dateInFuture] (400); a 403 with the API's envelope,
+  /// with no code. [GameCollectionNotFoundException] for the entry. Any id that
+  /// isn't one path segment throws [ArgumentError] before the request.
+  Future<RatingChange> restoreRatingRevision(
+    String entryId,
+    String ratingId,
+    String revisionId,
+  );
 }
 
 /// A refusal the collection routes name with a `code` beside their message
@@ -614,7 +835,8 @@ enum CollectionErrorCode {
   /// 409: taking back the last copy the user owns.
   lastCopy('COLLECTION_LAST_COPY'),
 
-  /// 404: the rating change is missing.
+  /// 404: the rating change is missing, or is taken back where the route takes
+  /// none.
   ratingChangeNotFound('COLLECTION_RATING_CHANGE_NOT_FOUND');
 
   const CollectionErrorCode(this.wire);

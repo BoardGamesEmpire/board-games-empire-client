@@ -524,6 +524,7 @@ class _BgeAppState extends State<BgeApp> {
       collectionListBuilder: _buildCollectionListRoute,
       collectionEntryBuilder: _buildCollectionEntryRoute,
       collectionCopyBuilder: _buildCollectionCopyRoute,
+      collectionRatingsBuilder: _buildCollectionRatingsRoute,
       gameBrowseBuilder: _buildGameBrowseRoute,
       gameSearchBuilder: _buildGameSearchRoute,
       gameDetailBuilder: _buildGameDetailRoute,
@@ -2108,6 +2109,54 @@ class _BgeAppState extends State<BgeApp> {
           : (ctx, copyId) => unawaited(
               ctx.push<void>(AppRoutes.collectionCopyOf(entryId, copyId)),
             ),
+      corrections: _copyCorrections(container),
+      // The copy goes with the push, as "Past copies" read it: this device's
+      // store doesn't hold it (#1134).
+      onOpenPastCopy: !_canOpenCopy(container)
+          ? null
+          : (ctx, past) => unawaited(
+              ctx.push<void>(
+                AppRoutes.collectionCopyOf(entryId, past.copy.id),
+                extra: past,
+              ),
+            ),
+      // Named by the id the entry has when pressed, which the history reads.
+      onOpenRatingHistory: _ratingCorrections(container) == null
+          ? null
+          : (ctx, id) => unawaited(
+              ctx.push<void>(AppRoutes.collectionRatingsOf(id)),
+            ),
+    );
+  }
+
+  /// The history of an entry's rating (#1134): the session's collection
+  /// repository, which it only watches, and the history on the server
+  /// ([_ratingCorrections]). Null (→ `NotYetAvailableScreen`) where the active
+  /// container lacks either, or the entry's own route isn't available.
+  Widget? _buildCollectionRatingsRoute(BuildContext context, String entryId) {
+    final container =
+        widget.bootstrapCubit.activeServerScope?.active?.container;
+    if (container == null || !_canWriteCollection(container)) return null;
+    final corrections = _ratingCorrections(container);
+    if (corrections == null) return null;
+
+    return RatingHistoryScreen(
+      // A new entry is a new bloc, as on the entry's own page.
+      key: ValueKey<String>(entryId),
+      repository: container.get<GameCollectionRepository>(),
+      corrections: corrections,
+      entryId: entryId,
+    );
+  }
+
+  /// The history of an entry's rating on the server and its corrections
+  /// (#1134), over the server's client. Null where [container] has none. Each
+  /// request first asks that the session is still the user's.
+  static RatingCorrections? _ratingCorrections(DependencyContainer container) {
+    if (!container.isRegistered<GameCollectionRemoteDataSource>()) return null;
+    return RatingCorrections(
+      remote: container.get<GameCollectionRemoteDataSource>(),
+      confirmSession: _confirmSession(container),
     );
   }
 
@@ -2121,8 +2170,9 @@ class _BgeAppState extends State<BgeApp> {
   Widget? _buildCollectionCopyRoute(
     BuildContext context,
     String entryId,
-    String copyId,
-  ) {
+    String copyId, {
+    Object? extra,
+  }) {
     final container =
         widget.bootstrapCubit.activeServerScope?.active?.container;
     if (container == null || !_canOpenCopy(container)) return null;
@@ -2142,6 +2192,28 @@ class _BgeAppState extends State<BgeApp> {
           : null,
       confirmSession: _confirmSession(container),
       refresh: _collectionRefreshAfterChange(container),
+      corrections: _copyCorrections(container),
+      // A copy opened from "Past copies", which a reload doesn't carry.
+      past: extra is PastCopy ? extra : null,
+    );
+  }
+
+  /// A copy's history on the server and its corrections (#1134), over the
+  /// active session's collection and game caches and the server's client:
+  /// "Past copies" on the entry's page, and taking a copy back, its undo and
+  /// earlier versions on the copy's. Null where [container] lacks one of them.
+  /// Each request first asks that the session is still the user's.
+  static CopyCorrections? _copyCorrections(DependencyContainer container) {
+    if (!container.isRegistered<GameCollectionRepository>() ||
+        !container.isRegistered<GameRepository>() ||
+        !container.isRegistered<GameCollectionRemoteDataSource>()) {
+      return null;
+    }
+    return CopyCorrections(
+      collection: container.get<GameCollectionRepository>(),
+      games: container.get<GameRepository>(),
+      remote: container.get<GameCollectionRemoteDataSource>(),
+      confirmSession: _confirmSession(container),
     );
   }
 

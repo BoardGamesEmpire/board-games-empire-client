@@ -901,8 +901,8 @@ count them; they are listed after the audited screens.
 | `AddAttendeeScreen` | `packages/features/events/test/widgets/add_attendee_screen_test.dart` | audited |
 | `AuthScreen` | `packages/features/auth/test/widgets/auth_screen_test.dart` | audited |
 | `BootstrapErrorScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
-| `CollectionEntryScreen` | `packages/features/collection/test/widgets/collection_entry_screen_test.dart` | audited |
-| `CopyScreen` | `packages/features/collection/test/copies/copy_screen_test.dart`, for an edit on its way, `packages/features/collection/test/copies/edit_copy_sheet_test.dart` and, for its removal, `packages/features/collection/test/copies/remove_copy_test.dart` | audited |
+| `CollectionEntryScreen` | `packages/features/collection/test/widgets/collection_entry_screen_test.dart`; for its Past copies, live and on the gone view, `packages/features/collection/test/history/past_copies_on_entry_test.dart` and `packages/features/collection/test/history/past_copies_section_test.dart`; for its Rating history link, `packages/features/collection/test/history/rating_history_on_entry_test.dart` (#1134) | audited |
+| `CopyScreen` | `packages/features/collection/test/copies/copy_screen_test.dart`, for an edit on its way, `packages/features/collection/test/copies/edit_copy_sheet_test.dart` and, for its removal, `packages/features/collection/test/copies/remove_copy_test.dart` and, for its take-back, undo and Earlier versions, `packages/features/collection/test/history/copy_history_section_test.dart` (#1134) | audited |
 | `CreateEventScreen` | `packages/features/events/test/widgets/create_event_screen_test.dart` | audited |
 | `CreateHouseholdScreen` | `packages/features/household/test/widgets/create_household_screen_test.dart` | audited |
 | `DataGatewayDetailScreen` | `packages/features/data_gateway/test/widgets/data_gateway_detail_screen_test.dart` | audited |
@@ -927,6 +927,7 @@ count them; they are listed after the audited screens.
 | `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a failed import's row with a long error, at the top and scrolled to its Copy error and Mark read, which the test finds tappable there (#1158), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |
 | `NotYetAvailableScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `OfferGamesScreen` | `packages/features/events/test/widgets/offer_games_screen_test.dart` | audited |
+| `RatingHistoryScreen` | `packages/features/collection/test/history/rating_history_screen_test.dart` (#1134) | audited |
 | `RouteNotFoundScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `SendHouseholdInviteScreen` | `packages/features/household/test/widgets/send_household_invite_screen_test.dart` | audited |
 | `SentInvitesScreen` | `packages/features/household/test/widgets/sent_invites_screen_test.dart` | audited |

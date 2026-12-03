@@ -1,6 +1,8 @@
 import 'package:equatable/equatable.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:models/domain.dart';
+import 'package:network_interface/network_interface.dart'
+    show CollectionErrorCode;
 
 /// What a copy's page knows of it.
 enum CopyView {
@@ -56,6 +58,10 @@ enum CopyEditFailure {
   /// The server refused a currency, without saying of which amount.
   currencyUnknown,
 
+  /// The server refused a condition on a digital copy, which takes none. The
+  /// form never sends one; a restore of an earlier version can (#1134).
+  conditionDigital,
+
   /// The server has no such copy or entry, so [CopyState.view] is gone.
   gone,
 
@@ -65,7 +71,19 @@ enum CopyEditFailure {
 
   /// No usable answer, so it may have landed all the same
   /// ([CopyState.sent]), or it never went out.
-  failed,
+  failed;
+
+  /// The value of a copy the server refused by [code], or null where [code]
+  /// names none: what an edit's refusal says at its field, and a restore's
+  /// says of its version (#1134).
+  static CopyEditFailure? refusedValue(CollectionErrorCode? code) =>
+      switch (code) {
+        CollectionErrorCode.dateInFuture => dateInFuture,
+        CollectionErrorCode.dateOrder => dateOrder,
+        CollectionErrorCode.currencyUnknown => currencyUnknown,
+        CollectionErrorCode.conditionDigital => conditionDigital,
+        _ => null,
+      };
 }
 
 /// What a copy's page is showing (#1134).

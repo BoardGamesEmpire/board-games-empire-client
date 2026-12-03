@@ -61,6 +61,7 @@ export 'src/domain/game/collection_entry_snapshot.dart';
 export 'src/domain/game/collection_filter.dart';
 export 'src/domain/game/content_type.dart';
 export 'src/domain/game/copy_draft.dart';
+export 'src/domain/game/copy_revision.dart';
 export 'src/domain/game/expansion_link.dart';
 export 'src/domain/game/expansion_placement.dart'
     hide countedBaseGameLinks, lacksBaseGame;
@@ -79,6 +80,7 @@ export 'src/domain/game/partial_date.dart';
 export 'src/domain/game/platform_game.dart';
 export 'src/domain/game/platform_game_summary.dart';
 export 'src/domain/game/platform_type.dart';
+export 'src/domain/game/rating_change.dart';
 export 'src/domain/household/admin_household.dart';
 export 'src/domain/household/household.dart';
 export 'src/domain/household/household_invite.dart';
