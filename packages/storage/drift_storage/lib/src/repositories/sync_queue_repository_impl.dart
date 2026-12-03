@@ -668,6 +668,9 @@ class SyncQueueRepositoryImpl
         collectionId: newId,
         copyId: op.copyId,
       ),
+      SetCollectionSharingOperation() => null,
+      ExcludeGameOperation() => null,
+      RestoreExcludedGameOperation() => null,
       CreateHouseholdOperation() => null,
       CreateEventOperation() => null,
     };

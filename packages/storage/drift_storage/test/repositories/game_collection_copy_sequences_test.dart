@@ -1011,6 +1011,9 @@ class _Device {
     RemoveFromCollectionOperation(:final collectionId) => collectionId,
     AddCopyOperation(:final collectionId) => collectionId,
     RemoveCopyOperation(:final collectionId) => collectionId,
+    SetCollectionSharingOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() ||
     CreateHouseholdOperation() ||
     CreateEventOperation() => throw StateError('not a collection op'),
   };
@@ -1318,7 +1321,11 @@ class _Device {
           }
           _endedAt[id] = server.moment();
           return reconcile(server.fetch(collectionId));
-        case CreateHouseholdOperation() || CreateEventOperation():
+        case SetCollectionSharingOperation() ||
+            ExcludeGameOperation() ||
+            RestoreExcludedGameOperation() ||
+            CreateHouseholdOperation() ||
+            CreateEventOperation():
           throw StateError('not a collection op');
       }
     } on _EntryGone {

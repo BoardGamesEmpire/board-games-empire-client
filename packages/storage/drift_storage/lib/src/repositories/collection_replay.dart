@@ -142,6 +142,11 @@ CollectionEntrySnapshot replayCollectionOps(
       case CreateEventOperation():
         // Not an op of a collection entry.
         break;
+      case SetCollectionSharingOperation():
+      case ExcludeGameOperation():
+      case RestoreExcludedGameOperation():
+        // Changes nothing the entry's row or copies hold.
+        break;
     }
   }
 

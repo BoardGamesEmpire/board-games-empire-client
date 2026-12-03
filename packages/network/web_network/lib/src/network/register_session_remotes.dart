@@ -3,6 +3,7 @@ import 'package:dio_network/dio_network.dart'
     show
         AdminHouseholdRemoteDataSourceImpl,
         ApiKeyRemoteDataSourceImpl,
+        CollectionSharingRemoteDataSourceImpl,
         DataGatewayRemoteDataSourceImpl,
         EventRemoteDataSourceImpl,
         GameCollectionRemoteDataSourceImpl,
@@ -19,6 +20,7 @@ import 'package:network_interface/network_interface.dart'
     show
         AdminHouseholdRemoteDataSource,
         ApiKeyRemoteDataSource,
+        CollectionSharingRemoteDataSource,
         DataGatewayRemoteDataSource,
         EventRemoteDataSource,
         GameCollectionRemoteDataSource,
@@ -64,6 +66,10 @@ void registerSessionRemotes(DependencyContainer container, Dio dio) {
     // #480: the per-origin household member remote.
     ..registerSingleton<HouseholdMemberRemoteDataSource>(
       HouseholdMemberRemoteDataSourceImpl(dio),
+    )
+    // #493: the per-origin collection sharing remote.
+    ..registerSingleton<CollectionSharingRemoteDataSource>(
+      CollectionSharingRemoteDataSourceImpl(dio),
     )
     // #499: the per-origin user remote.
     ..registerSingleton<UserRemoteDataSource>(

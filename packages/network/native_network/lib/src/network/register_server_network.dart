@@ -19,6 +19,7 @@ import 'package:network_interface/network_interface.dart'
     show
         AdminHouseholdRemoteDataSource,
         ApiKeyRemoteDataSource,
+        CollectionSharingRemoteDataSource,
         DataGatewayRemoteDataSource,
         EventRemoteDataSource,
         GameCollectionRemoteDataSource,
@@ -205,6 +206,14 @@ void registerServerNetwork({
     // Const and stateless; the container owns the Dio.
     ..registerSingleton<HouseholdMemberRemoteDataSource>(
       HouseholdMemberRemoteDataSourceImpl(dio),
+    )
+    // #493: the per-server collection sharing remote, for a member's own
+    // sharing switch and excluded games. Same convention and placement as the
+    // member remote above: it shares the per-server Dio and adds no auth of
+    // its own. The sync queue's sender sends the queued changes through it.
+    // Const and stateless; the container owns the Dio.
+    ..registerSingleton<CollectionSharingRemoteDataSource>(
+      CollectionSharingRemoteDataSourceImpl(dio),
     )
     // #499: the per-server user remote, for the screens that pick people by
     // searching. Same convention and placement as the invite remote above: it

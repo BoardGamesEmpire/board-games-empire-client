@@ -170,8 +170,11 @@ class CollectionOpOrder {
     UpdateCollectionOperation() ||
     RemoveFromCollectionOperation() ||
     AddCopyOperation() ||
-    RemoveCopyOperation() => true,
+    RemoveCopyOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() => true,
     AddToCollectionOperation() ||
+    SetCollectionSharingOperation() ||
     CreateHouseholdOperation() ||
     CreateEventOperation() => false,
   };
@@ -187,7 +190,11 @@ extension CollectionEntryOfOp on SyncOperation {
     RemoveFromCollectionOperation(:final collectionId) ||
     AddCopyOperation(:final collectionId) ||
     RemoveCopyOperation(:final collectionId) => collectionId,
-    CreateHouseholdOperation() || CreateEventOperation() => null,
+    ExcludeGameOperation(:final collectionEntryId) ||
+    RestoreExcludedGameOperation(:final collectionEntryId) => collectionEntryId,
+    SetCollectionSharingOperation() ||
+    CreateHouseholdOperation() ||
+    CreateEventOperation() => null,
   };
 
   /// The id of the copy the op made here when it was queued, or null when it
@@ -198,6 +205,9 @@ extension CollectionEntryOfOp on SyncOperation {
     UpdateCollectionOperation() ||
     RemoveFromCollectionOperation() ||
     RemoveCopyOperation() ||
+    SetCollectionSharingOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() ||
     CreateHouseholdOperation() ||
     CreateEventOperation() => null,
   };

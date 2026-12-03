@@ -1398,6 +1398,9 @@ class GameCollectionRepositoryImpl
     RemoveCopyOperation() ||
     AddCopyOperation() ||
     UpdateCollectionOperation() ||
+    SetCollectionSharingOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() ||
     CreateHouseholdOperation() ||
     CreateEventOperation() => false,
   };
@@ -1481,6 +1484,9 @@ class GameCollectionRepositoryImpl
         }
       case UpdateCollectionOperation() ||
           RemoveFromCollectionOperation() ||
+          SetCollectionSharingOperation() ||
+          ExcludeGameOperation() ||
+          RestoreExcludedGameOperation() ||
           CreateHouseholdOperation() ||
           CreateEventOperation():
         break;
