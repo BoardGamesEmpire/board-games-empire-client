@@ -42,9 +42,10 @@ typedef _HouseholdPass = ({
 ///
 /// Like `HouseholdEventsSync`, it is **not** registered with the
 /// `SessionRehydrator`, and nothing runs a pass at sign-in. A household's game
-/// pool is read whole, every page, for a page the user may never open; only
-/// that page's open and its retry call [refresh]. Offline, the page shows what
-/// is cached.
+/// pool is read whole, every page, for a household the user may never open;
+/// only the household screen's Games entry, when it is shown, and the game
+/// pool page's open and its retry call [refresh]. Offline, both show what is
+/// cached.
 ///
 /// ## One pass and one status per household
 ///

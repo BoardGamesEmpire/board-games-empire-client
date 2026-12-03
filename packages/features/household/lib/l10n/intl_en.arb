@@ -26,19 +26,19 @@
   },
   "householdListRefreshFailed": "This list may be out of date \u2014 we couldn't refresh it.",
   "@householdListRefreshFailed": {
-    "description": "Banner shown when the household list could not be refreshed from the server, for ANY reason: the server was unreachable, or it answered with an error. The cached households are still shown. Deliberately does not name a cause \u2014 the screen does not know which one it was."
+    "description": "Banner shown when the household list, or a household's game pool page (#492), could not be refreshed from the server, for ANY reason: the server was unreachable, or it answered with an error. The cached households, or the cached games, are still shown. Deliberately does not name a cause \u2014 the screen does not know which one it was."
   },
   "householdRefreshRetry": "Try again",
   "@householdRefreshRetry": {
-    "description": "Button on the refresh banner that asks the server for the household data again. Shared by the household list and the household detail screen \u2014 both banners run the same pass, and a per-screen wording would be two translations of one action. Kept as a plain retry: the drain reports one undifferentiated failure, so nothing here can promise the next attempt will work."
+    "description": "Button on the refresh banner that asks the server for the household data again. Shared by the household list and the household detail screen \u2014 both banners run the same pass, and a per-screen wording would be two translations of one action. Also the retry on a household's game pool page (#492), on its banner and where its first read failed, which reads that household's games again. Kept as a plain retry: the drain reports one undifferentiated failure, so nothing here can promise the next attempt will work."
   },
   "householdRefreshInProgress": "Refreshing\u2026",
   "@householdRefreshInProgress": {
-    "description": "Shown while a refresh the user asked for runs: from the banner's retry, a pull on the list, or the household list's app bar refresh button. It replaces the couldn't-refresh banner copy, and is the label of the retry and the refresh button meanwhile. Both buttons stay available and keep focus while it shows, though a press does nothing until the refresh ends, so word it as busy, not as unavailable. A refresh triggered by reconnecting or by resuming the app is not narrated."
+    "description": "Shown while a refresh the user asked for runs: from the banner's retry, a pull on the list, or the app bar refresh button of the household list or of a household's game pool page (#492). It replaces the couldn't-refresh banner copy, and is the label of the retry and the refresh button meanwhile. Both buttons stay available and keep focus while it shows, though a press does nothing until the refresh ends, so word it as busy, not as unavailable. A refresh triggered by reconnecting or by resuming the app is not narrated."
   },
   "householdListRefreshAction": "Refresh",
   "@householdListRefreshAction": {
-    "description": "The app bar button on the household list that asks the server for the household list again. A screen reader hears it beside the screen's title."
+    "description": "The app bar button on the household list that asks the server for the household list again, and on a household's game pool page (#492), where it reads that household's games again. A screen reader hears it beside the screen's title."
   },
   "householdListError": "We couldn't open your households.",
   "@householdListError": {
@@ -101,7 +101,7 @@
   },
   "householdDetailRefreshFailed": "This may be out of date \u2014 we couldn't refresh it.",
   "@householdDetailRefreshFailed": {
-    "description": "Banner shown on the household detail screen when the last refresh from the server did not complete, for ANY reason. What is shown is the cached copy. Deliberately does not name a cause \u2014 the screen does not know which one it was."
+    "description": "Banner shown on the household detail screen when the last refresh from the server did not complete, for ANY reason. What is shown is the cached copy. Also a second line under the Games entry's count when the household's game pool couldn't be refreshed (#492), offline or otherwise. Deliberately does not name a cause \u2014 the screen does not know which one it was."
   },
   "householdDetailNotFoundTitle": "We couldn't find this household",
   "@householdDetailNotFoundTitle": {
@@ -1325,5 +1325,168 @@
   "adminHouseholdDetailFailedBody": "Check your connection and try again.",
   "@adminHouseholdDetailFailedBody": {
     "description": "Body under the title shown when the staff household detail screen could not read the household."
+  },
+  "householdGamesEntry": "Games",
+  "@householdGamesEntry": {
+    "description": "The household screen's entry to the household's game pool (#492): the games its members share with it. Opens the game pool page. Shown to every role, for a household the server knows."
+  },
+  "householdGamesCount": "{count, plural, =0{No games} =1{1 game} other{{count} games}}",
+  "@householdGamesCount": {
+    "description": "Under the Games entry on the household screen: how many games the household's game pool holds, as last read and saved on this device.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "householdGamesNotLoaded": "Not loaded yet",
+  "@householdGamesNotLoaded": {
+    "description": "Under the Games entry on the household screen before this device has read the household's game pool, while that first read runs, and the game pool page's message then. Showing the household screen reads it, and so does opening the page."
+  },
+  "householdGamesTitle": "Game pool",
+  "@householdGamesTitle": {
+    "description": "Title of a household's game pool page (#492): every game its members share with the household, read-only."
+  },
+  "householdGamesLoading": "Loading this household's games\u2026",
+  "@householdGamesLoading": {
+    "description": "Read by a screen reader while the game pool page waits for its first read of the household's games. Never shown."
+  },
+  "householdGamesEmptyTitle": "No one shares games with this household yet",
+  "@householdGamesEmptyTitle": {
+    "description": "On the game pool page when the household's game pool holds no games: no member has collection sharing on for it, or every game they share is an excluded game."
+  },
+  "householdGamesLoadFailedTitle": "Couldn't load this household's games",
+  "@householdGamesLoadFailedTitle": {
+    "description": "On the game pool page when its first read of the household's games failed and none are saved on this device. A Try again button follows. Deliberately names no cause."
+  },
+  "householdGamesLoadFailedBody": "They haven't been read from the server yet, so there's nothing saved to show.",
+  "@householdGamesLoadFailedBody": {
+    "description": "Under householdGamesLoadFailedTitle."
+  },
+  "householdGamesReadFailedTitle": "Couldn't open this household's games",
+  "@householdGamesReadFailedTitle": {
+    "description": "On the game pool page when the games saved on this device couldn't be read, as while the user's session is ending."
+  },
+  "householdGamesReadFailedBody": "Something went wrong reading them on this device.",
+  "@householdGamesReadFailedBody": {
+    "description": "Under householdGamesReadFailedTitle."
+  },
+  "householdGamesBack": "Back to the household",
+  "@householdGamesBack": {
+    "description": "The one button on the game pool page when the saved games couldn't be read and there is no way to read them again from there. Goes back to the household's screen."
+  },
+  "householdGamesSearchLabel": "Search this household's games",
+  "@householdGamesSearchLabel": {
+    "description": "Label of the search field on the game pool page. It narrows the games to those whose title contains what is typed."
+  },
+  "householdGamesSearchClear": "Clear search",
+  "@householdGamesSearchClear": {
+    "description": "Tooltip and accessible name of the button that empties the game pool page's search field."
+  },
+  "householdGamesShown": "{count, plural, =1{1 game shown} other{{count} games shown}}",
+  "@householdGamesShown": {
+    "description": "Under the search field and filters on the game pool page: how many games the search and filters leave. Read by a screen reader as it changes.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "householdGamesNoMatchesTitle": "No games match",
+  "@householdGamesNoMatchesTitle": {
+    "description": "On the game pool page when the search and filters leave no game. A Clear filters button follows."
+  },
+  "householdGamesClearFilters": "Clear filters",
+  "@householdGamesClearFilters": {
+    "description": "Button on the game pool page when nothing matches: empties the search field and turns every filter off."
+  },
+  "householdGamesFiltersButton": "{count, plural, =0{Filters} other{Filters ({count})}}",
+  "@householdGamesFiltersButton": {
+    "description": "Button beside the game pool page's search field that opens its filters. It counts the filters in use, one per chip under it: one per owner and one per platform chosen.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "householdGamesFiltersTitle": "Filters",
+  "@householdGamesFiltersTitle": {
+    "description": "Heading of the game pool page's filter sheet, and its name to a screen reader."
+  },
+  "householdGamesFiltersClearAll": "Clear all",
+  "@householdGamesFiltersClearAll": {
+    "description": "Button in the game pool page's filter sheet that turns every filter off at once. The search stays."
+  },
+  "householdGamesFilterOwner": "Owner",
+  "@householdGamesFilterOwner": {
+    "description": "Heading of the filter sheet's section of the household members who share a game in the game pool. Choosing some keeps the games any of them owns."
+  },
+  "householdGamesFilterPlatform": "Platform",
+  "@householdGamesFilterPlatform": {
+    "description": "Heading of the filter sheet's section of the platforms the game pool's games are on. Choosing some keeps the games any owner has on one of them."
+  },
+  "householdGamesFilterExclude": "Leave these out instead",
+  "@householdGamesFilterExclude": {
+    "description": "Switch under each section of the game pool page's filter sheet. On, the list leaves out what the section's choices match and keeps every other game."
+  },
+  "householdGamesFilterExcludeNamed": "{filter}, leave these out instead",
+  "@householdGamesFilterExcludeNamed": {
+    "description": "Accessible name, never shown, of householdGamesFilterExclude, so a screen reader says which section's switch it is. {filter} is the section's heading, Owner or Platform.",
+    "placeholders": {
+      "filter": {
+        "type": "String",
+        "example": "Owner"
+      }
+    }
+  },
+  "householdGamesFilterExcludeNothingChosen": "Choose something above first",
+  "@householdGamesFilterExcludeNothingChosen": {
+    "description": "Under householdGamesFilterExclude while it can't be turned: its section has nothing chosen, so there is nothing to leave out."
+  },
+  "householdGamesFilterNot": "Not {filter}",
+  "@householdGamesFilterNot": {
+    "description": "A filter in use that is flipped, shown as a chip under the game pool page's search field and read by a screen reader: the list leaves out the games it matches. {filter} is the chip's own label, a member's name, You, or a platform.",
+    "placeholders": {
+      "filter": {
+        "type": "String",
+        "example": "Switch"
+      }
+    }
+  },
+  "householdGamesFilterRemove": "Remove {filter}",
+  "@householdGamesFilterRemove": {
+    "description": "Tooltip and screen-reader label of the remove button on a filter in use, under the game pool page's search field.",
+    "placeholders": {
+      "filter": {
+        "type": "String",
+        "example": "Switch"
+      }
+    }
+  },
+  "householdGamesOwnerYou": "You",
+  "@householdGamesOwnerYou": {
+    "description": "Names the user themselves among a game's owners on the game pool page, and as an Owner choice in its filter sheet."
+  },
+  "householdGamesOwnerUnnamed": "A member",
+  "@householdGamesOwnerUnnamed": {
+    "description": "Names an owner of a game on the game pool page, or an Owner choice, when the server sent no name for them."
+  },
+  "householdGamesOwnerOn": "{owner} ({platforms})",
+  "@householdGamesOwnerOn": {
+    "description": "One owner of a game on the game pool page, with the platforms they have it on: 'Alex (Switch, PC)'. {platforms} is joined with householdGamesListSeparator.",
+    "placeholders": {
+      "owner": {
+        "type": "String",
+        "example": "Alex"
+      },
+      "platforms": {
+        "type": "String",
+        "example": "Switch, PC"
+      }
+    }
+  },
+  "householdGamesListSeparator": ", ",
+  "@householdGamesListSeparator": {
+    "description": "Joins a game's owners on the game pool page, and one owner's platforms: 'Alex (Switch, PC), Sam (Tabletop)'."
   }
 }

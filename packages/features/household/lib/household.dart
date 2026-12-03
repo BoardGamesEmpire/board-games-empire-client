@@ -46,6 +46,14 @@ export 'src/members/leave_message.dart';
 export 'src/members/member_action_message.dart';
 export 'src/members/send_member_request.dart' show MemberRequestOutcome;
 export 'src/permissions/household_actions.dart';
+export 'src/pool/game_pool_filter_keys.dart';
+export 'src/pool/game_pool_filter_sheet.dart'
+    show GamePoolFilterChoice, GamePoolFilterSheet, showGamePoolFilterSheet;
+export 'src/pool/household_game_pool_bloc.dart';
+export 'src/pool/household_game_pool_event.dart';
+export 'src/pool/household_game_pool_screen.dart';
+export 'src/pool/household_game_pool_state.dart';
+export 'src/pool/household_games_entry.dart';
 export 'src/screens/create_household_screen.dart';
 export 'src/screens/edit_household_screen.dart';
 export 'src/screens/household_detail_screen.dart';

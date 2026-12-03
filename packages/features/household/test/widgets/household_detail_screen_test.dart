@@ -15,6 +15,7 @@ import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
+import '../support/fake_game_pool.dart';
 import '../support/fake_household_invite_remote.dart';
 
 class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
@@ -111,6 +112,7 @@ void main() {
     void Function(BuildContext context, String householdId)? onInvite,
     void Function(BuildContext context, String householdId)? onNewEvent,
     Widget Function(BuildContext context, String householdId)? eventsSection,
+    Widget Function(BuildContext context, String householdId)? gamesEntry,
     HouseholdMemberRemoteDataSource? members,
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
@@ -153,6 +155,7 @@ void main() {
       onInvite: onInvite,
       onNewEvent: onNewEvent,
       eventsSection: eventsSection,
+      gamesEntry: gamesEntry,
       members: members,
       onMembershipChanged: onMembershipChanged,
     ),
@@ -1724,6 +1727,243 @@ void main() {
     });
   });
 
+  group('the Games entry (#492)', () {
+    const sectionKey = Key('section');
+    const entryKey = Key('games');
+    late List<String> built;
+
+    setUp(() => built = []);
+
+    Widget entry(BuildContext context, String householdId) {
+      built.add(householdId);
+      return const Placeholder(key: entryKey, fallbackHeight: 40);
+    }
+
+    testWidgets('sits under the events block, before New event, and passes '
+        'the household id', (tester) async {
+      await tester.pumpWidget(
+        harness(
+          eventsSection: (_, _) =>
+              const Placeholder(key: sectionKey, fallbackHeight: 40),
+          gamesEntry: entry,
+          onNewEvent: (_, _) {},
+        ),
+      );
+      await settleWith(tester);
+
+      expect(built, isNotEmpty);
+      expect(built, everyElement(_id));
+      expect(
+        tester.getTopLeft(find.byKey(entryKey)).dy,
+        greaterThan(tester.getBottomLeft(find.byKey(sectionKey)).dy),
+      );
+      expect(
+        tester.getTopLeft(find.byKey(HouseholdDetailScreen.newEventKey)).dy,
+        greaterThan(tester.getBottomLeft(find.byKey(entryKey)).dy),
+      );
+    });
+
+    testWidgets('every role sees it, a guest too', (tester) async {
+      await tester.pumpWidget(harness(gamesEntry: entry));
+      await settleWith(
+        tester,
+        roster: [_member('u-me', role: HouseholdRole.householdGuest)],
+      );
+
+      expect(find.byKey(entryKey), findsOneWidget);
+    });
+
+    testWidgets("no entry for a household the server doesn't know yet", (
+      tester,
+    ) async {
+      await tester.pumpWidget(harness(gamesEntry: entry));
+      await settleWith(
+        tester,
+        household: _household(_id).copyWith(isLocalOnly: true),
+      );
+
+      expect(find.byKey(entryKey), findsNothing);
+      expect(built, isEmpty);
+    });
+
+    testWidgets("a reconcile builds a new entry for the server's id", (
+      tester,
+    ) async {
+      String? reconciledTo;
+      when(() => repository.reconciledHouseholdId(_id))
+          .thenAnswer((_) => reconciledTo);
+      status.finished(HydrateOutcome.complete);
+      var disposed = 0;
+      await tester.pumpWidget(
+        harness(
+          gamesEntry: (context, id) {
+            built.add(id);
+            return _Probe(key: entryKey, onDispose: () => disposed++);
+          },
+        ),
+      );
+      await settleWith(tester);
+      expect(built, [_id]);
+
+      reconciledTo = 'h-srv';
+      members.add(const []);
+      await tester.pump();
+      households.add([_household('h-srv')]);
+      await tester.pump();
+      members.add([_member('u-me')]);
+      await tester.pumpAndSettle();
+
+      expect(built, contains('h-srv'));
+      expect(disposed, 1);
+      expect(find.byKey(entryKey), findsOneWidget);
+    });
+
+    testWidgets('sits beside the invites entry and the events section', (
+      tester,
+    ) async {
+      // All three are keyed on the household's id, in the same Column.
+      final invites = FakeHouseholdInviteRemote()
+        ..onFetchHouseholdInvites = (_, _, _, limit) async =>
+            pageOf(const [], limit: limit, total: 2, hasMore: true);
+      await tester.pumpWidget(
+        harness(
+          eventsSection: (_, _) =>
+              const Placeholder(key: sectionKey, fallbackHeight: 40),
+          gamesEntry: entry,
+          invites: invites,
+          onOpenInvites: (_, _) {},
+        ),
+      );
+      await settleWith(
+        tester,
+        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsOneWidget);
+      expect(find.byKey(sectionKey), findsOneWidget);
+      expect(find.byKey(entryKey), findsOneWidget);
+    });
+
+    testWidgets('the real entry shows the cached count and opens', (
+      tester,
+    ) async {
+      final pool = FakeGamePoolRepository()
+        ..store(_id, [
+          GamePoolGame(
+            gameId: 'g1',
+            title: 'Azul',
+            owners: [gamePoolOwner('sam', 'Tabletop', name: 'Sam')],
+          ),
+          const GamePoolGame(gameId: 'g2', title: 'Catan', owners: []),
+        ]);
+      var opened = 0;
+      await tester.pumpWidget(
+        harness(
+          gamesEntry: (_, id) => HouseholdGamesEntry(
+            householdId: id,
+            repository: pool,
+            onOpen: () => opened++,
+          ),
+        ),
+      );
+      await settleWith(tester);
+
+      expect(find.text('Games'), findsOneWidget);
+      expect(find.text('2 games'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(HouseholdGamesEntry.entryKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdGamesEntry.entryKey));
+      await tester.pumpAndSettle();
+
+      expect(opened, 1);
+    });
+
+    group("the household screen's read", () {
+      late FakeGamePoolRepository pool;
+      late FakeGamePoolRemote remote;
+      late HouseholdGamePoolSync sync;
+
+      setUp(() {
+        pool = FakeGamePoolRepository();
+        remote = FakeGamePoolRemote();
+        sync = HouseholdGamePoolSync(
+          repository: pool,
+          remote: remote,
+          userId: 'u-me',
+        );
+      });
+
+      tearDown(() => sync.close());
+
+      Widget withRealEntry() => harness(
+        gamesEntry: (_, id) => HouseholdGamesEntry(
+          householdId: id,
+          repository: pool,
+          sync: sync,
+          onOpen: () {},
+        ),
+      );
+
+      List<GamePoolGame> games(int count) => [
+        for (var i = 0; i < count; i++)
+          GamePoolGame(
+            gameId: 'g$i',
+            title: 'Game $i',
+            owners: [gamePoolOwner('sam', 'Tabletop', name: 'Sam')],
+          ),
+      ];
+
+      testWidgets('showing the screen reads the game pool, and the count '
+          'lands with no page visit', (tester) async {
+        remote.games = games(3);
+        await tester.pumpWidget(withRealEntry());
+        await settleWith(tester);
+
+        expect(remote.reads, [_id]);
+        expect(find.text('3 games'), findsOneWidget);
+        expect(find.text('Not loaded yet'), findsNothing);
+      });
+
+      testWidgets('a failed read keeps the cached count and says it may be '
+          'out of date', (tester) async {
+        pool.store(_id, games(2));
+        remote.error = Exception('offline');
+        await tester.pumpWidget(withRealEntry());
+        await settleWith(tester);
+
+        expect(remote.reads, [_id]);
+        final entry = find.byKey(HouseholdGamesEntry.entryKey);
+        expect(
+          find.descendant(of: entry, matching: find.text('2 games')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: entry,
+            matching: find.text(
+              "This may be out of date \u{2014} we couldn't refresh it.",
+            ),
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets("reads nothing for a household the server doesn't know yet", (
+        tester,
+      ) async {
+        await tester.pumpWidget(withRealEntry());
+        await settleWith(
+          tester,
+          household: _household(_id).copyWith(isLocalOnly: true),
+        );
+
+        expect(find.byKey(HouseholdGamesEntry.entryKey), findsNothing);
+        expect(remote.reads, isEmpty);
+      });
+    });
+  });
+
   group('the Edit entry (#476)', () {
     late List<String> edited;
 
@@ -3190,6 +3430,7 @@ void main() {
   group('accessibility audit', () {
     late _MockMemberRemote remote;
     late FakeHouseholdInviteRemote invites;
+    late FakeGamePoolRepository gamePool;
 
     setUpAll(() {
       registerFallbackValue(_member('u-fallback'));
@@ -3199,6 +3440,14 @@ void main() {
 
     setUp(() {
       remote = _MockMemberRemote();
+      gamePool = FakeGamePoolRepository()
+        ..store(_id, [
+          GamePoolGame(
+            gameId: 'g1',
+            title: 'Azul',
+            owners: [gamePoolOwner('sam', 'Tabletop', name: 'Sam')],
+          ),
+        ]);
       invites = FakeHouseholdInviteRemote()
         ..onFetchHouseholdInvites = (_, _, _, limit) async =>
             pageOf(const [], limit: limit, total: 2, hasMore: true);
@@ -3236,6 +3485,11 @@ void main() {
         onNewEvent: (_, _) {},
         eventsSection: (_, _) =>
             const Text('No upcoming events with a confirmed date.'),
+        gamesEntry: (_, id) => HouseholdGamesEntry(
+          householdId: id,
+          repository: gamePool,
+          onOpen: () {},
+        ),
         members: remote,
         onMembershipChanged: () async {},
         offline: notifier,
@@ -3268,6 +3522,7 @@ void main() {
         HouseholdDetailScreen.editKey,
         HouseholdDetailScreen.invitesKey,
         HouseholdDetailScreen.eventsHeadingKey,
+        HouseholdGamesEntry.entryKey,
         HouseholdDetailScreen.newEventKey,
         HouseholdDetailScreen.leaveKey,
       ]) {
