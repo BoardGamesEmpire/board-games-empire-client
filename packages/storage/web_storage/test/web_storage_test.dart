@@ -46,9 +46,13 @@ import 'package:drift/drift.dart'
     show
         ApplyInterceptorConnection,
         BatchedStatements,
+        DatabaseSchemaEntity,
+        GeneratedDatabase,
         QueryExecutor,
         QueryExecutorUser,
         QueryInterceptor,
+        Table,
+        TableInfo,
         Value,
         Variable,
         driftRuntimeOptions;
@@ -112,6 +116,39 @@ Future<({int userVersion, int changeCounter})?> _storedHeader(
     userVersion: header.getUint32(60),
     changeCounter: header.getUint32(24),
   );
+}
+
+/// The table names in the file IndexedDB stores for [databaseName]. They are
+/// read from a copy under a fresh name, opened at the stored version, so
+/// neither the original's worker nor a migration comes into it. The text of a
+/// dropped table can linger in free pages, so this asks sqlite rather than
+/// searching the bytes.
+Future<List<String>> _storedTableNames(String databaseName) async {
+  final probe = await WasmDatabase.probe(
+    sqlite3Uri: Uri.parse('sqlite3.wasm'),
+    driftWorkerUri: Uri.parse('drift_worker.js'),
+    databaseName: databaseName,
+  );
+  final bytes = (await probe.exportDatabase((
+    WebStorageApi.indexedDb,
+    databaseName,
+  )))!;
+  final storedVersion = ByteData.sublistView(bytes).getUint32(60);
+  final copy = await WasmDatabase.open(
+    sqlite3Uri: Uri.parse('sqlite3.wasm'),
+    driftWorkerUri: Uri.parse('drift_worker.js'),
+    databaseName: '$databaseName-copy',
+    initializeDatabase: () async => bytes,
+  );
+  final db = _StoredVersionDatabase(copy.resolvedExecutor, storedVersion);
+  try {
+    final rows = await db
+        .customSelect("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .get();
+    return [for (final row in rows) row.read<String>('name')];
+  } finally {
+    await db.close();
+  }
 }
 
 /// The #608 state: a stored file whose schema version reads 0 while its tables
@@ -442,6 +479,53 @@ void main() {
 
       final after = (await _storedHeader(name))!.changeCounter;
       expect(after, greaterThan(before));
+    });
+  });
+
+  // #1225: an upgrade's steps and its version commit together, so a step that
+  // fails partway leaves nothing of itself. The version written on success is
+  // #608's test above, which now goes through the same transaction. These read
+  // the stored file, not the worker's memory.
+  group('a failed upgrade (#1225)', () {
+    test('leaves the stored schema and version as they were, and the next '
+        'open runs the step again', () async {
+      final serverId = _uniqueServerId();
+      final name = WebWasmExecutorFactory.databaseName(serverId);
+      Future<ServerDatabase> open() async => ServerDatabase(
+        (await const WebWasmExecutorFactory().serverDatabase(
+          serverId,
+        )).executor,
+        enableWriteAheadLog: false,
+      );
+      // The v21 step creates collection_copies, then drops
+      // game_collections.release_id. Back at v20 without that column, its
+      // create succeeds and its drop fails: a step stopped partway.
+      final first = await open();
+      await first.customSelect('SELECT 1').get();
+      await first.customStatement('DROP TABLE collection_copies');
+      await first.customStatement('PRAGMA user_version = 20');
+      await first.close();
+      final failsAtTheDrop = throwsA(
+        isA<DriftRemoteException>().having(
+          (remote) => '${remote.remoteCause}',
+          'remoteCause',
+          contains('no such column: ""release_id""'),
+        ),
+      );
+
+      final stopped = await open();
+      await expectLater(stopped.customSelect('SELECT 1').get(), failsAtTheDrop);
+      await stopped.close();
+
+      expect((await _storedHeader(name))?.userVersion, 20);
+      expect(
+        await _storedTableNames(name),
+        isNot(contains('collection_copies')),
+      );
+
+      final next = await open();
+      await expectLater(next.customSelect('SELECT 1').get(), failsAtTheDrop);
+      await next.close();
     });
   });
 
@@ -1609,4 +1693,19 @@ final class _FakeExclusivity implements WebDatabaseExclusivity {
           })
         : const WebDatabaseHoldUnavailable();
   }
+}
+
+/// A database with no tables of its own at the version a file already has, so
+/// opening it runs no migration.
+class _StoredVersionDatabase extends GeneratedDatabase {
+  _StoredVersionDatabase(super.executor, this.schemaVersion);
+
+  @override
+  final int schemaVersion;
+
+  @override
+  Iterable<TableInfo<Table, Object?>> get allTables => const [];
+
+  @override
+  List<DatabaseSchemaEntity> get allSchemaEntities => const [];
 }

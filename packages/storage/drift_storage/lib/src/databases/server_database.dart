@@ -77,8 +77,7 @@ part 'server_database.g.dart';
 ///   session happens to run the migration would be wrong — the rows may
 ///   not be theirs), so the step drops and recreates the table: identical
 ///   outcome, honest mechanics. `sync_queue` has no foreign-key edges in
-///   either direction, so the #54 FK-off + transaction wrapper question
-///   stays dormant.
+///   either direction, so rebuilding it needs no foreign-key handling.
 /// - **v3 → v4 (#442):** adds `household_moves` (`local_id` primary key,
 ///   `server_id`), where the household reconcile records where an
 ///   optimistic household went, so every tab and a reload can follow it.
@@ -203,8 +202,9 @@ part 'server_database.g.dart';
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
-/// `SchemaDowngradeError`, runs the `steps` dispatcher on upgrade, and applies
-/// the standard PRAGMAs after any migration — FK enforcement always, WAL
+/// `SchemaDowngradeError`, runs the `steps` dispatcher on upgrade in one
+/// transaction with the new version (#1225), and applies the standard PRAGMAs
+/// after any migration — FK enforcement always, WAL
 /// journalling only where the platform supports it (`enableWriteAheadLog`,
 /// #288).
 ///

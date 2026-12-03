@@ -248,16 +248,12 @@ schema.
    ```
 6. Implement each version block, run `melos run test`, then commit.
 
-> **Deferred to #54 — the FK-off + transaction wrapper.** Destructive migrations
-> need to run with foreign keys off, inside a transaction. Where that wrapper
-> lives — owned by `bgeMigrationStrategy` around `steps`, or written by the
-> migration author — is #54's decision. Drift's generated `stepByStep` does not
-> settle it: in drift 2.35.4, `runMigrationSteps` only dispatches the steps,
-> and its doc comment has the caller turn foreign keys off, open the
-> transaction, and check foreign keys after
-> (`lib/src/runtime/query_builder/migration.dart`; read from the source, not
-> run). Until #54 decides, the factory does **not** wrap `steps`, and no
-> hand-rolled wrapper should be added speculatively.
+> **The factory owns the transaction (#1225).** `bgeMigrationStrategy` runs
+> `steps` and `PRAGMA user_version = <to>` in one `transaction(...)`, so a step
+> needs no transaction or foreign-key handling of its own. Drift's generated
+> `stepByStep` would not conflict: in drift 2.35.4, `runMigrationSteps` only
+> dispatches the steps and leaves the transaction to its caller
+> (`lib/src/runtime/query_builder/migration.dart`).
 
 ## Invariants
 
@@ -275,10 +271,22 @@ rewrite tables with FK enforcement on, and `PRAGMA foreign_keys` is a no-op
 inside a transaction (so it has to be toggled outside one). FKs are re-enabled
 in `beforeOpen` via `applyStandardPragmas()`, which drift runs *after*
 migrations — `beforeOpen` is the single place FKs are turned on; never enable
-them in `onCreate` or `onUpgrade`. The exact placement of the `foreign_keys =
-OFF` + `transaction(...)` wrapper around migration steps is deferred to #54 (see
-the note under "Adding a schema change"); until then, `bgeMigrationStrategy`
-does not wrap `steps` and nothing should hand-roll it.
+them in `onCreate` or `onUpgrade`. Nothing turns them on before that: the
+native executor sends only `PRAGMA key` first, and the web executor sends no
+PRAGMA. So the steps already run with foreign keys off, and no step needs to
+turn them off. Inside the factory's transaction that PRAGMA would do nothing
+anyway (#1225).
+
+**An upgrade lands whole or not at all.** drift wraps no transaction around
+`onUpgrade` and writes `user_version` only after it returns. Run bare, a step
+whose first statement committed before the app stopped would leave the old
+version over a changed schema. The next open would run the step again, and a
+rename or an added column would fail on every later start. So
+`bgeMigrationStrategy` runs every step of the upgrade, and the new
+`user_version`, in one transaction. SQLite keeps `user_version` in the file's
+header, so it commits and rolls back with the steps. `beforeOpen` still writes
+the version for a newly created database (#608). Steps therefore don't have
+to be safe to run twice (#1225).
 
 **Migrations are pure and server-agnostic.** `ServerDatabase` has one file per
 connected server, but every file shares one class, one schema, and one
@@ -296,11 +304,12 @@ promote `drift_dev` from a dev-dependency to a runtime dependency, so it is
 
 ## Deferred items
 
-- **#54 — step-by-step harness activation.** The `stepByStep` dispatcher and
-  the FK-off + transaction wrapper decision above. Every migration so far
-  has shipped without them: additive ones, one FK-free rebuild (v3), and the
-  in-place renames and drops of v11, v21 and v22. The trigger is the first
-  rebuild of an FK-referenced table (see "Adding a schema change"). The
+- **#54 — step-by-step harness activation.** The `stepByStep` dispatcher.
+  The transaction it would have needed is the factory's own now (#1225).
+  Every migration so far has shipped without it: additive ones, one FK-free
+  rebuild (v3), and the in-place renames and drops of v11, v21 and v22. The
+  trigger is the first rebuild of an FK-referenced table (see "Adding a
+  schema change"). The
   generated `test/drift/**` migration tests already exist and are committed.
 - **#55 — app-layer downgrade handling.** Catching `SchemaDowngradeError`,
   refusing to open the affected database, and rendering the localized

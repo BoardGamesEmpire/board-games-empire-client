@@ -73,11 +73,13 @@ extension BgeMigrationDefaults on GeneratedDatabase {
   /// changes. It runs only after `onCreate` / `onUpgrade` succeed, so it
   /// never records a version a failed step didn't reach (#608).
   ///
-  /// The `PRAGMA foreign_keys = OFF` + `transaction(...)` wrapper that real
-  /// destructive migrations need is deliberately NOT applied here yet: whether
-  /// this factory should own it depends on how drift's generated `stepByStep`
-  /// manages transactions/foreign keys, which is resolved against real
-  /// behaviour when the first migration lands rather than guessed now. See #54.
+  /// On upgrade, [steps] and the new `user_version` run in one transaction
+  /// (#1225). drift wraps none around `onUpgrade`, so a step stopped after its
+  /// first statement committed would otherwise leave the old version over a
+  /// changed schema, and the next open would run the step again and fail. The
+  /// steps need no `PRAGMA foreign_keys = OFF`, which does nothing inside a
+  /// transaction anyway: foreign keys stay off until [applyStandardPragmas]
+  /// runs in `beforeOpen`, after the steps.
   MigrationStrategy bgeMigrationStrategy({
     OnUpgrade? steps,
     bool enableWriteAheadLog = true,
@@ -88,9 +90,14 @@ extension BgeMigrationDefaults on GeneratedDatabase {
       },
       onUpgrade: (m, from, to) async {
         guardAgainstDowngrade(from, to);
-        if (steps != null) {
+        if (steps == null) return;
+        // One transaction, so the steps and the version land together or not
+        // at all (#1225). SQLite keeps user_version in the file's header, so
+        // the PRAGMA commits and rolls back with the steps.
+        await transaction(() async {
           await steps(m, from, to);
-        }
+          await customStatement('PRAGMA user_version = $to');
+        });
       },
       beforeOpen: (details) async {
         if (details.versionBefore != details.versionNow) {
