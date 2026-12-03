@@ -345,16 +345,32 @@ void main() {
       await cubit.close();
     });
 
-    test('holds none where the server has none, or the read fails', () async {
-      when(() => corrections.copiesOf('gc_1')).thenThrow(
-        const GameCollectionRemoteTransientException('down'),
+    test('a read that fails holds none, says so, and can be asked again, '
+        'until one is answered', () async {
+      final sold = CollectionCopy(id: 'c1', removedAt: DateTime.utc(2026, 5));
+      var reads = 0;
+      when(() => corrections.copiesOf('gc_1')).thenAnswer(
+        (_) async => ++reads == 1
+            ? throw const GameCollectionRemoteTransientException('down')
+            : [sold],
       );
       final cubit = CopyHistoryCubit(corrections: corrections);
 
       await cubit.lookUp('gc_1', 'c1');
 
       expect(cubit.state.server, isNull);
+      expect(cubit.state.lookUp, CopyLookUp.unasked);
+      expect(cubit.state.lookUpFailed, isTrue);
+
+      final again = cubit.lookUp('gc_1', 'c1');
+      // Asked again, the failure stays said until the answer.
+      expect(cubit.state.lookUp, CopyLookUp.looking);
+      expect(cubit.state.lookUpFailed, isTrue);
+      await again;
+
+      expect(cubit.state.server, sold);
       expect(cubit.state.lookUp, CopyLookUp.done);
+      expect(cubit.state.lookUpFailed, isFalse);
       await cubit.close();
     });
 
@@ -372,6 +388,121 @@ void main() {
 
       expect(cubit.state, before);
     });
+  });
+
+  group('once the store holds the copy', () {
+    test('an owned copy the server answered with is dropped, as is a '
+        'look-up that found none, so it is asked again', () async {
+      when(
+        () => corrections.undoTakeBack(
+          'gc_1',
+          'c1',
+          answered: any(named: 'answered'),
+        ),
+      ).thenAnswer((invocation) async {
+        (invocation.namedArguments[#answered] as void Function(CollectionCopy)?)
+            ?.call(_owned);
+        return _owned;
+      });
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) async => [_owned]);
+      final cubit = CopyHistoryCubit(
+        corrections: corrections,
+        seed: _takenBack,
+      );
+
+      await cubit.undoTakeBack('gc_1', 'c1');
+      expect(cubit.state.server, _owned);
+      cubit.storeHoldsCopy();
+
+      expect(cubit.state.server, isNull);
+      expect(
+        cubit.state.outcome?.correction,
+        CopyCorrection.undoTakeBack,
+        reason: 'what the undo said stays',
+      );
+
+      await cubit.lookUp('gc_1', 'c1');
+      expect(cubit.state.lookUp, CopyLookUp.done);
+      cubit.storeHoldsCopy();
+      expect(cubit.state.lookUp, CopyLookUp.unasked);
+      await cubit.close();
+    });
+
+    test('dropped while its correction runs, it is not put back by the '
+        "correction's end", () async {
+      final merged = Completer<void>();
+      when(
+        () => corrections.undoTakeBack(
+          'gc_1',
+          'c1',
+          answered: any(named: 'answered'),
+        ),
+      ).thenAnswer((invocation) async {
+        (invocation.namedArguments[#answered] as void Function(CollectionCopy)?)
+            ?.call(_owned);
+        await merged.future;
+        return _owned;
+      });
+      final cubit = CopyHistoryCubit(
+        corrections: corrections,
+        seed: _takenBack,
+      );
+
+      final undo = cubit.undoTakeBack('gc_1', 'c1');
+      await pumpEventQueue();
+      // The entry read again reaches the store before the request ends.
+      cubit.storeHoldsCopy();
+      merged.complete();
+      await undo;
+
+      expect(cubit.state.server, isNull);
+      await cubit.close();
+    });
+
+    test('held again after the store let go of it, a taken-back copy is '
+        'dropped too, but not while a correction runs', () async {
+      final merged = Completer<void>();
+      when(
+        () => corrections.takeBack(
+          'gc_1',
+          'c1',
+          answered: any(named: 'answered'),
+        ),
+      ).thenAnswer((invocation) async {
+        (invocation.namedArguments[#answered] as void Function(CollectionCopy)?)
+            ?.call(_takenBack);
+        await merged.future;
+        return _takenBack;
+      });
+      final cubit = CopyHistoryCubit(corrections: corrections, seed: _owned);
+
+      final takeBack = cubit.takeBack('gc_1', 'c1');
+      await pumpEventQueue();
+      cubit.storeHoldsCopy(again: true);
+      expect(cubit.state.server, _takenBack, reason: 'its store may be behind');
+      merged.complete();
+      await takeBack;
+
+      cubit.storeHoldsCopy(again: true);
+      expect(cubit.state.server, isNull);
+      await cubit.close();
+    });
+
+    test(
+      'a copy the server has taken back is kept: the store is behind',
+      () async {
+        answerTakeBack(_takenBack);
+        final cubit = CopyHistoryCubit(corrections: corrections, seed: _owned);
+
+        await cubit.takeBack('gc_1', 'c1');
+        cubit.storeHoldsCopy();
+
+        expect(cubit.state.server, _takenBack);
+        await cubit.close();
+      },
+    );
   });
 
   test('two presses send one request', () async {

@@ -119,19 +119,47 @@ void main() {
     await cubit.close();
   });
 
-  test('a second load while one runs asks nothing more', () async {
-    final read = Completer<List<CollectionCopy>>();
-    when(() => corrections.copiesOf('gc_1')).thenAnswer((_) => read.future);
+  test('loads while one runs read once more, once it ends, and that read '
+      'stands', () async {
+    final first = Completer<List<CollectionCopy>>();
+    var reads = 0;
+    when(() => corrections.copiesOf('gc_1')).thenAnswer(
+      (_) => ++reads == 1 ? first.future : Future.value(const []),
+    );
     final cubit = PastCopiesCubit(corrections: corrections);
 
+    final load = cubit.load('gc_1');
+    // As a copy brought back on its page asks, while the first read is out.
     unawaited(cubit.load('gc_1'));
     unawaited(cubit.load('gc_1'));
-    read.complete(const []);
-    await pumpEventQueue();
+    first.complete([_copy('brought_back', removed: true)]);
+    await load;
 
-    verify(() => corrections.copiesOf('gc_1')).called(1);
+    verify(() => corrections.copiesOf('gc_1')).called(2);
+    expect(cubit.state.read, PastCopiesRead.read);
+    expect(cubit.state.copies, isEmpty);
     await cubit.close();
   });
+
+  test(
+    'a load asked meanwhile for another entry drops the one queued',
+    () async {
+      final first = Completer<List<CollectionCopy>>();
+      when(() => corrections.copiesOf('gc_1')).thenAnswer((_) => first.future);
+      when(() => corrections.copiesOf('gc_2'))
+          .thenAnswer((_) async => const []);
+      final cubit = PastCopiesCubit(corrections: corrections);
+
+      final load = cubit.load('gc_1');
+      unawaited(cubit.load('gc_1'));
+      await cubit.load('gc_2');
+      first.complete(const []);
+      await load;
+
+      verify(() => corrections.copiesOf('gc_1')).called(1);
+      await cubit.close();
+    },
+  );
 
   test(
     'a read for an entry since left says nothing, answered or failed',

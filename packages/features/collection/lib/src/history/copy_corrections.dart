@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueSetter;
+import 'package:game_collection/src/copies/copy_state.dart';
+import 'package:game_collection/src/history/history_log.dart';
 import 'package:game_collection/src/history/history_session.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
@@ -29,6 +31,10 @@ import 'package:observability/observability.dart';
 /// fails is logged and the correction still answers. The next refresh brings
 /// the entry. The read runs to its end even where the page that asked has gone:
 /// it is the server's state, not the page's.
+///
+/// The same read is there on its own ([readEntryAgain]), for "Past copies"
+/// to call where the server has a copy removed or taken back that this
+/// device's store still holds as owned, as one taken back on another device.
 ///
 /// ## Whose session
 ///
@@ -108,6 +114,28 @@ class CopyCorrections {
     answered,
   );
 
+  /// Reads the entry [entryId] again and merges it, as after a correction:
+  /// the removal mark first, then the entry, its game cached where it is live.
+  /// Never throws: a session that isn't confirmed sends nothing, and a read
+  /// that fails is logged by its type.
+  Future<void> readEntryAgain(String entryId) async {
+    final int mark;
+    try {
+      await _confirm();
+      mark = await _collection.removalMark();
+    } on HistorySessionUnconfirmed {
+      return;
+    } on Object catch (error, stackTrace) {
+      _logger.warnByType(
+        'Reading the entry again for its past copies failed',
+        error,
+        stackTrace,
+      );
+      return;
+    }
+    await _readAgain(entryId, mark);
+  }
+
   Future<CollectionCopy> _correct(
     String entryId,
     Future<CollectionCopy> Function() send,
@@ -131,10 +159,10 @@ class CopyCorrections {
       }
       await _collection.mergeFromServer([snapshot], removalsSince: mark);
     } on Object catch (error, stackTrace) {
-      _logger.warn(
+      _logger.warnByType(
         'Reading the entry again after correcting a copy failed',
-        stackTrace: stackTrace,
-        context: {'error': '${error.runtimeType}'},
+        error,
+        stackTrace,
       );
     }
   }
@@ -162,7 +190,9 @@ enum CopyCorrectionFailure {
   /// the route takes none.
   gone,
 
-  /// Any other refusal: sending it again won't change it.
+  /// Any other refusal: sending it again won't change it. A restore's version
+  /// that holds a value a copy can no longer hold is one, and says which
+  /// ([refusedValueOf]).
   rejected,
 
   /// No usable answer, or nothing sent: it may be tried again.
@@ -191,5 +221,17 @@ enum CopyCorrectionFailure {
     GameCollectionRemotePermanentException(statusCode: 403) => notAllowed,
     GameCollectionRemotePermanentException() => rejected,
     _ => failed,
+  };
+
+  /// The value of a restore's version the server refused by its code, read as
+  /// the copy form reads an edit's ([CopyEditFailure.refusedValue]), or null
+  /// where [error] is no such refusal.
+  static CopyEditFailure? refusedValueOf(Object error) => switch (of(error)) {
+    rejected => switch (error) {
+      GameCollectionRemotePermanentException(:final code) =>
+        CopyEditFailure.refusedValue(code),
+      _ => null,
+    },
+    _ => null,
   };
 }

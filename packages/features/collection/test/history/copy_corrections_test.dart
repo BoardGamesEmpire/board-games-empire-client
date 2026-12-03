@@ -171,6 +171,25 @@ void main() {
       expect(entry?.isDirty, isTrue);
     });
 
+    test('reading the entry again lets go of a copy the server no longer '
+        'counts', () async {
+      await hold([_copy('c1'), _copy('c2')]);
+      answerRead(
+        CollectionEntrySnapshot(
+          entry: _entry(),
+          copies: [_copy('c1'), _copy('c2', takenBack: true)],
+        ),
+      );
+
+      await corrections.readEntryAgain('gc_1');
+
+      expect((await held())?.quantity, 1);
+      expect(
+        (await collection.watchCopies('gc_1').first).map((copy) => copy.id),
+        ['c1'],
+      );
+    });
+
     test('a read again that fails still answers the correction', () async {
       await hold([_copy('c1'), _copy('c2')]);
       when(
@@ -240,6 +259,52 @@ void main() {
         () => collection.mergeFromServer([snapshot], removalsSince: 41),
       ]);
       expect(answered, [_copy('c1')]);
+    });
+
+    test('reading the entry again reads the mark first, as after a '
+        'correction', () async {
+      final snapshot = CollectionEntrySnapshot(
+        entry: _entry(),
+        copies: [_copy('c1')],
+      );
+      when(
+        () => remote.fetchEntry('gc_1'),
+      ).thenAnswer((_) async => (snapshot: snapshot, summary: _summary));
+      var asked = 0;
+
+      await build(
+        confirmSession: () async {
+          asked++;
+          return true;
+        },
+      ).readEntryAgain('gc_1');
+
+      expect(asked, 1);
+      verifyInOrder([
+        () => collection.removalMark(),
+        () => remote.fetchEntry('gc_1'),
+        () => games.cachePlatformGameSummaries([_summary]),
+        () => collection.mergeFromServer([snapshot], removalsSince: 41),
+      ]);
+    });
+
+    test('reading the entry again never throws, and sends nothing for a '
+        'session not confirmed', () async {
+      await build(
+        confirmSession: () async => false,
+      ).readEntryAgain('gc_1');
+      verifyZeroInteractions(remote);
+
+      when(() => remote.fetchEntry('gc_1')).thenThrow(
+        const GameCollectionRemoteTransientException('down'),
+      );
+      await build().readEntryAgain('gc_1');
+      verifyNever(
+        () => collection.mergeFromServer(
+          any(),
+          removalsSince: any(named: 'removalsSince'),
+        ),
+      );
     });
 
     test('a removed entry is merged without its game', () async {

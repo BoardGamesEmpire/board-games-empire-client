@@ -670,7 +670,8 @@ abstract class GameCollectionRemoteDataSource {
   /// Not paged (backend#1591): it is read when a page that shows it opens.
   ///
   /// A date this build can't read reads as unknown, as a copy's does. A change
-  /// with no id, or no stamp, fails the read as permanent. A 404 with
+  /// with no id, no stamp, or a rating that is neither a whole number nor null,
+  /// fails the whole read as permanent. A 404 with
   /// [CollectionErrorCode.entryNotFound] is [GameCollectionNotFoundException].
   /// An [entryId] that isn't one path segment throws [ArgumentError] before the
   /// request.

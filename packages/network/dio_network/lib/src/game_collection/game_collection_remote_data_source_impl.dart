@@ -819,8 +819,9 @@ class GameCollectionRemoteDataSourceImpl
 
   /// Maps a change of an entry's rating (#1134). Its id and stamp are
   /// required, and its rating is a whole number or null, which is a change
-  /// that cleared it: one of another shape fails the row rather than reading
-  /// as cleared. A date this build can't read is unknown, as a copy's is.
+  /// that cleared it: one of another shape throws rather than reading as
+  /// cleared, and since [_list] maps the history whole, one such row fails
+  /// the whole read. A date this build can't read is unknown, as a copy's is.
   static RatingChange _mapRatingChange(Map<String, dynamic> json) =>
       RatingChange(
         id: json['id'] as String,

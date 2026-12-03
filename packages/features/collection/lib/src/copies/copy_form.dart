@@ -233,6 +233,7 @@ class CopyFormState extends State<CopyForm> {
       ),
       CopyEditFailure.dateOrder => _refuseDate(_dateOrder, sent),
       CopyEditFailure.currencyUnknown => _refuseCurrency(sent),
+      CopyEditFailure.conditionDigital ||
       CopyEditFailure.gone ||
       CopyEditFailure.rejected ||
       CopyEditFailure.failed => false,

@@ -326,6 +326,44 @@ void main() {
   });
 
   group('taking back', () {
+    testWidgets('Dismiss, while another write keeps every write button '
+        "unavailable, hands the focus to its change's Earlier versions", (
+      tester,
+    ) async {
+      final other = Completer<RatingChange>();
+      when(() => corrections.takeBack('gc_1', 'march')).thenAnswer(
+        (_) async => _change(
+          'march',
+          occurredOn: PartialDate.month(2019, 3),
+          takenBack: true,
+        ),
+      );
+      when(
+        () => corrections.takeBack('gc_1', 'cleared'),
+      ).thenAnswer((_) => other.future);
+      await show(tester);
+      await tap(tester, find.byKey(RatingHistoryScreen.correctionKey('march')));
+      expect(find.byKey(RatingHistoryScreen.outcomeKey), findsOneWidget);
+
+      await tap(
+        tester,
+        find.byKey(RatingHistoryScreen.correctionKey('cleared')),
+      );
+      final dismiss = find.byKey(RatingHistoryScreen.outcomeDismissKey);
+      expect(dismiss, findsOneWidget);
+      await tap(tester, dismiss);
+
+      expect(
+        nodeOfButton(
+          tester,
+          RatingHistoryScreen.versionsKey('march'),
+        ).hasPrimaryFocus,
+        isTrue,
+      );
+      other.complete(_change('cleared', takenBack: true));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('says it landed, keeps the focus on the button, which turns '
         'into its undo, and Dismiss hands the focus back there', (
       tester,
@@ -603,7 +641,13 @@ void main() {
 
       expect(find.byKey(RatingChangeSheetKeys.sheet), findsNothing);
       expect(inRow('march', find.text('Undo taking it back')), findsOneWidget);
-      expect(focusIn(tester, RatingHistoryScreen.rowKey('march')), isTrue);
+      expect(
+        nodeOfButton(
+          tester,
+          RatingHistoryScreen.correctionKey('march'),
+        ).hasPrimaryFocus,
+        isTrue,
+      );
     });
   });
 
@@ -643,17 +687,28 @@ void main() {
         nodeOf(tester, toggle).flagsCollection.isExpanded,
         Tristate.isTrue,
       );
+      // Numbered from the oldest, as the changes are, and listed newest
+      // first.
       expect(
-        find.semantics.byLabel('Version 1 of 2, Rating cleared, 2018'),
+        find.semantics.byLabel('Version 2 of 2, Rating cleared, 2018'),
         findsOne,
       );
       expect(
-        find.semantics.byLabel('Version 2 of 2, 6 out of 10, November 2018'),
+        find.semantics.byLabel('Version 1 of 2, 6 out of 10, November 2018'),
         findsOne,
       );
-      expect(find.text('Restore version 2'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(RatingHistoryScreen.restoreKey('rr_1')),
+          matching: find.text('Restore version 1'),
+        ),
+        findsOneWidget,
+      );
       final march = tester.getTopLeft(
         find.byKey(RatingHistoryScreen.rowKey('march')),
+      );
+      final newest = tester.getTopLeft(
+        find.byKey(RatingHistoryScreen.versionKey('rr_2')),
       );
       final version = tester.getTopLeft(
         find.byKey(RatingHistoryScreen.versionKey('rr_1')),
@@ -661,6 +716,7 @@ void main() {
       final never = tester.getTopLeft(
         find.byKey(RatingHistoryScreen.rowKey('never')),
       );
+      expect(newest.dy, lessThan(version.dy));
       expect(version.dy, inExclusiveRange(march.dy, never.dy));
       expect(version.dx, greaterThan(march.dx));
 
@@ -695,6 +751,112 @@ void main() {
         ).hasPrimaryFocus,
         isTrue,
       );
+    });
+
+    testWidgets('a restore keeps its focus in view as the version it kept '
+        'pushes it down the page', (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(800, 600);
+      addTearDown(tester.view.reset);
+      when(
+        () => corrections.restore('gc_1', 'march', 'rr_1'),
+      ).thenAnswer((_) async => _march);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final toggle = find.byKey(RatingHistoryScreen.versionsKey('march'));
+      await tester.scrollUntilVisible(
+        toggle,
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap(tester, toggle);
+      final restore = find.byKey(RatingHistoryScreen.restoreKey('rr_1'));
+      // At the foot of the view, from the keyboard.
+      await Scrollable.ensureVisible(tester.element(restore), alignment: 1);
+      await tester.pumpAndSettle();
+      nodeOfButton(
+        tester,
+        RatingHistoryScreen.restoreKey('rr_1'),
+      ).requestFocus();
+      await tester.pumpAndSettle();
+      when(() => corrections.versionsOf('gc_1', 'march')).thenAnswer(
+        (_) async => [
+          RatingRevision(id: 'rr_3', createdAt: _at, rating: 7),
+          RatingRevision(
+            id: 'rr_2',
+            createdAt: _at,
+            occurredOn: PartialDate.year(2018),
+          ),
+          RatingRevision(
+            id: 'rr_1',
+            createdAt: _at,
+            rating: 6,
+            occurredOn: PartialDate.month(2018, 11),
+          ),
+        ],
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(RatingHistoryScreen.versionKey('rr_3')), findsOne);
+      final kept = find.byKey(
+        RatingHistoryScreen.restoreKey('rr_1'),
+        skipOffstage: false,
+      );
+      final view = tester.getRect(find.byType(Scrollable).first);
+      // The button as drawn, as Tab shows it: its tap target's padding
+      // aside.
+      final shown = tester.getRect(
+        find.descendant(
+          of: kept,
+          matching: find.byType(InkWell, skipOffstage: false),
+          skipOffstage: false,
+        ),
+      );
+      expect(shown.top, greaterThanOrEqualTo(view.top));
+      expect(shown.bottom, lessThanOrEqualTo(view.bottom));
+      expect(
+        tester.widget<ButtonStyleButton>(kept).focusNode!.hasPrimaryFocus,
+        isTrue,
+      );
+    });
+
+    testWidgets('offline, the reason shows once under Add and once a row, '
+        'and each control has it as its hint', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester);
+      await tap(tester, find.byKey(RatingHistoryScreen.versionsKey('march')));
+
+      offline.value = true;
+      await tester.pumpAndSettle();
+
+      // Add, the four changes and the two versions shown.
+      expect(find.text(_offlineReason), findsNWidgets(7));
+      for (final id in ['undated', 'cleared', 'march', 'never']) {
+        expect(inRow(id, find.text(_offlineReason)), findsOneWidget);
+      }
+      for (final id in ['rr_1', 'rr_2']) {
+        expect(
+          find.descendant(
+            of: find.byKey(RatingHistoryScreen.versionKey(id)),
+            matching: find.text(_offlineReason),
+          ),
+          findsOneWidget,
+        );
+      }
+      for (final key in [
+        RatingHistoryScreen.addKey,
+        RatingHistoryScreen.editKey('march'),
+        RatingHistoryScreen.correctionKey('march'),
+        RatingHistoryScreen.restoreKey('rr_1'),
+      ]) {
+        final node = nodeOf(tester, find.byKey(key));
+        expect(node.hint, _offlineReason);
+        expect(node.flagsCollection.isEnabled, Tristate.isFalse);
+      }
+      semantics.dispose();
     });
   });
 

@@ -1495,7 +1495,7 @@
   },
   "collectionCopyVersionPosition": "Version {number} of {total}",
   "@collectionCopyVersionPosition": {
-    "description": "Names one of a copy's earlier versions, newest first, so that each is its own to a screen reader and on screen.",
+    "description": "Names one of a copy's earlier versions, so that each is its own to a screen reader and on screen. They are listed newest first and numbered from the oldest, which is version 1, as the changes in a rating's history are.",
     "placeholders": {
       "number": {
         "type": "int",
@@ -1553,7 +1553,7 @@
   },
   "collectionCopyVersionRestore": "Restore version {number}",
   "@collectionCopyVersionRestore": {
-    "description": "Button on one of a copy's earlier versions that writes it back to the copy, naming the version by its place among them (collectionCopyVersionPosition), newest first, since every version has one. What the copy says now is kept as a version of its own, so it can be undone the same way. Shown and read alike, so a voice control user can say what they see.",
+    "description": "Button on one of a copy's earlier versions that writes it back to the copy, naming the version by its number among them (collectionCopyVersionPosition), the oldest 1, since every version has one. What the copy says now is kept as a version of its own, so it can be undone the same way. Shown and read alike, so a voice control user can say what they see.",
     "placeholders": {
       "number": {
         "type": "int",
@@ -1594,6 +1594,22 @@
   "collectionCopyVersionGone": "That version is no longer there. The list has been read again.",
   "@collectionCopyVersionGone": {
     "description": "Why a restore was refused: the version was gone from the server, or it couldn't be read back. The list of versions was read again."
+  },
+  "collectionCopyVersionDateInFuture": "That version's date hasn't come yet, so it can't be restored.",
+  "@collectionCopyVersionDateInFuture": {
+    "description": "Why a restore of a copy's earlier version was refused: a date it holds is a day that hasn't begun anywhere on Earth yet, which the server never takes."
+  },
+  "collectionCopyVersionDateOrder": "That version was removed before the day it was acquired, so it can't be restored.",
+  "@collectionCopyVersionDateOrder": {
+    "description": "Why a restore of a copy's earlier version was refused: the version has the copy removed on a date before the date it was acquired, which the server no longer takes."
+  },
+  "collectionCopyVersionCurrencyUnknown": "That version has an amount in a currency the server doesn't know, so it can't be restored.",
+  "@collectionCopyVersionCurrencyUnknown": {
+    "description": "Why a restore of a copy's earlier version was refused: what was paid for the copy, or what it was worth, is in a currency the server doesn't list."
+  },
+  "collectionCopyVersionConditionDigital": "That version has a condition, which a digital copy can't have, so it can't be restored.",
+  "@collectionCopyVersionConditionDigital": {
+    "description": "Why a restore of a copy's earlier version was refused: the version gives the copy a condition (like new, good…), and the copy is digital, which takes none."
   },
   "collectionCopyCorrectionNotAllowed": "You aren't allowed to make this change.",
   "@collectionCopyCorrectionNotAllowed": {
@@ -1757,7 +1773,7 @@
   },
   "ratingVersionPosition": "Version {number} of {total}",
   "@ratingVersionPosition": {
-    "description": "Names one of a rating change's earlier versions, newest first, so that each is its own to a screen reader and on screen.",
+    "description": "Names one of a rating change's earlier versions, so that each is its own to a screen reader and on screen. They are listed newest first and numbered from the oldest, which is version 1, as the changes themselves are (ratingChangePosition).",
     "placeholders": {
       "number": {
         "type": "int",
@@ -1771,7 +1787,7 @@
   },
   "ratingVersionRestore": "Restore version {number}",
   "@ratingVersionRestore": {
-    "description": "Button on one of a rating change's earlier versions that writes its rating and date back to the change, naming the version by its place among them (ratingVersionPosition), newest first. What the change says now is kept as a version of its own, so it can be undone the same way. Shown and read alike, so a voice control user can say what they see.",
+    "description": "Button on one of a rating change's earlier versions that writes its rating and date back to the change, naming the version by its number among them (ratingVersionPosition), the oldest 1. What the change says now is kept as a version of its own, so it can be undone the same way. Shown and read alike, so a voice control user can say what they see.",
     "placeholders": {
       "number": {
         "type": "int",

@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
-import 'package:game_collection/src/entry/held_button.dart';
+import 'package:game_collection/src/history/history_outcome_banner.dart';
 import 'package:game_collection/src/history/history_retry.dart';
+import 'package:game_collection/src/history/history_write_button.dart';
 import 'package:game_collection/src/history/rating_change_sheet.dart';
 import 'package:game_collection/src/history/rating_corrections.dart';
 import 'package:game_collection/src/history/rating_history_bloc.dart';
@@ -43,9 +44,14 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// versions. Add and Edit open a sheet ([showRatingChangeSheet]). Earlier
 /// versions shows the change's versions under it, read as they are shown, each
 /// with its restore. Each write is direct: offline it is unavailable and says
-/// why (`BgeOnlineOnly`); while its own request runs it does nothing and says
-/// so, keeping the focus; while another runs it is unavailable, and says why
-/// as its hint. One at a time.
+/// why (`BgeOnlineOnly`), as its hint and once under each row and under Add;
+/// while its own request runs it does nothing and says so, keeping the focus;
+/// while another runs it is unavailable, and says why as its hint. One at a
+/// time. Versions are listed newest first and numbered from the oldest, as the
+/// changes are, so "Version 1" is the first the change had.
+///
+/// A restore keeps its focus in view as the version it kept takes the head of
+/// the list and pushes it down the page.
 ///
 /// A change taken back takes only the undo, in Take back's place, as the
 /// server does. Its Edit and its versions' restores stay where they are,
@@ -200,7 +206,10 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
   }
 
   /// Puts the outcome away, and hands its Dismiss's focus to what it
-  /// answered, where that is still there, else to Add.
+  /// answered, where that is still there and can take it, else to its change's
+  /// take-back or undo, else to its Earlier versions, else to Add. A write
+  /// button can't take it while another write runs or the change is taken
+  /// back; Earlier versions always can.
   void _dismiss(RatingHistoryOutcome outcome) {
     final RatingHistoryOutcome(:run) = outcome;
     final id = run.ratingId;
@@ -213,9 +222,17 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
           RatingWrite.edit => _editFocus[id],
           RatingWrite.takeBack ||
           RatingWrite.undoTakeBack => _correctionFocus[id],
-          RatingWrite.restore => _restoreFocus[revision] ?? _versionsFocus[id],
+          RatingWrite.restore => _restoreFocus[revision],
         };
-        return (answered ?? _addFocus).traversalDescendants.firstOrNull;
+        return [
+              answered,
+              _correctionFocus[id],
+              _versionsFocus[id],
+              _addFocus,
+            ]
+            .map((node) => node?.traversalDescendants.firstOrNull)
+            .nonNulls
+            .firstOrNull;
       },
     );
     _bloc.add(RatingHistoryOutcomeDismissed(outcome.number));
@@ -297,7 +314,7 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
                 child: Focus(
                   focusNode: _addFocus,
                   includeSemantics: false,
-                  child: _WriteButton(
+                  child: HistoryWriteButton(
                     buttonKey: RatingHistoryScreen.addKey,
                     label: l10n.ratingHistoryAdd,
                     progressLabel: l10n.ratingHistoryAdding,
@@ -312,6 +329,7 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
                   ),
                 ),
               ),
+              if (offline) const BgeOnlineOnlyNote(),
               const BgeGap.lg(),
               ...above,
               if (above.isNotEmpty) const BgeGap.md(),
@@ -376,7 +394,8 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
             _VersionItem(
               change.id,
               version,
-              number: place + 1,
+              // Newest first, numbered from the oldest, as the changes are.
+              number: shown.versions!.length - place,
               total: shown.versions!.length,
               takenBack: change.isTakenBack,
             ),
@@ -389,21 +408,14 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
   Widget _outcome(BuildContext context, RatingHistoryOutcome? outcome) {
     if (outcome == null || !outcome.changed) return const SizedBox.shrink();
     final l10n = GameCollectionLocalizations.of(context);
-    return KeyedSubtree(
+    return HistoryOutcomeBanner(
       key: RatingHistoryScreen.outcomeKey,
-      child: BgeInlineBanner(
-        // A new outcome is news, even one like the last.
-        key: ValueKey<int>(outcome.number),
-        tone: outcome.failure == null
-            ? BgeBannerTone.success
-            : BgeBannerTone.error,
-        message: _message(l10n, outcome),
-        action: TextButton(
-          key: RatingHistoryScreen.outcomeDismissKey,
-          onPressed: () => _dismiss(outcome),
-          child: Text(l10n.ratingOutcomeDismiss),
-        ),
-      ),
+      number: outcome.number,
+      failed: outcome.failure != null,
+      message: _message(l10n, outcome),
+      dismissKey: RatingHistoryScreen.outcomeDismissKey,
+      dismissLabel: l10n.ratingOutcomeDismiss,
+      onDismiss: () => _dismiss(outcome),
     );
   }
 
@@ -481,7 +493,7 @@ final class _VersionItem extends _Item {
   /// Whether its change is taken back, so it takes no restore.
   final bool takenBack;
 
-  /// Its place among the versions, newest first, and how many there are.
+  /// Its place among the versions, the oldest 1, and how many there are.
   final int number;
   final int total;
 
@@ -586,6 +598,7 @@ class _ChangeRowState extends State<_ChangeRow> {
     final [edit, correction, versions] = _registered;
     final undoing = mine && running?.write == RatingWrite.undoTakeBack;
     final takingBack = mine && running?.write == RatingWrite.takeBack;
+    final offline = BgeConnectivityScope.offlineOf(context);
 
     return BgeOutlinedRow(
       key: RatingHistoryScreen.rowKey(change.id),
@@ -625,7 +638,7 @@ class _ChangeRowState extends State<_ChangeRow> {
                   key: const ValueKey<String>('edit'),
                   focusNode: edit.$2,
                   includeSemantics: false,
-                  child: _WriteButton(
+                  child: HistoryWriteButton(
                     buttonKey: RatingHistoryScreen.editKey(change.id),
                     label: l10n.ratingChangeEdit,
                     progressLabel: l10n.ratingChangeSaving,
@@ -639,7 +652,7 @@ class _ChangeRowState extends State<_ChangeRow> {
                   key: const ValueKey<String>('take_back'),
                   focusNode: correction.$2,
                   includeSemantics: false,
-                  child: _WriteButton(
+                  child: HistoryWriteButton(
                     buttonKey: RatingHistoryScreen.correctionKey(change.id),
                     label: takenBack
                         ? l10n.ratingChangeUndoTakeBack
@@ -675,57 +688,9 @@ class _ChangeRowState extends State<_ChangeRow> {
                 ),
               ],
             ),
+            // Once for the row's actions, each of which has it as its hint.
+            if (offline) const BgeOnlineOnlyNote(),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A direct write's button: offline it is unavailable and says why. While
-/// [own] request runs it does nothing and says [progressLabel], keeping the
-/// focus. With a [reason], another write under way or a game not synced, it is
-/// unavailable, and says that as its hint.
-class _WriteButton extends StatelessWidget {
-  const _WriteButton({
-    required this.buttonKey,
-    required this.label,
-    required this.progressLabel,
-    required this.own,
-    required this.reason,
-    required this.onPressed,
-  });
-
-  final Key buttonKey;
-  final String label;
-  final String progressLabel;
-  final bool own;
-  final String? reason;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final offline = BgeConnectivityScope.offlineOf(context);
-    final available = own || reason == null;
-    final shown = own ? progressLabel : label;
-
-    return BgeOnlineOnly(
-      enabled: available,
-      child: Semantics(
-        hint: own ? null : reason,
-        child: BgeInertButton(
-          inert: own,
-          label: shown,
-          onPressed: available && !offline ? onPressed : null,
-          builder: (context, focusNode, onPressed) => OutlinedButton(
-            key: buttonKey,
-            focusNode: focusNode,
-            style: own
-                ? HeldButton.heldStyle(context, outlined: true, muted: false)
-                : null,
-            onPressed: onPressed,
-            child: Text(shown),
-          ),
         ),
       ),
     );
@@ -819,10 +784,29 @@ class _VersionRowState extends State<_VersionRow> {
 
   String get _id => widget.item.version.id;
 
+  /// Whether its own restore is on its way.
+  bool _ownOf(RatingHistoryState state) {
+    final running = state.running;
+    return running?.write == RatingWrite.restore && running?.revisionId == _id;
+  }
+
   @override
   void initState() {
     super.initState();
     widget.restoreFocus[_id] = _restoreFocus;
+  }
+
+  @override
+  void didUpdateWidget(_VersionRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A restore's outcome lands at the page's foot, and the version it kept
+    // heads the list, pushing this one down: its restore, where it has the
+    // focus, stays in view.
+    if (oldWidget.item.number != widget.item.number ||
+        oldWidget.item.total != widget.item.total ||
+        _ownOf(oldWidget.state) != _ownOf(widget.state)) {
+      keepFocusShownAfterFrame(_restoreFocus);
+    }
   }
 
   @override
@@ -841,8 +825,7 @@ class _VersionRowState extends State<_VersionRow> {
     final tokens = BgeTokens.of(context);
     final _VersionItem(:version, :number, :total, :takenBack) = widget.item;
     final running = widget.state.running;
-    final own =
-        running?.write == RatingWrite.restore && running?.revisionId == _id;
+    final own = _ownOf(widget.state);
     final title = l10n.ratingVersionPosition(number, total);
     final rating = _ratingText(l10n, version.rating);
     final spoken = [
@@ -883,7 +866,7 @@ class _VersionRowState extends State<_VersionRow> {
                 includeSemantics: false,
                 // Shown as it is named, so a voice control user can say what
                 // they see.
-                child: _WriteButton(
+                child: HistoryWriteButton(
                   buttonKey: RatingHistoryScreen.restoreKey(_id),
                   label: l10n.ratingVersionRestore(number),
                   progressLabel: l10n.ratingVersionRestoring,
@@ -897,6 +880,8 @@ class _VersionRowState extends State<_VersionRow> {
                   onPressed: widget.onRestore,
                 ),
               ),
+              if (BgeConnectivityScope.offlineOf(context))
+                const BgeOnlineOnlyNote(),
             ],
           ),
         ),

@@ -194,6 +194,95 @@ void main() {
     });
   });
 
+  group('the take-back dialog, closed over a copy gone elsewhere', () {
+    final sold = fullCopy.copyWith(
+      removedAt: DateTime.utc(2026, 5, 1, 10),
+      removedOn: PartialDate.month(2026, 5),
+      removeReason: GameRemovalReason.sold,
+    );
+
+    setUp(() {
+      when(
+        () => corrections.versionsOf('gc_1', 'c1'),
+      ).thenAnswer((_) async => const []);
+    });
+
+    /// Opens the page and the take-back's dialog from the keyboard, takes the
+    /// copy out of the store while it is up, and cancels it.
+    Future<void> cancelOverGone(
+      WidgetTester tester, {
+      Future<void> Function()? whileUp,
+    }) async {
+      h.entries.add(listItem('gc_1', title: 'Wingspan', quantity: 2));
+      h.copies.add([fullCopy, const CollectionCopy(id: 'another')]);
+      await h.push(tester, page());
+      await tester.ensureVisible(find.text('I never had this copy'));
+      Focus.of(
+        tester.element(find.text('I never had this copy')),
+      ).requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byKey(CopyScreen.takeBackCancelKey), findsOneWidget);
+
+      // Removed on another device, and hydrated here.
+      h.copies.add(const [CollectionCopy(id: 'another')]);
+      await tester.pump();
+      await tester.pump();
+      await whileUp?.call();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(CopyScreen.takeBackCancelKey), findsNothing);
+    }
+
+    bool focused(WidgetTester tester, String text) =>
+        Focus.of(tester.element(find.text(text))).hasPrimaryFocus;
+
+    testWidgets("hands the focus to the server's copy's correction", (
+      tester,
+    ) async {
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) async => [sold, const CollectionCopy(id: 'another')]);
+
+      await cancelOverGone(tester);
+
+      expect(find.text('Removed May 2026 · Sold'), findsOneWidget);
+      expect(focused(tester, 'I never had this copy'), isTrue);
+    });
+
+    testWidgets('hands it on once a look-up answered after it showed '
+        'loading', (tester) async {
+      final answer = Completer<List<CollectionCopy>>();
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) => answer.future);
+
+      await cancelOverGone(
+        tester,
+        whileUp: () async {
+          answer.complete([sold, const CollectionCopy(id: 'another')]);
+          await tester.pumpAndSettle();
+        },
+      );
+
+      expect(focused(tester, 'I never had this copy'), isTrue);
+    });
+
+    testWidgets("hands it to the way back where the server hasn't the "
+        'copy', (tester) async {
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) async => const [CollectionCopy(id: 'another')]);
+
+      await cancelOverGone(tester);
+
+      expect(find.byKey(CopyScreen.goneKey), findsOneWidget);
+      expect(focused(tester, backText), isTrue);
+    });
+  });
+
   testWidgets('an edit reads them again, and the version it kept heads the '
       'list', (tester) async {
     tester.view.physicalSize = const Size(800, 6000);

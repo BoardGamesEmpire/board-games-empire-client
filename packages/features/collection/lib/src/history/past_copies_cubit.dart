@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/src/history/copy_corrections.dart';
+import 'package:game_collection/src/history/history_log.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
@@ -62,10 +63,12 @@ final class PastCopiesState extends Equatable {
 /// shows them opens.
 ///
 /// An entry not on the server yet asks nothing (`notSynced`). One read at a
-/// time for an entry: a load while one is under way asks nothing more. A read
-/// that fails keeps what an earlier one read. A load for another entry starts
-/// from nothing, whatever is under way, and what an older read answers, or
-/// how it fails, says nothing of it.
+/// time for an entry: a load while one is under way runs once that one ends,
+/// rather than being dropped, since the one under way may have been answered
+/// before the change that asked, as a copy brought back on its page; several
+/// such loads run one read. A read that fails keeps what an earlier one read.
+/// A load for another entry starts from nothing, whatever is under way, and
+/// what an older read answers, or how it fails, says nothing of it.
 ///
 /// On a removed entry's page, the entry is read too ([load]'s `readEntry`), for
 /// whether the server has it removed and when: a copy whose removal is the
@@ -83,6 +86,10 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
   /// The entry last read, or asked for.
   String? _entryId;
 
+  /// A load of [_entryId] asked for while a read of it ran, which starts once
+  /// that one ends: whether it reads the entry too.
+  bool? _readNext;
+
   /// Reads the past copies of the entry [entryId], and with [readEntry] the
   /// entry. An entry that is [localOnly] asks nothing.
   Future<void> load(
@@ -93,9 +100,24 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
     if (isClosed) return;
     if (localOnly) {
       _entryId = entryId;
+      _readNext = null;
       return emit(const PastCopiesState(read: PastCopiesRead.notSynced));
     }
-    if (state.read == PastCopiesRead.reading && entryId == _entryId) return;
+    if (state.read == PastCopiesRead.reading && entryId == _entryId) {
+      _readNext = readEntry || (_readNext ?? false);
+      return;
+    }
+    await _read(entryId, readEntry: readEntry);
+    // Only a load of the entry this read was of: one of another entry, asked
+    // meanwhile, runs its own.
+    final next = _readNext;
+    if (next == null || entryId != _entryId) return;
+    _readNext = null;
+    await load(entryId, readEntry: next);
+  }
+
+  Future<void> _read(String entryId, {required bool readEntry}) async {
+    if (entryId != _entryId) _readNext = null;
     final kept = entryId == _entryId ? state : const PastCopiesState();
     _entryId = entryId;
     emit(kept._at(PastCopiesRead.reading));
@@ -110,10 +132,10 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
             : Future<GameCollectionWithSummary?>.value(),
       ).wait;
     } on Object catch (error, stackTrace) {
-      _logger.warn(
+      _logger.warnByType(
         "Reading an entry's past copies failed",
-        stackTrace: stackTrace,
-        context: {'error': '${error.runtimeType}'},
+        error,
+        stackTrace,
       );
       // A read for an entry the section has moved off says nothing of it.
       if (!isClosed && entryId == _entryId) {

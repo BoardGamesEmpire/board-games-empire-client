@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:game_collection/src/history/history_log.dart';
 import 'package:game_collection/src/history/rating_corrections.dart';
 import 'package:game_collection/src/history/rating_history_event.dart';
 import 'package:game_collection/src/history/rating_history_state.dart';
@@ -36,8 +37,10 @@ import 'package:observability/observability.dart';
 /// one runs starts once that ends, so one asked after a write isn't lost to an
 /// older one. A read answered from before a write that landed meanwhile is set
 /// aside and read again, so it never undoes on screen what the write showed.
-/// The list keeps the server's order: those with no known date first, then
-/// oldest first.
+/// Each pass checks first that the history can still be read: one gone
+/// offline meanwhile asks nothing more, and reads once back online. The list
+/// keeps the server's order: those with no known date first, then oldest
+/// first.
 ///
 /// ## A write
 ///
@@ -72,7 +75,8 @@ import 'package:observability/observability.dart';
 /// history. A change taken back keeps them: the server reads them, and the
 /// page says they take no restore until the take-back is undone.
 ///
-/// Nothing here logs what the history says: a failure is logged by its type.
+/// Nothing here logs what the history says: a failure is logged by its type
+/// ([HistoryLog.warnByType]).
 class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
   RatingHistoryBloc({
     required this._repository,
@@ -121,7 +125,7 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
         if (!isClosed) add(RatingHistoryEntryChanged(item));
       },
       onError: (Object error, StackTrace stackTrace) =>
-          _warn('Watching the entry failed', error, stackTrace),
+          _logger.warnByType('Watching the entry failed', error, stackTrace),
     );
   }
 
@@ -174,10 +178,14 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     ]);
   }
 
-  /// Reads the history, where it can be read: the entry is known and on the
-  /// server, and the page is online.
+  /// Whether the history can be read: the entry is known and on the server,
+  /// and the page is online.
+  bool get _readable =>
+      state.entryKnown && !state.localOnly && state.offline == false;
+
+  /// Reads the history, where it can be read ([_readable]).
   Future<void> _read(Emitter<RatingHistoryState> emit) async {
-    if (!state.entryKnown || state.localOnly || state.offline != false) return;
+    if (!_readable) return;
     if (_reading) {
       _readAgain = true;
       return;
@@ -186,6 +194,17 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     emit(state.copyWith(read: RatingHistoryRead.reading));
     do {
       _readAgain = false;
+      // Gone offline, or found to be this device's alone, since the pass
+      // before: a request now would only fail. This pass was asked for all
+      // the same, though the one before landed, so the history is unread
+      // until it is made: back online, it reads again. One not on the server
+      // stays as its entry says.
+      if (!_readable) {
+        if (state.read != RatingHistoryRead.notSynced) {
+          emit(state.copyWith(read: RatingHistoryRead.unread));
+        }
+        break;
+      }
       final since = _landed;
       try {
         final changes = await _corrections.changesOf(state.entryId);
@@ -202,7 +221,11 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
               .withVersions(_versionsAfter(changes)),
         );
       } on Object catch (error, stackTrace) {
-        _warn('Reading the rating history failed', error, stackTrace);
+        _logger.warnByType(
+          'Reading the rating history failed',
+          error,
+          stackTrace,
+        );
         if (isClosed) break;
         emit(
           state
@@ -342,7 +365,11 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     try {
       change = await send();
     } on Object catch (error, stackTrace) {
-      _warn('A correction of the rating history failed', error, stackTrace);
+      _logger.warnByType(
+        'A correction of the rating history failed',
+        error,
+        stackTrace,
+      );
       if (isClosed) return null;
       final failure = RatingHistoryFailure.of(error);
       emit(
@@ -434,7 +461,11 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
         ),
       );
     } on Object catch (error, stackTrace) {
-      _warn("Reading a rating change's versions failed", error, stackTrace);
+      _logger.warnByType(
+        "Reading a rating change's versions failed",
+        error,
+        stackTrace,
+      );
       final now = state.versions;
       if (isClosed || now?.ratingId != shown.ratingId) return;
       emit(
@@ -455,15 +486,6 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     if (state.outcome?.number != event.number) return;
     emit(state.withOutcome(null).withRunning(state.running));
   }
-
-  /// Logs a failure by its type alone: its text could hold what the history
-  /// says.
-  void _warn(String message, Object error, StackTrace stackTrace) =>
-      _logger.warn(
-        message,
-        stackTrace: stackTrace,
-        context: {'error': '${error.runtimeType}'},
-      );
 
   @override
   Future<void> close() async {

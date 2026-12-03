@@ -544,6 +544,71 @@ void main() {
       verify(() => corrections.changesOf('gc_1')).called(3);
     });
 
+    test('a read set aside once the page has gone offline asks nothing more '
+        'until it is back online', () async {
+      final bloc = await open();
+      final stale = Completer<List<RatingChange>>();
+      when(() => corrections.changesOf('gc_1')).thenAnswer((_) => stale.future);
+      bloc.add(const RatingHistoryRequested());
+      await pumpEventQueue();
+      when(
+        () => corrections.takeBack('gc_1', 'rc_1'),
+      ).thenAnswer((_) async => _change('rc_1', takenBack: true));
+      bloc.add(const RatingChangeTakenBack('rc_1'));
+      await pumpEventQueue();
+      bloc.add(const RatingHistoryConnectivityChanged(offline: true));
+      await pumpEventQueue();
+      when(() => corrections.changesOf('gc_1')).thenAnswer(
+        (_) async => [_change('rc_1', takenBack: true), _change('rc_2')],
+      );
+
+      stale.complete([_change('rc_1'), _change('rc_2')]);
+      await pumpEventQueue();
+
+      // The page's first read, and the one set aside.
+      verify(() => corrections.changesOf('gc_1')).called(2);
+      expect(bloc.state.changes!.first.isTakenBack, isTrue);
+      expect(bloc.state.read, isNot(RatingHistoryRead.reading));
+
+      bloc.add(const RatingHistoryConnectivityChanged(offline: false));
+      await pumpEventQueue();
+
+      verify(() => corrections.changesOf('gc_1')).called(1);
+      expect(bloc.state.read, RatingHistoryRead.read);
+    });
+
+    test('a read asked again after a landed pass, dropped as the page went '
+        'offline, is made once back online', () async {
+      final bloc = await open();
+      final out = Completer<List<RatingChange>>();
+      when(() => corrections.changesOf('gc_1')).thenAnswer((_) => out.future);
+      bloc.add(const RatingHistoryRequested());
+      await pumpEventQueue();
+      // Refused as gone while that read is out: it asks for another.
+      when(() => corrections.takeBack('gc_1', 'rc_1')).thenThrow(_changeGone);
+      bloc.add(const RatingChangeTakenBack('rc_1'));
+      await pumpEventQueue();
+      bloc.add(const RatingHistoryConnectivityChanged(offline: true));
+      await pumpEventQueue();
+
+      out.complete([_change('rc_2')]);
+      await pumpEventQueue();
+
+      // The page's first read, and the one out; the one asked again waits.
+      verify(() => corrections.changesOf('gc_1')).called(2);
+      expect(bloc.state.changes!.map((change) => change.id), ['rc_2']);
+      when(
+        () => corrections.changesOf('gc_1'),
+      ).thenAnswer((_) async => [_change('rc_3')]);
+
+      bloc.add(const RatingHistoryConnectivityChanged(offline: false));
+      await pumpEventQueue();
+
+      verify(() => corrections.changesOf('gc_1')).called(1);
+      expect(bloc.state.read, RatingHistoryRead.read);
+      expect(bloc.state.changes!.map((change) => change.id), ['rc_3']);
+    });
+
     test('a read refused with the entry gone says so', () async {
       final bloc = await open();
       when(() => corrections.changesOf('gc_1')).thenThrow(

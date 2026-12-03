@@ -423,6 +423,41 @@ void main() {
     expect(find.byType(BgeOutlinedRow), findsNothing);
   });
 
+  testWidgets("on a removed game's page, a read that fails says so, and Try "
+      'again reads again', (tester) async {
+    var reads = 0;
+    when(() => corrections.copiesOf('gc_1')).thenAnswer(
+      (_) async => ++reads == 1
+          ? throw const GameCollectionRemoteTransientException('down')
+          : [_removed('with_game', removedAt: _entryRemovedAt)],
+    );
+    when(
+      () => corrections.entryOf('gc_1'),
+    ).thenAnswer((_) async => _serverEntry(deletedAt: _entryRemovedAt));
+
+    await show(tester, removedEntry: true);
+
+    expect(find.text('Past copies'), findsOneWidget);
+    expect(find.byKey(PastCopiesSection.retryKey), findsOneWidget);
+
+    await tester.tap(find.byKey(PastCopiesSection.retryKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(PastCopiesSection.retryKey), findsNothing);
+    expect(find.byType(BgeOutlinedRow), findsOneWidget);
+  });
+
+  testWidgets("on a removed game's page, offline before any read, it says so", (
+    tester,
+  ) async {
+    offline.value = true;
+
+    await show(tester, removedEntry: true);
+
+    expect(find.text(_offlineNone), findsOneWidget);
+    verifyZeroInteractions(corrections);
+  });
+
   testWidgets('is read again when its page is uncovered', (tester) async {
     answer([_removed('sold')]);
     await tester.pumpWidget(

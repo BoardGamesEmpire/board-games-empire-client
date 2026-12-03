@@ -1,3 +1,4 @@
+import 'package:game_collection/src/history/history_log.dart';
 import 'package:observability/observability.dart';
 
 /// Asks that the session is still the user's before a request about their own
@@ -17,11 +18,7 @@ Future<void> confirmHistorySession(
   try {
     confirmed = await confirm();
   } on Object catch (error, stackTrace) {
-    logger.warn(
-      'Confirming the session failed',
-      stackTrace: stackTrace,
-      context: {'error': '${error.runtimeType}'},
-    );
+    logger.warnByType('Confirming the session failed', error, stackTrace);
     confirmed = false;
   }
   if (!confirmed) throw const HistorySessionUnconfirmed();

@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
 import 'package:game_collection/src/copies/condition_label.dart';
 import 'package:game_collection/src/copies/edition_label.dart';
-import 'package:game_collection/src/entry/held_button.dart';
 import 'package:game_collection/src/history/copy_history_cubit.dart';
 import 'package:game_collection/src/history/history_retry.dart';
+import 'package:game_collection/src/history/history_write_button.dart';
 import 'package:game_collection/src/history/past_copy.dart';
 import 'package:game_collection/src/values/money_format.dart';
 import 'package:game_collection/src/values/partial_date_format.dart';
@@ -22,7 +22,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// ## A version
 ///
-/// Its place among them, "Version 2 of 5", then what the copy said: whether it
+/// Its place among them, "Version 2 of 5", numbered from the oldest as a
+/// rating's changes are, though listed newest first; then what the copy said:
+/// whether it
 /// was the user's then or removed, when and why, its edition, condition, when
 /// it was acquired, where from, what was paid and what it was worth, and on a
 /// line of its own its note. A version is told by what it held, not by when it
@@ -33,11 +35,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// ## Restore
 ///
 /// Each version's own, and a direct write: offline it is unavailable and says
-/// why, through `BgeOnlineOnly`. While its own restore runs it does nothing and
-/// says "Restoring…", keeping the focus. While any other change to the copy
-/// runs it is unavailable, and says why as its hint. A copy taken back takes
-/// no restore until the take-back is undone, which a line under the heading
-/// says.
+/// why, through `BgeOnlineOnly`, as its hint and once under it. While its own
+/// restore runs it does nothing and says "Restoring…", keeping the focus, and
+/// it keeps that focus in view as the version it kept takes the head of the
+/// list. While any other change to the copy runs it is unavailable, and says
+/// why as its hint. A copy taken back takes no restore until the take-back is
+/// undone, which a line under the heading says.
 ///
 /// ## What it says above the versions
 ///
@@ -123,9 +126,11 @@ class CopyHistorySection extends StatelessWidget {
     ];
 
     final shown = versions ?? const <CopyRevision>[];
-    // Each version's place, newest first, found once a build.
+    // Each version's place, the oldest 1, found once a build: listed newest
+    // first, numbered as a rating's changes are.
     final places = {
-      for (final (index, version) in shown.indexed) version.id: index + 1,
+      for (final (index, version) in shown.indexed)
+        version.id: shown.length - index,
     };
     return SliverMainAxisGroup(
       slivers: [
@@ -159,7 +164,6 @@ class CopyHistorySection extends StatelessWidget {
             // Another change under way, or a copy taken back, which takes no
             // restore.
             available: !busy && state.running == null && !takenBack,
-            busy: busy || state.running != null,
             takenBack: takenBack,
             focusNodes: restoreFocus,
             onRestore: () => onRestore(version),
@@ -179,7 +183,6 @@ class _VersionRow extends StatefulWidget {
     required this.total,
     required this.restoring,
     required this.available,
-    required this.busy,
     required this.takenBack,
     required this.focusNodes,
     required this.onRestore,
@@ -187,7 +190,7 @@ class _VersionRow extends StatefulWidget {
 
   final CopyRevision version;
 
-  /// Its place among the versions, newest first, and how many there are.
+  /// Its place among the versions, the oldest 1, and how many there are.
   final int number;
   final int total;
 
@@ -198,11 +201,8 @@ class _VersionRow extends StatefulWidget {
   /// isn't taken back.
   final bool available;
 
-  /// Whether that is for another change on its way.
-  final bool busy;
-
   /// Whether that is for the copy being taken back, which takes no restore
-  /// until that is undone.
+  /// until that is undone, rather than for another change on its way.
   final bool takenBack;
 
   final Map<String, FocusNode> focusNodes;
@@ -225,6 +225,19 @@ class _VersionRowState extends State<_VersionRow> {
   void initState() {
     super.initState();
     widget.focusNodes[widget.version.id] = _restoreFocus;
+  }
+
+  @override
+  void didUpdateWidget(_VersionRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A restore's outcome lands at the page's foot, and the version it kept
+    // heads the list, pushing this one down: its restore, where it has the
+    // focus, stays in view.
+    if (oldWidget.number != widget.number ||
+        oldWidget.total != widget.total ||
+        oldWidget.restoring != widget.restoring) {
+      keepFocusShownAfterFrame(_restoreFocus);
+    }
   }
 
   @override
@@ -285,10 +298,6 @@ class _VersionRowState extends State<_VersionRow> {
       ...facts(spoken: true),
       if (note != null) l10n.collectionCopyVersionNote(note),
     ].join(l10n.collectionListDetailSpokenSeparator);
-    // Shown as it is named, so a voice control user can say what they see.
-    final restoreLabel = widget.restoring
-        ? l10n.collectionCopyVersionRestoring
-        : l10n.collectionCopyVersionRestore(widget.number);
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
@@ -320,44 +329,25 @@ class _VersionRowState extends State<_VersionRow> {
             Focus(
               focusNode: _restoreFocus,
               includeSemantics: false,
-              child: BgeOnlineOnly(
-                enabled: widget.available || widget.restoring,
-                showNote: false,
+              // Shown as it is named, so a voice control user can say what
+              // they see.
+              child: HistoryWriteButton(
+                buttonKey: CopyHistorySection.restoreKey(widget.version.id),
+                label: l10n.collectionCopyVersionRestore(widget.number),
+                progressLabel: l10n.collectionCopyVersionRestoring,
+                own: widget.restoring,
                 // Why it is unavailable, where it is for something other than
                 // the connection, which the wrapper says.
-                child: Semantics(
-                  hint: widget.restoring
-                      ? null
-                      : widget.takenBack
-                      ? l10n.collectionCopyVersionsTakenBack
-                      : widget.busy
-                      ? l10n.collectionCopyCorrectionBusy
-                      : null,
-                  child: BgeInertButton(
-                    inert: widget.restoring,
-                    label: restoreLabel,
-                    onPressed:
-                        (widget.available || widget.restoring) &&
-                            !BgeConnectivityScope.offlineOf(context)
-                        ? widget.onRestore
-                        : null,
-                    builder: (context, focusNode, onPressed) => OutlinedButton(
-                      key: CopyHistorySection.restoreKey(widget.version.id),
-                      focusNode: focusNode,
-                      style: widget.restoring
-                          ? HeldButton.heldStyle(
-                              context,
-                              outlined: true,
-                              muted: false,
-                            )
-                          : null,
-                      onPressed: onPressed,
-                      child: Text(restoreLabel),
-                    ),
-                  ),
-                ),
+                reason: widget.available
+                    ? null
+                    : widget.takenBack
+                    ? l10n.collectionCopyVersionsTakenBack
+                    : l10n.collectionCopyCorrectionBusy,
+                onPressed: widget.onRestore,
               ),
             ),
+            if (BgeConnectivityScope.offlineOf(context))
+              const BgeOnlineOnlyNote(),
           ],
         ),
       ),

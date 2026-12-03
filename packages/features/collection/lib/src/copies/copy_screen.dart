@@ -14,6 +14,8 @@ import 'package:game_collection/src/entry/remove_from_collection_dialog.dart';
 import 'package:game_collection/src/history/copy_corrections.dart';
 import 'package:game_collection/src/history/copy_history_cubit.dart';
 import 'package:game_collection/src/history/copy_history_section.dart';
+import 'package:game_collection/src/history/history_outcome_banner.dart';
+import 'package:game_collection/src/history/history_write_button.dart';
 import 'package:game_collection/src/history/past_copy.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:game_collection/src/sync_label.dart';
@@ -93,11 +95,14 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// its undo; and under the copy, "Earlier versions", read as the page opens
 /// and again after an edit or a restore made here, each of which keeps one,
 /// with a restore each ([CopyHistorySection]). Each is a direct write, sent at
-/// once: offline it is unavailable and says why, while its own request runs it
-/// does nothing and says so, keeping the focus, and while any other change to
-/// the copy runs it is unavailable. A copy that hasn't synced takes none, and
-/// says why. How each went is said in a banner at the page's foot, with a
-/// Dismiss that hands the focus back to what it answered.
+/// once: offline it is unavailable and says why, as its hint and once under
+/// the copy's actions (Edit's own note, where Edit is there); while its own
+/// request runs it does nothing and says so, keeping the focus, and while any
+/// other change to the copy runs it is unavailable. A copy that hasn't synced
+/// takes none, and says why. How each went is said in a banner at the page's
+/// foot, with a Dismiss that hands the focus back to what it answered. A
+/// restore the server refuses for a value its version holds that a copy can no
+/// longer hold says which, read as the copy form reads an edit's refusal.
 ///
 /// A copy this device's store doesn't hold, removed or taken back, is shown as
 /// the server has it: the one "Past copies" read, which [past] carries, or the
@@ -107,19 +112,31 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// both. It says what became of it, in words, under the game, and takes only
 /// the correction and the restores. A taken-back one takes only the undo.
 ///
+/// What became of a copy is news only where the page found the copy by asking
+/// the server: it is said once, while it first shows uncovered, and not again
+/// as it scrolls back into view or a pop-up over it closes. A correction's
+/// answer that takes its place is said by its outcome instead.
+///
 /// A page with no such copy, opened by its location (a reload, a link, back or
 /// forward to a past copy's page), whose store doesn't hold the copy, asks the
 /// server for the entry's copies once, and the entry too where the store
 /// doesn't hold that either, and shows the copy from them, loading meanwhile.
 /// Only where the server has none, still owns it (a removal of it waiting
 /// here, or a store behind the server), or can't be asked (offline, or a game
-/// not yet synced, which asks nothing), is it the gone state, as before. With
+/// not yet synced, which asks nothing), is it the gone state, as before. A
+/// read that fails says so, with Try again, and is asked again as the
+/// connection comes back. An owned copy the server answered with, as an undo
+/// does, is dropped once the store holds the copy, and a removed or taken-back
+/// one once the store holds it again after letting go of it, as when it is
+/// brought back on another device. So one the store lets go of later, as
+/// after an edit here and a removal elsewhere, is asked for afresh rather than
+/// shown as it stood. With
 /// [corrections], a copy removed or taken back on another device while its
 /// page is open shows the server's copy the same way (#1134), and not only
 /// after a reload or a link: what became of it is said once, as the gone state
-/// would be, and an edit sheet or the remove dialog that closes over it hands
-/// the focus to the correction, or, where the server has no such copy, to the
-/// way back, once the server has answered.
+/// would be, and an edit sheet, the remove dialog or the take-back's dialog
+/// that closes over it hands the focus to the correction, or, where the server
+/// has no such copy, to the way back, once the server has answered.
 class CopyScreen extends StatefulWidget {
   const CopyScreen({
     required this.repository,
@@ -440,10 +457,19 @@ class _CopyScreenState extends State<CopyScreen> {
 
   /// What takes the focus of a control that went with the store's copy: the
   /// correction, where the server's copy is shown in its place, else the way
-  /// back.
-  FocusNode? _focusAfterGone() => _showsServerCopy
-      ? _correctionFocus.traversalDescendants.firstOrNull
-      : _backFocus;
+  /// back. Nothing where the server couldn't be asked: the failure's retry
+  /// takes it itself.
+  FocusNode? _focusAfterGone() {
+    if (_showsServerCopy) {
+      return _correctionFocus.traversalDescendants.firstOrNull;
+    }
+    return _lookUpFailed(_history?.state) ? null : _backFocus;
+  }
+
+  /// Whether the page says its own read of the copy failed: online only, as
+  /// offline it can't be asked, and the gone state says so.
+  bool _lookUpFailed(CopyHistoryState? history) =>
+      (history?.lookUpFailed ?? false) && !(_offline ?? false);
 
   /// Reads the shown copy's earlier versions, where they are to be read: once,
   /// for a copy the server has, and [again], as the connection comes back, if
@@ -490,7 +516,9 @@ class _CopyScreenState extends State<CopyScreen> {
         ],
       ),
     );
-    if (!mounted || !(confirmed ?? false)) return;
+    if (!mounted) return;
+    _onPopUpClosed();
+    if (!(confirmed ?? false)) return;
     unawaited(history.takeBack(_bloc.entryId, copy.id));
   }
 
@@ -541,7 +569,19 @@ class _CopyScreenState extends State<CopyScreen> {
       CopyCorrectionFailure.notAllowed =>
         l10n.collectionCopyCorrectionNotAllowed,
       CopyCorrectionFailure.gone => l10n.collectionCopyCorrectionGone,
-      CopyCorrectionFailure.rejected => l10n.collectionCopyCorrectionRejected,
+      // A value the version holds, as the copy form reads an edit's.
+      CopyCorrectionFailure.rejected => switch (outcome.refused) {
+        CopyEditFailure.dateInFuture => l10n.collectionCopyVersionDateInFuture,
+        CopyEditFailure.dateOrder => l10n.collectionCopyVersionDateOrder,
+        CopyEditFailure.currencyUnknown =>
+          l10n.collectionCopyVersionCurrencyUnknown,
+        CopyEditFailure.conditionDigital =>
+          l10n.collectionCopyVersionConditionDigital,
+        CopyEditFailure.gone ||
+        CopyEditFailure.rejected ||
+        CopyEditFailure.failed ||
+        null => l10n.collectionCopyCorrectionRejected,
+      },
       CopyCorrectionFailure.failed => l10n.collectionCopyCorrectionFailed,
     };
   }
@@ -736,6 +776,33 @@ class _CopyScreenState extends State<CopyScreen> {
                 previous.copy?.isLocalOnly != current.copy?.isLocalOnly,
             listener: (_, _) => _readVersions(),
           ),
+          // Once the store holds the copy, its copy is the one to trust over
+          // an owned one the server answered with before.
+          if (history != null) ...[
+            BlocListener<CopyBloc, CopyState>(
+              listenWhen: (previous, current) =>
+                  current.view == CopyView.ready &&
+                  previous.view != CopyView.gone &&
+                  (previous.view != current.view ||
+                      previous.copy != current.copy),
+              listener: (_, _) => history.storeHoldsCopy(),
+            ),
+            // Taken back by the store after it let go of it: newer than
+            // whatever the server said of it before.
+            BlocListener<CopyBloc, CopyState>(
+              listenWhen: (previous, current) =>
+                  previous.view == CopyView.gone &&
+                  current.view == CopyView.ready,
+              listener: (_, _) => history.storeHoldsCopy(again: true),
+            ),
+            BlocListener<CopyHistoryCubit, CopyHistoryState>(
+              bloc: history,
+              listenWhen: (previous, current) =>
+                  previous.server != current.server &&
+                  _bloc.state.view == CopyView.ready,
+              listener: (_, _) => history.storeHoldsCopy(),
+            ),
+          ],
         ],
         child: BlocBuilder<CopyBloc, CopyState>(
           builder: (context, state) => history == null
@@ -785,6 +852,19 @@ class _CopyScreenState extends State<CopyScreen> {
         centerVertically: true,
         footer: footer,
         child: switch (state.view) {
+          // Gone from the store, and the server couldn't be asked for it. Its
+          // retry stays in place while it is asked again.
+          CopyView.gone when _lookUpFailed(history) => BgeErrorState(
+            key: CopyScreen.errorKey,
+            retryKey: CopyScreen.retryKey,
+            icon: Icons.error_outline,
+            title: l10n.collectionCopyError,
+            body: l10n.collectionCopyErrorBody,
+            retryLabel: l10n.collectionCopyRetry,
+            retrying: history!.lookUp == CopyLookUp.looking,
+            retryProgressLabel: l10n.collectionCopyLoading,
+            onRetry: () => _lookUp(handFocus: true),
+          ),
           // Gone from the store, while the server is asked for it.
           CopyView.gone when history?.lookUp == CopyLookUp.looking => Center(
             child: BgeLoadingState(
@@ -830,7 +910,11 @@ class _CopyScreenState extends State<CopyScreen> {
             shown: shown,
             action: state.action,
             correction: history,
-            lookedUp: !shown.held && history?.lookUp == CopyLookUp.done,
+            // The copy the page's own read found, while it is the one shown.
+            lookedUp:
+                !shown.held &&
+                history?.lookedUpCopy != null &&
+                identical(history!.lookedUpCopy, shown.copy),
             actionsFocus: _actionsFocus,
             correctionFocus: _correctionFocus,
             onEdit: () => unawaited(_edit()),
@@ -847,28 +931,29 @@ class _CopyScreenState extends State<CopyScreen> {
   /// How the last correction went, at the page's foot, or nothing.
   Widget _outcome(BuildContext context, CopyHistoryOutcome? outcome) {
     if (outcome == null) return const SizedBox.shrink();
-    return KeyedSubtree(
+    return HistoryOutcomeBanner(
       key: CopyScreen.outcomeKey,
-      child: BgeInlineBanner(
-        // A new outcome is news, even one like the last.
-        key: ValueKey<int>(outcome.number),
-        tone: outcome.failure == null
-            ? BgeBannerTone.success
-            : BgeBannerTone.error,
-        message: _correctionMessage(outcome),
-        action: TextButton(
-          key: CopyScreen.outcomeDismissKey,
-          onPressed: _dismissOutcome,
-          child: Text(_l10n.collectionCopyOutcomeDismiss),
-        ),
-      ),
+      number: outcome.number,
+      failed: outcome.failure != null,
+      message: _correctionMessage(outcome),
+      dismissKey: CopyScreen.outcomeDismissKey,
+      dismissLabel: _l10n.collectionCopyOutcomeDismiss,
+      onDismiss: _dismissOutcome,
     );
   }
 }
 
 /// The places in the copy's actions, which keep each control's element, and
 /// its focus, as others come and go beside it.
-enum _Slot { actions, edit, afterEdit, remove, afterRemove, correction }
+enum _Slot {
+  actions,
+  edit,
+  afterEdit,
+  remove,
+  afterRemove,
+  correction,
+  note,
+}
 
 /// The copy a page shows, and what it shows with it.
 final class _Shown {
@@ -980,10 +1065,13 @@ class _GoneState extends State<_Gone> {
 
 /// What became of a copy the user no longer has, in words, under the game.
 ///
-/// Where it is news, the page having found the copy by asking the server, it
-/// is said once, as it first reads, as the gone state it stands in for is: a
-/// pop-up over the page hides it, and it is said as that closes, but not again
-/// after, and not as a correction changes it, which its outcome says.
+/// Where it is [news], the page having found the copy by asking the server, it
+/// is said once, as the gone state it stands in for is, and only for as long
+/// as it first shows uncovered: a pop-up over the page from the start hides
+/// it, and it is said as that closes. Once covered, or scrolled out of view,
+/// it is no live region: either drops its node, and the node built as it
+/// comes back would say it again. Nor is it said as its words change, which a
+/// correction's outcome says.
 class _StatusLine extends StatefulWidget {
   const _StatusLine({
     required this.shown,
@@ -1003,9 +1091,14 @@ class _StatusLineState extends State<_StatusLine> {
   /// What it first said, the only words it announces.
   late final String _first = widget.spoken;
 
-  /// Whether it has been there to be heard, and since been covered.
+  /// Whether it has been there to be heard, and since been covered or
+  /// scrolled out of view.
   bool _heard = false;
   bool _quiet = false;
+
+  /// The page's scroll position, followed until the line has left the view.
+  ScrollPosition? _position;
+  bool _checking = false;
 
   @override
   void didChangeDependencies() {
@@ -1020,6 +1113,41 @@ class _StatusLineState extends State<_StatusLine> {
     } else if (_heard) {
       _quiet = true;
     }
+    _follow(_quiet ? null : Scrollable.maybeOf(context)?.position);
+  }
+
+  @override
+  void dispose() {
+    _follow(null);
+    super.dispose();
+  }
+
+  void _follow(ScrollPosition? position) {
+    if (position == _position) return;
+    _position?.removeListener(_onScroll);
+    _position = position?..addListener(_onScroll);
+  }
+
+  /// After the frame a scroll lands in, quiets the line once it is out of
+  /// view, where it has been heard.
+  void _onScroll() {
+    if (_checking || _quiet || !_heard) return;
+    _checking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checking = false;
+      if (!mounted || _quiet || !_outOfView()) return;
+      _follow(null);
+      setState(() => _quiet = true);
+    });
+  }
+
+  bool _outOfView() {
+    final line = context.findRenderObject();
+    final view = Scrollable.maybeOf(context)?.context.findRenderObject();
+    if (line is! RenderBox || view is! RenderBox) return false;
+    if (!line.attached || !view.attached) return true;
+    final top = line.localToGlobal(Offset.zero, ancestor: view).dy;
+    return top + line.size.height <= 0 || top >= view.size.height;
   }
 
   @override
@@ -1064,9 +1192,10 @@ class _Copy extends StatelessWidget {
   /// The copy's history, or null where the page offers no correction.
   final CopyHistoryState? correction;
 
-  /// Whether the page found the copy by asking the server, having had no word
-  /// of it, so what became of it is news: the page's own correction says it
-  /// in its outcome instead, and "Past copies" said it already.
+  /// Whether the page shows the copy it found by asking the server, having
+  /// had no word of it, so what became of it is news: the page's own
+  /// correction says it in its outcome instead, and "Past copies" said it
+  /// already.
   final bool lookedUp;
 
   final FocusNode actionsFocus;
@@ -1433,6 +1562,7 @@ class _Actions extends StatelessWidget {
             label: l10n.collectionCopyRemove,
             progressLabel: removing ? l10n.collectionEntryRemoving : null,
             outlined: true,
+            hint: correcting ? l10n.collectionCopyCorrectionBusy : null,
             onPressed: saving || removing || correcting ? null : onRemove,
           ),
           if (correction != null)
@@ -1443,6 +1573,10 @@ class _Actions extends StatelessWidget {
             key: const ValueKey<_Slot>(_Slot.correction),
             child: correction,
           ),
+        // Once for the group, each control having it as its hint: under Edit,
+        // its own, where Edit is there, else here.
+        if (offline && !held && correction != null)
+          const BgeOnlineOnlyNote(key: ValueKey<_Slot>(_Slot.note)),
       ],
     );
   }
@@ -1472,11 +1606,12 @@ class _Actions extends StatelessWidget {
 /// "I never had this copy", which takes the copy back, or for one taken back,
 /// its undo, in the same place (#1134).
 ///
-/// A direct write: offline it is unavailable and says why (`BgeOnlineOnly`).
-/// While its own request runs it does nothing and says so, keeping the focus,
-/// and the label it then turns to keeps it too. While another change to the
-/// copy runs, or the copy has yet to sync, it is unavailable, and says why: as
-/// its hint, and for a copy not synced under it too.
+/// A direct write ([HistoryWriteButton]): offline it is unavailable and says
+/// why as its hint. While its own request runs it does nothing and says so,
+/// keeping the focus, and the label it then turns to keeps it too. While
+/// another change to the copy runs, or the copy has yet to sync, it is
+/// unavailable, and says why: as its hint, and for a copy not synced under it
+/// too.
 class _CorrectionButton extends StatelessWidget {
   const _CorrectionButton({
     required this.copy,
@@ -1505,19 +1640,8 @@ class _CorrectionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
     final theme = Theme.of(context);
-    final offline = BgeConnectivityScope.offlineOf(context);
     final takenBack = copy.retractedAt != null;
-    final own =
-        running == CopyCorrection.takeBack ||
-        running == CopyCorrection.undoTakeBack;
-    final label = switch (running) {
-      CopyCorrection.takeBack => l10n.collectionCopyTakingBack,
-      CopyCorrection.undoTakeBack => l10n.collectionCopyUndoingTakeBack,
-      _ when takenBack => l10n.collectionCopyUndoTakeBack,
-      _ => l10n.collectionCopyTakeBack,
-    };
     final unsynced = copy.isLocalOnly;
-    final available = own || (!busy && !unsynced);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1525,39 +1649,23 @@ class _CorrectionButton extends StatelessWidget {
         Focus(
           focusNode: focusNode,
           includeSemantics: false,
-          child: BgeOnlineOnly(
-            enabled: available,
-            child: Semantics(
-              hint: own
-                  ? null
-                  : unsynced
-                  ? l10n.collectionCopyTakeBackUnsynced
-                  : busy
-                  ? l10n.collectionCopyCorrectionBusy
-                  : null,
-              child: BgeInertButton(
-                inert: own,
-                label: label,
-                onPressed: !available || offline
-                    ? null
-                    : takenBack
-                    ? onUndo
-                    : onTakeBack,
-                builder: (context, node, onPressed) => OutlinedButton(
-                  key: CopyScreen.correctionKey,
-                  focusNode: node,
-                  style: own
-                      ? HeldButton.heldStyle(
-                          context,
-                          outlined: true,
-                          muted: false,
-                        )
-                      : null,
-                  onPressed: onPressed,
-                  child: Text(label),
-                ),
-              ),
-            ),
+          child: HistoryWriteButton(
+            buttonKey: CopyScreen.correctionKey,
+            label: takenBack
+                ? l10n.collectionCopyUndoTakeBack
+                : l10n.collectionCopyTakeBack,
+            progressLabel: running == CopyCorrection.undoTakeBack
+                ? l10n.collectionCopyUndoingTakeBack
+                : l10n.collectionCopyTakingBack,
+            own:
+                running == CopyCorrection.takeBack ||
+                running == CopyCorrection.undoTakeBack,
+            reason: unsynced
+                ? l10n.collectionCopyTakeBackUnsynced
+                : busy
+                ? l10n.collectionCopyCorrectionBusy
+                : null,
+            onPressed: takenBack ? onUndo : onTakeBack,
           ),
         ),
         if (unsynced)

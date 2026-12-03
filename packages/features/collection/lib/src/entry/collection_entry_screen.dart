@@ -230,6 +230,19 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
   /// press before it is up opens no other.
   bool _adding = false;
 
+  /// The past copy last opened from the gone view's "Past copies", until the
+  /// screen is the top one again: where it is brought back on its page, the
+  /// entry revives, and the live view built in the gone view's place while
+  /// that page covers this one takes it, to hand its row the focus (#1134).
+  String? _openedFromGone;
+
+  /// The past copy opened from the gone view, taken once.
+  String? _takeOpenedFromGone() {
+    final copyId = _openedFromGone;
+    _openedFromGone = null;
+    return copyId;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -247,6 +260,9 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
     super.didChangeDependencies();
     _messenger.attach(context);
     _l10n = GameCollectionLocalizations.of(context);
+    // Back on top: a live view built while that copy's page covered this one
+    // has taken it already.
+    if (ModalRoute.isCurrentOf(context) ?? true) _openedFromGone = null;
   }
 
   @override
@@ -523,7 +539,11 @@ bool _removalBegun(CollectionEntryAction action) =>
 ///
 /// With [corrections], the last section, under the copies, is "Past copies"
 /// ([PastCopiesSection]). The gone view shows it too, once the server's read
-/// has the entry removed.
+/// has the entry removed. A past copy opened from there and brought back on
+/// its page revives the entry, and the live view takes the gone view's place
+/// while that page covers it: back on top, the focus goes to the copy's own
+/// row, else to "Add a copy". [CollectionEntryScreen] keeps which copy that
+/// was, as the detail is built anew with the view.
 class CollectionEntryDetail extends StatelessWidget {
   const CollectionEntryDetail({
     this.onOpenGame,
@@ -563,6 +583,10 @@ class CollectionEntryDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
     final corrections = this.corrections;
+    final onOpenPastCopy = this.onOpenPastCopy;
+    // Null where the detail sits in a page of another's.
+    final screen = context
+        .findAncestorStateOfType<_CollectionEntryScreenState>();
 
     return ShownEntryBuilder(
       buildWhen: (previous, current) =>
@@ -586,7 +610,12 @@ class CollectionEntryDetail extends StatelessWidget {
                   item: state.item,
                   localOnly: state.item?.entry.isLocalOnly ?? false,
                   removedEntry: true,
-                  onOpen: onOpenPastCopy,
+                  onOpen: onOpenPastCopy == null
+                      ? null
+                      : (context, copy) {
+                          screen?._openedFromGone = copy.copy.id;
+                          onOpenPastCopy(context, copy);
+                        },
                 ),
         ),
         CollectionEntryView.error => BgeErrorState(
@@ -610,6 +639,7 @@ class CollectionEntryDetail extends StatelessWidget {
           corrections: corrections,
           onOpenPastCopy: onOpenPastCopy,
           onOpenRatingHistory: onOpenRatingHistory,
+          takeRevived: screen?._takeOpenedFromGone,
         ),
       },
     );
@@ -661,7 +691,12 @@ class _Gone extends StatelessWidget {
 
 /// A live entry: the game's thumbnail, title, subtitle and platform, the way
 /// to its page, the entry's fields, and its copies.
-class _Entry extends StatelessWidget {
+///
+/// It holds the way from "Past copies" into the copies' focus, so a past copy
+/// brought back hands its row's focus to the copy's own row (#1134). So does
+/// one brought back from the gone view, which this took the place of while
+/// the copy's page covered the screen ([takeRevived]).
+class _Entry extends StatefulWidget {
   const _Entry({
     required this.item,
     required this.copies,
@@ -671,6 +706,7 @@ class _Entry extends StatelessWidget {
     this.corrections,
     this.onOpenPastCopy,
     this.onOpenRatingHistory,
+    this.takeRevived,
   });
 
   /// Twice the list row's, so the detail shows more of the cover than the
@@ -687,6 +723,9 @@ class _Entry extends StatelessWidget {
   final void Function(BuildContext context, String entryId)?
   onOpenRatingHistory;
 
+  /// Takes the past copy the gone view opened, if any, once.
+  final String? Function()? takeRevived;
+
   /// [builder] with whether a removal is under way. A page opened over the
   /// screen then would keep it from closing when the removal lands.
   static Widget _heldByRemoval(
@@ -697,7 +736,51 @@ class _Entry extends StatelessWidget {
   );
 
   @override
+  State<_Entry> createState() => _EntryState();
+}
+
+class _EntryState extends State<_Entry> {
+  final CopiesSectionFocus _copiesFocus = CopiesSectionFocus();
+
+  bool _started = false;
+
+  /// The past copy the gone view opened, where this took the gone view's
+  /// place while that copy's page covered the screen: the copy came back
+  /// there, and its row takes the focus once the screen is the top one again.
+  String? _revived;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (!_started) {
+      _started = true;
+      if (!current) _revived = widget.takeRevived?.call();
+    }
+    final revived = _revived;
+    if (!current || revived == null) return;
+    _revived = null;
+    // The gone view's row that had the focus went while the page was covered,
+    // so what the page holds now is no choice of the user's.
+    handFocusOnAfterFrame(
+      context,
+      untouched: FocusScope.of(context, createDependency: false).focusedChild,
+      to: () => _copiesFocus.rowOrAdd(revived),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final _Entry(
+      :item,
+      :copies,
+      :onOpenGame,
+      :onOpenCopy,
+      :onAddCopy,
+      :corrections,
+      :onOpenPastCopy,
+      :onOpenRatingHistory,
+    ) = widget;
     final l10n = GameCollectionLocalizations.of(context);
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodyLarge?.copyWith(
@@ -723,7 +806,7 @@ class _Entry extends StatelessWidget {
         // whole width to wrap in at large text.
         BgeThumbnail(
           url: item.thumbnail,
-          extent: _thumbnailExtent,
+          extent: _Entry._thumbnailExtent,
           placeholderIcon: Icons.casino_outlined,
           whole: true,
         ),
@@ -743,7 +826,7 @@ class _Entry extends StatelessWidget {
         ),
         if (open != null) ...[
           const BgeGap.md(),
-          _heldByRemoval(
+          _Entry._heldByRemoval(
             (context, {required held}) => HeldButton(
               buttonKey: CollectionEntryScreen.gameDetailsKey,
               label: l10n.collectionEntryGameDetails,
@@ -776,7 +859,7 @@ class _Entry extends StatelessWidget {
           ),
         if (onOpenRatingHistory case final openRatings?) ...[
           const BgeGap.xs(),
-          _heldByRemoval(
+          _Entry._heldByRemoval(
             (context, {required held}) => HeldButton(
               buttonKey: CollectionEntryScreen.ratingHistoryKey,
               label: l10n.collectionEntryRatingHistory,
@@ -832,25 +915,31 @@ class _Entry extends StatelessWidget {
         const BgeGap.lg(),
         // Last: the rows can be many, and what followed them would read as
         // part of the last one.
-        _heldByRemoval(
+        _Entry._heldByRemoval(
           (context, {required held}) => CopiesSection(
             entry: entry,
             copies: copies,
             held: held,
             onOpenCopy: onOpenCopy,
             onAddCopy: onAddCopy,
+            focus: _copiesFocus,
           ),
         ),
         if (corrections case final corrections?) ...[
           const BgeGap.lg(),
-          _heldByRemoval(
+          _Entry._heldByRemoval(
             (context, {required held}) => PastCopiesSection(
               corrections: corrections,
               entryId: context.read<CollectionEntryBloc>().entryId,
               item: item,
               localOnly: entry.isLocalOnly,
               held: held,
+              ownedHere: {
+                for (final row in copies ?? const <CollectionEntryCopy>[])
+                  if (!row.kept) row.copy.id,
+              },
               onOpen: onOpenPastCopy,
+              focusOwned: _copiesFocus.rowOrAdd,
             ),
           ),
         ],

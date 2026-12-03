@@ -427,6 +427,7 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
         case CopyEditFailure.dateInFuture ||
             CopyEditFailure.dateOrder ||
             CopyEditFailure.currencyUnknown ||
+            CopyEditFailure.conditionDigital ||
             CopyEditFailure.rejected:
           break;
       }
@@ -472,13 +473,8 @@ class CopyBloc extends Bloc<CopyEvent, CopyState> {
         GameCollectionRemotePermanentException(:final statusCode?)
             when statusCode < 300 =>
           CopyEditFailure.failed,
-        GameCollectionRemotePermanentException(:final code) => switch (code) {
-          CollectionErrorCode.dateInFuture => CopyEditFailure.dateInFuture,
-          CollectionErrorCode.dateOrder => CopyEditFailure.dateOrder,
-          CollectionErrorCode.currencyUnknown =>
-            CopyEditFailure.currencyUnknown,
-          _ => CopyEditFailure.rejected,
-        },
+        GameCollectionRemotePermanentException(:final code) =>
+          CopyEditFailure.refusedValue(code) ?? CopyEditFailure.rejected,
         GameCollectionRemoteTransientException() ||
         GameCollectionAlreadyRemovedException() => CopyEditFailure.failed,
       };

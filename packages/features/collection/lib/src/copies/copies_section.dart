@@ -59,6 +59,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// copies. So does the row whose copy's page has just closed, its copy removed
 /// from there, whether or not it had the focus: a screen reader's tap gives it
 /// none. Focus anywhere else on the page is left alone.
+///
+/// A section beside it hands the focus in through [focus]: "Past copies" does,
+/// for a copy brought back from its page (#1134).
 class CopiesSection extends StatefulWidget {
   const CopiesSection({
     required this.entry,
@@ -66,6 +69,7 @@ class CopiesSection extends StatefulWidget {
     required this.held,
     this.onOpenCopy,
     this.onAddCopy,
+    this.focus,
     super.key,
   });
 
@@ -97,8 +101,22 @@ class CopiesSection extends StatefulWidget {
   /// copy" is there only when this is set.
   final void Function(BuildContext context)? onAddCopy;
 
+  /// Where a section beside this one finds a copy's row, to hand the focus
+  /// to it, or null where none does.
+  final CopiesSectionFocus? focus;
+
   @override
   State<CopiesSection> createState() => _CopiesSectionState();
+}
+
+/// The way into a [CopiesSection]'s focus from beside it (#1134), which the
+/// page holding both makes and gives to each, for as long as both are there.
+class CopiesSectionFocus {
+  _CopiesSectionState? _section;
+
+  /// The node of the row that lists the copy [copyId] as owned, else "Add a
+  /// copy"'s, else null: where focus goes for a copy that is owned again.
+  FocusNode? rowOrAdd(String copyId) => _section?._rowOrAdd(copyId);
 }
 
 class _CopiesSectionState extends State<CopiesSection> {
@@ -116,6 +134,12 @@ class _CopiesSectionState extends State<CopiesSection> {
 
   List<String> get _rowIds => _rowIdsOf(widget);
 
+  @override
+  void initState() {
+    super.initState();
+    widget.focus?._section = this;
+  }
+
   static List<String> _rowIdsOf(CopiesSection section) => [
     for (final row in section.copies ?? const <CollectionEntryCopy>[])
       row.rowId,
@@ -131,6 +155,10 @@ class _CopiesSectionState extends State<CopiesSection> {
   @override
   void didUpdateWidget(CopiesSection oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focus != widget.focus) {
+      if (oldWidget.focus?._section == this) oldWidget.focus?._section = null;
+      widget.focus?._section = this;
+    }
     final before = _rowIdsOf(oldWidget);
     final left = before.toSet().difference(_rowIds.toSet());
     final from = before.indexWhere(
@@ -153,8 +181,20 @@ class _CopiesSectionState extends State<CopiesSection> {
     return widget.onAddCopy == null ? null : _addFocus;
   }
 
+  /// See [CopiesSectionFocus.rowOrAdd]. A row that opens nothing takes no
+  /// focus.
+  FocusNode? _rowOrAdd(String copyId) {
+    final row = widget.copies
+        ?.where((row) => !row.kept && row.copy.id == copyId)
+        .firstOrNull;
+    final node = row == null ? null : _rowFocus[row.rowId];
+    if (node != null && node.canRequestFocus) return node;
+    return widget.onAddCopy == null ? null : _addFocus;
+  }
+
   @override
   void dispose() {
+    if (widget.focus?._section == this) widget.focus?._section = null;
     _addFocus.dispose();
     super.dispose();
   }

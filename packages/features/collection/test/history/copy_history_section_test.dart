@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
@@ -354,6 +355,49 @@ void main() {
       expect(find.text('Version 1 of 1'), findsOneWidget);
     });
 
+    for (final (code, message) in [
+      (
+        CollectionErrorCode.dateOrder,
+        'That version was removed before the day it was acquired, so it '
+            "can't be restored.",
+      ),
+      (
+        CollectionErrorCode.currencyUnknown,
+        "That version has an amount in a currency the server doesn't know, so "
+            "it can't be restored.",
+      ),
+      (
+        CollectionErrorCode.conditionDigital,
+        "That version has a condition, which a digital copy can't have, so it "
+            "can't be restored.",
+      ),
+      (
+        CollectionErrorCode.dateInFuture,
+        "That version's date hasn't come yet, so it can't be restored.",
+      ),
+    ]) {
+      testWidgets('${code.wire} on a restore says its own message', (
+        tester,
+      ) async {
+        when(
+          () => corrections.restore(
+            'gc_1',
+            'c1',
+            'rev_1',
+            answered: any(named: 'answered'),
+          ),
+        ).thenThrow(_refused(code, status: 400));
+        await show(tester, _owned);
+
+        await press(
+          tester,
+          find.byKey(CopyHistorySection.restoreKey('rev_1')),
+        );
+
+        expect(outcome(tester), message);
+      });
+    }
+
     testWidgets('a 403 on a restore is a refusal, sent once', (tester) async {
       when(
         () => corrections.restore(
@@ -477,6 +521,57 @@ void main() {
     });
   });
 
+  testWidgets('brought back by its undo, edited, then let go of by the store, '
+      "it is asked for afresh, not shown as the undo's answer had it", (
+    tester,
+  ) async {
+    when(
+      () => corrections.undoTakeBack(
+        'gc_1',
+        'c1',
+        answered: any(named: 'answered'),
+      ),
+    ).thenAnswer((invocation) async {
+      (invocation.namedArguments[#answered] as void Function(CollectionCopy))(
+        _owned,
+      );
+      copies.add([_owned]);
+      return _owned;
+    });
+    await showPast(tester, _takenBack);
+    await press(tester, correction());
+    expect(find.byKey(CopyScreen.editKey), findsOneWidget);
+
+    // Edited here, then removed on another device and refreshed.
+    copies.add([_owned.copyWith(condition: GameCondition.poor)]);
+    await tester.pumpAndSettle();
+    when(() => corrections.copiesOf('gc_1')).thenAnswer((_) async => [_sold]);
+    copies.add(const [CollectionCopy(id: 'another')]);
+    await tester.pumpAndSettle();
+
+    verify(() => corrections.copiesOf('gc_1')).called(1);
+    expect(find.text('Removed June 2024 · Sold'), findsOneWidget);
+  });
+
+  testWidgets('taken back, then brought back on another device and removed '
+      'there again, it is asked for afresh, not shown as it was taken back', (
+    tester,
+  ) async {
+    await showPast(tester, _takenBack);
+    expect(find.text('Taken back'), findsOneWidget);
+
+    copies.add([_owned]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(CopyScreen.editKey), findsOneWidget);
+    when(() => corrections.copiesOf('gc_1')).thenAnswer((_) async => [_sold]);
+    copies.add(const [CollectionCopy(id: 'another')]);
+    await tester.pumpAndSettle();
+
+    verify(() => corrections.copiesOf('gc_1')).called(1);
+    expect(find.text('Taken back'), findsNothing);
+    expect(find.text('Removed June 2024 · Sold'), findsOneWidget);
+  });
+
   testWidgets('a restore that removes the copy keeps the page on it', (
     tester,
   ) async {
@@ -566,6 +661,163 @@ void main() {
       );
     });
 
+    /// Every live node of the semantics tree, its words by its id, over the
+    /// frames that follow.
+    Future<void> hear(WidgetTester tester, Map<int, String> live) async {
+      for (var frame = 0; frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 25));
+        for (final node
+            in find.semantics
+                .byPredicate(
+                  (node) =>
+                      node.getSemanticsData().flagsCollection.isLiveRegion,
+                )
+                .evaluate()) {
+          live[node.id] = node.label;
+        }
+      }
+    }
+
+    bool liveNow(String label) => find.semantics
+        .byPredicate(
+          (node) =>
+              node.getSemanticsData().flagsCollection.isLiveRegion &&
+              node.label == label,
+        )
+        .evaluate()
+        .isNotEmpty;
+
+    testWidgets('says what became of it as it first shows, and not again as '
+        'it scrolls back into view', (tester) async {
+      final semantics = tester.ensureSemantics();
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(800, 600);
+      addTearDown(tester.view.reset);
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) async => [const CollectionCopy(id: 'another'), _sold]);
+      when(() => corrections.versionsOf('gc_1', 'c1')).thenAnswer(
+        (_) async => [for (var n = 40; n >= 1; n--) _version(n)],
+      );
+      entries.add(listItem('gc_1', title: 'Wingspan'));
+      copies.add(const [CollectionCopy(id: 'another')]);
+      await tester.pumpWidget(app(screen()));
+
+      final live = <int, String>{};
+      await hear(tester, live);
+      await tester.pumpAndSettle();
+      expect(
+        live.values.where((label) => label.startsWith('Removed June 2024')),
+        ['Removed June 2024, Sold'],
+      );
+
+      // Far enough that its node is dropped, and back.
+      final page = find.byType(Scrollable).first;
+      await tester.drag(page, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(find.byKey(CopyScreen.statusKey), findsNothing);
+      live.clear();
+      await tester.drag(page, const Offset(0, 3000));
+      await hear(tester, live);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(CopyScreen.statusKey), findsOneWidget);
+      expect(
+        live.values.where((label) => label.startsWith('Removed June 2024')),
+        isEmpty,
+      );
+      expect(liveNow('Removed June 2024, Sold'), isFalse);
+      semantics.dispose();
+    });
+
+    testWidgets('brought back and taken back again, what became of it is '
+        'said by the outcome alone', (tester) async {
+      final semantics = tester.ensureSemantics();
+      when(() => corrections.copiesOf('gc_1')).thenAnswer(
+        (_) async => [const CollectionCopy(id: 'another'), _takenBack],
+      );
+      when(
+        () => corrections.undoTakeBack(
+          'gc_1',
+          'c1',
+          answered: any(named: 'answered'),
+        ),
+      ).thenAnswer((invocation) async {
+        (invocation.namedArguments[#answered]
+            as void Function(
+              CollectionCopy,
+            ))(_owned);
+        copies.add([const CollectionCopy(id: 'another'), _owned]);
+        return _owned;
+      });
+      await showUnseeded(tester, item: listItem('gc_1', title: 'Wingspan'));
+      expect(correctionLabel(tester), _undo);
+      await press(tester, correction());
+      expect(correctionLabel(tester), _takeBack);
+      expect(find.byKey(CopyScreen.statusKey), findsNothing);
+
+      answerTakeBack(_takenBack.copyWith(retractedAt: DateTime.utc(2026, 6)));
+      final live = <int, String>{};
+      await press(tester, correction());
+      await tester.tap(find.byKey(CopyScreen.takeBackConfirmKey));
+      await hear(tester, live);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(CopyScreen.statusKey), findsOneWidget);
+      expect(live.values, isNot(contains('Taken back')));
+      expect(
+        live.values,
+        contains(
+          contains('Taken back. This copy no longer counts as one you had.'),
+        ),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('a read that fails says so, and Try again asks again', (
+      tester,
+    ) async {
+      var reads = 0;
+      when(() => corrections.copiesOf('gc_1')).thenAnswer(
+        (_) async => ++reads == 1
+            ? throw const GameCollectionRemoteTransientException('down')
+            : [_sold],
+      );
+
+      await showUnseeded(tester, item: listItem('gc_1'));
+
+      expect(find.byKey(CopyScreen.goneKey), findsNothing);
+      expect(find.text("Couldn't load this copy."), findsOneWidget);
+
+      await tester.tap(find.byKey(CopyScreen.retryKey));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Removed June 2024 · Sold'), findsOneWidget);
+      verify(() => corrections.copiesOf('gc_1')).called(2);
+    });
+
+    testWidgets('a read that failed is asked again once back online', (
+      tester,
+    ) async {
+      var reads = 0;
+      when(() => corrections.copiesOf('gc_1')).thenAnswer(
+        (_) async => ++reads == 1
+            ? throw const GameCollectionRemoteTransientException('down')
+            : [_sold],
+      );
+      await showUnseeded(tester, item: listItem('gc_1'));
+
+      offline.value = true;
+      await tester.pumpAndSettle();
+      // Offline it can't be asked, which the gone state says.
+      expect(find.byKey(CopyScreen.goneKey), findsOneWidget);
+      offline.value = false;
+      await tester.pumpAndSettle();
+
+      expect(find.text('Removed June 2024 · Sold'), findsOneWidget);
+    });
+
     testWidgets("is gone where the server hasn't it either", (tester) async {
       when(
         () => corrections.copiesOf('gc_1'),
@@ -610,14 +862,34 @@ void main() {
 
     final restore = find.byKey(CopyHistorySection.restoreKey('rev_1'));
     expect(
-      find.descendant(of: restore, matching: find.text('Restore version 2')),
+      find.descendant(of: restore, matching: find.text('Restore version 1')),
       findsOneWidget,
     );
     expect(
       tester.getSemantics(restore),
-      isSemantics(label: 'Restore version 2', isButton: true, isEnabled: true),
+      isSemantics(label: 'Restore version 1', isButton: true, isEnabled: true),
     );
     semantics.dispose();
+  });
+
+  testWidgets('versions are numbered from the oldest, as changes are, and '
+      'listed newest first', (tester) async {
+    await show(tester, _owned);
+
+    final newest = find.byKey(CopyHistorySection.restoreKey('rev_2'));
+    final oldest = find.byKey(CopyHistorySection.restoreKey('rev_1'));
+    expect(
+      find.descendant(of: newest, matching: find.text('Restore version 2')),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(find.text('Version 2 of 2')).dy,
+      lessThan(tester.getTopLeft(find.text('Version 1 of 2')).dy),
+    );
+    expect(
+      tester.getTopLeft(newest).dy,
+      lessThan(tester.getTopLeft(oldest).dy),
+    );
   });
 
   testWidgets("a taken-back copy's restore says why it is unavailable", (
@@ -629,7 +901,7 @@ void main() {
     expect(
       tester.getSemantics(find.byKey(CopyHistorySection.restoreKey('rev_1'))),
       isSemantics(
-        label: 'Restore version 2',
+        label: 'Restore version 1',
         hint: 'Undo taking this copy back to restore a version.',
         isEnabled: false,
       ),
@@ -643,8 +915,9 @@ void main() {
     );
     await show(tester, _owned, lazy: true);
     final page = find.byType(Scrollable).first;
+    // The newest, at the top, is the last made.
     await tester.scrollUntilVisible(
-      find.text('Version 1 of 300'),
+      find.text('Version 300 of 300'),
       300,
       scrollable: page,
     );
@@ -654,12 +927,44 @@ void main() {
     expect(built, lessThan(30));
 
     await tester.scrollUntilVisible(
-      find.text('Version 300 of 300'),
+      find.text('Version 1 of 300'),
       3000,
       scrollable: page,
     );
-    expect(find.text('Version 300 of 300'), findsOneWidget);
-    expect(find.text('Version 1 of 300'), findsNothing);
+    expect(find.text('Version 1 of 300'), findsOneWidget);
+    expect(find.text('Version 300 of 300'), findsNothing);
+  });
+
+  testWidgets('while a correction runs, Edit and Remove say why they are '
+      'unavailable', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final landed = Completer<CollectionCopy>();
+    when(
+      () => corrections.restore(
+        'gc_1',
+        'c1',
+        any(),
+        answered: any(named: 'answered'),
+      ),
+    ).thenAnswer((_) => landed.future);
+    await show(tester, _owned);
+    final restore = find.byKey(CopyHistorySection.restoreKey('rev_2'));
+    await tester.ensureVisible(restore);
+    await tester.pumpAndSettle();
+
+    await tester.tap(restore);
+    await tester.pump();
+
+    for (final key in [CopyScreen.editKey, CopyScreen.removeKey]) {
+      expect(
+        tester.getSemantics(find.byKey(key)).hint,
+        'Another change to this copy is on its way.',
+        reason: '$key',
+      );
+    }
+    landed.complete(_owned);
+    await tester.pumpAndSettle();
+    semantics.dispose();
   });
 
   testWidgets('two presses send one request', (tester) async {
@@ -746,6 +1051,121 @@ void main() {
     expect(tester.widget<OutlinedButton>(correction()).onPressed, isNull);
   });
 
+  group('offline, the reason shows once for the actions and once a version, '
+      'and each control has it as its hint', () {
+    Finder inVersion(String id, Finder finder) => find.descendant(
+      of: find.ancestor(
+        of: find.byKey(CopyHistorySection.restoreKey(id)),
+        matching: find.byType(BgeOutlinedRow),
+      ),
+      matching: finder,
+    );
+
+    Future<void> expectOnce(WidgetTester tester) async {
+      offline.value = true;
+      await tester.pumpAndSettle();
+
+      expect(find.text(_offlineReason), findsNWidgets(3));
+      for (final id in ['rev_1', 'rev_2']) {
+        expect(inVersion(id, find.text(_offlineReason)), findsOneWidget);
+      }
+      for (final finder in [
+        correction(),
+        find.byKey(CopyHistorySection.restoreKey('rev_1')),
+      ]) {
+        expect(
+          tester.getSemantics(finder),
+          isSemantics(hint: _offlineReason, isEnabled: false),
+        );
+      }
+    }
+
+    testWidgets("the store's copy, under Edit's", (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester, _owned);
+
+      await expectOnce(tester);
+
+      // Edit's own, which stands for the group.
+      final edit = find.byKey(CopyScreen.editKey);
+      expect(
+        tester.getTopLeft(find.text(_offlineReason).first).dy,
+        greaterThan(tester.getTopLeft(edit).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text(_offlineReason).first).dy,
+        lessThan(tester.getTopLeft(correction()).dy),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets("the server's copy, under its correction", (tester) async {
+      final semantics = tester.ensureSemantics();
+      await showPast(tester, _sold);
+
+      await expectOnce(tester);
+
+      expect(
+        tester.getTopLeft(find.text(_offlineReason).first).dy,
+        greaterThan(tester.getTopLeft(correction()).dy),
+      );
+      semantics.dispose();
+    });
+  });
+
+  testWidgets('a restore keeps its focus in view as the version it kept '
+      'pushes it down the page', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(800, 600);
+    addTearDown(tester.view.reset);
+    when(
+      () => corrections.restore(
+        'gc_1',
+        'c1',
+        'rev_1',
+        answered: any(named: 'answered'),
+      ),
+    ).thenAnswer((_) async => _owned);
+    await show(tester, _owned, lazy: true);
+    final page = find.byType(Scrollable).first;
+    final restore = find.byKey(CopyHistorySection.restoreKey('rev_1'));
+    await tester.scrollUntilVisible(restore, 100, scrollable: page);
+    // At the foot of the view, from the keyboard.
+    await Scrollable.ensureVisible(tester.element(restore), alignment: 1);
+    await tester.pumpAndSettle();
+    tester.widget<ButtonStyleButton>(restore).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    when(() => corrections.versionsOf('gc_1', 'c1')).thenAnswer(
+      (_) async => [_version(3), _version(2), _version(1, removed: true)],
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(outcome(tester), 'Version restored.');
+    expect(find.text('Version 3 of 3', skipOffstage: false), findsOneWidget);
+    final kept = find.byKey(
+      CopyHistorySection.restoreKey('rev_1'),
+      skipOffstage: false,
+    );
+    final view = tester.getRect(page);
+    // The button as drawn, as Tab shows it: its tap target's padding aside.
+    final shown = tester.getRect(
+      find.descendant(
+        of: kept,
+        matching: find.byType(InkWell, skipOffstage: false),
+        skipOffstage: false,
+      ),
+    );
+    expect(shown.top, greaterThanOrEqualTo(view.top));
+    expect(shown.bottom, lessThanOrEqualTo(view.bottom));
+    expect(
+      tester.widget<ButtonStyleButton>(kept).focusNode!.hasPrimaryFocus,
+      isTrue,
+    );
+  });
+
   testWidgets('a read that fails says so, and reads again once back '
       'online', (tester) async {
     when(() => corrections.versionsOf('gc_1', 'c1')).thenThrow(
@@ -818,5 +1238,14 @@ void main() {
       (tester, theme) =>
           show(tester, _owned.copyWith(isLocalOnly: true), theme: theme),
     );
+    auditCopy("the server's read of it failed", (tester, theme) async {
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenThrow(const GameCollectionRemoteTransientException('down'));
+      entries.add(listItem('gc_1', title: 'Wingspan'));
+      copies.add(const [CollectionCopy(id: 'another')]);
+      await tester.pumpWidget(app(screen(), theme: theme));
+      await tester.pumpAndSettle();
+    });
   });
 }

@@ -1,7 +1,9 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart' show ValueSetter;
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:game_collection/src/copies/copy_state.dart';
 import 'package:game_collection/src/history/copy_corrections.dart';
+import 'package:game_collection/src/history/history_log.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
@@ -26,14 +28,15 @@ enum CopyCorrection { takeBack, undoTakeBack, restore }
 
 /// Where the page's own read of a copy it has no other word of stands.
 enum CopyLookUp {
-  /// Not asked for.
+  /// Not asked for, or asked again: the last read failed
+  /// ([CopyHistoryState.lookUpFailed]), or the store has held the copy since.
   unasked,
 
   /// Under way.
   looking,
 
-  /// Answered or failed: [CopyHistoryState.server] holds the copy where the
-  /// server had it.
+  /// Answered: [CopyHistoryState.server] holds the copy where the server had
+  /// it.
   done,
 }
 
@@ -43,6 +46,7 @@ final class CopyHistoryOutcome extends Equatable {
     this.correction, {
     required this.number,
     this.failure,
+    this.refused,
   });
 
   final CopyCorrection correction;
@@ -50,11 +54,15 @@ final class CopyHistoryOutcome extends Equatable {
   /// Null where it landed.
   final CopyCorrectionFailure? failure;
 
+  /// Where [failure] is a restore's version holding a value a copy can no
+  /// longer hold, which value ([CopyCorrectionFailure.refusedValueOf]).
+  final CopyEditFailure? refused;
+
   /// Counts the outcomes, so one like the last is still news to a listener.
   final int number;
 
   @override
-  List<Object?> get props => [correction, failure, number];
+  List<Object?> get props => [correction, failure, refused, number];
 }
 
 /// A copy's history, as its page shows it (#1134).
@@ -68,6 +76,8 @@ final class CopyHistoryState extends Equatable {
     this.restoring,
     this.outcome,
     this.lookUp = CopyLookUp.unasked,
+    this.lookUpFailed = false,
+    this.lookedUpCopy,
     this.lookedUpEntry,
   });
 
@@ -97,6 +107,15 @@ final class CopyHistoryState extends Equatable {
   /// The page's own read of the copy, where it had no other word of it.
   final CopyLookUp lookUp;
 
+  /// Whether that read last failed, until one is answered: it stays while it
+  /// is asked again, so what says so, and its retry, stay put.
+  final bool lookUpFailed;
+
+  /// The copy that read found, where it became [server]: what became of it is
+  /// news while it is the one shown, and a correction's answer, which takes
+  /// its place, is said by its outcome instead.
+  final CollectionCopy? lookedUpCopy;
+
   /// The entry as that read had it, where it was asked for, for what the page
   /// says of the game.
   final GameCollectionWithSummary? lookedUpEntry;
@@ -107,6 +126,8 @@ final class CopyHistoryState extends Equatable {
     List<CopyRevision>? versions,
     bool? versionsFailed,
     CopyLookUp? lookUp,
+    bool? lookUpFailed,
+    CollectionCopy? lookedUpCopy,
     GameCollectionWithSummary? lookedUpEntry,
   }) => CopyHistoryState(
     server: server ?? this.server,
@@ -117,6 +138,8 @@ final class CopyHistoryState extends Equatable {
     restoring: restoring,
     outcome: outcome,
     lookUp: lookUp ?? this.lookUp,
+    lookUpFailed: lookUpFailed ?? this.lookUpFailed,
+    lookedUpCopy: lookedUpCopy ?? this.lookedUpCopy,
     lookedUpEntry: lookedUpEntry ?? this.lookedUpEntry,
   );
 
@@ -130,6 +153,8 @@ final class CopyHistoryState extends Equatable {
     restoring,
     outcome,
     lookUp,
+    lookUpFailed,
+    lookedUpCopy,
     lookedUpEntry,
   ];
 }
@@ -200,7 +225,11 @@ class CopyHistoryCubit extends Cubit<CopyHistoryState> {
     try {
       versions = await _corrections.versionsOf(entryId, copyId);
     } on Object catch (error, stackTrace) {
-      _warn("Reading a copy's earlier versions failed", error, stackTrace);
+      _logger.warnByType(
+        "Reading a copy's earlier versions failed",
+        error,
+        stackTrace,
+      );
       if (!isClosed) {
         emit(
           state._with(
@@ -221,13 +250,14 @@ class CopyHistoryCubit extends Cubit<CopyHistoryState> {
     );
   }
 
-  /// Reads the copy [copyId] from the server once, for a page that has no other
+  /// Reads the copy [copyId] from the server, for a page that has no other
   /// word of it: no seed from "Past copies", and a store that doesn't hold it,
   /// as after a reload or a link straight to a past copy (#1134). With
   /// [readEntry], the entry too, for what the page says of a game the store
   /// doesn't hold either. A copy the server has removed or taken back is
-  /// [CopyHistoryState.server]; one it hasn't, one it still owns, or a read
-  /// that fails, leaves none. Asked once.
+  /// [CopyHistoryState.server]; one it hasn't, or one it still owns, leaves
+  /// none. Not asked again once answered. A read that fails is
+  /// [CopyHistoryState.lookUpFailed], and can be asked again.
   Future<void> lookUp(
     String entryId,
     String copyId, {
@@ -245,9 +275,15 @@ class CopyHistoryCubit extends Cubit<CopyHistoryState> {
             : Future<GameCollectionWithSummary?>.value(),
       ).wait;
     } on Object catch (error, stackTrace) {
-      _warn('Reading a copy the page had no word of failed', error, stackTrace);
-      copies = const [];
-      entry = null;
+      _logger.warnByType(
+        'Reading a copy the page had no word of failed',
+        error,
+        stackTrace,
+      );
+      if (!isClosed) {
+        emit(state._with(lookUp: CopyLookUp.unasked, lookUpFailed: true));
+      }
+      return;
     }
     if (isClosed) return;
     // One the server still owns is one this device is between on: a removal
@@ -261,7 +297,44 @@ class CopyHistoryCubit extends Cubit<CopyHistoryState> {
       state._with(
         server: state.server ?? found,
         lookUp: CopyLookUp.done,
+        lookUpFailed: false,
+        lookedUpCopy: state.server == null ? found : null,
         lookedUpEntry: found == null ? null : entry,
+      ),
+    );
+  }
+
+  /// The store holds the copy, [again] where it had let go of it. An owned
+  /// copy the server answered with, as an undo or a restore does, is the
+  /// store's from then on, and no newer than it: it is dropped, so a copy the
+  /// store lets go of later is never shown as it stood before an edit made
+  /// since. So is a look-up's answer that found none, so such a copy is asked
+  /// for afresh.
+  ///
+  /// A copy the server has removed or taken back is dropped only [again], as
+  /// when it is brought back on another device: the store's copy is then the
+  /// newer. One the store has held all along is kept, since the store is
+  /// behind the server and lets go of it once it catches up. So is one a
+  /// correction under way answered with, whose store may still be behind.
+  void storeHoldsCopy({bool again = false}) {
+    if (isClosed) return;
+    final server = state.server;
+    final drop =
+        server != null && (server.isOwned || (again && state.running == null));
+    if (!drop && (server != null || state.lookUp != CopyLookUp.done)) return;
+    emit(
+      CopyHistoryState(
+        versionsRead: state.versionsRead,
+        versions: state.versions,
+        versionsFailed: state.versionsFailed,
+        running: state.running,
+        restoring: state.restoring,
+        outcome: state.outcome,
+        // One under way, or failed, is asked again as it was.
+        lookUp: state.lookUp == CopyLookUp.done
+            ? CopyLookUp.unasked
+            : state.lookUp,
+        lookUpFailed: state.lookUpFailed,
       ),
     );
   }
@@ -304,6 +377,8 @@ class CopyHistoryCubit extends Cubit<CopyHistoryState> {
         versions: state.versions,
         versionsFailed: state.versionsFailed,
         lookUp: state.lookUp,
+        lookUpFailed: state.lookUpFailed,
+        lookedUpCopy: state.lookedUpCopy,
         lookedUpEntry: state.lookedUpEntry,
         running: state.running,
         restoring: state.restoring,
@@ -322,28 +397,38 @@ class CopyHistoryCubit extends Cubit<CopyHistoryState> {
     emit(_running(correction, restoring));
 
     CollectionCopy? answer;
+    CollectionCopy? heard;
     CopyCorrectionFailure? failure;
+    CopyEditFailure? refused;
     try {
       answer = await send((copy) {
+        heard = copy;
         if (!isClosed) emit(state._with(server: copy));
       });
     } on Object catch (error, stackTrace) {
       failure = CopyCorrectionFailure.of(error);
-      _warn('A correction of a copy failed', error, stackTrace);
+      refused = CopyCorrectionFailure.refusedValueOf(error);
+      _logger.warnByType('A correction of a copy failed', error, stackTrace);
     }
     if (isClosed) return;
     emit(
       CopyHistoryState(
-        server: answer ?? state.server,
+        // An answer already heard may since have gone to the store.
+        server: answer == null || identical(answer, heard)
+            ? state.server
+            : answer,
         versionsRead: state.versionsRead,
         versions: state.versions,
         versionsFailed: state.versionsFailed,
         lookUp: state.lookUp,
+        lookUpFailed: state.lookUpFailed,
+        lookedUpCopy: state.lookedUpCopy,
         lookedUpEntry: state.lookedUpEntry,
         outcome: CopyHistoryOutcome(
           correction,
           number: ++_outcomes,
           failure: failure,
+          refused: refused,
         ),
       ),
     );
@@ -361,17 +446,11 @@ class CopyHistoryCubit extends Cubit<CopyHistoryState> {
         versions: state.versions,
         versionsFailed: state.versionsFailed,
         lookUp: state.lookUp,
+        lookUpFailed: state.lookUpFailed,
+        lookedUpCopy: state.lookedUpCopy,
         lookedUpEntry: state.lookedUpEntry,
         running: correction,
         restoring: restoring,
         outcome: state.outcome,
-      );
-
-  /// Logs a failure by its type alone: its text could hold what the copy says.
-  void _warn(String message, Object error, StackTrace stackTrace) =>
-      _logger.warn(
-        message,
-        stackTrace: stackTrace,
-        context: {'error': '${error.runtimeType}'},
       );
 }

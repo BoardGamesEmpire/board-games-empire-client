@@ -360,6 +360,7 @@ class _EditCopySheetState extends State<_EditCopySheet> {
       CopyEditFailure.gone => null,
       CopyEditFailure.failed => l10n.editCopyFailedBody,
       CopyEditFailure.rejected ||
+      CopyEditFailure.conditionDigital ||
       // Where no field could show them.
       CopyEditFailure.dateInFuture ||
       CopyEditFailure.dateOrder ||

@@ -42,9 +42,32 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// ## On a removed game's page
 ///
-/// With [removedEntry], it reads the entry too, and shows only once the server
-/// has it removed: that read's `deletedAt` is what says a copy went with the
-/// game. A live entry has none, so on a live page none did.
+/// With [removedEntry], it reads the entry too, and lists copies only from a
+/// read that found the game removed: that read's `deletedAt` is what says a
+/// copy went with the game. A live entry has none, so on a live page none did.
+/// It is hidden where the last read landed and the server doesn't have the game
+/// removed, or has no such game, and where the game never synced. Until a read
+/// lands, it says it loads, that it is offline, or that the read failed, with
+/// its retry, as on a live page.
+///
+/// ## Where a row's focus goes with it
+///
+/// A row whose copy leaves the list, as one brought back on its page does,
+/// hands the focus it has to the next past copy's row still there, else to the
+/// one before it, else to the copy's own row among the copies, else to "Add a
+/// copy" ([focusOwned]). So does the row whose copy's page has just closed,
+/// whether or not it had the focus: a screen reader's tap gives it none. As
+/// the copies' own rows do (`CopiesSection`). Focus anywhere else on the page
+/// is left alone.
+///
+/// ## Behind the server
+///
+/// A copy the server has removed or taken back that this device's store still
+/// holds as owned ([ownedHere]), as one taken back on another device before a
+/// refresh here, reads the entry again as a correction does
+/// ([CopyCorrections.readEntryAgain]), so it leaves the copies and isn't
+/// listed twice. Not while the entry has changes queued: the merge leaves it
+/// to the queue, which settles it.
 class PastCopiesSection extends StatefulWidget {
   const PastCopiesSection({
     required this.corrections,
@@ -53,7 +76,9 @@ class PastCopiesSection extends StatefulWidget {
     this.localOnly = false,
     this.removedEntry = false,
     this.held = false,
+    this.ownedHere = const {},
     this.onOpen,
+    this.focusOwned,
     super.key,
   });
 
@@ -85,9 +110,19 @@ class PastCopiesSection extends StatefulWidget {
   /// stay in place, keep the focus they have, and read as disabled.
   final bool held;
 
+  /// The ids of the copies this device's store holds as owned. See "Behind the
+  /// server".
+  final Set<String> ownedHere;
+
   /// Opens a past copy's page, called with a context in the section and the
   /// copy as read. Null leaves the rows inert content.
   final void Function(BuildContext context, PastCopy copy)? onOpen;
+
+  /// Where the focus of a row goes, called with its copy's id, where the copy
+  /// is owned again and no past copy's row is left to take it: the copy's own
+  /// row among the copies, else "Add a copy". Null, or a null answer, hands it
+  /// nowhere.
+  final FocusNode? Function(String copyId)? focusOwned;
 
   @override
   State<PastCopiesSection> createState() => _PastCopiesSectionState();
@@ -104,6 +139,16 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
 
   /// Whether a row was pressed in this frame.
   bool _opening = false;
+
+  /// Each row's node, by its copy's id. The rows own them.
+  final Map<String, FocusNode> _rowFocus = {};
+
+  /// The copy whose page was opened from here, until a read made since that
+  /// page closed has landed.
+  String? _opened;
+
+  /// The ids of the copies listed, in their order, as last read.
+  List<String> _listed = const [];
 
   @override
   void didChangeDependencies() {
@@ -159,14 +204,75 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) => _opening = false)
       ..ensureVisualUpdate();
+    _opened = copy.copy.id;
     widget.onOpen!(context, copy);
   }
 
+  void _onState(BuildContext context, PastCopiesState state) {
+    final before = _listed;
+    final listed = [
+      for (final copy in _listedOf(state) ?? const <CollectionCopy>[]) copy.id,
+    ];
+    _listed = listed;
+    final from = before.indexWhere(
+      (copyId) =>
+          !listed.contains(copyId) &&
+          (copyId == _opened || (_rowFocus[copyId]?.hasFocus ?? false)),
+    );
+    if (from != -1) {
+      handFocusOnAfterFrame(context, to: () => _inPlaceOf(before, from));
+    }
+    final landed =
+        state.read == PastCopiesRead.read ||
+        state.read == PastCopiesRead.failed;
+    if (landed && (ModalRoute.isCurrentOf(context) ?? true)) _opened = null;
+    if (state.read == PastCopiesRead.read) _readBehind(state);
+  }
+
+  /// What takes the focus of the row that was at [from] in [before].
+  FocusNode? _inPlaceOf(List<String> before, int from) {
+    final listed = _listed;
+    final copyId =
+        before.skip(from + 1).where(listed.contains).firstOrNull ??
+        before.take(from).where(listed.contains).lastOrNull;
+    if (copyId != null) return _rowFocus[copyId];
+    return widget.focusOwned?.call(before[from]);
+  }
+
+  /// Reads the entry again where [state] has a copy this device's store still
+  /// holds as owned. See "Behind the server".
+  void _readBehind(PastCopiesState state) {
+    final entry = widget.item?.entry;
+    if (widget.removedEntry ||
+        widget.localOnly ||
+        entry == null ||
+        entry.isDirty ||
+        entry.isLocalOnly) {
+      return;
+    }
+    final ownedHere = widget.ownedHere;
+    final copies = state.copies ?? const <CollectionCopy>[];
+    if (!copies.any((copy) => ownedHere.contains(copy.id))) return;
+    widget.corrections.readEntryAgain(widget.entryId).ignore();
+  }
+
+  /// The copies the section lists from [state], or null where it lists none
+  /// yet: on a removed game's page, only those of a read that found it
+  /// removed.
+  List<CollectionCopy>? _listedOf(PastCopiesState state) =>
+      widget.removedEntry && state.entry?.snapshot.entry.deletedAt == null
+      ? null
+      : state.copies;
+
   @override
   Widget build(BuildContext context) =>
-      BlocBuilder<PastCopiesCubit, PastCopiesState>(
+      BlocListener<PastCopiesCubit, PastCopiesState>(
         bloc: _cubit,
-        builder: _build,
+        listener: _onState,
+        child: BlocBuilder<PastCopiesCubit, PastCopiesState>(
+          bloc: _cubit,
+          builder: _build,
+        ),
       );
 
   Widget _build(BuildContext context, PastCopiesState state) {
@@ -175,11 +281,17 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     final offline = BgeConnectivityScope.offlineOf(context);
     final serverEntry = state.entry;
     final deletedAt = serverEntry?.snapshot.entry.deletedAt;
-    // A removed game's page shows them once the server says it is removed.
-    if (widget.removedEntry && deletedAt == null) {
+    // A removed game's page lists them from a read that found it removed. A
+    // read that landed otherwise, or a game that never synced, shows nothing;
+    // until one lands, it says how the read stands.
+    if (widget.removedEntry &&
+        deletedAt == null &&
+        (widget.localOnly ||
+            state.read == PastCopiesRead.notSynced ||
+            state.read == PastCopiesRead.read)) {
       return const SizedBox.shrink();
     }
-    final copies = state.copies;
+    final copies = _listedOf(state);
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
@@ -212,6 +324,7 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
             for (final (index, copy) in (copies ?? const []).indexed)
               _PastCopyRow(
                 key: PastCopiesSection.rowKey(copy.id),
+                focusNodes: _rowFocus,
                 copy: copy,
                 number: index + 1,
                 total: copies!.length,
@@ -274,6 +387,7 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
 /// focus it has, as a copy's own row does.
 class _PastCopyRow extends StatefulWidget {
   const _PastCopyRow({
+    required this.focusNodes,
     required this.copy,
     required this.number,
     required this.total,
@@ -283,6 +397,10 @@ class _PastCopyRow extends StatefulWidget {
     required this.onOpen,
     super.key,
   });
+
+  /// Where the row keeps its focus node, under its copy's id, for as long as
+  /// it is there.
+  final Map<String, FocusNode> focusNodes;
 
   final CollectionCopy copy;
 
@@ -311,7 +429,16 @@ class _PastCopyRowState extends State<_PastCopyRow> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'Past copy');
 
   @override
+  void initState() {
+    super.initState();
+    widget.focusNodes[widget.copy.id] = _focusNode;
+  }
+
+  @override
   void dispose() {
+    if (widget.focusNodes[widget.copy.id] == _focusNode) {
+      widget.focusNodes.remove(widget.copy.id);
+    }
     _focusNode.dispose();
     super.dispose();
   }
