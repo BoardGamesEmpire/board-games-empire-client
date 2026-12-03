@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/excluded_games_dao.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:interfaces/repositories.dart';
@@ -49,11 +50,14 @@ class CollectionSharingRepositoryImpl
     required this._userId,
     required this._syncQueue,
     required this._clock,
-  });
+  }) : _rows = ExcludedGamesDao(_db, userId: _userId, syncQueue: _syncQueue);
 
   final ServerDatabase _db;
   final String _userId;
   final SyncQueueRepository _syncQueue;
+
+  /// The excluded game rows, and what their ops leave of them.
+  final ExcludedGamesDao _rows;
 
   /// Stamps each read of the excluded games, server-corrected like every
   /// other time the cache keeps (#12).
@@ -93,9 +97,11 @@ class CollectionSharingRepositoryImpl
       final queued = <QueuedSharingOp>[];
       final seen = <String>{};
       for (final item in picked) {
-        final entryId = item.entry.id;
+        // The picker may still list an entry under the local id its add
+        // landed from.
+        final entryId = await _rows.currentEntryId(item.entry.id);
         if (!seen.add(entryId)) continue;
-        final row = await _row(member.id, entryId);
+        final row = await _rows.find(member.id, entryId);
         if (row != null &&
             _stateOf(row) != ExcludedGameState.waitingToRestore) {
           continue;
@@ -140,10 +146,11 @@ class CollectionSharingRepositoryImpl
     final stored = trimmed == null || trimmed.isEmpty ? null : trimmed;
     return _db.transaction(() async {
       final member = await _writableMembership(householdId);
-      await _excludedRow(member, collectionEntryId);
-      await _writeRow(
+      final entryId = await _rows.currentEntryId(collectionEntryId);
+      await _excludedRow(member, entryId);
+      await _rows.write(
         member.id,
-        collectionEntryId,
+        entryId,
         HouseholdExcludedGamesTableCompanion(
           reason: Value(stored),
           state: Value(ExcludedGameState.waitingToExclude.name),
@@ -152,7 +159,7 @@ class CollectionSharingRepositoryImpl
       return _enqueue(
         ExcludeGameOperation(
           householdId: householdId,
-          collectionEntryId: collectionEntryId,
+          collectionEntryId: entryId,
           sendsReason: true,
           reason: stored,
         ),
@@ -168,15 +175,16 @@ class CollectionSharingRepositoryImpl
     checkNotDisposed();
     return _db.transaction(() async {
       final member = await _writableMembership(householdId);
-      final row = await _excludedRow(member, collectionEntryId);
+      final entryId = await _rows.currentEntryId(collectionEntryId);
+      final row = await _excludedRow(member, entryId);
       // The restore is queued either way: an exclusion queued before it may
       // already be on its way.
       if (row.excludedAt == null) {
-        await _deleteRow(member.id, collectionEntryId);
+        await _rows.delete(member.id, entryId);
       } else {
-        await _writeRow(
+        await _rows.write(
           member.id,
-          collectionEntryId,
+          entryId,
           HouseholdExcludedGamesTableCompanion(
             state: Value(ExcludedGameState.waitingToRestore.name),
           ),
@@ -185,7 +193,7 @@ class CollectionSharingRepositoryImpl
       return _enqueue(
         RestoreExcludedGameOperation(
           householdId: householdId,
-          collectionEntryId: collectionEntryId,
+          collectionEntryId: entryId,
         ),
       );
     });
@@ -392,7 +400,7 @@ class CollectionSharingRepositoryImpl
       final member = await _membership(game.householdId);
       if (member != null) {
         final entryId = game.collectionEntryId;
-        final row = await _row(member.id, entryId);
+        final row = await _rows.find(member.id, entryId);
         if (placed.later.isEmpty || row == null) {
           // The server's row. With a later op outstanding there is none only
           // where a restore deleted one the server didn't hold yet; stored,
@@ -403,7 +411,7 @@ class CollectionSharingRepositoryImpl
               .into(_db.householdExcludedGamesTable)
               .insert(server, onConflict: DoUpdate((_) => server));
         } else {
-          await _writeRow(
+          await _rows.write(
             member.id,
             entryId,
             HouseholdExcludedGamesTableCompanion(
@@ -412,7 +420,7 @@ class CollectionSharingRepositoryImpl
           );
         }
         if (placed.later.isNotEmpty) {
-          await _reflect(
+          await _rows.reflect(
             member.id,
             entryId,
             ops: placed.later,
@@ -440,9 +448,9 @@ class CollectionSharingRepositoryImpl
       final member = await _membership(householdId);
       if (member != null) {
         if (placed.later.isEmpty) {
-          await _deleteRow(member.id, collectionEntryId);
+          await _rows.delete(member.id, collectionEntryId);
         } else {
-          await _reflect(
+          await _rows.reflect(
             member.id,
             collectionEntryId,
             ops: placed.later,
@@ -528,7 +536,7 @@ class CollectionSharingRepositoryImpl
           // A discard leaves the server as it was, so the later ops' state
           // already stands over it.
           if (serverHoldsNone) {
-            await _reflect(
+            await _rows.reflect(
               member.id,
               collectionEntryId,
               ops: placed.later,
@@ -537,7 +545,7 @@ class CollectionSharingRepositoryImpl
           }
           return;
         }
-        await _reflect(
+        await _rows.reflect(
           member.id,
           collectionEntryId,
           ops: placed.earlier,
@@ -547,83 +555,6 @@ class CollectionSharingRepositoryImpl
         // [_householdOf] has refused every other op.
         throw StateError('Unreachable: ${op.runtimeType}');
     }
-  }
-
-  /// Sets the excluded game of [collectionEntryId] to what the server last
-  /// said of it, or none when [serverHoldsNone], with the last of [ops], the
-  /// outstanding ops of it that stand over the server's state in queue order,
-  /// applied:
-  /// - an exclusion makes it waiting to be excluded, with the reason the last
-  ///   exclusion since a restore sent;
-  /// - a restore makes one the server holds waiting to be put back, and
-  ///   deletes one it doesn't;
-  /// - with none, one the server holds is excluded, and one it doesn't is
-  ///   deleted.
-  ///
-  /// A game with no row is left with none: only the server's answer to an
-  /// exclusion carries the game to store, and [settleExcluded] stores it
-  /// first. The one order left with no row where one belongs is a restore
-  /// settled or discarded while an exclusion queued before it is still
-  /// outstanding, which the queue's order for one entry doesn't send.
-  Future<void> _reflect(
-    String memberId,
-    String collectionEntryId, {
-    required List<SyncOperation> ops,
-    required bool serverHoldsNone,
-  }) async {
-    final row = await _row(memberId, collectionEntryId);
-    if (row == null) return;
-    final excludedAt = serverHoldsNone ? null : row.excludedAt;
-    final last = ops.lastOrNull;
-    if (last is ExcludeGameOperation) {
-      await _writeRow(
-        memberId,
-        collectionEntryId,
-        HouseholdExcludedGamesTableCompanion(
-          state: Value(ExcludedGameState.waitingToExclude.name),
-          excludedAt: Value(excludedAt),
-          reason: _reasonAfter(ops, serverReason: row.reason, excludedAt),
-        ),
-      );
-    } else if (excludedAt == null) {
-      await _deleteRow(memberId, collectionEntryId);
-    } else {
-      await _writeRow(
-        memberId,
-        collectionEntryId,
-        HouseholdExcludedGamesTableCompanion(
-          state: Value(
-            last is RestoreExcludedGameOperation
-                ? ExcludedGameState.waitingToRestore.name
-                : ExcludedGameState.excluded.name,
-          ),
-          excludedAt: Value(excludedAt),
-        ),
-      );
-    }
-  }
-
-  /// The reason [ops] leave on a game: the one the last exclusion that sends
-  /// one sent, unless a restore came after it. With none since the last
-  /// restore, or none at all, a game the server holds keeps the reason its
-  /// row has, the closest this side keeps to the server's, and any other has
-  /// none.
-  static Value<String?> _reasonAfter(
-    List<SyncOperation> ops,
-    DateTime? excludedAt, {
-    required String? serverReason,
-  }) {
-    for (final op in ops.reversed) {
-      switch (op) {
-        case ExcludeGameOperation(sendsReason: true, :final reason):
-          return Value(reason);
-        case RestoreExcludedGameOperation():
-          return const Value(null);
-        case _:
-          continue;
-      }
-    }
-    return excludedAt == null ? const Value(null) : Value(serverReason);
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────
@@ -673,7 +604,7 @@ class CollectionSharingRepositoryImpl
     HouseholdMembersTableData member,
     String collectionEntryId,
   ) async {
-    final row = await _row(member.id, collectionEntryId);
+    final row = await _rows.find(member.id, collectionEntryId);
     if (row == null || _stateOf(row) == ExcludedGameState.waitingToRestore) {
       throw StateError(
         'No excluded game of entry "$collectionEntryId" in household '
@@ -682,37 +613,6 @@ class CollectionSharingRepositoryImpl
     }
     return row;
   }
-
-  Future<HouseholdExcludedGamesTableData?> _row(
-    String memberId,
-    String collectionEntryId,
-  ) =>
-      (_db.select(_db.householdExcludedGamesTable)..where(
-            (t) =>
-                t.memberId.equals(memberId) &
-                t.collectionEntryId.equals(collectionEntryId),
-          ))
-          .getSingleOrNull();
-
-  Future<void> _writeRow(
-    String memberId,
-    String collectionEntryId,
-    HouseholdExcludedGamesTableCompanion values,
-  ) =>
-      (_db.update(_db.householdExcludedGamesTable)..where(
-            (t) =>
-                t.memberId.equals(memberId) &
-                t.collectionEntryId.equals(collectionEntryId),
-          ))
-          .write(values);
-
-  Future<void> _deleteRow(String memberId, String collectionEntryId) =>
-      (_db.delete(_db.householdExcludedGamesTable)..where(
-            (t) =>
-                t.memberId.equals(memberId) &
-                t.collectionEntryId.equals(collectionEntryId),
-          ))
-          .go();
 
   Future<void> _writePending(String memberId, bool? value) =>
       (_db.update(

@@ -56,7 +56,11 @@ abstract interface class CollectionSharingRepository {
   ///
   /// An entry already excluded, or waiting to be, is skipped, and so is a
   /// repeat in [picked]. One being put back is excluded again. Local-only
-  /// entries can be picked: each op waits behind its entry's queued add.
+  /// entries can be picked: each op waits behind its entry's queued add, and
+  /// moves with the entry to the id the server gives it when the add lands.
+  /// An entry picked under a local id its add has since landed from is
+  /// excluded under the server's id, here and in [setExclusionReason] and
+  /// [restoreExcludedGame] (#493).
   /// Throws [StateError] as [setCollectionSharing] does.
   Future<List<QueuedSharingOp>> excludeGames(
     String householdId,

@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:drift_storage/src/repositories/collection_copies_dao.dart';
 import 'package:drift_storage/src/repositories/collection_replay.dart';
+import 'package:drift_storage/src/repositories/excluded_games_dao.dart';
 import 'package:drift_storage/src/repositories/expansion_links_codec.dart';
 import 'package:drift_storage/src/repositories/game_cache_access.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
@@ -297,7 +298,12 @@ class GameCollectionRepositoryImpl
     required this._clock,
   }) : _userId = currentUserId,
        _access = GameCacheAccess(_db),
-       _copies = CollectionCopiesDao(_db);
+       _copies = CollectionCopiesDao(_db),
+       _excluded = ExcludedGamesDao(
+         _db,
+         userId: currentUserId,
+         syncQueue: _syncQueue,
+       );
 
   final ServerDatabase _db;
   final SyncQueueRepository _syncQueue;
@@ -309,6 +315,10 @@ class GameCollectionRepositoryImpl
 
   /// The rows of the entries' copies (#1134).
   final CollectionCopiesDao _copies;
+
+  /// The user's excluded games, which name the entries (#493): they move
+  /// with an entry's id, and go with a discarded add of it.
+  final ExcludedGamesDao _excluded;
 
   /// The platform games the open transaction purged entries on, and a
   /// merge's whole page, for it to release once its other writes are done
@@ -1221,12 +1231,13 @@ class GameCollectionRepositoryImpl
         return _syncQueue.discardStuck(entry.id);
       }
       final target = op.collectionEntryId;
-      if (target == null) {
+      if (target == null || !op.changesEntry) {
         throw ArgumentError.value(
           syncQueueId,
           'syncQueueId',
-          'names a household or event op; their own repositories discard '
-              'those',
+          'names an op that changes no collection entry: a household, event, '
+              'collection sharing or excluded game op. Their own repositories '
+              'discard those',
         );
       }
 
@@ -1262,23 +1273,27 @@ class GameCollectionRepositoryImpl
               (madeCopy != null && _removes(queuedOp.operation, madeCopy)))
             queuedOp,
       ];
+      // An entry add that takes the ops after it takes the exclusions queued
+      // after it too (#493): they excluded the entry it made, and without it
+      // the server would refuse each as gone.
+      final unexcluded = takesLaterOps && _createsEntry(op)
+          ? await _exclusionsAfter(target, entry.id)
+          : const <SyncQueueEntry>[];
       // One of those may be on its way to the server: an op behind a stuck
       // one is sent unless it is held. Its acknowledgement would bring back
       // what this discards.
-      if (doomed.any((queuedOp) => queuedOp.status == SyncStatus.inProgress)) {
-        throw StateError(
-          'An op this discard would delete with it is being sent; discard it '
-          'once that settles',
-        );
-      }
+      _checkNoneSent([...doomed, ...unexcluded]);
 
       // Checked in the statement that deletes it: an op another tab retried
       // since may be on its way to the server, so nothing is undone for it.
       if (!await _syncQueue.discardStuck(entry.id)) return false;
-      for (final queuedOp in doomed) {
+      for (final queuedOp in [...doomed, ...unexcluded]) {
         await _syncQueue.discard(queuedOp.id);
       }
-      if (row == null) return true;
+      if (row == null) {
+        await _reflectExclusions(target, unexcluded);
+        return true;
+      }
 
       final kept = [
         ...earlier,
@@ -1309,12 +1324,16 @@ class GameCollectionRepositoryImpl
       // it, and by nothing else: a removal or an edit would not make the
       // server own it. With no add left it goes, as one a discarded entry add
       // created always has. An op still queued for it is left to be sent,
-      // and settles without it.
+      // and settles without it. Its excluded games and the exclusions still
+      // queued for it go with it (#493): there is nothing left here to
+      // exclude.
       if (undone.isLocalOnly &&
           !kept.any((queuedOp) => _acquires(queuedOp.operation))) {
+        await _dropExclusions(target);
         await _deleteUnseen(row);
         return true;
       }
+      await _reflectExclusions(target, unexcluded);
 
       final settled = kept.isEmpty;
       await (_db.update(
@@ -1616,6 +1635,65 @@ class GameCollectionRepositoryImpl
     _mark++;
   }
 
+  /// The exclusions and restores of the entry [collectionId] still queued
+  /// after the queue entry [syncQueueId], in queue order (#493).
+  Future<List<SyncQueueEntry>> _exclusionsAfter(
+    String collectionId,
+    String syncQueueId,
+  ) async {
+    final lane = await _syncQueue.getOutstandingOpsFor(
+      collectionId,
+      including: syncQueueId,
+    );
+    final at = lane.indexWhere((queued) => queued.id == syncQueueId);
+    return [
+      for (final queued in lane.skip(at + 1))
+        if (!queued.operation.changesEntry) queued,
+    ];
+  }
+
+  /// Throws [StateError] when one of [ops], which a discard would delete, is
+  /// being sent: its acknowledgement would bring back what the discard undoes.
+  static void _checkNoneSent(Iterable<SyncQueueEntry> ops) {
+    if (ops.any((queuedOp) => queuedOp.status == SyncStatus.inProgress)) {
+      throw StateError(
+        'An op this discard would delete with it is being sent; discard it '
+        'once that settles',
+      );
+    }
+  }
+
+  /// Sets each excluded game of the entry [collectionId] that the discarded
+  /// exclusions [unexcluded] changed to what the ones still queued leave of
+  /// it (#493), as a discard of those exclusions would.
+  Future<void> _reflectExclusions(
+    String collectionId,
+    List<SyncQueueEntry> unexcluded,
+  ) async {
+    final households = ExcludedGamesDao.householdsOf([
+      for (final queued in unexcluded) queued.operation,
+    ]);
+    for (final householdId in households) {
+      await _excluded.reflectQueued(householdId, collectionId);
+    }
+  }
+
+  /// Discards every exclusion and restore still queued for the entry
+  /// [collectionId], and deletes its excluded games, for an entry that is
+  /// gone from this device (#493). Throws [StateError] while one of those
+  /// ops is being sent, which rolls back the caller's transaction.
+  Future<void> _dropExclusions(String collectionId) async {
+    final exclusions = [
+      for (final queued in await _syncQueue.getOutstandingOpsFor(collectionId))
+        if (!queued.operation.changesEntry) queued,
+    ];
+    _checkNoneSent(exclusions);
+    for (final queued in exclusions) {
+      await _syncQueue.discard(queued.id);
+    }
+    await _excluded.dropEntry(collectionId);
+  }
+
   /// Whether [op] is a removal of the copy [copyId].
   static bool _removes(SyncOperation op, String copyId) =>
       op is RemoveCopyOperation && op.copyId == copyId;
@@ -1704,14 +1782,23 @@ class GameCollectionRepositoryImpl
   /// it. When it can't be placed (the caller didn't name it, or it was
   /// purged or discarded), `acknowledged` is null, its position is unknown,
   /// and every outstanding op is in `later`.
+  ///
+  /// Only the ops that change the entry are listed (`changesEntry`). An
+  /// exclusion of it from a household, or putting one back, waits in its
+  /// lane, but changes nothing the row holds (#493): it is not replayed, it
+  /// doesn't keep the row dirty, and a discard doesn't count it as an op
+  /// queued after another.
   Future<_Behind> _queuedBehind(
     String collectionId, {
     required String? acknowledged,
   }) async {
-    final outstanding = await _syncQueue.getOutstandingOpsFor(
-      collectionId,
-      including: acknowledged,
-    );
+    final outstanding = [
+      for (final queued in await _syncQueue.getOutstandingOpsFor(
+        collectionId,
+        including: acknowledged,
+      ))
+        if (queued.operation.changesEntry) queued,
+    ];
     final at = outstanding.indexWhere((queued) => queued.id == acknowledged);
     return (
       acknowledged: at < 0 ? null : outstanding[at],
@@ -2084,6 +2171,11 @@ class GameCollectionRepositoryImpl
   /// Without the rewrite an op would be sent with an id the server doesn't
   /// know once the local row is dropped, and the replay would not find it
   /// under the server id (#429).
+  ///
+  /// The user's excluded games of the entry move with it, in the same
+  /// transaction as their queued exclusions (#493). See
+  /// [ExcludedGamesDao.moveEntry] for a game the server's id has a row for
+  /// already.
   Future<GameCollectionsTableData?> _moveQueueToServerId(
     GameCollection serverEntry,
   ) async {
@@ -2092,9 +2184,18 @@ class GameCollectionRepositoryImpl
       wireMedium: serverEntry.medium.toWire(),
     );
     if (local != null && local.id != serverEntry.id) {
+      final householdsMoved = ExcludedGamesDao.householdsOf([
+        for (final queued in await _syncQueue.getOutstandingOpsFor(local.id))
+          queued.operation,
+      ]);
       await _syncQueue.remapCollectionId(
         oldCollectionId: local.id,
         newCollectionId: serverEntry.id,
+      );
+      await _excluded.moveEntry(
+        from: local.id,
+        to: serverEntry.id,
+        householdsMoved: householdsMoved,
       );
     }
     return local;

@@ -151,6 +151,30 @@ void main() {
       expect(_restoration.madeCopyId, isNull);
       expect(_sharing.madeCopyId, isNull);
     });
+
+    test('none of them changes an entry, which only its own ops do', () {
+      for (final op in <SyncOperation>[
+        _entryAdd,
+        _copyAdd,
+        _update,
+        _removal,
+        _copyRemoval('made'),
+      ]) {
+        expect(op.changesEntry, isTrue, reason: '$op');
+      }
+      for (final op in <SyncOperation>[
+        _exclusion,
+        _restoration,
+        _sharing,
+        const CreateHouseholdOperation(localId: 'hh', name: 'Smiths'),
+        const CreateEventOperation(
+          localId: 'ev',
+          draft: EventDraft(title: 'Game night'),
+        ),
+      ]) {
+        expect(op.changesEntry, isFalse, reason: '$op');
+      }
+    });
   });
 
   group('behind a copy add', () {

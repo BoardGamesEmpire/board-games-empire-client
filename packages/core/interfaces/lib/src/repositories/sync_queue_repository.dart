@@ -187,6 +187,10 @@ abstract class SyncQueueRepository {
   /// - [AddCopyOperation.collectionId] and
   ///   [RemoveCopyOperation.collectionId] (the entry of the copy). Neither
   ///   op's copy id changes: an add's is its idempotency key.
+  /// - [ExcludeGameOperation.collectionEntryId] and
+  ///   [RestoreExcludedGameOperation.collectionEntryId] (the entry excluded
+  ///   from a household's game pool, or put back, #493). An exclusion keeps
+  ///   its reason, and whether it sends one, as it was queued.
   ///
   /// Every other field of an op is kept as it was queued.
   ///
@@ -259,12 +263,15 @@ abstract class SyncQueueRepository {
   /// collection entry dirty, and to replay its later changes, while any
   /// remain.
   ///
-  /// The target is [AddToCollectionOperation.localId], or the `collectionId`
+  /// The target is [AddToCollectionOperation.localId], the `collectionId`
   /// of an [UpdateCollectionOperation], [RemoveFromCollectionOperation],
-  /// [AddCopyOperation] or [RemoveCopyOperation]. After a reassignment
-  /// [remapCollectionId] has moved every one of them to the new id, so one
-  /// id finds them all. Entries whose payload cannot be parsed are
-  /// skipped.
+  /// [AddCopyOperation] or [RemoveCopyOperation], or the `collectionEntryId`
+  /// of an [ExcludeGameOperation] or [RestoreExcludedGameOperation] (#493).
+  /// Those last two change nothing the entry holds, so a caller that wants
+  /// only the entry's own ops leaves them out (`changesEntry`). After a
+  /// reassignment [remapCollectionId] has moved every one of them to the new
+  /// id, so one id finds them all. Entries whose payload cannot be parsed
+  /// are skipped.
   ///
   /// [including] names one more entry to return in its place, whatever its
   /// status, as long as it targets [collectionId]. An acknowledgement
@@ -286,7 +293,10 @@ abstract class SyncQueueRepository {
   /// ops it replays against it, as the acknowledgement of that delivery
   /// placed them. [purgeCompleted] deletes completed entries, so one
   /// delivered before the last purge isn't found. The target is matched as
-  /// [getOutstandingOpsFor] matches it.
+  /// [getOutstandingOpsFor] matches it, but only an op that changes the
+  /// entry counts: an exclusion or a restore of it delivered later is passed
+  /// over (#493), since what the server last said of the entry is the
+  /// answer to the last op that changed it.
   Future<SyncQueueEntry?> lastDeliveredOpFor(String collectionId);
 
   /// Total count of outstanding sync work. Matches the same set

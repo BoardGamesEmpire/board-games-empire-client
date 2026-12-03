@@ -497,7 +497,8 @@ class SyncQueueRepositoryImpl
   Future<SyncQueueEntry?> lastDeliveredOpFor(String collectionId) async {
     checkNotDisposed();
     // Newest delivery first, then the target matched in Dart, as the lookup
-    // above matches it. Completed entries stay only until the next purge.
+    // above matches it, among the ops that change the entry. Completed
+    // entries stay only until the next purge.
     final rows =
         await (_db.select(_db.syncQueueTable)
               ..where(
@@ -510,7 +511,7 @@ class SyncQueueRepositoryImpl
               ]))
             .get();
     for (final row in rows) {
-      if (_targets(row.payload, collectionId)) return _mapRow(row);
+      if (_changes(row.payload, collectionId)) return _mapRow(row);
     }
     return null;
   }
@@ -528,6 +529,19 @@ class SyncQueueRepositoryImpl
       return SyncOperation.deserialize(payload).collectionEntryId;
     } on Object catch (_) {
       return null;
+    }
+  }
+
+  /// Whether [payload] is an op that changes the collection entry
+  /// [collectionId] (`changesEntry`): not an exclusion of it or a restore,
+  /// which target it but change nothing it holds (#493). False for one that
+  /// won't decode.
+  static bool _changes(String payload, String collectionId) {
+    try {
+      final op = SyncOperation.deserialize(payload);
+      return op.collectionEntryId == collectionId && op.changesEntry;
+    } on Object catch (_) {
+      return false;
     }
   }
 
@@ -627,7 +641,8 @@ class SyncQueueRepositoryImpl
   }
 
   /// Returns [op] pointed at [newId], with every other field as it was
-  /// queued; null for an op that targets no collection entry.
+  /// queued; null for an op that targets no collection entry. An exclusion
+  /// and a restore are pointed there too (#493).
   ///
   /// The caller passes only ops [getOutstandingOpsFor] matched, so which
   /// ops target the entry is decided there, once. No wildcard: like the
@@ -668,9 +683,20 @@ class SyncQueueRepositoryImpl
         collectionId: newId,
         copyId: op.copyId,
       ),
+      // The entry's exclusions follow it, so each goes out under the id its
+      // add landed under (#493). Whether it sends a reason, and which, stays
+      // as the user made it.
+      ExcludeGameOperation() => ExcludeGameOperation(
+        householdId: op.householdId,
+        collectionEntryId: newId,
+        sendsReason: op.sendsReason,
+        reason: op.reason,
+      ),
+      RestoreExcludedGameOperation() => RestoreExcludedGameOperation(
+        householdId: op.householdId,
+        collectionEntryId: newId,
+      ),
       SetCollectionSharingOperation() => null,
-      ExcludeGameOperation() => null,
-      RestoreExcludedGameOperation() => null,
       CreateHouseholdOperation() => null,
       CreateEventOperation() => null,
     };
