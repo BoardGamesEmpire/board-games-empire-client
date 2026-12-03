@@ -15,6 +15,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 
 import '../support/active_server_fakes.dart';
+import '../support/fake_user_session_scope.dart';
 import '../support/no_later_recoveries.dart';
 
 class _MockAppBootstrapCubit extends MockCubit<AppBootstrapState>
@@ -73,9 +74,11 @@ void main() {
   late ActiveServer active;
 
   /// A signed-in server that offers a sign-in provider beside the password.
-  ActiveServer serverWithLease() {
+  ActiveServer serverWithLease({SessionIdentityGuard? guard}) {
     final base = buildActiveServer(
       FakeAuthRepository(initialSession: testAuthResponse()),
+      userSessionScope: guard == null ? null : FakeUserSessionScope(),
+      sessionIdentityGuard: guard,
     );
     base.container.registerFactory<SessionLease>(() => lease);
     return ActiveServer(
@@ -91,9 +94,10 @@ void main() {
   Future<GoRouter> pumpSettings(
     WidgetTester tester, {
     bool activeServer = true,
+    SessionIdentityGuard? guard,
   }) async {
     lease = FakeSessionLease();
-    active = serverWithLease();
+    active = serverWithLease(guard: guard);
     when(
       () => cubit.activeServerScope,
     ).thenReturn(activeServer ? _SwitchableScope(() => active) : null);
@@ -146,6 +150,117 @@ void main() {
       expect(screen(tester).returnPath, AppRoutes.settingsSignInMethods);
       // The repository's rows are what it lists.
       expect(find.text('Password'), findsOneWidget);
+    });
+
+    testWidgets("the screen confirms the session with the server's guard, as "
+        "the scope's user (#587)", (tester) async {
+      final guard = ScriptedSessionGuard([SessionConfirmation.notThisUser]);
+      final router = await pumpSettings(tester, guard: guard);
+
+      router.go(AppRoutes.settingsSignInMethods);
+      await tester.pumpAndSettle();
+
+      // The screen asked before its own list read, and was refused.
+      expect(guard.asked, ['u1']);
+      expect(find.text("Couldn't load your sign-in methods."), findsOneWidget);
+
+      expect(await screen(tester).confirmSession!(), isFalse);
+      expect(guard.asked, ['u1', 'u1']);
+    });
+
+    testWidgets('a new session\u{2019}s fresh screen asks about the new user '
+        '(#587)', (tester) async {
+      final guard = ScriptedSessionGuard([SessionConfirmation.confirmed]);
+      final router = await pumpSettings(tester, guard: guard);
+      router.go(AppRoutes.settingsSignInMethods);
+      await tester.pumpAndSettle();
+      final first = tester.state(find.byType(SignInMethodsScreen));
+      expect(guard.asked, ['u1', 'u1']);
+
+      // Another user signs in on the same server container, in a new session.
+      (active.container.get<UserSessionScope>() as FakeUserSessionScope)
+              .activeUserId =
+          'u2';
+      lease = FakeSessionLease();
+      unawaited(router.push(AppRoutes.settings));
+      await tester.pumpAndSettle();
+      router.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.state(find.byType(SignInMethodsScreen)),
+        isNot(same(first)),
+      );
+      // Its own list read asked about the new user, and so does its check.
+      expect(guard.asked, ['u1', 'u1', 'u2', 'u2']);
+      expect(await screen(tester).confirmSession!(), isTrue);
+      expect(guard.asked.last, 'u2');
+    });
+
+    testWidgets('a screen built while its session is still being installed '
+        'lists once that session is live (#587)', (tester) async {
+      final guard = ScriptedSessionGuard([SessionConfirmation.confirmed]);
+      final router = await pumpSettings(tester, guard: guard);
+      final scope =
+          active.container.get<UserSessionScope>() as FakeUserSessionScope
+            // The scope holds its lease, and names its user once every
+            // installer has run.
+            ..activeUserId = null;
+      router.go(AppRoutes.settingsSignInMethods);
+      await tester.pumpAndSettle();
+      expect(find.text("Couldn't load your sign-in methods."), findsOneWidget);
+      expect(guard.asked, isEmpty);
+
+      scope.activeUserId = 'u2';
+      await tester.tap(find.byKey(SignInMethodsScreen.retryKey));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Password'), findsOneWidget);
+      expect(guard.asked, ['u2', 'u2']);
+
+      // Whoever is live by now, the screen is the first one's.
+      scope.activeUserId = 'u3';
+      await screen(tester).confirmSession!();
+      expect(guard.asked.last, 'u2');
+    });
+
+    testWidgets('a screen built while a session was still being installed '
+        'never asks about the next one (#587)', (tester) async {
+      final guard = ScriptedSessionGuard([SessionConfirmation.confirmed]);
+      final router = await pumpSettings(tester, guard: guard);
+      final scope =
+          active.container.get<UserSessionScope>() as FakeUserSessionScope
+            ..activeUserId = null;
+      router.go(AppRoutes.settingsSignInMethods);
+      await tester.pumpAndSettle();
+
+      // That session ends before it was live, and another begins.
+      (lease as FakeSessionLease).isLive = false;
+      scope.activeUserId = 'u2';
+
+      expect(await screen(tester).confirmSession!(), isFalse);
+      expect(guard.asked, isEmpty);
+    });
+
+    testWidgets('a confirmed session answers yes (#587)', (tester) async {
+      final guard = ScriptedSessionGuard([SessionConfirmation.confirmed]);
+      final router = await pumpSettings(tester, guard: guard);
+
+      router.go(AppRoutes.settingsSignInMethods);
+      await tester.pumpAndSettle();
+
+      expect(await screen(tester).confirmSession!(), isTrue);
+      expect(find.text('Password'), findsOneWidget);
+    });
+
+    testWidgets('without a guard, as on native, the screen has no session '
+        'check (#587)', (tester) async {
+      final router = await pumpSettings(tester);
+
+      router.go(AppRoutes.settingsSignInMethods);
+      await tester.pumpAndSettle();
+
+      expect(screen(tester).confirmSession, isNull);
     });
 
     testWidgets('a new session gets a fresh screen', (tester) async {

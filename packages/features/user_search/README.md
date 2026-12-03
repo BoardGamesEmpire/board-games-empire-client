@@ -39,7 +39,8 @@ with the form.
   events form a list of up to fifty; the rows only draw what `isPicked` says
   and report taps.
 - The form creates the bloc over the per-server `UserRemoteDataSource`, which
-  `registerServerNetwork` and `registerServerNetworkWeb` register. This
+  `registerServerNetwork` and `registerServerNetworkWeb` register, and
+  `SessionRemotesInstaller` again in each web user session (#587). This
   package never resolves one itself and touches neither routing nor DI.
 
 ## i18n

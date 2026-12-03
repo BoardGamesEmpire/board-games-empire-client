@@ -19,7 +19,9 @@ import 'package:observability/observability.dart';
 /// `network_interface` and `observability`. The [UserRemoteDataSource] it
 /// resolves is registered per server by the network installer and reached
 /// because the user-scope container view falls through to the per-server
-/// scope, and so is the web's [SessionIdentityGuard].
+/// scope, and so is the web's [SessionIdentityGuard]. On web the view finds
+/// the session's own [UserRemoteDataSource] first, which
+/// `SessionRemotesInstaller` registers ahead of this (#587).
 ///
 /// ## Nothing here may throw or wait
 ///

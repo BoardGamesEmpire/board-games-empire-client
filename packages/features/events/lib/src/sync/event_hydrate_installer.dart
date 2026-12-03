@@ -33,6 +33,8 @@ import 'package:observability/observability.dart';
 /// - [EventRemoteDataSource], registered per server by the network installer
 ///   (`registerServerNetwork` on native, `registerServerNetworkWeb` on web),
 ///   and reached because the user-scope container view falls through to it.
+///   On web the view finds the session's own first, which
+///   `SessionRemotesInstaller` registers ahead of this (#587).
 ///
 /// So it must run **after** `UserSessionScopeInstaller` in whichever list
 /// holds it, and after `SessionRehydratorInstaller` too, whose registry it

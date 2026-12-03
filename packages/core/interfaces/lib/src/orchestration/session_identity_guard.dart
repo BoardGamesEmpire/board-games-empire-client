@@ -8,12 +8,33 @@
 /// into the first's cache, and a create is owned by one user on the server
 /// and another here.
 ///
-/// So the work that sends as the session asks first: the household and
-/// collection hydrates before each pass, and the session's sync sender
-/// before each delivery. Anything but [SessionConfirmation.confirmed] means
-/// abandon this attempt. It is not a sign-out — whatever found the mismatch
-/// has already moved the auth state, and the shell switches users from
-/// there.
+/// So the work that sends as the session asks first, and work that keeps
+/// what came back asks again before it does. Anything but
+/// [SessionConfirmation.confirmed] means abandon this attempt. It is not a
+/// sign-out — whatever found the mismatch has already moved the auth state,
+/// and the shell switches users from there.
+///
+/// ## Who asks
+///
+/// - **The session gate,** below the remote data sources of a web user scope,
+///   before each request and again before its answer is handed over (#587).
+///   Every screen, installer and sender that resolves a remote data source
+///   in the session is behind it, so what is below asks in addition to it,
+///   or sends where it does not reach.
+/// - **The streamed games search,** which passes no Dio, before a search and
+///   before each of its answers and failures (#666).
+/// - **The sign-in methods,** which go through the auth repository, over the
+///   server's own Dio, which is not gated, before each action and before a
+///   list is shown (#587).
+/// - **The household, collection and event hydrates,** before each pass. The
+///   household's and the event's ask again before they write a page.
+/// - **The caller's access read,** before its answer is kept.
+/// - **The session's sync sender,** before each delivery.
+/// - **The event detail, edit and availability screens,** before each request
+///   to the event remote, and most of them again before they use an answer.
+/// - **The profile screen,** before its save.
+///
+/// Feedback asks nothing yet (#1176).
 ///
 /// ## Where it is registered
 ///
@@ -42,7 +63,25 @@ enum SessionConfirmation {
 
   /// Whose session it is could not be asked, because the server could not
   /// be reached, say. Sending anyway would risk the write this exists to
-  /// stop, so it is a refusal too, and the work that asked retries on its
-  /// next trigger.
+  /// stop, so it is a refusal too. Work with a trigger of its own, such as a
+  /// hydrate, tries again on the next one, and a screen's request has failed.
   unanswered,
+}
+
+/// What a refusal carries as its error when the work that asked
+/// [SessionIdentityGuard] could not go on (#432).
+///
+/// Carried by the sync sender's refusal of a delivery, by a refusal from the
+/// gate below the screens that call the server directly (#587), and by the
+/// streamed games search's (#666).
+final class SessionNotConfirmedException implements Exception {
+  const SessionNotConfirmedException(this.answer);
+
+  /// What the guard said instead of confirming.
+  final SessionConfirmation answer;
+
+  @override
+  String toString() =>
+      'SessionNotConfirmedException: the session could not be confirmed as '
+      "this scope's user (${answer.name})";
 }

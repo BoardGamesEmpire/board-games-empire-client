@@ -5,11 +5,9 @@ import 'package:models/domain.dart';
 /// A [SyncOperationSender] that sends only while the session is still the
 /// user the session scope belongs to (#432).
 ///
-/// On web every tab shares one session cookie. A sign-in in another tab
-/// moves it to another user under a tab still presenting the first, and an
-/// op sent then is created as the other user on the server while this
-/// device records it as the first. So each delivery asks the
-/// [SessionIdentityGuard] first.
+/// An op sent once a sign-in in another tab has moved the session cookie is
+/// created as the other user on the server, while this device records it as
+/// the first's. So each delivery asks the [SessionIdentityGuard] first.
 ///
 /// A refusal claims and counts nothing, and the op stays queued for a sender
 /// that can send it. It comes back as the failure the same finding would be
@@ -23,13 +21,14 @@ import 'package:models/domain.dart';
 /// and the queue drain (#447) — so the check holds for all of them without
 /// each asking. Native composes no guard, and so no wrapper.
 ///
-/// Known gap: the guard answers before [_inner] claims the entry and sends
-/// it, and each step awaits. A sign-in in another tab that lands in that
-/// window still sends the op as the other user. Asking again after the claim
-/// would narrow the window, but not close it, since the cookie can still
-/// change before the request leaves. Only the server can close it, by
-/// refusing a request whose session is not the user the client meant
-/// (backend#793).
+/// What stays open is what `WebSessionMonitor`, in `web_network`, lists: a
+/// move of the cookie this tab has not heard of, for one. A move it hears of
+/// after the answer here, while [_inner] claims the entry and sends it, is
+/// caught below up to the gate's own check: on web the session gate under the
+/// remotes [_inner] sends through asks before the request goes out and again
+/// before its answer is used (#587). Past the first of those only the answer
+/// is dropped. A refusal there reads as a request that got no answer,
+/// [SyncFailure.unreachable], and the op goes back to the queue.
 class SessionConfirmingSender implements SyncOperationSender {
   const SessionConfirmingSender({
     required this._inner,
@@ -64,17 +63,4 @@ class SessionConfirmingSender implements SyncOperationSender {
       ),
     };
   }
-}
-
-/// What a [SessionConfirmingSender] refusal carries as its error (#432).
-final class SessionNotConfirmedException implements Exception {
-  const SessionNotConfirmedException(this.answer);
-
-  /// What the guard said instead of confirming.
-  final SessionConfirmation answer;
-
-  @override
-  String toString() =>
-      'SessionNotConfirmedException: the session could not be confirmed as '
-      "this scope's user (${answer.name})";
 }

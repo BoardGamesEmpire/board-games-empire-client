@@ -22,7 +22,9 @@ live in `native_network`.
   is gone, and two when it stands (#484).
 - **`network/`** — `DioFactory` and the interceptors (redaction-safe request
   logging, clock-skew sampling, and `SessionRejectionInterceptor`, which
-  reports a data endpoint's 401 for #484), plus `redactUri`.
+  reports a data endpoint's 401 for #484), plus `redactUri` and
+  `askSessionGuard`, the question the session gate (#587) and the streamed
+  search (#666) share.
 - **`feedback/`** — `FeedbackDioTransport`, the authenticated feedback sender.
 - **`household/`** — `HouseholdRemoteDataSourceImpl` (see below).
 - **`well_known/`** — `WellKnownClientImpl`. The one client that builds its

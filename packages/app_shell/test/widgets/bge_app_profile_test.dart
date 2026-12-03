@@ -13,6 +13,7 @@ import 'package:network_interface/network_interface.dart';
 import 'package:profile/profile.dart';
 
 import '../support/active_server_fakes.dart';
+import '../support/fake_user_session_scope.dart';
 import '../support/no_later_recoveries.dart';
 
 class _MockAppBootstrapCubit extends MockCubit<AppBootstrapState>
@@ -39,18 +40,6 @@ class _FakeProfileRemote implements UserProfileRemoteDataSource {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// A user scope that holds whoever the shell last activated.
-class _UserSessionScope implements UserSessionScope {
-  @override
-  String? activeUserId;
-
-  @override
-  Future<void> activate(String userId) async => activeUserId = userId;
-
-  @override
-  Future<void> deactivate() async => activeUserId = null;
 }
 
 /// A session guard that gives [answer] and records whom it was asked about.
@@ -93,7 +82,7 @@ void main() {
       FakeAuthRepository(initialSession: testAuthResponse()),
       householdRepository: withSession ? repository : null,
       userProfileRemoteDataSource: withProfile ? _FakeProfileRemote() : null,
-      userSessionScope: guard == null ? null : _UserSessionScope(),
+      userSessionScope: guard == null ? null : FakeUserSessionScope(),
       sessionIdentityGuard: guard,
     );
     addTearDown(server.container.dispose);

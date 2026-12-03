@@ -1,4 +1,5 @@
 import 'package:dio_network/src/games/game_search_channel_impl.dart';
+import 'package:dio_network/src/games/session_confirmed_game_search.dart';
 import 'package:dio_network/src/realtime/realtime_connection_impl.dart';
 import 'package:dio_network/src/realtime/realtime_endpoint.dart';
 import 'package:dio_network/src/realtime/socket_manager.dart';
@@ -26,6 +27,11 @@ import 'package:observability/observability.dart';
 /// The server scope's [SessionRejectionSignal], when it has one, is found the
 /// same way and handed to the search source, so a socket's `auth:error`
 /// reaches the same session re-read as a REST 401 (#484).
+///
+/// Its [SessionIdentityGuard], which only web has, is found the same way too.
+/// With one, the source registered is a [SessionConfirmedGameSearchSource],
+/// which asks it whose session this is before a search and before each of its
+/// answers (#666). Without one, it is the bare [GameSearchStreamSourceImpl].
 ///
 /// It never throws or waits, so it may sit anywhere in an installer list.
 class RealtimeInstaller implements UserScopeInstaller {
@@ -57,16 +63,23 @@ class RealtimeInstaller implements UserScopeInstaller {
     final sessionRejection = container.isRegistered<SessionRejectionSignal>()
         ? container.get<SessionRejectionSignal>()
         : null;
+    final search = GameSearchStreamSourceImpl(
+      connection,
+      sessionRejection: sessionRejection,
+    );
     container
       ..registerSingleton<RealtimeConnection>(
         connection,
         dispose: (_) => connection.close(),
       )
       ..registerSingleton<GameSearchStreamSource>(
-        GameSearchStreamSourceImpl(
-          connection,
-          sessionRejection: sessionRejection,
-        ),
+        container.isRegistered<SessionIdentityGuard>()
+            ? SessionConfirmedGameSearchSource(
+                inner: search,
+                guard: container.get<SessionIdentityGuard>(),
+                userId: userId,
+              )
+            : search,
       );
   }
 }

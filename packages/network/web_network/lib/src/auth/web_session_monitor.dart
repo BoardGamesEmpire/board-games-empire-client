@@ -34,7 +34,8 @@ import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 ///   in this tab only ([WebAuthRepositoryImpl.endSessionHere], #541), whose
 ///   cookie is live and which this tab could not start, unless a sign-in
 ///   heard since, which the cookie may now be, is still to be read.
-/// - **[confirm]**, asked by work about to send as the session.
+/// - **[confirm]**, asked by work about to send as the session, and again by
+///   work about to use what came back ([SessionIdentityGuard] lists both).
 ///
 /// A re-read moves the repository to whatever the cookie says. `AuthBloc`
 /// mirrors the repository, so a new user reaches the shell, which switches
@@ -47,24 +48,51 @@ import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 ///
 /// ## What [confirm] leaves open
 ///
-/// A request already on its way when the cookie changes. Its window is as
-/// long as a broadcast takes to arrive, and only the server can close it:
-/// backend#793 lets a request name the user it means to act as.
+/// - **A cookie that moved unheard.** [confirm] answers from what this tab
+///   last heard, so a cookie that moved since still passes: for as long as
+///   the broadcast takes to arrive or, where it is missed, until the page
+///   regains attention.
+/// - **A change heard once a caller was answered.** A caller does not send in
+///   the turn it is answered in, so a change heard before the request leaves
+///   does not stop it. Asking again before its answer is used drops only the
+///   answer (#587).
+/// - **A search confirmed before its socket was ready,** the longest such
+///   wait: up to `RealtimeConnection.connectTimeout` (#666).
+/// - **A cookie that moved away and back** while a request was out. Each
+///   question is whose the session is now, so both are confirmed, though the
+///   server answered as another user.
+/// - **A socket that connected on a moved cookie.** It keeps the user it
+///   connected as until it reconnects, though the cookie is confirmed (#666).
+///
+/// Only the server can close the first two, and the fourth where the move was
+/// unheard: backend#793 lets a request name the user it means to act as.
 class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   WebSessionMonitor({
     required this._repository,
     required this._channel,
     required Stream<void> attention,
-  }) {
+    Duration Function()? elapsed,
+  }) : _elapsed = elapsed ?? _stopwatch() {
     _subscriptions
       ..add(_channel.changes.listen(_onBroadcast))
-      ..add(_repository.localChanges.listen(_channel.post))
+      ..add(_repository.localChanges.listen(_onLocalChange))
       ..add(attention.listen((_) => _onAttention()))
       ..add(_repository.sessionReadsSettled.listen((_) => _onReadsSettled()));
   }
 
+  /// How long a failed read of the session answers [confirm] for.
+  ///
+  /// Short enough that a retry a user makes is rarely met by it, and long
+  /// enough that one tab's polls and retries stay far below the server's rate
+  /// limit on session reads: a hundred in ten seconds by default, shared by
+  /// every tab behind one address.
+  static const Duration failedReadHold = Duration(seconds: 2);
+
   final WebAuthRepositoryImpl _repository;
   final SessionChannel _channel;
+
+  /// Time since this began, which no change of the clock moves.
+  final Duration Function() _elapsed;
   final List<StreamSubscription<Object?>> _subscriptions = [];
   final BgeLogger _log = BgeLogger('bge.web.auth.session_monitor');
 
@@ -85,6 +113,10 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   Future<void>? _inFlight;
   int _inFlightEpoch = -1;
 
+  /// When the last read of this epoch failed. Null once one succeeds, and from
+  /// the next event or change of this tab's own.
+  Duration? _failedAt;
+
   /// Whether an event is owed a read, to be paid once the session reads out
   /// have settled ([_onReadsSettled]).
   bool _rereadOwed = false;
@@ -93,11 +125,20 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
   /// since the last event has settled it.
   ///
   /// Calls made together share one read, and the answer holds until the
-  /// page regains attention or a broadcast arrives. One given while the
-  /// repository has a session read of its own pending is not held at all, and
-  /// the next call reads again ([_verified]). This tab's own sign-in and
-  /// sign-out need no read: they set the repository's state from the cookie
-  /// they changed.
+  /// page regains attention or a broadcast arrives. So the first request
+  /// after either waits for a read of the session, and once one succeeds
+  /// those after it wait for no round trip. While reads fail, no request is
+  /// sent. One given while the repository has a session read of its own
+  /// pending is not held at all, and the next call reads again ([_verified]).
+  /// A failed read answers the calls of the next [failedReadHold] too, unless
+  /// an event or a change of this tab's own comes first, and a call after that
+  /// reads again. A page load's first data request waits too, for a second
+  /// read after the startup check's, which verifies nothing here. This tab's
+  /// own sign-in and sign-out need no read: they set the repository's state
+  /// from the cookie they changed.
+  ///
+  /// The read goes over the server's own Dio and must never pass the session
+  /// gate, which asks this and would wait on itself (#587).
   ///
   /// It waits one task before looking. The rehydrate trigger hears focus
   /// through Flutter's lifecycle and this class through its own listener,
@@ -111,6 +152,7 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
     while (true) {
       final epoch = _epoch;
       if (!_verified) {
+        if (_holdingOff) return SessionConfirmation.unanswered;
         try {
           await _sharedRead();
         } on Object catch (error) {
@@ -132,9 +174,24 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
     }
   }
 
+  static Duration Function() _stopwatch() {
+    final stopwatch = Stopwatch()..start();
+    return () => stopwatch.elapsed;
+  }
+
+  /// Whether a read that has just failed answers for the next one, which is
+  /// then not sent. Not while another is already out: that one is joined.
+  bool get _holdingOff {
+    final failedAt = _failedAt;
+    return failedAt != null &&
+        _elapsed() - failedAt < failedReadHold &&
+        (_inFlight == null || _inFlightEpoch != _epoch);
+  }
+
   void _invalidate() {
     _epoch += 1;
     _verified = false;
+    _failedAt = null;
   }
 
   /// Reads the session, or joins a read already asked for since the last
@@ -162,8 +219,22 @@ class WebSessionMonitor implements SessionIdentityGuard, Disposable {
       // Its own callers hear how it ended.
       await previous.then<void>((_) {}, onError: (Object _) {});
     }
-    await _repository.rereadSession();
-    if (epoch == _epoch && !_repository.sessionReadPending) _verified = true;
+    try {
+      await _repository.rereadSession();
+    } on Object {
+      if (epoch == _epoch) _failedAt = _elapsed();
+      rethrow;
+    }
+    if (epoch != _epoch) return;
+    _failedAt = null;
+    if (!_repository.sessionReadPending) _verified = true;
+  }
+
+  // A sign-in here starts a session whose first reads go out at once, and an
+  // older failure says nothing about it.
+  void _onLocalChange(SessionChange change) {
+    _failedAt = null;
+    _channel.post(change);
   }
 
   void _onBroadcast(SessionChange change) {

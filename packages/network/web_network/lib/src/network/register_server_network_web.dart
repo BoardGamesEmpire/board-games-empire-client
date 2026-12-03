@@ -4,53 +4,27 @@ import 'package:di/di.dart' show ServerSkewClockService;
 import 'package:dio/dio.dart';
 import 'package:dio_network/dio_network.dart'
     show
-        AdminHouseholdRemoteDataSourceImpl,
-        ApiKeyRemoteDataSourceImpl,
         ClockSkewInterceptor,
-        DataGatewayRemoteDataSourceImpl,
         DioFactory,
-        EventRemoteDataSourceImpl,
         FeedbackDioTransport,
-        GameCollectionRemoteDataSourceImpl,
-        GamesRemoteDataSourceImpl,
-        HouseholdInviteRemoteDataSourceImpl,
-        HouseholdMemberRemoteDataSourceImpl,
-        HouseholdRemoteDataSourceImpl,
         MergedSessionRevalidation,
         NetworkLogInterceptor,
-        NotificationRemoteDataSourceImpl,
         RealtimeEndpoint,
         SessionRejectionInterceptor,
-        SystemSettingsRemoteDataSourceImpl,
-        UserProfileRemoteDataSourceImpl,
-        UserRemoteDataSourceImpl,
         sessionAuthBase;
 import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart'
     show ClockService, SessionRejectionSignal;
 import 'package:models/domain.dart';
-import 'package:network_interface/network_interface.dart'
-    show
-        AdminHouseholdRemoteDataSource,
-        ApiKeyRemoteDataSource,
-        DataGatewayRemoteDataSource,
-        EventRemoteDataSource,
-        GameCollectionRemoteDataSource,
-        GamesRemoteDataSource,
-        HouseholdInviteRemoteDataSource,
-        HouseholdMemberRemoteDataSource,
-        HouseholdRemoteDataSource,
-        NotificationRemoteDataSource,
-        SystemSettingsRemoteDataSource,
-        UserProfileRemoteDataSource,
-        UserRemoteDataSource;
 import 'package:observability/observability.dart' show FeedbackTransport;
 
 import 'package:web_network/src/auth/provider_sign_in_bindings.dart';
 import 'package:web_network/src/auth/session_channel.dart';
 import 'package:web_network/src/auth/web_auth_repository_impl.dart';
 import 'package:web_network/src/auth/web_session_monitor.dart';
+import 'package:web_network/src/network/register_session_remotes.dart';
+import 'package:web_network/src/network/session_gate_interceptors.dart';
 import 'package:web_network/src/network/web_clock_skew_diagnostic_interceptor.dart';
 import 'package:web_network/src/network/web_dio_factory.dart';
 
@@ -76,8 +50,11 @@ import 'package:web_network/src/network/web_dio_factory.dart';
 /// which `web_platform` supplies and this package cannot name. With it, a
 /// [WebSessionMonitor] is registered as the [SessionIdentityGuard], beside
 /// the repository it drives — the same reason the clock sits beside the Dio
-/// that feeds it. Without it, as in every VM suite and the storage-less
-/// bootstrap, none is, and callers read every session as confirmed.
+/// that feeds it. The remote data sources registered here then send nothing,
+/// and a user scope's `SessionRemotesInstaller` registers the ones that do
+/// (#587). Without it, as in every VM suite and the storage-less bootstrap,
+/// there is no guard, callers read every session as confirmed, and the remote
+/// data sources here are the ones every session uses.
 ///
 /// [providerSignIn] is the browser half of a provider sign-in (#583), which
 /// `web_platform` captures in `main()` and this package cannot name either:
@@ -155,7 +132,9 @@ void registerServerNetworkWeb({
       // async token-storage read; on web there is nothing async to sit behind
       // — the browser attaches the cookie itself, and both interceptors
       // above pass a request on synchronously — so the stamp is still taken
-      // immediately before dispatch.
+      // immediately before dispatch. A user scope's copy of this Dio waits on
+      // the session guard (#587), ahead of this stamp and again behind the
+      // receive stamp, so neither wait is in a sample.
       ClockSkewInterceptor(recorder: clock),
       // #281: reports once if this origin's responses carry no readable
       // `Date`, which on web means a misconfiguration rather than the benign
@@ -212,105 +191,16 @@ void registerServerNetworkWeb({
   // the browser attaches the httpOnly session cookie the feedback
   // endpoint requires, so `FeedbackDioTransport` needs nothing
   // web-specific. Same installer-placement rationale as the native leg.
-  container
-    ..registerSingleton<FeedbackTransport>(FeedbackDioTransport(dio))
-    // #125: the per-origin household remote. Same convention and the same
-    // placement as the feedback transport above and as native's registration —
-    // it shares this origin's Dio (base URL + the browser-owned session cookie
-    // the `/api/households` endpoints require) and adds no auth of its own.
-    // Const and stateless; the container owns the Dio.
-    //
-    // Native's implementation, not a web twin: it takes an injected Dio and
-    // nothing in it is platform-specific. Its two load-bearing assumptions hold
-    // here — `decodeJsonBody` offloads through `compute`, which runs inline on
-    // web, and its status classification needs the permissive `validateStatus`
-    // that `WebDioFactory` sets exactly as the native factory does. Keeping one
-    // implementation is what makes the 403 envelope rule (#350, #365) a single
-    // rule rather than two that drift.
-    ..registerSingleton<HouseholdRemoteDataSource>(
-      HouseholdRemoteDataSourceImpl(dio),
-    )
-    // #455: the per-origin household invite remote. Same convention, placement
-    // and reuse argument as the household remote above: native's
-    // implementation over this origin's Dio, whose permissive validateStatus
-    // is what lets it read a refusal's envelope.
-    ..registerSingleton<HouseholdInviteRemoteDataSource>(
-      HouseholdInviteRemoteDataSourceImpl(dio),
-    )
-    // #1028: the per-origin API key remote. Same convention, placement and
-    // reuse argument as the remotes above: native's implementation over this
-    // origin's Dio, whose permissive validateStatus is what lets it read a
-    // refusal's envelope.
-    ..registerSingleton<ApiKeyRemoteDataSource>(ApiKeyRemoteDataSourceImpl(dio))
-    // #480: the per-origin household member remote. Same convention, placement
-    // and reuse argument as the remotes above: native's implementation over
-    // this origin's Dio, whose permissive validateStatus is what lets it read
-    // a refusal's envelope.
-    ..registerSingleton<HouseholdMemberRemoteDataSource>(
-      HouseholdMemberRemoteDataSourceImpl(dio),
-    )
-    // #499: the per-origin user remote. Same convention, placement and reuse
-    // argument as the invite remote above: native's implementation over this
-    // origin's Dio, whose permissive validateStatus is what lets it read an
-    // error's envelope.
-    ..registerSingleton<UserRemoteDataSource>(
-      UserRemoteDataSourceImpl(dio),
-    )
-    // #547: the caller's own profile remote. Same convention, placement and
-    // reuse argument as the user remote above: native's implementation over
-    // this origin's Dio (base URL + the browser-owned session cookie
-    // `/api/users/me/profile` requires), whose permissive validateStatus lets
-    // it read an error's envelope.
-    ..registerSingleton<UserProfileRemoteDataSource>(
-      UserProfileRemoteDataSourceImpl(dio),
-    )
-    // #368: the per-origin collection remote. Same convention, same placement
-    // and the same reuse argument as the household remote above: it shares this
-    // origin's Dio (base URL + the browser-owned session cookie
-    // `/api/game-collections` requires) and adds no auth of its own. Const and
-    // stateless; the container owns the Dio.
-    //
-    // The collection hydrate reads through it on both platforms (#259), and
-    // the sync queue's sender writes through it (#121), and the drain over
-    // that sender on both platforms (#447).
-    ..registerSingleton<GameCollectionRemoteDataSource>(
-      GameCollectionRemoteDataSourceImpl(dio),
-    )
-    // #41: the per-origin DataGateway remote. Same convention, placement and
-    // reuse argument as the two remotes above: native's implementation over
-    // this origin's Dio, whose permissive validateStatus is what lets it read
-    // the 403 envelope the admin gating turns on.
-    ..registerSingleton<DataGatewayRemoteDataSource>(
-      DataGatewayRemoteDataSourceImpl(dio),
-    )
-    // #684: the per-origin staff households remote. Same convention, placement
-    // and reuse argument as the DataGateway remote: native's implementation
-    // over this origin's Dio.
-    ..registerSingleton<AdminHouseholdRemoteDataSource>(
-      AdminHouseholdRemoteDataSourceImpl(dio),
-    )
-    // #807: the per-origin system settings and notification remotes. Same
-    // convention, placement and reuse argument as the staff households remote:
-    // native's implementations over this origin's Dio.
-    ..registerSingleton<SystemSettingsRemoteDataSource>(
-      SystemSettingsRemoteDataSourceImpl(dio),
-    )
-    ..registerSingleton<NotificationRemoteDataSource>(
-      NotificationRemoteDataSourceImpl(dio),
-    )
-    // #42: the per-origin games remote. Same convention, placement and reuse
-    // argument as the remotes above: native's implementation over this
-    // origin's Dio. The browser adapter honours the longer receive timeout its
-    // search asks for per request, as the native one does.
-    ..registerSingleton<GamesRemoteDataSource>(
-      GamesRemoteDataSourceImpl(dio),
-    )
-    // #496: the per-origin event remote. Same convention, placement and reuse
-    // argument as the remotes above: native's implementation over this origin's
-    // Dio, whose permissive validateStatus is what lets it read the 404
-    // envelope that says an event is gone. Without it the event hydrate would
-    // find no remote on web and skip.
-    ..registerSingleton<EventRemoteDataSource>(
-      EventRemoteDataSourceImpl(dio),
-    );
+  container.registerSingleton<FeedbackTransport>(FeedbackDioTransport(dio));
+
+  // #587: each user session registers its own remotes over these, so these
+  // are only ever reached with no session live, and where there is a guard to
+  // say whose session it is, they send nothing. Without one, sessions read
+  // through these, as native's do. The copy is never closed: it shares this
+  // Dio's adapter.
+  final remotesDio = sessionBindings == null ? dio : dio.clone();
+  if (sessionBindings != null) {
+    remotesDio.interceptors.insert(0, NoSessionGate());
+  }
+  registerSessionRemotes(container, remotesDio);
 }

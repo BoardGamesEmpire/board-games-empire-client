@@ -56,7 +56,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// Try again goes as the read starts, so focus waits on the page's title.
 ///
 /// The screen makes its own [ApiKeyListBloc], and a new [remote] makes a new
-/// one, so one server's keys never show under another's.
+/// one, so one server's keys never show under another's. On web each user
+/// session has a remote of its own (#587), so nor do one session's.
 class ApiKeyListScreen extends StatefulWidget {
   const ApiKeyListScreen({
     required this.remote,
@@ -102,7 +103,8 @@ class ApiKeyListScreen extends StatefulWidget {
 class _ApiKeyListScreenState extends State<ApiKeyListScreen> {
   @override
   Widget build(BuildContext context) => BlocProvider<ApiKeyListBloc>(
-    // A new remote is another server's keys: a new list, not the old rows.
+    // A new remote is another server's keys, or on web another session's
+    // (#587): a new list, not the old rows.
     key: ObjectKey(widget.remote),
     create: (_) =>
         ApiKeyListBloc(widget.remote)..add(const ApiKeyListRequested()),

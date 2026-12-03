@@ -96,6 +96,7 @@ class SignInMethodsScreen extends StatefulWidget {
     required this.strategies,
     required this.passwordSignInOffered,
     required this.returnPath,
+    this.confirmSession,
     super.key,
   });
 
@@ -126,6 +127,11 @@ class SignInMethodsScreen extends StatefulWidget {
 
   /// The page a link comes back to: this screen's location.
   final String returnPath;
+
+  /// Whether the session is still this screen's user's, asked before each
+  /// action and again before a list that was read is shown (#587). Null, as
+  /// on native, is always yes.
+  final Future<bool> Function()? confirmSession;
 
   @override
   State<SignInMethodsScreen> createState() => _SignInMethodsScreenState();
@@ -161,6 +167,7 @@ class _SignInMethodsScreenState extends State<SignInMethodsScreen> {
       strategies: widget.strategies,
       passwordSignInOffered: widget.passwordSignInOffered,
       returnPath: widget.returnPath,
+      confirmSession: widget.confirmSession,
     )..add(const SignInMethodsRequested());
   }
 

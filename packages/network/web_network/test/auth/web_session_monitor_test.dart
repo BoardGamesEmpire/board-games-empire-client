@@ -144,17 +144,6 @@ void main() {
       expect(await monitor.confirm('user-b'), SessionConfirmation.confirmed);
     });
 
-    test('is false when the server cannot be reached, and asks again next '
-        'time rather than keeping that', () async {
-      await signedInAs('user-a');
-      dio.failSessionRead();
-
-      expect(await monitor.confirm('user-a'), SessionConfirmation.unanswered);
-
-      dio.stubSession('user-a');
-      expect(await monitor.confirm('user-a'), SessionConfirmation.confirmed);
-    });
-
     test('is false in a tab another tab signed out', () async {
       await signedInAs('user-a');
       channel.deliver(SessionChange.signedOut);

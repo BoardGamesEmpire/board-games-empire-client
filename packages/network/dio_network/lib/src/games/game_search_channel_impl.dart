@@ -8,21 +8,19 @@ import 'package:interfaces/services.dart' show SessionRejectionSignal;
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
-/// The `games/search` socket's names (#473): its namespace, the events a
-/// search sends and hears, and the sources the server names its own halves
-/// by.
+/// The `games/search` socket's names (#473): the events a search sends and
+/// hears, and the sources the server names its own halves by. Its namespace
+/// is [gameSearchNamespace].
 ///
-/// Backend `a691328f`. The namespace is `GameSearchGateway`'s, in
-/// `apps/api/src/app/gateways/game/search.gateway.ts`, which also names the
-/// two sources. The search events are `SearchEvents`, in
+/// Backend `a691328f`. `GameSearchGateway`, in
+/// `apps/api/src/app/gateways/game/search.gateway.ts`, names the two sources.
+/// The search events are `SearchEvents`, in
 /// `libs/api/game-search/src/lib/constants/search-events.constant.ts`, with
 /// their payloads in `search-outbound.dto.ts`. `exception` and `auth:error`
 /// are `WsErrorEvents`, in
 /// `libs/common/shared/src/lib/interfaces/ws-error.interface.ts`, on which
 /// `WsErrorFilter` answers a refused frame.
 abstract final class _Wire {
-  static const String namespace = 'games/search';
-
   // Sent.
   static const String start = 'search:start';
   static const String cancel = 'search:cancel';
@@ -55,7 +53,9 @@ abstract final class _Wire {
 /// (#473).
 ///
 /// `RealtimeInstaller` registers one in the user-session scope, beside the
-/// connection, so each screen's channel rides the session's one socket.
+/// connection, so each screen's channel rides the session's one socket. Where
+/// the server has a session guard, as on web, it registers it inside a
+/// `SessionConfirmedGameSearchSource` (#666).
 ///
 /// Each channel reports an `auth:error` to `sessionRejection`, the server
 /// scope's [SessionRejectionSignal], as a REST 401 is reported (#484).
@@ -68,7 +68,7 @@ final class GameSearchStreamSourceImpl implements GameSearchStreamSource {
 
   @override
   GameSearchChannel open() => GameSearchChannelImpl(
-    _connection.lease(_Wire.namespace),
+    _connection.lease(gameSearchNamespace),
     onSessionRejected: _sessionRejection == null
         ? null
         : () => unawaited(_sessionRejection.report()),

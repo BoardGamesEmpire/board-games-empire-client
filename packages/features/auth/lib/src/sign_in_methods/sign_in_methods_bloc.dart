@@ -5,15 +5,30 @@ import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart' show OidcStrategy;
+import 'package:observability/observability.dart';
 
 /// The state behind the Sign-in methods screen (#582): the user's methods,
 /// the providers still open to link, and how the last link or unlink ended.
+///
+/// ## The session
+///
+/// On web every tab shares one session cookie, and a sign-in in another tab
+/// moves it to another user under this screen (#432). The repository sends
+/// over the server's own Dio, which is not gated, so a request sent then
+/// would act as that user: a link would attach the provider to their
+/// account. So `confirmSession` is asked before each action goes out: the
+/// list read, a link, an unlink. A no fails the action, with nothing sent. A
+/// list that was read is asked about again before it is shown. The read after
+/// an unlink is asked about both times too. A no to either leaves the unlink,
+/// which has already gone out, a success. A throw is a no. A null
+/// `confirmSession`, as on native, is always yes (#587).
 class SignInMethodsBloc extends Bloc<SignInMethodsEvent, SignInMethodsState> {
   SignInMethodsBloc({
     required AuthRepository repository,
     required this._strategies,
     required this._passwordSignInOffered,
     required this._returnPath,
+    this._confirmSession,
   }) : _repository = repository,
        super(
          SignInMethodsState(
@@ -46,6 +61,8 @@ class SignInMethodsBloc extends Bloc<SignInMethodsEvent, SignInMethodsState> {
   /// that a password counts as a way in.
   final bool _passwordSignInOffered;
   final String _returnPath;
+  final Future<bool> Function()? _confirmSession;
+  final BgeLogger _log = BgeLogger('bge.auth.sign_in_methods');
 
   List<SignInMethod> _methods = const [];
   bool _returnTaken = false;
@@ -64,17 +81,35 @@ class SignInMethodsBloc extends Bloc<SignInMethodsEvent, SignInMethodsState> {
       }
     }
     emit(state.copyWith(status: SignInMethodsStatus.loading));
-    try {
-      _methods = await _repository.listSignInMethods();
-    } on Exception {
-      // Any failure to read the list reads the same: retry. An Error is a
-      // bug and escapes.
-      if (emit.isDone) return;
+    final read = await _confirmedList(emit);
+    if (emit.isDone) return;
+    if (read == null) {
       emit(state.copyWith(status: SignInMethodsStatus.loadFailed));
       return;
     }
-    if (emit.isDone) return;
+    // The answer is kept only if the session is still this user's, so a
+    // refused one leaves no rows for a later emit to show.
+    _methods = read;
     emit(_loaded(state));
+  }
+
+  /// The list, read and confirmed as this user's. Null where it was not, or
+  /// where [emit] is done and nobody is left to show it to.
+  Future<List<SignInMethod>?> _confirmedList(
+    Emitter<SignInMethodsState> emit,
+  ) async {
+    if (!await _confirmed('Sign-in methods list not read')) return null;
+    if (emit.isDone) return null;
+    final List<SignInMethod> read;
+    try {
+      read = await _repository.listSignInMethods();
+    } on Exception {
+      // Any failure to read the list reads the same: retry. An Error is a
+      // bug and escapes.
+      return null;
+    }
+    if (emit.isDone) return null;
+    return await _confirmed('Sign-in methods list not shown') ? read : null;
   }
 
   Future<void> _onLink(
@@ -85,6 +120,20 @@ class SignInMethodsBloc extends Bloc<SignInMethodsEvent, SignInMethodsState> {
     emit(
       state.copyWith(linkingProviderId: () => providerId, outcome: () => null),
     );
+    if (!await _confirmed('Sign-in method link not sent')) {
+      if (emit.isDone) return;
+      emit(
+        state.copyWith(
+          linkingProviderId: () => null,
+          outcome: () => SignInMethodLinkFailed(
+            providerId,
+            ProviderLinkFailureReason.generic,
+          ),
+        ),
+      );
+      return;
+    }
+    if (emit.isDone) return;
     try {
       await _repository.linkProvider(event.strategy, returnPath: _returnPath);
     } on AuthSupersededException {
@@ -124,6 +173,18 @@ class SignInMethodsBloc extends Bloc<SignInMethodsEvent, SignInMethodsState> {
     emit(
       state.copyWith(unlinkingId: () => row.method.id, outcome: () => null),
     );
+    if (!await _confirmed('Sign-in method unlink not sent')) {
+      if (emit.isDone) return;
+      emit(
+        state.copyWith(
+          unlinkingId: () => null,
+          outcome: () =>
+              const SignInMethodUnlinkFailed(ProviderLinkFailureReason.generic),
+        ),
+      );
+      return;
+    }
+    if (emit.isDone) return;
     try {
       await _repository.unlinkSignInMethod(row.method.id);
     } on Exception catch (e) {
@@ -149,17 +210,18 @@ class SignInMethodsBloc extends Bloc<SignInMethodsEvent, SignInMethodsState> {
       rethrow;
     }
 
-    try {
-      _methods = await _repository.listSignInMethods();
-    } on Exception {
-      // The unlink worked, so keep that: drop the row here and keep the
-      // screen loaded rather than turn a success into a load failure.
-      _methods = [
-        for (final m in _methods)
-          if (m.id != row.method.id) m,
-      ];
-    }
+    final read = await _confirmedList(emit);
     if (emit.isDone) return;
+    // A read refused or failed, or an answer the session no longer stands
+    // behind, is not shown. The unlink worked, so keep that: drop the row
+    // here and keep the screen loaded rather than turn a success into a load
+    // failure.
+    _methods =
+        read ??
+        [
+          for (final m in _methods)
+            if (m.id != row.method.id) m,
+        ];
     emit(
       _loaded(
         state,
@@ -168,6 +230,33 @@ class SignInMethodsBloc extends Bloc<SignInMethodsEvent, SignInMethodsState> {
         outcome: () => SignInMethodUnlinked(row.label),
       ),
     );
+  }
+
+  /// Whether the session is still this screen's user's: `confirmSession` said
+  /// yes, or there is none to ask. A no, or a throw, is logged as [stopped],
+  /// and is a no.
+  Future<bool> _confirmed(String stopped) async {
+    final confirm = _confirmSession;
+    if (confirm == null) return true;
+
+    final bool confirmed;
+    try {
+      confirmed = await confirm();
+    } on Object catch (error, stackTrace) {
+      // The guard behind it never throws, but a callback may.
+      _log.warn(
+        '$stopped: the session could not be checked',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+    if (!confirmed) {
+      _log.info(
+        "$stopped: the session could not be confirmed as this user's",
+      );
+    }
+    return confirmed;
   }
 
   SignInMethodsState _loaded(SignInMethodsState from) {

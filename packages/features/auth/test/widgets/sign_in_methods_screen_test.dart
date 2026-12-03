@@ -128,11 +128,13 @@ void main() {
   SignInMethodsScreen screen({
     List<OidcStrategy>? strategies,
     bool passwordSignInOffered = true,
+    Future<bool> Function()? confirmSession,
   }) => SignInMethodsScreen(
     repository: repo,
     strategies: strategies ?? [_authentik, _google],
     passwordSignInOffered: passwordSignInOffered,
     returnPath: _returnPath,
+    confirmSession: confirmSession,
   );
 
   void stubMethods(List<SignInMethod> methods) =>
@@ -148,6 +150,7 @@ void main() {
     bool passwordSignInOffered = true,
     bool offline = false,
     ThemeData? theme,
+    Future<bool> Function()? confirmSession,
   }) async {
     if (methods != null) stubMethods(methods);
     await tester.pumpWidget(
@@ -155,6 +158,7 @@ void main() {
         screen(
           strategies: strategies,
           passwordSignInOffered: passwordSignInOffered,
+          confirmSession: confirmSession,
         ),
         offline: offline,
         theme: theme,
@@ -404,6 +408,58 @@ void main() {
           () => repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
         );
         handle.dispose();
+      });
+    });
+
+    group('the session (#587)', () {
+      testWidgets('a session that is not this user\u{2019}s lists nothing, '
+          'and a retry that is confirmed lists', (tester) async {
+        var confirmed = false;
+        await pumpScreen(tester, confirmSession: () async => confirmed);
+
+        expect(find.text(_loadFailed), findsOneWidget);
+        expect(_row('pw'), findsNothing);
+        verifyNever(() => repo.listSignInMethods());
+
+        confirmed = true;
+        await tester.tap(find.byKey(SignInMethodsScreen.retryKey));
+        await tester.pumpAndSettle();
+
+        expect(find.text(_loadFailed), findsNothing);
+        expect(_row('pw'), findsOneWidget);
+      });
+
+      testWidgets('a Link refused sends nothing and says it failed', (
+        tester,
+      ) async {
+        var confirmed = true;
+        await pumpScreen(tester, confirmSession: () async => confirmed);
+
+        confirmed = false;
+        await tester.tap(_link('google'));
+        await tester.pumpAndSettle();
+
+        verifyNever(
+          () => repo.linkProvider(any(), returnPath: any(named: 'returnPath')),
+        );
+        expect(find.text(_linkFailedTitle), findsOneWidget);
+        expect(find.text(_generic), findsOneWidget);
+      });
+
+      testWidgets('an Unlink refused sends nothing, keeps the rows and says '
+          'it failed', (tester) async {
+        var confirmed = true;
+        await pumpScreen(tester, confirmSession: () async => confirmed);
+
+        await openConfirm(tester, 'row-a');
+        confirmed = false;
+        await tester.tap(find.byKey(SignInMethodsScreen.confirmUnlinkKey));
+        await tester.pumpAndSettle();
+
+        verifyNever(() => repo.unlinkSignInMethod(any()));
+        expect(_row('row-a'), findsOneWidget);
+        expect(find.text(_unlinkFailedTitle), findsOneWidget);
+        expect(find.text(_generic), findsOneWidget);
       });
     });
 
