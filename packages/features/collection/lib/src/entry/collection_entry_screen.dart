@@ -116,6 +116,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// ([PastCopiesSection]). The gone state lists them too, once the server's
 /// read has the entry removed, so a copy that went with the game says so, and
 /// a restore or an undo from its page can bring the game back.
+///
+/// ## Rating history (#1134)
+///
+/// Under the rating, where [onOpenRatingHistory] is given, "Rating history"
+/// opens the history of the user's rating of the game.
 class CollectionEntryScreen extends StatefulWidget {
   const CollectionEntryScreen({
     required this.repository,
@@ -127,6 +132,7 @@ class CollectionEntryScreen extends StatefulWidget {
     this.onOpenCopy,
     this.corrections,
     this.onOpenPastCopy,
+    this.onOpenRatingHistory,
     super.key,
   });
 
@@ -138,6 +144,9 @@ class CollectionEntryScreen extends StatefulWidget {
 
   /// Key on the content's "Game details".
   static const Key gameDetailsKey = Key('collection_entry.game_details');
+
+  /// Key on the content's "Rating history".
+  static const Key ratingHistoryKey = Key('collection_entry.rating_history');
 
   /// Key on the gone state.
   static const Key goneKey = Key('collection_entry.gone');
@@ -184,6 +193,10 @@ class CollectionEntryScreen extends StatefulWidget {
 
   /// See [CollectionEntryDetail.onOpenPastCopy].
   final void Function(BuildContext context, PastCopy copy)? onOpenPastCopy;
+
+  /// See [CollectionEntryDetail.onOpenRatingHistory].
+  final void Function(BuildContext context, String entryId)?
+  onOpenRatingHistory;
 
   @override
   State<CollectionEntryScreen> createState() => _CollectionEntryScreenState();
@@ -448,6 +461,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
                 onAddCopy: (_) => unawaited(_addCopy()),
                 corrections: widget.corrections,
                 onOpenPastCopy: widget.onOpenPastCopy,
+                onOpenRatingHistory: widget.onOpenRatingHistory,
               ),
             );
           },
@@ -495,9 +509,15 @@ bool _removalBegun(CollectionEntryAction action) =>
 ///
 /// ## What opens a page
 ///
-/// "Game details", a copy's row, a past copy's and "Add a copy" do nothing
-/// while a removal is under way, held as Edit and Remove are, so nothing opens
-/// over the screen the removal is about to close.
+/// "Game details", "Rating history", a copy's row, a past copy's and "Add a
+/// copy" do nothing while a removal is under way, held as Edit and Remove are,
+/// so nothing opens over the screen the removal is about to close.
+///
+/// ## Rating history (#1134)
+///
+/// With [onOpenRatingHistory], "Rating history" sits under the rating. A game
+/// the server doesn't have yet has no history there: the button stays, held,
+/// and says why under it and as its hint.
 ///
 /// ## Past copies (#1134)
 ///
@@ -511,6 +531,7 @@ class CollectionEntryDetail extends StatelessWidget {
     this.onAddCopy,
     this.corrections,
     this.onOpenPastCopy,
+    this.onOpenRatingHistory,
     super.key,
   });
 
@@ -531,6 +552,12 @@ class CollectionEntryDetail extends StatelessWidget {
 
   /// See [PastCopiesSection.onOpen].
   final void Function(BuildContext context, PastCopy copy)? onOpenPastCopy;
+
+  /// Opens the history of the entry's rating, called with this context and
+  /// the entry's id as it is now. Null where there is none to open, and no
+  /// "Rating history" is offered.
+  final void Function(BuildContext context, String entryId)?
+  onOpenRatingHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -582,6 +609,7 @@ class CollectionEntryDetail extends StatelessWidget {
           onAddCopy: onAddCopy,
           corrections: corrections,
           onOpenPastCopy: onOpenPastCopy,
+          onOpenRatingHistory: onOpenRatingHistory,
         ),
       },
     );
@@ -642,6 +670,7 @@ class _Entry extends StatelessWidget {
     this.onAddCopy,
     this.corrections,
     this.onOpenPastCopy,
+    this.onOpenRatingHistory,
   });
 
   /// Twice the list row's, so the detail shows more of the cover than the
@@ -655,6 +684,8 @@ class _Entry extends StatelessWidget {
   final void Function(BuildContext context)? onAddCopy;
   final CopyCorrections? corrections;
   final void Function(BuildContext context, PastCopy copy)? onOpenPastCopy;
+  final void Function(BuildContext context, String entryId)?
+  onOpenRatingHistory;
 
   /// [builder] with whether a removal is under way. A page opened over the
   /// screen then would keep it from closing when the removal lands.
@@ -743,6 +774,35 @@ class _Entry extends StatelessWidget {
             text: l10n.addToCollectionRatingNone,
             style: muted,
           ),
+        if (onOpenRatingHistory case final openRatings?) ...[
+          const BgeGap.xs(),
+          _heldByRemoval(
+            (context, {required held}) => HeldButton(
+              buttonKey: CollectionEntryScreen.ratingHistoryKey,
+              label: l10n.collectionEntryRatingHistory,
+              outlined: true,
+              hint: entry.isLocalOnly ? l10n.ratingHistoryNotSynced : null,
+              // A game not on the server has no history there yet.
+              onPressed: held || entry.isLocalOnly
+                  ? null
+                  : () => openRatings(
+                      context,
+                      context.read<CollectionEntryBloc>().entryId,
+                    ),
+            ),
+          ),
+          if (entry.isLocalOnly)
+            // The button says it, as its hint.
+            ExcludeSemantics(
+              child: Text(
+                l10n.ratingHistoryNotSynced,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          const BgeGap.xs(),
+        ],
         if (entry.hasFavorited)
           _Field(icon: Icons.favorite, text: l10n.collectionListFavorite),
         if (entry.playAgain ?? false)

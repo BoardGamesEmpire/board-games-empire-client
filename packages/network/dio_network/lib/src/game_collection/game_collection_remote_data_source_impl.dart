@@ -19,9 +19,10 @@ import 'package:network_interface/network_interface.dart';
 ///   already done the work. Completion, not failure.
 /// - [missingRow] — a patch or an add. The row (or, for an add, the platform
 ///   game / release) genuinely does not exist for this actor. Permanent.
-/// - [codedRow] — a single-entry read, or a request to a copy route (#1134).
-///   It names a row, but which one is the body's to say, by its code: the
-///   copy, the entry, or another row the server could not find. The code is
+/// - [codedRow] — a single-entry read, or a request to a copy route or a
+///   rating route (#1134). It names a row, but which one is the body's to say,
+///   by its code: the copy, the entry, or another row the server could not
+///   find, such as a rating change or a version. The code is
 ///   required, because Nest answers an unmatched route with an enveloped 404
 ///   too, and that one carries `ROUTE_NOT_FOUND`, or none. The read needs it
 ///   because the drain settles an entry the read calls gone as removed, and
@@ -514,6 +515,201 @@ class GameCollectionRemoteDataSourceImpl
     return _singleCopy(response, action: action, family: failures);
   }
 
+  @override
+  Future<List<RatingChange>> fetchRatings(String entryId) async {
+    _checkEntryId(entryId);
+
+    const action = 'Collection ratings list';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.get<String>(
+        '$_basePath/$entryId/ratings',
+        options: _plainBody,
+        queryParameters: const {},
+      ),
+      action: action,
+      family: failures,
+    );
+    return _list(
+      response,
+      key: 'ratings',
+      action: action,
+      family: failures,
+      map: _mapRatingChange,
+    );
+  }
+
+  @override
+  Future<RatingChange> addRating(
+    String entryId, {
+    required int? rating,
+    required PartialDate occurredOn,
+    required String clientRequestId,
+  }) async {
+    _checkEntryId(entryId);
+    if (rating != null) _checkRating(rating);
+    checkClientRequestId(
+      clientRequestId,
+      maxLength: GameCollectionRemoteDataSource.maxClientRequestIdLength,
+    );
+
+    const action = 'Collection rating add';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.post<String>(
+        '$_basePath/$entryId/ratings',
+        options: _plainBody,
+        // `rating` goes even when null: the server reads null as a change
+        // that cleared the rating, and refuses a body without it.
+        data: {
+          'rating': rating,
+          'occurredOn': occurredOn.toWire(),
+          'clientRequestId': clientRequestId,
+        },
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleRatingChange(response, action: action, family: failures);
+  }
+
+  @override
+  Future<RatingChange> updateRating(
+    String entryId,
+    String ratingId, {
+    int? rating,
+    bool clearRating = false,
+    PartialDate? occurredOn,
+    bool clearDate = false,
+  }) async {
+    _checkEntryId(entryId);
+    _checkRatingId(ratingId);
+    // By name only: what the history says is the owner's.
+    if (rating != null && clearRating) {
+      throw ArgumentError.value(null, 'rating', 'is both set and cleared');
+    }
+    if (occurredOn != null && clearDate) {
+      throw ArgumentError.value(null, 'occurredOn', 'is both set and cleared');
+    }
+    if (rating != null) _checkRating(rating);
+    final body = <String, dynamic>{
+      if (rating != null || clearRating) 'rating': rating,
+      if (occurredOn != null || clearDate) 'occurredOn': occurredOn?.toWire(),
+    };
+    if (body.isEmpty) {
+      throw ArgumentError.value(
+        null,
+        'fields',
+        'at least one field must be set or cleared: the server rejects an '
+            'empty patch with a 400',
+      );
+    }
+
+    const action = 'Collection rating update';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.patch<String>(
+        '$_basePath/$entryId/ratings/$ratingId',
+        options: _plainBody,
+        data: body,
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleRatingChange(response, action: action, family: failures);
+  }
+
+  @override
+  Future<RatingChange> takeBackRating(String entryId, String ratingId) async {
+    _checkEntryId(entryId);
+    _checkRatingId(ratingId);
+
+    const action = 'Collection rating take-back';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.post<String>(
+        '$_basePath/$entryId/ratings/$ratingId/retraction',
+        options: _plainBody,
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleRatingChange(response, action: action, family: failures);
+  }
+
+  @override
+  Future<RatingChange> undoTakeBackRating(
+    String entryId,
+    String ratingId,
+  ) async {
+    _checkEntryId(entryId);
+    _checkRatingId(ratingId);
+
+    const action = 'Collection rating take-back undo';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.delete<String>(
+        '$_basePath/$entryId/ratings/$ratingId/retraction',
+        options: _plainBody,
+        queryParameters: const {},
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleRatingChange(response, action: action, family: failures);
+  }
+
+  @override
+  Future<List<RatingRevision>> fetchRatingRevisions(
+    String entryId,
+    String ratingId,
+  ) async {
+    _checkEntryId(entryId);
+    _checkRatingId(ratingId);
+
+    const action = 'Collection rating revisions';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.get<String>(
+        '$_basePath/$entryId/ratings/$ratingId/revisions',
+        options: _plainBody,
+        queryParameters: const {},
+      ),
+      action: action,
+      family: failures,
+    );
+    return _list(
+      response,
+      key: 'revisions',
+      action: action,
+      family: failures,
+      map: _mapRatingRevision,
+    );
+  }
+
+  @override
+  Future<RatingChange> restoreRatingRevision(
+    String entryId,
+    String ratingId,
+    String revisionId,
+  ) async {
+    _checkEntryId(entryId);
+    _checkRatingId(ratingId);
+    _checkRevisionId(revisionId);
+
+    const action = 'Collection rating restore';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.post<String>(
+        '$_basePath/$entryId/ratings/$ratingId/revisions/$revisionId/restore',
+        options: _plainBody,
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleRatingChange(response, action: action, family: failures);
+  }
+
   // ── Reading the answer ──────────────────────────────────────────────
 
   /// Unwraps the `{ collection }` envelope every single-entry endpoint returns
@@ -562,6 +758,28 @@ class GameCollectionRemoteDataSourceImpl
     );
   }
 
+  /// Unwraps the `{ ratingChange }` envelope the rating routes' writes return
+  /// (#1134), mapping it with [_mapRatingChange].
+  RatingChange _singleRatingChange(
+    RemoteJson response, {
+    required String action,
+    required _CollectionFailures family,
+  }) {
+    final change = response.body['ratingChange'];
+    if (change is! Map<String, dynamic>) {
+      throw GameCollectionRemotePermanentException(
+        '$action response missing a "ratingChange" object',
+        statusCode: response.status,
+      );
+    }
+    return parseRemote(
+      family,
+      () => _mapRatingChange(change),
+      action: action,
+      status: response.status,
+    );
+  }
+
   /// Unwraps the list under [key] a history route answers with (#1134),
   /// mapping each row with [map]. A missing list, or a row [map] can't read,
   /// is a 2xx this source cannot map.
@@ -598,6 +816,31 @@ class GameCollectionRemoteDataSourceImpl
     createdAt: DateTime.parse(json['createdAt'] as String),
     values: _mapCopy({...json['values'] as Map<String, dynamic>, 'id': copyId}),
   );
+
+  /// Maps a change of an entry's rating (#1134). Its id and stamp are
+  /// required, and its rating is a whole number or null, which is a change
+  /// that cleared it: one of another shape fails the row rather than reading
+  /// as cleared. A date this build can't read is unknown, as a copy's is.
+  static RatingChange _mapRatingChange(Map<String, dynamic> json) =>
+      RatingChange(
+        id: json['id'] as String,
+        createdAt: DateTime.parse(json['createdAt'] as String),
+        rating: json['rating'] as int?,
+        occurredOn: _partialDateOrNull(json['occurredOn']),
+        retractedAt: _timestampOrNull(json['retractedAt']),
+      );
+
+  /// Maps a version of a change of an entry's rating (#1134), read as the
+  /// change is. Its id, stamp and values are required.
+  static RatingRevision _mapRatingRevision(Map<String, dynamic> json) {
+    final values = json['values'] as Map<String, dynamic>;
+    return RatingRevision(
+      id: json['id'] as String,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      rating: values['rating'] as int?,
+      occurredOn: _partialDateOrNull(values['occurredOn']),
+    );
+  }
 
   /// Maps a read's row to the entry, its copies and the summary it embeds
   /// (#259, #1134).
@@ -835,7 +1078,8 @@ class GameCollectionRemoteDataSourceImpl
     }
   }
 
-  /// The same rule for a copy's version, whose id goes into the path last.
+  /// The same rule for a copy's version, or a rating change's, whose id goes
+  /// into the path last.
   void _checkRevisionId(String id) {
     if (!_wellFormedId.hasMatch(id)) {
       throw ArgumentError.value(
@@ -843,6 +1087,34 @@ class GameCollectionRemoteDataSourceImpl
         'revisionId',
         'is not a well-formed revision id, so the request could reach another '
             'route',
+      );
+    }
+  }
+
+  /// The same rule for a change of an entry's rating (#1134), whose id goes
+  /// into the path after the entry's.
+  void _checkRatingId(String id) {
+    if (!_wellFormedId.hasMatch(id)) {
+      throw ArgumentError.value(
+        id,
+        'ratingId',
+        'is not a well-formed rating change id, so the request could reach '
+            'another route',
+      );
+    }
+  }
+
+  /// A rating the server takes, [GameCollectionRemoteDataSource.minRating] to
+  /// [GameCollectionRemoteDataSource.maxRating]. Another is refused before the
+  /// request, by name: the server answers it with a 400.
+  static void _checkRating(int rating) {
+    if (rating < GameCollectionRemoteDataSource.minRating ||
+        rating > GameCollectionRemoteDataSource.maxRating) {
+      throw ArgumentError.value(
+        null,
+        'rating',
+        'must be ${GameCollectionRemoteDataSource.minRating} to '
+            '${GameCollectionRemoteDataSource.maxRating}',
       );
     }
   }

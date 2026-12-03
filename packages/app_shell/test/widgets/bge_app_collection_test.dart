@@ -1193,6 +1193,98 @@ void main() {
     });
   });
 
+  group('rating history (#1134)', () {
+    Future<void> openEntry(WidgetTester tester) async {
+      await openTheList(tester);
+      await tester.tap(find.byKey(GameCollectionListScreen.rowKey('e-1')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openHistory(WidgetTester tester) async {
+      await openEntry(tester);
+      final button = find.byKey(CollectionEntryScreen.ratingHistoryKey);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("its entry's button opens it over the entry, read through "
+        "the server's client, and Back returns to the entry", (tester) async {
+      final remote = _MockRemote();
+      when(() => remote.fetchRatings('e-1')).thenAnswer(
+        (_) async => [
+          RatingChange(
+            id: 'rc-1',
+            createdAt: DateTime.utc(2026),
+            rating: 7,
+            occurredOn: PartialDate.year(2019),
+          ),
+        ],
+      );
+      await pumpHome(tester, withSender: true, remote: remote);
+
+      await openHistory(tester);
+
+      final screen = tester.widget<RatingHistoryScreen>(
+        find.byType(RatingHistoryScreen),
+      );
+      expect(screen.entryId, 'e-1');
+      expect(find.text('7 out of 10'), findsOneWidget);
+      verify(() => remote.fetchRatings('e-1')).called(1);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(RatingHistoryScreen), findsNothing);
+      expect(find.byType(CollectionEntryScreen), findsOneWidget);
+    });
+
+    testWidgets('opens by its location, and asks whose session it is before '
+        'it reads', (tester) async {
+      final remote = _MockRemote();
+      final guard = _RecordingGuard(SessionConfirmation.notThisUser);
+      await pumpHome(
+        tester,
+        withSender: true,
+        remote: remote,
+        guard: guard,
+        userSessionScope: _UserSessionScope(onActivate: (_) {})
+          ..activeUserId = 'u1',
+      );
+      await openTheList(tester);
+
+      GoRouter.of(
+        tester.element(find.byType(GameCollectionListScreen)),
+      ).go(AppRoutes.collectionRatingsOf('e-1'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RatingHistoryScreen), findsOneWidget);
+      expect(guard.asked, ['u1']);
+      verifyNever(() => remote.fetchRatings(any()));
+      expect(find.text("Couldn't load rating history."), findsOneWidget);
+    });
+
+    testWidgets("without the server's client its route is not available, and "
+        'the entry offers none', (tester) async {
+      await pumpHome(tester, withSender: true);
+      await openEntry(tester);
+
+      expect(
+        find.byKey(CollectionEntryScreen.ratingHistoryKey),
+        findsNothing,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      GoRouter.of(
+        tester.element(find.byType(GameCollectionListScreen)),
+      ).go(AppRoutes.collectionRatingsOf('e-1'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+      expect(find.byType(RatingHistoryScreen), findsNothing);
+    });
+  });
+
   group('the picker (#709)', () {
     // A stack's picker lists the departing user's copies. It is a pop-up on
     // the root navigator, with no page of its own, so it goes with

@@ -1383,7 +1383,7 @@
   },
   "collectionHistoryOfflineKept": "You're offline, so this may not be up to date.",
   "@collectionHistoryOfflineKept": {
-    "description": "Under a list read from the server earlier, a game's past copies or a copy's earlier versions, while the device is offline. The list stays as it was last read."
+    "description": "Under a list read from the server earlier, a game's past copies, a copy's earlier versions, a game's rating history or a rating change's earlier versions, while the device is offline. The list stays as it was last read."
   },
   "collectionPastCopyPosition": "Past copy {number} of {total}",
   "@collectionPastCopyPosition": {
@@ -1614,5 +1614,293 @@
   "collectionCopyOutcomeDismiss": "Dismiss",
   "@collectionCopyOutcomeDismiss": {
     "description": "Button on the message at the foot of a copy's page, saying how a change to its history went, that puts the message away."
+  },
+  "collectionEntryRatingHistory": "Rating history",
+  "@collectionEntryRatingHistory": {
+    "description": "Button on a collection entry's page, under the entry's rating, that opens the history of the user's rating of the game (#1134): each time it changed, and when, which the user can correct."
+  },
+  "ratingHistoryTitle": "Rating history",
+  "@ratingHistoryTitle": {
+    "description": "Title of the page listing each change of the user's rating of a game in their collection, and when it happened (#1134)."
+  },
+  "ratingHistoryIntro": "Correcting this history doesn't change your current rating.",
+  "@ratingHistoryIntro": {
+    "description": "Under the game's title on the rating history page: adding, correcting or taking back a change here never changes the rating the game has now."
+  },
+  "ratingHistoryAdd": "Add an earlier rating",
+  "@ratingHistoryAdd": {
+    "description": "Button on the rating history page that opens a sheet to add a rating the user gave the game before they used the app, with the date it was given. A direct write, so it needs a connection."
+  },
+  "ratingHistoryAdding": "Adding…",
+  "@ratingHistoryAdding": {
+    "description": "Takes the place of ratingHistoryAdd while the earlier rating is on its way to the server, its sheet closed, and is read by screen readers as it starts."
+  },
+  "ratingHistoryLoading": "Loading rating history…",
+  "@ratingHistoryLoading": {
+    "description": "Shown, and read by screen readers, while the history of the user's rating of a game is read from the server."
+  },
+  "ratingHistoryNone": "No changes yet. Each time your rating changes, the change is kept here.",
+  "@ratingHistoryNone": {
+    "description": "On the rating history page when the user's rating of the game has never been set or changed."
+  },
+  "ratingHistoryNotSynced": "Rating history appears once this game has synced.",
+  "@ratingHistoryNotSynced": {
+    "description": "Said when the game was added on this device and the server doesn't have it yet, so it has no rating history to read: on the rating history page, under the entry page's Rating history button, and as that button's hint while it is unavailable. It is read once the game has synced, which the app does on its own."
+  },
+  "ratingHistoryOffline": "You're offline. Rating history loads once you're back online.",
+  "@ratingHistoryOffline": {
+    "description": "On the rating history page while the device is offline and the history was never read. It is read once the connection is back."
+  },
+  "ratingHistoryFailed": "Couldn't load rating history.",
+  "@ratingHistoryFailed": {
+    "description": "On the rating history page when reading the history from the server failed. A button to try again follows it."
+  },
+  "ratingHistoryRetry": "Try again",
+  "@ratingHistoryRetry": {
+    "description": "Button under ratingHistoryFailed that reads the rating history from the server again."
+  },
+  "ratingHistoryBusy": "Another change to this history is on its way.",
+  "@ratingHistoryBusy": {
+    "description": "Said by a screen reader as the hint of a rating history page's buttons that are unavailable while another of its changes is on its way to the server."
+  },
+  "ratingChangePosition": "Change {number} of {total}",
+  "@ratingChangePosition": {
+    "description": "What a screen reader says first for one change of the user's rating in the rating history, so that each row's name is its own. The changes are listed oldest first, those with no known date before the rest.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      },
+      "total": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "ratingChangeRated": "{rating} out of 10",
+  "@ratingChangeRated": {
+    "description": "What one change of the rating set it to, in the rating history, its earlier versions and the menu of the sheet that adds or corrects one, for example \"7 out of 10\".",
+    "placeholders": {
+      "rating": {
+        "type": "int",
+        "example": "7"
+      }
+    }
+  },
+  "ratingChangeCleared": "Rating cleared",
+  "@ratingChangeCleared": {
+    "description": "A change in the rating history, or one of its earlier versions, that removed the rating: the game had none from then on. Also the choice for that in the sheet that adds or corrects a change."
+  },
+  "ratingChangeDateUnknown": "Date unknown",
+  "@ratingChangeDateUnknown": {
+    "description": "A change in the rating history, or one of its earlier versions, whose date isn't known."
+  },
+  "ratingChangeTakenBack": "Taken back",
+  "@ratingChangeTakenBack": {
+    "description": "Said of a change in the rating history the user took back, saying it never happened. It is still listed, so the take-back can be undone, and it can't be corrected meanwhile."
+  },
+  "ratingChangeEdit": "Edit",
+  "@ratingChangeEdit": {
+    "description": "Button on a change in the rating history that opens a sheet to correct its rating or its date. A direct write, so it needs a connection."
+  },
+  "ratingChangeSaving": "Saving…",
+  "@ratingChangeSaving": {
+    "description": "Takes the place of ratingChangeEdit while a correction of that change is on its way to the server, its sheet closed, and is read by screen readers as it starts."
+  },
+  "ratingChangeTakeBack": "Take back",
+  "@ratingChangeTakeBack": {
+    "description": "Button on a change in the rating history that takes it back: the user says it never happened, as for one recorded by mistake. It stays listed, and can be undone."
+  },
+  "ratingChangeTakingBack": "Taking it back…",
+  "@ratingChangeTakingBack": {
+    "description": "Takes the place of ratingChangeTakeBack while the take-back is on its way to the server, and is read by screen readers as it starts."
+  },
+  "ratingChangeUndoTakeBack": "Undo taking it back",
+  "@ratingChangeUndoTakeBack": {
+    "description": "Button on a change in the rating history the user took back (ratingChangeTakeBack): the change counts again."
+  },
+  "ratingChangeUndoing": "Undoing…",
+  "@ratingChangeUndoing": {
+    "description": "Takes the place of ratingChangeUndoTakeBack while the undo is on its way to the server, and is read by screen readers as it starts."
+  },
+  "ratingChangeVersions": "Earlier versions",
+  "@ratingChangeVersions": {
+    "description": "Button on a change in the rating history that shows, or hides, what it said before each of the user's corrections, under it. Screen readers say whether they are shown."
+  },
+  "ratingChangeEditTakenBack": "Undo taking this change back to correct it.",
+  "@ratingChangeEditTakenBack": {
+    "description": "Said by a screen reader as the hint of a taken-back change's Edit (ratingChangeEdit), which is unavailable: a change taken back takes no correction until the take-back is undone (ratingChangeUndoTakeBack)."
+  },
+  "ratingVersionsTakenBack": "Undo taking this change back to restore a version.",
+  "@ratingVersionsTakenBack": {
+    "description": "Above the earlier versions of a change in the rating history the user took back: they can be read, and restored only once the take-back is undone. Also the hint of each version's restore meanwhile."
+  },
+  "ratingVersionsLoading": "Loading earlier versions…",
+  "@ratingVersionsLoading": {
+    "description": "Shown, and read by screen readers, while a rating change's earlier versions are read from the server."
+  },
+  "ratingVersionsNone": "No earlier versions. Each correction of this change keeps what it said before here.",
+  "@ratingVersionsNone": {
+    "description": "Under a change in the rating history, when its earlier versions are shown and it was never corrected."
+  },
+  "ratingVersionsFailed": "Couldn't load earlier versions.",
+  "@ratingVersionsFailed": {
+    "description": "Under a change in the rating history when reading its earlier versions from the server failed. A button to try again follows it."
+  },
+  "ratingVersionsRetry": "Try again",
+  "@ratingVersionsRetry": {
+    "description": "Button under ratingVersionsFailed that reads the rating change's earlier versions again."
+  },
+  "ratingVersionsOffline": "You're offline. Earlier versions load once you're back online.",
+  "@ratingVersionsOffline": {
+    "description": "Under a change in the rating history while the device is offline and its earlier versions were never read."
+  },
+  "ratingVersionPosition": "Version {number} of {total}",
+  "@ratingVersionPosition": {
+    "description": "Names one of a rating change's earlier versions, newest first, so that each is its own to a screen reader and on screen.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "1"
+      },
+      "total": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "ratingVersionRestore": "Restore version {number}",
+  "@ratingVersionRestore": {
+    "description": "Button on one of a rating change's earlier versions that writes its rating and date back to the change, naming the version by its place among them (ratingVersionPosition), newest first. What the change says now is kept as a version of its own, so it can be undone the same way. Shown and read alike, so a voice control user can say what they see.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "ratingVersionRestoring": "Restoring…",
+  "@ratingVersionRestoring": {
+    "description": "Takes the place of ratingVersionRestore while the restore is on its way to the server, and is read by screen readers as it starts."
+  },
+  "ratingAddedDone": "Earlier rating added.",
+  "@ratingAddedDone": {
+    "description": "Says an earlier rating (ratingHistoryAdd) was added, at the foot of the rating history page."
+  },
+  "ratingSavedDone": "Change saved.",
+  "@ratingSavedDone": {
+    "description": "Says a correction of a change in the rating history (ratingChangeEdit) landed, at the foot of the rating history page."
+  },
+  "ratingTakenBackDone": "Taken back. This change no longer counts.",
+  "@ratingTakenBackDone": {
+    "description": "Says a take-back (ratingChangeTakeBack) landed, at the foot of the rating history page. Also said for one the server had already taken back."
+  },
+  "ratingTakeBackUndoneDone": "Undone. This change counts again.",
+  "@ratingTakeBackUndoneDone": {
+    "description": "Says an undo (ratingChangeUndoTakeBack) landed, at the foot of the rating history page."
+  },
+  "ratingRestoredDone": "Version restored.",
+  "@ratingRestoredDone": {
+    "description": "Says a restore (ratingVersionRestore) landed, at the foot of the rating history page."
+  },
+  "ratingChangeGone": "That change was taken back, or is no longer there. The history has been read again.",
+  "@ratingChangeGone": {
+    "description": "Why a correction of a change in the rating history was refused: the server no longer has the change, or it was taken back meanwhile, as on another device. The history was read again from the server."
+  },
+  "ratingVersionGone": "That version is no longer there. Its list has been read again.",
+  "@ratingVersionGone": {
+    "description": "Why a restore of a rating change's earlier version was refused: the version was gone from the server, or it couldn't be read back. The change's earlier versions were read again."
+  },
+  "ratingVersionDateInFuture": "That version's date hasn't come yet, so it can't be restored.",
+  "@ratingVersionDateInFuture": {
+    "description": "Why a restore of a rating change's earlier version was refused: its date is a day that hasn't begun anywhere on Earth yet, which the server never takes."
+  },
+  "ratingEntryGone": "The server no longer has this game in your collection.",
+  "@ratingEntryGone": {
+    "description": "Why a change to the rating history was refused, or the history couldn't be read: the game was removed from the collection, as on another device."
+  },
+  "ratingNotAllowed": "You aren't allowed to make this change.",
+  "@ratingNotAllowed": {
+    "description": "Why the server refused a change to the rating history: the user may not change this game in their collection. Sending it again won't change that."
+  },
+  "ratingRejected": "The server didn't take this change.",
+  "@ratingRejected": {
+    "description": "Why a change to the rating history was refused for a reason no other message names. Sending it again won't change that."
+  },
+  "ratingFailed": "Couldn't confirm the change. Check your connection and try again.",
+  "@ratingFailed": {
+    "description": "Why a change to the rating history may not have landed: there was no answer from the server, or no usable one."
+  },
+  "ratingOutcomeDismiss": "Dismiss",
+  "@ratingOutcomeDismiss": {
+    "description": "Button on the message at the foot of the rating history page, saying how a change to the history went, that puts the message away."
+  },
+  "ratingSheetAddTitle": "Add an earlier rating",
+  "@ratingSheetAddTitle": {
+    "description": "Title of the sheet that adds a rating the user gave the game before they used the app, with the date it was given."
+  },
+  "ratingSheetAddIntro": "A rating you gave before. It won't change your current rating.",
+  "@ratingSheetAddIntro": {
+    "description": "Under ratingSheetAddTitle: what an earlier rating is, and that adding one leaves the game's rating now as it is."
+  },
+  "ratingSheetEditTitle": "Correct this change",
+  "@ratingSheetEditTitle": {
+    "description": "Title of the sheet that corrects one change in the rating history: what the rating became, or when."
+  },
+  "ratingSheetEditIntro": "Your current rating won't change.",
+  "@ratingSheetEditIntro": {
+    "description": "Under ratingSheetEditTitle: a correction of the history leaves the game's rating now as it is."
+  },
+  "ratingSheetRatingLabel": "Rating then",
+  "@ratingSheetRatingLabel": {
+    "description": "Label of the menu, in the sheet that adds or corrects a change in the rating history, of what the rating became: 1 to 10, or ratingChangeCleared."
+  },
+  "ratingSheetRatingHint": "Choose one",
+  "@ratingSheetRatingHint": {
+    "description": "Shown in the rating menu of the sheet that adds an earlier rating, until a rating is chosen."
+  },
+  "ratingSheetRatingRequired": "Choose a rating, or that it was cleared.",
+  "@ratingSheetRatingRequired": {
+    "description": "Error under the rating menu of the sheet that adds an earlier rating, when the user saves without choosing one."
+  },
+  "ratingSheetDateLabel": "When it changed",
+  "@ratingSheetDateLabel": {
+    "description": "Label of the menu that says how exactly the date of a change in the rating history is known: copyDateYear, copyDateMonth or copyDateDay, and, when correcting one, copyDateUnknown. The parts it names are asked for under it."
+  },
+  "ratingSheetDateYearLabel": "Year it changed",
+  "@ratingSheetDateYearLabel": {
+    "description": "Label of the field for the year of a change in the rating history."
+  },
+  "ratingSheetDateMonthLabel": "Month it changed",
+  "@ratingSheetDateMonthLabel": {
+    "description": "Label of the menu for the month of a change in the rating history."
+  },
+  "ratingSheetDateDayLabel": "Day it changed",
+  "@ratingSheetDateDayLabel": {
+    "description": "Label of the field for the day of the month of a change in the rating history."
+  },
+  "ratingSheetAddSubmit": "Add",
+  "@ratingSheetAddSubmit": {
+    "description": "Label of the submit button of the sheet that adds an earlier rating."
+  },
+  "ratingSheetAdding": "Adding…",
+  "@ratingSheetAdding": {
+    "description": "Replaces ratingSheetAddSubmit while the earlier rating is on its way to the server, and is the busy button's accessible name meanwhile."
+  },
+  "ratingSheetSave": "Save",
+  "@ratingSheetSave": {
+    "description": "Label of the submit button of the sheet that corrects a change in the rating history."
+  },
+  "ratingSheetSaving": "Saving…",
+  "@ratingSheetSaving": {
+    "description": "Replaces ratingSheetSave while the correction is on its way to the server, and is the busy button's accessible name meanwhile."
+  },
+  "ratingSheetAddFailedTitle": "Couldn't add the rating",
+  "@ratingSheetAddFailedTitle": {
+    "description": "Heading of the banner above the add sheet's button when adding an earlier rating failed. The sheet stays open with what the user entered."
+  },
+  "ratingSheetSaveFailedTitle": "Couldn't save the change",
+  "@ratingSheetSaveFailedTitle": {
+    "description": "Heading of the banner above the correction sheet's button when correcting a change in the rating history failed. The sheet stays open with what the user entered."
   }
 }

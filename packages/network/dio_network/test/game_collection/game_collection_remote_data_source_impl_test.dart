@@ -3001,6 +3001,599 @@ void main() {
     });
   });
 
+  group("a rating's history (#1134)", () {
+    /// A coded refusal, as the backend writes one.
+    Map<String, dynamic> coded(int status, String code) => {
+      'statusCode': status,
+      'message': 'errors.game_collection.refused',
+      'error': _reasonPhrase[status] ?? 'Error',
+      'code': code,
+    };
+
+    DioException refusal(int status, String code) => _dioError(
+      DioExceptionType.badResponse,
+      status: status,
+      body: coded(status, code),
+    );
+
+    /// A rating change as the entry's owner reads it (backend
+    /// `CollectionRatingChangeDto`).
+    Map<String, dynamic> changeJson({
+      String id = 'rc_1',
+      Object? rating = 7,
+      Object? occurredOn = '2019-03',
+      Object? retractedAt,
+      Object? createdAt = '2026-01-15T10:30:00.000Z',
+    }) => {
+      'id': id,
+      'rating': rating,
+      'occurredOn': occurredOn,
+      'retractedAt': retractedAt,
+      'createdAt': createdAt,
+    };
+
+    Map<String, dynamic> capturedPostBody() =>
+        verify(
+              () => mockDio.post<String>(
+                any(),
+                options: any(named: 'options'),
+                data: captureAny(named: 'data'),
+              ),
+            ).captured.single
+            as Map<String, dynamic>;
+
+    Map<String, dynamic> capturedPatchBody() =>
+        verify(
+              () => mockDio.patch<String>(
+                any(),
+                options: any(named: 'options'),
+                data: captureAny(named: 'data'),
+              ),
+            ).captured.single
+            as Map<String, dynamic>;
+
+    group('fetchRatings', () {
+      test(
+        "reads every change, taken back too, in the server's order",
+        () async {
+          stubGet(
+            _resp({
+              'ratings': [
+                changeJson(id: 'undated', occurredOn: null, rating: 5),
+                changeJson(id: 'cleared', rating: null, occurredOn: '2019'),
+                changeJson(
+                  id: 'never',
+                  occurredOn: '2020-06-02',
+                  retractedAt: '2026-04-01T08:00:00.000Z',
+                ),
+              ],
+            }),
+          );
+
+          final changes = await remote.fetchRatings('gc_1');
+
+          verify(
+            () => mockDio.get<String>(
+              '$_path/gc_1/ratings',
+              options: any(named: 'options'),
+              queryParameters: any(named: 'queryParameters'),
+            ),
+          ).called(1);
+          expect(changes.map((change) => change.id), [
+            'undated',
+            'cleared',
+            'never',
+          ]);
+          final [undated, cleared, never] = changes;
+          expect(undated.rating, 5);
+          expect(undated.occurredOn, isNull);
+          expect(undated.createdAt, DateTime.utc(2026, 1, 15, 10, 30));
+          expect(cleared.rating, isNull);
+          expect(cleared.cleared, isTrue);
+          expect(cleared.occurredOn, PartialDate.year(2019));
+          expect(never.occurredOn, PartialDate.day(2020, 6, 2));
+          expect(never.retractedAt, DateTime.utc(2026, 4, 1, 8));
+          expect(never.isTakenBack, isTrue);
+        },
+      );
+
+      test('a date this build cannot read reads as unknown', () async {
+        stubGet(
+          _resp({
+            'ratings': [changeJson(occurredOn: '2019-W12')],
+          }),
+        );
+
+        final [change] = await remote.fetchRatings('gc_1');
+
+        expect(change.occurredOn, isNull);
+        expect(change.rating, 7);
+      });
+
+      test('a change with no id is permanent', () {
+        stubGet(
+          _resp({
+            'ratings': [
+              {'rating': 7, 'createdAt': '2026-01-15T10:30:00.000Z'},
+            ],
+          }),
+        );
+
+        expect(
+          () => remote.fetchRatings('gc_1'),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+
+      test('a 2xx with no ratings list is permanent', () {
+        stubGet(_resp({'message': 'ok'}));
+
+        expect(
+          () => remote.fetchRatings('gc_1'),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+
+      test('an entry the server has not is not found', () {
+        stubGetThrows(refusal(404, 'COLLECTION_ENTRY_NOT_FOUND'));
+
+        expect(
+          () => remote.fetchRatings('gc_1'),
+          throwsA(isA<GameCollectionNotFoundException>()),
+        );
+      });
+
+      test('a connection fault is transient', () {
+        stubGetThrows(_dioError(DioExceptionType.connectionError));
+
+        expect(
+          () => remote.fetchRatings('gc_1'),
+          throwsA(isA<GameCollectionRemoteTransientException>()),
+        );
+      });
+    });
+
+    group('addRating', () {
+      test(
+        'posts the rating, its date and the key, and answers the change',
+        () async {
+          stubPost(
+            _resp({
+              'ratingChange': changeJson(id: 'rc_new'),
+              'message': 'ok',
+            }, statusCode: 201),
+          );
+
+          final change = await remote.addRating(
+            'gc_1',
+            rating: 7,
+            occurredOn: PartialDate.month(2019, 3),
+            clientRequestId: 'key_1',
+          );
+
+          expect(
+            verify(
+              () => mockDio.post<String>(
+                '$_path/gc_1/ratings',
+                options: any(named: 'options'),
+                data: captureAny(named: 'data'),
+              ),
+            ).captured.single,
+            equals({
+              'rating': 7,
+              'occurredOn': '2019-03',
+              'clientRequestId': 'key_1',
+            }),
+          );
+          expect(change.id, 'rc_new');
+          expect(change.rating, 7);
+        },
+      );
+
+      test('a cleared rating is sent as null, not left out', () async {
+        stubPost(
+          _resp({
+            'ratingChange': changeJson(rating: null),
+          }, statusCode: 201),
+        );
+
+        final change = await remote.addRating(
+          'gc_1',
+          rating: null,
+          occurredOn: PartialDate.year(2019),
+          clientRequestId: 'key_1',
+        );
+
+        final body = capturedPostBody();
+        expect(body.containsKey('rating'), isTrue);
+        expect(body['rating'], isNull);
+        expect(body['occurredOn'], '2019');
+        expect(change.cleared, isTrue);
+      });
+
+      test('a date that has begun nowhere yet is refused by its code', () {
+        stubPostThrows(refusal(400, 'COLLECTION_DATE_IN_FUTURE'));
+
+        expect(
+          () => remote.addRating(
+            'gc_1',
+            rating: 7,
+            occurredOn: PartialDate.year(2019),
+            clientRequestId: 'key_1',
+          ),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.dateInFuture,
+            ),
+          ),
+        );
+      });
+
+      test('a 2xx with no change in it is permanent', () {
+        stubPost(_resp({'message': 'ok'}, statusCode: 201));
+
+        expect(
+          () => remote.addRating(
+            'gc_1',
+            rating: 7,
+            occurredOn: PartialDate.year(2019),
+            clientRequestId: 'key_1',
+          ),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+
+      test('a key or a rating the server would refuse is rejected before '
+          'the request', () {
+        for (final key in ['', '   ', 'k' * 129]) {
+          expect(
+            () => remote.addRating(
+              'gc_1',
+              rating: 7,
+              occurredOn: PartialDate.year(2019),
+              clientRequestId: key,
+            ),
+            throwsArgumentError,
+            reason: 'key of ${key.length} characters',
+          );
+        }
+        for (final rating in [0, 11]) {
+          expect(
+            () => remote.addRating(
+              'gc_1',
+              rating: rating,
+              occurredOn: PartialDate.year(2019),
+              clientRequestId: 'key_1',
+            ),
+            throwsArgumentError,
+            reason: 'rating $rating',
+          );
+        }
+        verifyZeroInteractions(mockDio);
+      });
+    });
+
+    group('updateRating', () {
+      test(
+        'patches the change it names with what is set, and answers it',
+        () async {
+          stubPatch(
+            _resp({
+              'ratingChange': changeJson(rating: 9),
+              'message': 'ok',
+            }),
+          );
+
+          final change = await remote.updateRating('gc_1', 'rc_1', rating: 9);
+
+          expect(
+            verify(
+              () => mockDio.patch<String>(
+                '$_path/gc_1/ratings/rc_1',
+                options: any(named: 'options'),
+                data: captureAny(named: 'data'),
+              ),
+            ).captured.single,
+            equals({'rating': 9}),
+          );
+          expect(change.rating, 9);
+        },
+      );
+
+      test('a date is sent at its own precision', () async {
+        stubPatch(_resp({'ratingChange': changeJson()}));
+
+        await remote.updateRating(
+          'gc_1',
+          'rc_1',
+          occurredOn: PartialDate.day(2019, 3, 2),
+        );
+
+        expect(capturedPatchBody(), equals({'occurredOn': '2019-03-02'}));
+      });
+
+      test('a cleared rating and an unknown date are sent as null', () async {
+        stubPatch(_resp({'ratingChange': changeJson(rating: null)}));
+
+        await remote.updateRating(
+          'gc_1',
+          'rc_1',
+          clearRating: true,
+          clearDate: true,
+        );
+
+        expect(
+          capturedPatchBody(),
+          equals({'rating': null, 'occurredOn': null}),
+        );
+      });
+
+      test('nothing to change, or a field both set and cleared, is rejected '
+          'before the request', () {
+        expect(() => remote.updateRating('gc_1', 'rc_1'), throwsArgumentError);
+        expect(
+          () => remote.updateRating(
+            'gc_1',
+            'rc_1',
+            rating: 7,
+            clearRating: true,
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => remote.updateRating(
+            'gc_1',
+            'rc_1',
+            occurredOn: PartialDate.year(2019),
+            clearDate: true,
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => remote.updateRating('gc_1', 'rc_1', rating: 11),
+          throwsArgumentError,
+        );
+        verifyZeroInteractions(mockDio);
+      });
+
+      test('a change the entry has not, or one taken back, is refused by its '
+          'code', () {
+        stubPatchThrows(refusal(404, 'COLLECTION_RATING_CHANGE_NOT_FOUND'));
+
+        expect(
+          () => remote.updateRating('gc_1', 'rc_1', rating: 7),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.ratingChangeNotFound,
+            ),
+          ),
+        );
+      });
+    });
+
+    group('takeBackRating', () {
+      test(
+        "posts to the change's retraction, and answers it taken back",
+        () async {
+          stubPost(
+            _resp({
+              'ratingChange': changeJson(
+                retractedAt: '2026-04-01T08:00:00.000Z',
+              ),
+              'message': 'ok',
+            }),
+          );
+
+          final change = await remote.takeBackRating('gc_1', 'rc_1');
+
+          verify(
+            () => mockDio.post<String>(
+              '$_path/gc_1/ratings/rc_1/retraction',
+              options: any(named: 'options'),
+              data: any(named: 'data'),
+            ),
+          ).called(1);
+          expect(change.isTakenBack, isTrue);
+        },
+      );
+
+      test('a change the entry has not is refused by its code', () {
+        stubPostThrows(refusal(404, 'COLLECTION_RATING_CHANGE_NOT_FOUND'));
+
+        expect(
+          () => remote.takeBackRating('gc_1', 'rc_1'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.ratingChangeNotFound,
+            ),
+          ),
+        );
+      });
+    });
+
+    group('undoTakeBackRating', () {
+      test("deletes the change's retraction, and answers it", () async {
+        stubDelete(_resp({'ratingChange': changeJson(), 'message': 'ok'}));
+
+        final change = await remote.undoTakeBackRating('gc_1', 'rc_1');
+
+        verify(
+          () => mockDio.delete<String>(
+            '$_path/gc_1/ratings/rc_1/retraction',
+            options: any(named: 'options'),
+            queryParameters: any(named: 'queryParameters'),
+          ),
+        ).called(1);
+        expect(change.isTakenBack, isFalse);
+      });
+    });
+
+    group('fetchRatingRevisions', () {
+      test('reads each version, newest first', () async {
+        stubGet(
+          _resp({
+            'revisions': [
+              {
+                'id': 'rr_2',
+                'createdAt': '2026-05-02T10:00:00.000Z',
+                'values': {'rating': null, 'occurredOn': null},
+              },
+              {
+                'id': 'rr_1',
+                'createdAt': '2026-04-02T10:00:00.000Z',
+                'values': {'rating': 6, 'occurredOn': '2018-11'},
+              },
+            ],
+          }),
+        );
+
+        final revisions = await remote.fetchRatingRevisions('gc_1', 'rc_1');
+
+        verify(
+          () => mockDio.get<String>(
+            '$_path/gc_1/ratings/rc_1/revisions',
+            options: any(named: 'options'),
+            queryParameters: any(named: 'queryParameters'),
+          ),
+        ).called(1);
+        expect(revisions, [
+          RatingRevision(id: 'rr_2', createdAt: DateTime.utc(2026, 5, 2, 10)),
+          RatingRevision(
+            id: 'rr_1',
+            createdAt: DateTime.utc(2026, 4, 2, 10),
+            rating: 6,
+            occurredOn: PartialDate.month(2018, 11),
+          ),
+        ]);
+      });
+
+      test('a version with no id is permanent', () {
+        stubGet(
+          _resp({
+            'revisions': [
+              {
+                'createdAt': '2026-05-02T10:00:00.000Z',
+                'values': {'rating': 6, 'occurredOn': null},
+              },
+            ],
+          }),
+        );
+
+        expect(
+          () => remote.fetchRatingRevisions('gc_1', 'rc_1'),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+    });
+
+    group('restoreRatingRevision', () {
+      test("posts to the version's restore, and answers the change", () async {
+        stubPost(
+          _resp({
+            'ratingChange': changeJson(rating: 6, occurredOn: '2018-11'),
+            'message': 'ok',
+          }),
+        );
+
+        final change = await remote.restoreRatingRevision(
+          'gc_1',
+          'rc_1',
+          'rr_1',
+        );
+
+        verify(
+          () => mockDio.post<String>(
+            '$_path/gc_1/ratings/rc_1/revisions/rr_1/restore',
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        ).called(1);
+        expect(change.rating, 6);
+        expect(change.occurredOn, PartialDate.month(2018, 11));
+      });
+
+      test('a version the change has not is refused by its code', () {
+        stubPostThrows(refusal(404, 'COLLECTION_REVISION_NOT_FOUND'));
+
+        expect(
+          () => remote.restoreRatingRevision('gc_1', 'rc_1', 'rr_1'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.revisionNotFound,
+            ),
+          ),
+        );
+      });
+
+      test("the server's 403 is a refusal, never retried", () {
+        stubPostThrows(_dioError(DioExceptionType.badResponse, status: 403));
+
+        expect(
+          () => remote.restoreRatingRevision('gc_1', 'rc_1', 'rr_1'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>()
+                .having((e) => e.statusCode, 'statusCode', 403)
+                .having((e) => e.isRetryable, 'isRetryable', isFalse),
+          ),
+        );
+      });
+    });
+
+    group('an id that is not one path segment throws before the request', () {
+      for (final id in ['', 'gc/1', 'gc 1', '../gc', 'gc?x=1']) {
+        test('${id.isEmpty ? '(empty)' : id}, as any id of the route', () {
+          expect(() => remote.fetchRatings(id), throwsArgumentError);
+          expect(
+            () => remote.addRating(
+              id,
+              rating: 7,
+              occurredOn: PartialDate.year(2019),
+              clientRequestId: 'key_1',
+            ),
+            throwsArgumentError,
+          );
+          for (final (entryId, ratingId) in [(id, 'rc_1'), ('gc_1', id)]) {
+            expect(
+              () => remote.updateRating(entryId, ratingId, rating: 7),
+              throwsArgumentError,
+            );
+            expect(
+              () => remote.takeBackRating(entryId, ratingId),
+              throwsArgumentError,
+            );
+            expect(
+              () => remote.undoTakeBackRating(entryId, ratingId),
+              throwsArgumentError,
+            );
+            expect(
+              () => remote.fetchRatingRevisions(entryId, ratingId),
+              throwsArgumentError,
+            );
+          }
+          for (final (entryId, ratingId, revisionId) in [
+            (id, 'rc_1', 'rr_1'),
+            ('gc_1', id, 'rr_1'),
+            ('gc_1', 'rc_1', id),
+          ]) {
+            expect(
+              () => remote.restoreRatingRevision(entryId, ratingId, revisionId),
+              throwsArgumentError,
+            );
+          }
+          verifyZeroInteractions(mockDio);
+        });
+      }
+    });
+  });
+
   group('an entry id that could reach another route is rejected before the '
       'request (#121)', () {
     // Empty, a second segment, a space, a parent segment, a query: each

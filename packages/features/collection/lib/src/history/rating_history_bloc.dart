@@ -1,0 +1,473 @@
+import 'dart:async';
+
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:game_collection/src/history/rating_corrections.dart';
+import 'package:game_collection/src/history/rating_history_event.dart';
+import 'package:game_collection/src/history/rating_history_state.dart';
+import 'package:interfaces/repositories.dart';
+import 'package:models/domain.dart';
+import 'package:observability/observability.dart';
+
+/// Drives a rating history page (#1134): the history of an entry's rating as
+/// the server has it, and its owner's corrections to it, through
+/// [RatingCorrections].
+///
+/// ## The entry
+///
+/// It watches the entry in this device's store
+/// ([GameCollectionRepository.watchCollectionListItem]) for the game's title
+/// and for whether the server has the entry yet. One that is this device's
+/// alone ([RatingHistoryRead.notSynced]) has no history there, and nothing is
+/// asked. Once it has synced it has moved to the server's id
+/// ([GameCollectionRepository.reconciledCollectionEntryId], #693), which is
+/// watched and read from then on. An entry the store doesn't hold, as on a
+/// reload before the collection has been read, is the server's to say.
+///
+/// The store is only watched. Correcting the history never changes the
+/// entry's current rating, so nothing here writes the entry, merges it or
+/// reads it again.
+///
+/// ## Reading
+///
+/// Once the entry is known and the page is online, and never paged
+/// (backend#1591). Offline, nothing is asked; the first read, or one that
+/// failed, runs once the page is back online. A read that fails keeps what was
+/// read, and says why ([RatingHistoryState.readFailure]). A read asked while
+/// one runs starts once that ends, so one asked after a write isn't lost to an
+/// older one. A read answered from before a write that landed meanwhile is set
+/// aside and read again, so it never undoes on screen what the write showed.
+/// The list keeps the server's order: those with no known date first, then
+/// oldest first.
+///
+/// ## A write
+///
+/// One at a time: a write asked while one runs is dropped, so two presses send
+/// one request. A state guard, not `droppable()`, since every write shares
+/// it. Its end is [RatingHistoryState.outcome], numbered so one like the last
+/// is news. What follows each one:
+///
+/// - An add's change is listed at once, and the history read again for its
+///   place: its date decides where it goes. A repeat under the add's key is
+///   answered with the change the key made, which is listed once.
+/// - A correction sends what differs from the change it opened on, and what
+///   an earlier attempt from the same sheet sent without an answer
+///   ([RatingChangeEdited.resend]). One that differs in nothing sends nothing,
+///   and its outcome says so ([RatingHistoryOutcome.changed]). One that lands
+///   reads the history again, as its date may move it, and its versions where
+///   they are shown, as it kept one.
+/// - A take-back, or its undo, shows the change as its answer has it. Its
+///   versions stay shown: they can be read, though not restored, while it is
+///   taken back.
+/// - A restore reads the history and the versions again.
+/// - `COLLECTION_RATING_CHANGE_NOT_FOUND` reads the history again, and
+///   `COLLECTION_REVISION_NOT_FOUND` the versions.
+///
+/// Once the bloc is closed, a late answer changes nothing. The write itself
+/// has landed on the server, or not, whatever became of the page.
+///
+/// ## Earlier versions
+///
+/// Those of one change at a time, read as they are shown, and kept on a
+/// failed read as the history is. They go when their change goes from the
+/// history. A change taken back keeps them: the server reads them, and the
+/// page says they take no restore until the take-back is undone.
+///
+/// Nothing here logs what the history says: a failure is logged by its type.
+class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
+  RatingHistoryBloc({
+    required this._repository,
+    required this._corrections,
+    required String entryId,
+    BgeLogger? logger,
+  }) : _logger = logger ?? BgeLogger('bge.collection.history'),
+       super(RatingHistoryState(entryId: entryId)) {
+    on<RatingHistoryEntryChanged>(_onEntry);
+    on<RatingHistoryConnectivityChanged>(_onConnectivity);
+    on<RatingHistoryRequested>((_, emit) => _read(emit));
+    on<RatingChangeAdded>(_onAdded);
+    on<RatingChangeEdited>(_onEdited);
+    on<RatingChangeTakenBack>(_onTakenBack);
+    on<RatingChangeTakeBackUndone>(_onUndone);
+    on<RatingVersionRestored>(_onRestored);
+    on<RatingVersionsToggled>(_onVersionsToggled);
+    on<RatingVersionsRequested>((_, emit) => _readVersions(emit));
+    on<RatingHistoryOutcomeDismissed>(_onDismissed);
+    _watch(entryId);
+  }
+
+  final GameCollectionRepository _repository;
+  final RatingCorrections _corrections;
+  final BgeLogger _logger;
+
+  StreamSubscription<GameCollectionListItem?>? _entry;
+  int _outcomes = 0;
+
+  /// Whether a read of the history is under way, and whether another was
+  /// asked for meanwhile.
+  bool _reading = false;
+  bool _readAgain = false;
+
+  /// How many writes have landed: a read started before the latest one may
+  /// have been answered from before it.
+  int _landed = 0;
+
+  /// The change whose versions were asked for while a read of them ran.
+  String? _versionsAgain;
+
+  void _watch(String entryId) {
+    unawaited(_entry?.cancel());
+    _entry = _repository.watchCollectionListItem(entryId).listen(
+      (item) {
+        if (!isClosed) add(RatingHistoryEntryChanged(item));
+      },
+      onError: (Object error, StackTrace stackTrace) =>
+          _warn('Watching the entry failed', error, stackTrace),
+    );
+  }
+
+  Future<void> _onEntry(
+    RatingHistoryEntryChanged event,
+    Emitter<RatingHistoryState> emit,
+  ) async {
+    final item = event.item;
+    if (item == null) {
+      final moved = _repository.reconciledCollectionEntryId(state.entryId);
+      if (moved != null && moved != state.entryId) {
+        emit(state.copyWith(entryId: moved));
+        _watch(moved);
+        return;
+      }
+      // Not in the store: the server knows whether it has the entry.
+      emit(state.copyWith(entryKnown: true, localOnly: false));
+    } else {
+      final localOnly = item.entry.isLocalOnly;
+      emit(
+        state.copyWith(
+          title: item.title,
+          entryKnown: true,
+          localOnly: localOnly,
+          read: localOnly
+              ? RatingHistoryRead.notSynced
+              : state.read == RatingHistoryRead.notSynced
+              ? RatingHistoryRead.unread
+              : null,
+        ),
+      );
+    }
+    if (state.read == RatingHistoryRead.unread) await _read(emit);
+  }
+
+  Future<void> _onConnectivity(
+    RatingHistoryConnectivityChanged event,
+    Emitter<RatingHistoryState> emit,
+  ) async {
+    emit(state.copyWith(offline: event.offline));
+    if (event.offline) return;
+    final read = state.read;
+    final versions = state.versions?.read;
+    await Future.wait([
+      if (read == RatingHistoryRead.unread || read == RatingHistoryRead.failed)
+        _read(emit),
+      if (versions == RatingVersionsRead.unread ||
+          versions == RatingVersionsRead.failed)
+        _readVersions(emit),
+    ]);
+  }
+
+  /// Reads the history, where it can be read: the entry is known and on the
+  /// server, and the page is online.
+  Future<void> _read(Emitter<RatingHistoryState> emit) async {
+    if (!state.entryKnown || state.localOnly || state.offline != false) return;
+    if (_reading) {
+      _readAgain = true;
+      return;
+    }
+    _reading = true;
+    emit(state.copyWith(read: RatingHistoryRead.reading));
+    do {
+      _readAgain = false;
+      final since = _landed;
+      try {
+        final changes = await _corrections.changesOf(state.entryId);
+        if (isClosed) break;
+        // Answered, maybe, from before a write that has landed since.
+        if (_landed != since) {
+          _readAgain = true;
+          continue;
+        }
+        emit(
+          state
+              .copyWith(read: RatingHistoryRead.read, changes: changes)
+              .withReadFailure(null)
+              .withVersions(_versionsAfter(changes)),
+        );
+      } on Object catch (error, stackTrace) {
+        _warn('Reading the rating history failed', error, stackTrace);
+        if (isClosed) break;
+        emit(
+          state
+              .copyWith(read: RatingHistoryRead.failed)
+              .withReadFailure(RatingHistoryFailure.of(error)),
+        );
+      }
+    } while (_readAgain && !isClosed);
+    _reading = false;
+  }
+
+  /// The versions shown, while their change is still listed. One taken back
+  /// keeps them.
+  RatingVersions? _versionsAfter(List<RatingChange> changes) {
+    final versions = state.versions;
+    if (versions == null) return null;
+    return changes.any((c) => c.id == versions.ratingId) ? versions : null;
+  }
+
+  Future<void> _onAdded(
+    RatingChangeAdded event,
+    Emitter<RatingHistoryState> emit,
+  ) async {
+    final added = await _send(
+      emit,
+      const RatingHistoryRun(RatingWrite.add),
+      () => _corrections.add(
+        state.entryId,
+        rating: event.rating,
+        occurredOn: event.occurredOn,
+        clientRequestId: event.clientRequestId,
+      ),
+    );
+    if (added == null) return;
+    // Its place is the server's to say, so it is read again.
+    await _read(emit);
+  }
+
+  Future<void> _onEdited(
+    RatingChangeEdited event,
+    Emitter<RatingHistoryState> emit,
+  ) async {
+    if (state.running != null) return;
+    final base = event.base;
+    final rating = event.rating;
+    final occurredOn = event.occurredOn;
+    final sent = {
+      if (rating != base.rating || event.resend.contains(RatingField.rating))
+        RatingField.rating,
+      if (occurredOn != base.occurredOn ||
+          event.resend.contains(RatingField.occurredOn))
+        RatingField.occurredOn,
+    };
+    final run = RatingHistoryRun(RatingWrite.edit, ratingId: base.id);
+    if (sent.isEmpty) {
+      emit(
+        state.withOutcome(
+          RatingHistoryOutcome(run, number: ++_outcomes, changed: false),
+        ),
+      );
+      return;
+    }
+    final sendsRating = sent.contains(RatingField.rating);
+    final sendsDate = sent.contains(RatingField.occurredOn);
+    final edited = await _send(
+      emit,
+      run,
+      () => _corrections.edit(
+        state.entryId,
+        base.id,
+        rating: sendsRating ? rating : null,
+        clearRating: sendsRating && rating == null,
+        occurredOn: sendsDate ? occurredOn : null,
+        clearDate: sendsDate && occurredOn == null,
+      ),
+      sent: sent,
+    );
+    if (edited == null) return;
+    await Future.wait([
+      _read(emit),
+      if (state.versions?.ratingId == base.id) _readVersions(emit),
+    ]);
+  }
+
+  Future<void> _onTakenBack(
+    RatingChangeTakenBack event,
+    Emitter<RatingHistoryState> emit,
+  ) => _send(
+    emit,
+    RatingHistoryRun(RatingWrite.takeBack, ratingId: event.ratingId),
+    () => _corrections.takeBack(state.entryId, event.ratingId),
+  );
+
+  Future<void> _onUndone(
+    RatingChangeTakeBackUndone event,
+    Emitter<RatingHistoryState> emit,
+  ) => _send(
+    emit,
+    RatingHistoryRun(RatingWrite.undoTakeBack, ratingId: event.ratingId),
+    () => _corrections.undoTakeBack(state.entryId, event.ratingId),
+  );
+
+  Future<void> _onRestored(
+    RatingVersionRestored event,
+    Emitter<RatingHistoryState> emit,
+  ) async {
+    final restored = await _send(
+      emit,
+      RatingHistoryRun(
+        RatingWrite.restore,
+        ratingId: event.ratingId,
+        revisionId: event.revisionId,
+      ),
+      () => _corrections.restore(
+        state.entryId,
+        event.ratingId,
+        event.revisionId,
+      ),
+    );
+    if (restored == null) return;
+    // It kept a version of what the change said, and its date may move it.
+    await Future.wait([_read(emit), _readVersions(emit)]);
+  }
+
+  /// Sends one write, unless another runs, and says how it ended. Its answer
+  /// takes the place of the change it is, or joins the list. Null where it
+  /// didn't land, or was dropped.
+  Future<RatingChange?> _send(
+    Emitter<RatingHistoryState> emit,
+    RatingHistoryRun run,
+    Future<RatingChange> Function() send, {
+    Set<RatingField> sent = const {},
+  }) async {
+    if (state.running != null) return null;
+    emit(state.withRunning(run));
+    final RatingChange change;
+    try {
+      change = await send();
+    } on Object catch (error, stackTrace) {
+      _warn('A correction of the rating history failed', error, stackTrace);
+      if (isClosed) return null;
+      final failure = RatingHistoryFailure.of(error);
+      emit(
+        state.withOutcome(
+          RatingHistoryOutcome(
+            run,
+            number: ++_outcomes,
+            failure: failure,
+            sent: sent,
+          ),
+        ),
+      );
+      switch (failure) {
+        case RatingHistoryFailure.changeGone:
+          await _read(emit);
+        case RatingHistoryFailure.versionGone:
+          await _readVersions(emit);
+        case RatingHistoryFailure.dateInFuture ||
+            RatingHistoryFailure.entryGone ||
+            RatingHistoryFailure.notAllowed ||
+            RatingHistoryFailure.rejected ||
+            RatingHistoryFailure.failed:
+          break;
+      }
+      return null;
+    }
+    if (isClosed) return null;
+    _landed++;
+    final changes = state.changes ?? const <RatingChange>[];
+    final listed = changes.any((c) => c.id == change.id);
+    final shown = [
+      for (final c in changes)
+        if (c.id == change.id) change else c,
+      if (!listed) change,
+    ];
+    emit(
+      state
+          .copyWith(changes: shown)
+          .withOutcome(
+            RatingHistoryOutcome(
+              RatingHistoryRun(
+                run.write,
+                ratingId: change.id,
+                revisionId: run.revisionId,
+              ),
+              number: ++_outcomes,
+              sent: sent,
+            ),
+          ),
+    );
+    return change;
+  }
+
+  Future<void> _onVersionsToggled(
+    RatingVersionsToggled event,
+    Emitter<RatingHistoryState> emit,
+  ) async {
+    if (state.versions?.ratingId == event.ratingId) {
+      emit(state.withVersions(null));
+      return;
+    }
+    emit(state.withVersions(RatingVersions(event.ratingId)));
+    await _readVersions(emit);
+  }
+
+  /// Reads the versions shown, where there are some, and the page is online.
+  Future<void> _readVersions(Emitter<RatingHistoryState> emit) async {
+    final shown = state.versions;
+    if (shown == null || state.offline != false) return;
+    if (shown.read == RatingVersionsRead.reading) {
+      _versionsAgain = shown.ratingId;
+      return;
+    }
+    emit(state.withVersions(shown.at(RatingVersionsRead.reading)));
+    try {
+      final versions = await _corrections.versionsOf(
+        state.entryId,
+        shown.ratingId,
+      );
+      // Hidden meanwhile, or another change's shown in their place.
+      if (isClosed || state.versions?.ratingId != shown.ratingId) return;
+      emit(
+        state.withVersions(
+          RatingVersions(
+            shown.ratingId,
+            read: RatingVersionsRead.read,
+            versions: versions,
+          ),
+        ),
+      );
+    } on Object catch (error, stackTrace) {
+      _warn("Reading a rating change's versions failed", error, stackTrace);
+      final now = state.versions;
+      if (isClosed || now?.ratingId != shown.ratingId) return;
+      emit(
+        state.withVersions(now!.at(RatingVersionsRead.failed, failed: true)),
+      );
+    }
+    final again = _versionsAgain;
+    _versionsAgain = null;
+    if (again != null && state.versions?.ratingId == again) {
+      await _readVersions(emit);
+    }
+  }
+
+  void _onDismissed(
+    RatingHistoryOutcomeDismissed event,
+    Emitter<RatingHistoryState> emit,
+  ) {
+    if (state.outcome?.number != event.number) return;
+    emit(state.withOutcome(null).withRunning(state.running));
+  }
+
+  /// Logs a failure by its type alone: its text could hold what the history
+  /// says.
+  void _warn(String message, Object error, StackTrace stackTrace) =>
+      _logger.warn(
+        message,
+        stackTrace: stackTrace,
+        context: {'error': '${error.runtimeType}'},
+      );
+
+  @override
+  Future<void> close() async {
+    await _entry?.cancel();
+    return super.close();
+  }
+}

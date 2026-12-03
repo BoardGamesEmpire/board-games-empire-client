@@ -80,6 +80,7 @@ export 'src/domain/game/partial_date.dart';
 export 'src/domain/game/platform_game.dart';
 export 'src/domain/game/platform_game_summary.dart';
 export 'src/domain/game/platform_type.dart';
+export 'src/domain/game/rating_change.dart';
 export 'src/domain/household/admin_household.dart';
 export 'src/domain/household/household.dart';
 export 'src/domain/household/household_invite.dart';

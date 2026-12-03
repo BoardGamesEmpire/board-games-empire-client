@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/src/history/copy_corrections.dart';
 import 'package:game_collection/src/history/copy_history_cubit.dart';
+import 'package:game_collection/src/history/history_session.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -196,7 +197,7 @@ void main() {
         const GameCollectionRemoteTransientException('offline'),
         CopyCorrectionFailure.failed,
       ),
-      (const CopyCorrectionUnconfirmed(), CopyCorrectionFailure.failed),
+      (const HistorySessionUnconfirmed(), CopyCorrectionFailure.failed),
       (StateError('closed'), CopyCorrectionFailure.failed),
     ]) {
       when(

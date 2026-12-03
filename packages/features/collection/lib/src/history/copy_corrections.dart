@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ValueSetter;
+import 'package:game_collection/src/history/history_session.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -31,10 +32,10 @@ import 'package:observability/observability.dart';
 ///
 /// ## Whose session
 ///
-/// On the web every tab shares one session cookie (#432), so `confirmSession`
-/// is asked before every request, reads included: a read under another user's
-/// session would show that user's copies here. A no, or a throw, sends nothing
-/// and throws [CopyCorrectionUnconfirmed]. Null, as on native, is always yes.
+/// `confirmSession` is asked before every request, reads included
+/// ([confirmHistorySession], #432): a read under another user's session would
+/// show that user's copies here. A no, or a throw, sends nothing and throws
+/// [HistorySessionUnconfirmed]. Null, as on native, is always yes.
 ///
 /// Nothing here logs a copy's values, nor the text of an error that could hold
 /// them.
@@ -138,31 +139,8 @@ class CopyCorrections {
     }
   }
 
-  Future<void> _confirm() async {
-    final confirm = _confirmSession;
-    if (confirm == null) return;
-    bool confirmed;
-    try {
-      confirmed = await confirm();
-    } on Object catch (error, stackTrace) {
-      _logger.warn(
-        'Confirming the session failed',
-        stackTrace: stackTrace,
-        context: {'error': '${error.runtimeType}'},
-      );
-      confirmed = false;
-    }
-    if (!confirmed) throw const CopyCorrectionUnconfirmed();
-  }
-}
-
-/// The session could not be confirmed as the user's, so nothing was sent
-/// (#432).
-final class CopyCorrectionUnconfirmed implements Exception {
-  const CopyCorrectionUnconfirmed();
-
-  @override
-  String toString() => 'CopyCorrectionUnconfirmed';
+  Future<void> _confirm() =>
+      confirmHistorySession(_confirmSession, logger: _logger);
 }
 
 /// Why a correction, or a read of a copy's history, didn't land (#1134).

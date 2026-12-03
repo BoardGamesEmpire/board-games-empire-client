@@ -25,6 +25,8 @@ export 'src/export/game_collection_export_labels.dart';
 export 'src/export/game_collection_exporter.dart';
 export 'src/history/copy_corrections.dart' show CopyCorrections;
 export 'src/history/past_copy.dart' show PastCopy;
+export 'src/history/rating_corrections.dart' show RatingCorrections;
+export 'src/history/rating_history_screen.dart';
 export 'src/home/stats_card.dart';
 export 'src/home/stats_cubit.dart';
 export 'src/picker/collection_entry_picker.dart';

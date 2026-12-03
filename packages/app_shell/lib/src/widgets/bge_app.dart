@@ -524,6 +524,7 @@ class _BgeAppState extends State<BgeApp> {
       collectionListBuilder: _buildCollectionListRoute,
       collectionEntryBuilder: _buildCollectionEntryRoute,
       collectionCopyBuilder: _buildCollectionCopyRoute,
+      collectionRatingsBuilder: _buildCollectionRatingsRoute,
       gameBrowseBuilder: _buildGameBrowseRoute,
       gameSearchBuilder: _buildGameSearchRoute,
       gameDetailBuilder: _buildGameDetailRoute,
@@ -2119,6 +2120,43 @@ class _BgeAppState extends State<BgeApp> {
                 extra: past,
               ),
             ),
+      // Named by the id the entry has when pressed, which the history reads.
+      onOpenRatingHistory: _ratingCorrections(container) == null
+          ? null
+          : (ctx, id) => unawaited(
+              ctx.push<void>(AppRoutes.collectionRatingsOf(id)),
+            ),
+    );
+  }
+
+  /// The history of an entry's rating (#1134): the session's collection
+  /// repository, which it only watches, and the history on the server
+  /// ([_ratingCorrections]). Null (→ `NotYetAvailableScreen`) where the active
+  /// container lacks either, or the entry's own route isn't available.
+  Widget? _buildCollectionRatingsRoute(BuildContext context, String entryId) {
+    final container =
+        widget.bootstrapCubit.activeServerScope?.active?.container;
+    if (container == null || !_canWriteCollection(container)) return null;
+    final corrections = _ratingCorrections(container);
+    if (corrections == null) return null;
+
+    return RatingHistoryScreen(
+      // A new entry is a new bloc, as on the entry's own page.
+      key: ValueKey<String>(entryId),
+      repository: container.get<GameCollectionRepository>(),
+      corrections: corrections,
+      entryId: entryId,
+    );
+  }
+
+  /// The history of an entry's rating on the server and its corrections
+  /// (#1134), over the server's client. Null where [container] has none. Each
+  /// request first asks that the session is still the user's.
+  static RatingCorrections? _ratingCorrections(DependencyContainer container) {
+    if (!container.isRegistered<GameCollectionRemoteDataSource>()) return null;
+    return RatingCorrections(
+      remote: container.get<GameCollectionRemoteDataSource>(),
+      confirmSession: _confirmSession(container),
     );
   }
 

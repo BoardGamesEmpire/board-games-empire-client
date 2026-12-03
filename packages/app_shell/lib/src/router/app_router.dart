@@ -223,6 +223,17 @@ abstract final class AppRoutes {
       '${collectionEntryOf(entryId)}/$_collectionCopiesSegment/'
       '${Uri.encodeComponent(copyId)}';
 
+  /// The history of a [collectionEntry]'s rating (#1134), beneath it, as its
+  /// copies are. Build a concrete location with [collectionRatingsOf].
+  static const collectionRatings =
+      '$collectionEntry/$_collectionRatingsSegment';
+
+  static const _collectionRatingsSegment = 'ratings';
+
+  /// The location of an entry's rating history.
+  static String collectionRatingsOf(String entryId) =>
+      '${collectionEntryOf(entryId)}/$_collectionRatingsSegment';
+
   /// The server's games, to browse (#42). Plural, unlike [household] and
   /// [collection]: it lists the catalog, not one thing the user has. Not the
   /// reserved `/server/:serverId/game/:gameId` deep link, which names a
@@ -875,6 +886,14 @@ typedef CollectionCopyScreenBuilder = Widget? Function(
   Object? extra,
 });
 
+/// Builds the history of a collection entry's rating (#1134) for the
+/// [AppRoutes.collectionRatings] route. Same null contract as
+/// [CollectionEntryScreenBuilder].
+typedef CollectionRatingsScreenBuilder = Widget? Function(
+  BuildContext context,
+  String entryId,
+);
+
 /// Builds the game browse screen (#42) for the [AppRoutes.games] route.
 /// Supplied by `BgeApp`; returns null at navigation time when no active
 /// server is resolvable or its container carries no `GamesRemoteDataSource`,
@@ -1178,6 +1197,7 @@ GoRouter buildAppRouter({
   CollectionListScreenBuilder? collectionListBuilder,
   CollectionEntryScreenBuilder? collectionEntryBuilder,
   CollectionCopyScreenBuilder? collectionCopyBuilder,
+  CollectionRatingsScreenBuilder? collectionRatingsBuilder,
   GameBrowseScreenBuilder? gameBrowseBuilder,
   GameSearchScreenBuilder? gameSearchBuilder,
   GameDetailScreenBuilder? gameDetailBuilder,
@@ -1792,6 +1812,23 @@ GoRouter buildAppRouter({
                                   copyId,
                                   extra: state.extra,
                                 ) ??
+                                const NotYetAvailableScreen(),
+                          );
+                        },
+                      ),
+                      // #1134: the entry's rating history, a child of its
+                      // entry as its copies are. A literal segment, so it
+                      // never meets the copy's `copies/:copyId`.
+                      GoRoute(
+                        path: AppRoutes._collectionRatingsSegment,
+                        pageBuilder: (context, state) {
+                          final entryId =
+                              state.pathParameters[AppRoutes
+                                  .collectionEntryIdParam] ??
+                              '';
+                          return _materialPage(
+                            state,
+                            collectionRatingsBuilder?.call(context, entryId) ??
                                 const NotYetAvailableScreen(),
                           );
                         },

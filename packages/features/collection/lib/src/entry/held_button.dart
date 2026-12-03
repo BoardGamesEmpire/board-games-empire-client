@@ -24,6 +24,7 @@ class HeldButton extends StatefulWidget {
     this.progressLabel,
     this.outlined = false,
     this.focusNode,
+    this.hint,
     super.key,
   });
 
@@ -45,6 +46,10 @@ class HeldButton extends StatefulWidget {
   /// The button's focus node, where a caller moves focus to it, or null for one
   /// of its own. The caller that gives one disposes of it.
   final FocusNode? focusNode;
+
+  /// Why it is held, read as its hint, where that is something other than an
+  /// edit or a removal under way, which its label says. Null for none.
+  final String? hint;
 
   /// With no answer to a press or a hover, and, [muted], drawn as a disabled
   /// button is. A `BgeInertButton` busy with its own press isn't muted, since
@@ -137,6 +142,7 @@ class _HeldButtonState extends State<HeldButton> {
         focused: _focusNode.hasPrimaryFocus,
         liveRegion: progressLabel != null,
         label: shown,
+        hint: widget.hint,
         onTap: onPressed,
         // As `Focus` has it: withheld on iOS (flutter/flutter#150030).
         onFocus: defaultTargetPlatform == TargetPlatform.iOS

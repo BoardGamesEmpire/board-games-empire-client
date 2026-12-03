@@ -371,7 +371,9 @@ which share `CatalogGameRow`, the collection list's rows in the list layout
 twin, the invite inbox, sent invites and the household invite list, the data
 gateway list and the language-link worklist. So is a collection entry's copy,
 in the list of them on the entry's page, a copy it no longer has, under "Past
-copies", and each of a copy's earlier versions, on the copy's page (#1134).
+copies", and each of a copy's earlier versions, on the copy's page (#1134);
+and each change in a game's rating history, with each of a change's earlier
+versions indented under it (#1134).
 These stay plain: settings and drawer rows, a detail page's action and
 navigation rows, read-only fact rows, switch rows, rows in sheets and dialogs,
 and user search results, which are a picker inside a form. Event rows are
@@ -619,7 +621,10 @@ The pages that pin, and this list is where a new one is added:
   the games and the expansions (#595);
 - a collection copy's page, whose footer says how a correction went: taking
   the copy back, its undo, or restoring one of its earlier versions, a list of
-  any length (#1134).
+  any length (#1134);
+- a game's rating history, whose footer says how a change to the history
+  went: an earlier rating added, a change corrected, taken back or its
+  take-back undone, or a version restored, on a list of any length (#1134).
 
 A pop-up has no `BgePage`, so the quick look pins through
 `QuickLookLayout.footer`, not `BgePage.footer`, and keeps its rules, save

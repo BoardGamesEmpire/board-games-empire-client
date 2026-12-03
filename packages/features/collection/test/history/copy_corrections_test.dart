@@ -4,6 +4,7 @@ import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/src/history/copy_corrections.dart';
+import 'package:game_collection/src/history/history_session.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
@@ -264,7 +265,7 @@ void main() {
     test('a session that is not confirmed sends nothing', () async {
       await expectLater(
         build(confirmSession: () async => false).takeBack('gc_1', 'c1'),
-        throwsA(isA<CopyCorrectionUnconfirmed>()),
+        throwsA(isA<HistorySessionUnconfirmed>()),
       );
 
       verifyZeroInteractions(remote);
