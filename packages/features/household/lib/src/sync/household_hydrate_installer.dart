@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:household/src/sync/excluded_games_sync.dart';
 import 'package:household/src/sync/household_game_pool_sync.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
 import 'package:household/src/sync/household_hydrator.dart';
@@ -233,6 +234,28 @@ class HouseholdHydrateInstaller implements UserScopeInstaller {
           dispose: (s) => s.close(),
         )
         ..registerSingleton<GamePoolRefresher>(gamePool);
+    }
+
+    // The viewer's own excluded games are read when the "Your sharing"
+    // section opens, not here (#493): see [ExcludedGamesSync]. Registered only
+    // where both the repository and the client are, which a test scope, or a
+    // server without the route's client, lacks; a reader takes that as
+    // "nothing to refresh" rather than a failure.
+    if (container.isRegistered<CollectionSharingRepository>() &&
+        container.isRegistered<CollectionSharingRemoteDataSource>()) {
+      container.registerSingleton<ExcludedGamesSync>(
+        ExcludedGamesSync(
+          repository: container.get<CollectionSharingRepository>(),
+          remote: container.get<CollectionSharingRemoteDataSource>(),
+          userId: userId,
+          households: container.get<HouseholdRefresher>(),
+          guard: guard,
+          confirmSession: confirmSession,
+        ),
+        // Closed on teardown, so a read still in flight writes nothing into a
+        // repository the same teardown disposes.
+        dispose: (s) => s.close(),
+      );
     }
 
     // Unawaited, and the status is running before this returns: see the

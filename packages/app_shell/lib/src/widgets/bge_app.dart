@@ -3068,9 +3068,24 @@ class _BgeAppState extends State<BgeApp> {
         refreshCollection: _collectionRefreshAfterChange(container),
         refreshHouseholds: _householdRetry(container),
         refreshEvents: _eventsRetry(container),
+        refreshExcludedGames: _excludedGamesRefreshAfterChange(container),
       ),
     );
   }
+
+  /// An excluded games pass over one household that starts after the call,
+  /// for a discard of an exclusion or a restore (#493): a pass in flight may
+  /// have read the list before the discard, so the section's own retry, which
+  /// joins it, is not the call. Null where the session registers no
+  /// [ExcludedGamesSync], which skips that step of the discard.
+  ///
+  /// Resolved here, as [_collectionRefreshAfterChange] is, not when the
+  /// discard answers: by then the session may have ended.
+  Future<void> Function(String householdId)? _excludedGamesRefreshAfterChange(
+    DependencyContainer container,
+  ) => container.isRegistered<ExcludedGamesSync>()
+      ? container.get<ExcludedGamesSync>().refreshAfterChange
+      : null;
 
   /// The session's [CallerAccessRepository] (#456), or null where the session
   /// has none to ask, which offers no action that needs it.

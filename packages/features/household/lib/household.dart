@@ -62,6 +62,7 @@ export 'src/screens/household_list_screen.dart';
 export 'src/screens/invite_inbox_screen.dart';
 export 'src/screens/send_household_invite_screen.dart';
 export 'src/screens/sent_invites_screen.dart';
+export 'src/sync/excluded_games_sync.dart';
 export 'src/sync/household_game_pool_sync.dart';
 export 'src/sync/household_hydrate_installer.dart';
 export 'src/sync/household_hydration_status.dart';
