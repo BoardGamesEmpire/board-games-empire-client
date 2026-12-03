@@ -7,7 +7,7 @@ bespoke migration registry.
 
 ## Current state
 
-`ServerDatabase` is at `schemaVersion == 23`; `MetaDatabase` is at
+`ServerDatabase` is at `schemaVersion == 24`; `MetaDatabase` is at
 `schemaVersion == 2`. Both databases have real forward migrations, so each has
 a generated `<name>_database.steps.dart` and a `test/drift/<name>/**` scaffold
 (schema helpers + migration tests), all **committed** — regenerate them with
@@ -207,6 +207,19 @@ Server schema history:
   `ON DELETE CASCADE`. Additive, with nothing rebuilt, so #54 stays deferred.
   Nothing is backfilled: no earlier version read a game pool, so each reads as
   not read until its first refresh.
+- **v23 → v24 (#493):** adds the member's own collection sharing controls,
+  kept on this device so they work offline. Two nullable `household_members`
+  columns, `pending_collection_sharing` (a sharing change the server has yet to
+  confirm) and `excluded_games_read_at` (when the member's excluded games were
+  last read whole), by two `addColumn` calls, and one `createTable`,
+  `household_excluded_games`, keyed on `(member_id, collection_entry_id)`. Its
+  `member_id` references `household_members`, `ON DELETE CASCADE` and
+  `ON UPDATE CASCADE`: the rows go with their member row, and follow it when a
+  roster write gives it the server's new id. So `household_members` must never
+  be written with a `REPLACE`, which deletes the row first. Additive, with
+  nothing rebuilt, so #54 stays deferred. Nothing is backfilled: every member
+  row holds no waiting change, and each household's excluded games read as not
+  read until their first refresh.
 
 Meta schema history:
 
@@ -217,7 +230,7 @@ Meta schema history:
 
 Committed, generated artefacts (never hand-edited):
 
-- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v23.json`
+- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v24.json`
 - `drift_schemas/meta/drift_schema_v1.json`, `drift_schema_v2.json`
 
 CI fails if the latest snapshot of either database drifts from the live

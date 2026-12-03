@@ -1471,5 +1471,188 @@ void main() {
         );
       });
     });
+
+    // #493: a sharing change waiting for the server lives on the viewer's own
+    // member row, and their excluded games hang off that row. No roster or
+    // member write may touch the first, or delete and re-insert the row,
+    // which would take the second with it.
+    group('collection sharing on the member row (#493)', () {
+      final at = DateTime.utc(2026, 12, 3);
+
+      Household household() =>
+          Household(id: 'h-1', name: 'Smiths', createdAt: at, updatedAt: at);
+
+      HouseholdMember member(
+        String id,
+        String userId, {
+        bool collectionSharing = true,
+      }) => HouseholdMember(
+        id: id,
+        userId: userId,
+        householdId: 'h-1',
+        collectionSharing: collectionSharing,
+        role: HouseholdRole.householdMember,
+        createdAt: at,
+        updatedAt: at,
+      );
+
+      Future<void> setPending(String memberId, {required bool? to}) =>
+          (db.update(
+            db.householdMembersTable,
+          )..where((t) => t.id.equals(memberId))).write(
+            HouseholdMembersTableCompanion(
+              pendingCollectionSharing: Value(to),
+            ),
+          );
+
+      Future<Map<String, (bool, bool?)>> columns() async => {
+        for (final row in await db.select(db.householdMembersTable).get())
+          row.id: (row.collectionSharing, row.pendingCollectionSharing),
+      };
+
+      Future<void> seedExcluded(String memberId, String entryId) => db
+          .into(db.householdExcludedGamesTable)
+          .insert(
+            HouseholdExcludedGamesTableCompanion.insert(
+              memberId: memberId,
+              householdId: 'h-1',
+              collectionEntryId: entryId,
+              gameId: 'g-$entryId',
+              title: 'Game $entryId',
+              platformGameId: 'pg-$entryId',
+              state: 'excluded',
+            ),
+          );
+
+      Future<Map<String, String>> excluded() async => {
+        for (final row in await db.select(db.householdExcludedGamesTable).get())
+          row.collectionEntryId: row.memberId,
+      };
+
+      setUp(() async {
+        await _seedHousehold(db, id: 'h-1');
+        await _seedMember(db, id: 'm-me', userId: _kUserId, householdId: 'h-1');
+        await _seedMember(
+          db,
+          id: 'm-other',
+          userId: _kOtherUserId,
+          householdId: 'h-1',
+        );
+      });
+
+      test("the viewer's own row reads its waiting value, and another "
+          "member's reads what is stored", () async {
+        await setPending('m-me', to: false);
+        // Written by the other user's own session on this device.
+        await setPending('m-other', to: false);
+
+        final mine = (await repo.getCurrentUserMember('h-1'))!;
+        expect(
+          (mine.collectionSharing, mine.collectionSharingWaiting),
+          (
+            false,
+            true,
+          ),
+        );
+
+        for (final members in [
+          await repo.getMembers('h-1'),
+          await repo.watchMembers('h-1').first,
+        ]) {
+          final byUser = {
+            for (final m in members)
+              m.userId: (m.collectionSharing, m.collectionSharingWaiting),
+          };
+          expect(byUser, {
+            _kUserId: (false, true),
+            _kOtherUserId: (true, false),
+          });
+        }
+      });
+
+      test('no member write touches a waiting value, and each writes the '
+          'stored one', () async {
+        await setPending('m-me', to: false);
+        await setPending('m-other', to: true);
+        const waiting = (me: false, other: true);
+
+        Future<void> expectKept({required bool stored}) async {
+          final now = await columns();
+          expect(now['m-me'], (stored, waiting.me));
+          expect(now['m-other']!.$2, waiting.other);
+        }
+
+        await repo.cacheMember(member('m-me', _kUserId));
+        await expectKept(stored: true);
+        await repo.cacheMembers([
+          member('m-me', _kUserId, collectionSharing: false),
+          member('m-other', _kOtherUserId),
+        ]);
+        await expectKept(stored: false);
+        await repo.updateCachedMembers([member('m-me', _kUserId)]);
+        await expectKept(stored: true);
+        expect(
+          await repo.cacheHouseholdWithRoster(household(), [
+            member('m-me', _kUserId, collectionSharing: false),
+            member('m-other', _kOtherUserId),
+          ]),
+          HouseholdRosterWrite.replaced,
+        );
+        await expectKept(stored: false);
+        expect(
+          await repo.cacheHouseholdWithRoster(household(), [
+            member('m-other', _kOtherUserId, collectionSharing: false),
+          ]),
+          HouseholdRosterWrite.merged,
+        );
+        await expectKept(stored: false);
+        await (db.update(db.householdsTable)..where((t) => t.id.equals('h-1')))
+            .write(const HouseholdsTableCompanion(isDirty: Value(true)));
+        expect(
+          await repo.cacheHouseholdWithRoster(household(), [
+            member('m-me', _kUserId),
+          ]),
+          HouseholdRosterWrite.held,
+        );
+        await expectKept(stored: false);
+
+        // A member row a write inserts has none.
+        await repo.cacheMember(member('m-new', 'user-new'));
+        expect((await columns())['m-new'], (true, null));
+      });
+
+      test('a roster refresh keeps excluded games, and so does every other '
+          "write of the viewer's row", () async {
+        await seedExcluded('m-me', 'ce-1');
+        await seedExcluded('m-other', 'ce-2');
+
+        await repo.cacheHouseholdWithRoster(household(), [
+          member('m-me', _kUserId),
+          member('m-other', _kOtherUserId),
+        ]);
+        await repo.cacheMember(member('m-me', _kUserId));
+        await repo.cacheMembers([member('m-me', _kUserId)]);
+        await repo.updateCachedMembers([member('m-me', _kUserId)]);
+
+        expect(await excluded(), {'ce-1': 'm-me', 'ce-2': 'm-other'});
+      });
+
+      test('a membership the server answers under a new id, as after a '
+          'rejoin, keeps the roster write working, and its excluded games '
+          'and waiting value follow it', () async {
+        await seedExcluded('m-me', 'ce-1');
+        await setPending('m-me', to: false);
+
+        final write = await repo.cacheHouseholdWithRoster(household(), [
+          member('m-me-rejoined', _kUserId),
+          member('m-other', _kOtherUserId),
+        ]);
+
+        expect(write, HouseholdRosterWrite.replaced);
+        expect(await excluded(), {'ce-1': 'm-me-rejoined'});
+        expect((await columns())['m-me-rejoined'], (true, false));
+        expect((await columns()).keys, isNot(contains('m-me')));
+      });
+    });
   });
 }

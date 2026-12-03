@@ -91,6 +91,11 @@ import 'package:models/domain.dart';
 /// copy of a household before they delete it, and the tables' cascade covers
 /// any other delete.
 ///
+/// The viewer's excluded games (#493) are stored against their member row and
+/// go with it by the table's cascade, wherever that row is deleted. The row
+/// also holds a sharing change of theirs that waits for the server, which no
+/// write here touches; reads show it on their own row only ([_mapMember]).
+///
 /// This device's own membership changes go straight to the server (#122).
 /// Their answers are written through [cacheMember] and [removeCachedMember].
 /// A hydrate that read the roster before such a change can write the old
@@ -201,9 +206,10 @@ class HouseholdRepositoryImpl
   @override
   Future<List<HouseholdMember>> getMembers(String householdId) async {
     checkNotDisposed();
-    final rows = await _membersQuery(householdId, _currentUserId()).get();
+    final userId = _currentUserId();
+    final rows = await _membersQuery(householdId, userId).get();
     return rows
-        .map((r) => _mapMember(r.readTable(_db.householdMembersTable)))
+        .map((r) => _mapMember(r.readTable(_db.householdMembersTable), userId))
         .toList();
   }
 
@@ -217,7 +223,7 @@ class HouseholdRepositoryImpl
                   t.householdId.equals(householdId) & t.userId.equals(userId),
             ))
             .getSingleOrNull();
-    return row == null ? null : _mapMember(row);
+    return row == null ? null : _mapMember(row, userId);
   }
 
   @override
@@ -775,7 +781,9 @@ class HouseholdRepositoryImpl
     yield* _membersQuery(householdId, userId).watch().asyncMap((rows) async {
       await _readMoves();
       return rows
-          .map((r) => _mapMember(r.readTable(_db.householdMembersTable)))
+          .map(
+            (r) => _mapMember(r.readTable(_db.householdMembersTable), userId),
+          )
           .toList();
     });
   }
@@ -892,18 +900,31 @@ class HouseholdRepositoryImpl
     updatedAt: row.updatedAt,
   );
 
-  HouseholdMember _mapMember(HouseholdMembersTableData row) => HouseholdMember(
-    id: row.id,
-    userId: row.userId,
-    householdId: row.householdId,
-    collectionSharing: row.collectionSharing,
-    role: _decodeRole(row.roleName),
-    username: row.username,
-    displayName: row.displayName,
-    avatarUrl: row.avatarUrl,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  );
+  /// Maps [row] as [viewerId] reads it. A sharing change waiting on the
+  /// viewer's own row shows as its value, waiting (#493). Another member's row
+  /// reads what the server last said, whatever its own user changed on this
+  /// device: that change is theirs to see.
+  HouseholdMember _mapMember(
+    HouseholdMembersTableData row,
+    String viewerId,
+  ) {
+    final pending = row.userId == viewerId
+        ? row.pendingCollectionSharing
+        : null;
+    return HouseholdMember(
+      id: row.id,
+      userId: row.userId,
+      householdId: row.householdId,
+      collectionSharing: pending ?? row.collectionSharing,
+      collectionSharingWaiting: pending != null,
+      role: _decodeRole(row.roleName),
+      username: row.username,
+      displayName: row.displayName,
+      avatarUrl: row.avatarUrl,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    );
+  }
 
   /// The conflict target for member upserts: the `(householdId, userId)`
   /// unique index, **not** the primary key (#267).
@@ -922,6 +943,13 @@ class HouseholdRepositoryImpl
     _db.householdMembersTable.userId,
   ];
 
+  /// The server's [m] as a member row. It leaves out
+  /// `pendingCollectionSharing` and `excludedGamesReadAt`, the viewer's own
+  /// state on this device (#493): an insert writes neither, so both start
+  /// null, and an update or an upsert leaves both as they are, so a roster
+  /// refresh keeps a waiting sharing change. No other member write here names
+  /// them. Each updates a member row in place, and none deletes and re-inserts
+  /// one, which would take its excluded games with it.
   HouseholdMembersTableCompanion _memberToCompanion(HouseholdMember m) =>
       HouseholdMembersTableCompanion.insert(
         id: m.id,

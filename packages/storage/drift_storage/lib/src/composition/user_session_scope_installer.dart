@@ -1,4 +1,5 @@
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/collection_sharing_repository_impl.dart';
 import 'package:drift_storage/src/repositories/event_repository_impl.dart';
 import 'package:drift_storage/src/repositories/game_collection_repository_impl.dart';
 import 'package:drift_storage/src/repositories/game_repository_impl.dart';
@@ -15,11 +16,12 @@ import 'package:models/domain.dart';
 ///
 /// Registers the per-user [SyncQueueRepository], [HouseholdRepository],
 /// [GameCollectionRepository], [GameRepository], [EventRepository],
-/// [ListLayoutRepository] and [HouseholdGamePoolRepository] into
-/// the **user-session scope** — the per-user child of the per-server scope,
-/// pushed on sign-in and popped on any transition out of the authenticated
-/// state (#135). All seven are keyed to the current user, so scoping them to
-/// the session guarantees a live query can never outlive a user change:
+/// [ListLayoutRepository], [HouseholdGamePoolRepository] and
+/// [CollectionSharingRepository] into the **user-session scope** — the
+/// per-user child of the per-server scope, pushed on sign-in and popped on any
+/// transition out of the authenticated state (#135). All eight are keyed to
+/// the current user, so scoping them to the session guarantees a live query
+/// can never outlive a user change:
 /// popping the scope disposes them, and each closes every vended `watch*`
 /// stream from its dispose path. For the sync queue and the collection
 /// repository the user keying is **data-scoped**, not merely object-scoped
@@ -32,6 +34,8 @@ import 'package:models/domain.dart';
 /// reads. The event cache is data-scoped for reads the same way (#496), and
 /// serves an event's roster only to a user on it. The game pool cache keeps
 /// a copy per user (#492): each household's game pool as that user read it.
+/// Collection sharing reads and writes only this user's own member rows, and
+/// the excluded games stored against them (#493).
 ///
 /// ### Naming (#150)
 ///
@@ -208,6 +212,21 @@ class UserSessionScopeInstaller implements UserScopeInstaller {
       // container closes its streams without a callback.
       ..registerSingleton<HouseholdGamePoolRepository>(
         HouseholdGamePoolRepositoryImpl(db, userId: userId, clock: clock),
+      )
+      // Data-scoped like the game pool (#493): a waiting sharing change sits
+      // on this user's own member row, and excluded games are stored against
+      // it, so this instance reads and writes only this user's. Fixed-id, and
+      // it takes the `syncQueue` instance over the same database, as the
+      // collection does: each change writes its rows and enqueues its op in
+      // one transaction. It is Disposable (WatchDisposal), so the container
+      // closes its streams without a callback.
+      ..registerSingleton<CollectionSharingRepository>(
+        CollectionSharingRepositoryImpl(
+          db,
+          userId: userId,
+          syncQueue: syncQueue,
+          clock: clock,
+        ),
       );
   }
 

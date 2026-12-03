@@ -1,5 +1,6 @@
 export 'src/repositories/auth_repository.dart';
 export 'src/repositories/caller_access_repository.dart';
+export 'src/repositories/collection_sharing_repository.dart';
 export 'src/repositories/device_preferences_repository.dart';
 export 'src/repositories/event_repository.dart';
 export 'src/repositories/game_collection_repository.dart';

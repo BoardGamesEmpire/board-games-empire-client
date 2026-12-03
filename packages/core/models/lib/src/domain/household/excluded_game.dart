@@ -11,7 +11,8 @@ enum ExcludedGameState {
   waitingToExclude,
 
   /// The member put it back on this device and the server has yet to hear.
-  /// It is still listed, so it can be shown as on its way back.
+  /// It is kept, so a refresh before the server hears doesn't bring the game
+  /// back, but no list shows it: to the member it is put back at once.
   waitingToRestore,
 }
 

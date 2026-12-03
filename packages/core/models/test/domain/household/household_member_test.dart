@@ -61,6 +61,27 @@ void main() {
       expect(round, equals(m));
     });
 
+    // #493: a sharing change waiting for the server is this device's state,
+    // so no payload can claim one and none is sent.
+    group('a waiting collection sharing change (#493)', () {
+      test('is not waiting by default', () {
+        expect(_make().collectionSharingWaiting, isFalse);
+      });
+
+      test('is never written to JSON or read from it', () {
+        final waiting = _make().copyWith(collectionSharingWaiting: true);
+
+        final json = waiting.toJson();
+        expect(json, isNot(contains('collectionSharingWaiting')));
+
+        final read = HouseholdMember.fromJson({
+          ...json,
+          'collectionSharingWaiting': true,
+        });
+        expect(read.collectionSharingWaiting, isFalse);
+      });
+    });
+
     test(
       'json contains collectionSharing as boolean and role as PascalCase',
       () {

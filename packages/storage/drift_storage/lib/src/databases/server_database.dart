@@ -14,6 +14,7 @@ import 'package:drift_storage/src/tables/event_table.dart';
 import 'package:drift_storage/src/tables/game_access_table.dart';
 import 'package:drift_storage/src/tables/game_collection_table.dart';
 import 'package:drift_storage/src/tables/game_table.dart';
+import 'package:drift_storage/src/tables/household_excluded_games_table.dart';
 import 'package:drift_storage/src/tables/household_game_pool_tables.dart';
 import 'package:drift_storage/src/tables/household_members_table.dart';
 import 'package:drift_storage/src/tables/household_moves_table.dart';
@@ -52,7 +53,8 @@ part 'server_database.g.dart';
 /// event_attendees, event_policies, event_access, event_generation,
 /// event_moves, list_layouts, event_occurrence_policies, collection_moves,
 /// collection_refresh_markers, collection_copies, household_game_pool_reads,
-/// household_game_pool_games, household_game_pool_owners.
+/// household_game_pool_games, household_game_pool_owners,
+/// household_excluded_games.
 ///
 /// `game_collections` enforces uniqueness on
 /// `(user_id, platform_game_id, medium) WHERE deleted_at IS NULL` via
@@ -62,7 +64,7 @@ part 'server_database.g.dart';
 ///
 /// ## Migrations
 ///
-/// `schemaVersion` is **23**.
+/// `schemaVersion` is **24**.
 ///
 /// - **v1 → v2 (#39):** adds `households.is_dirty` and
 ///   `households.is_local_only`, the optimistic-write flags the household
@@ -210,6 +212,17 @@ part 'server_database.g.dart';
 ///   `households`, which exists, and each other, and no table is rebuilt.
 ///   Nothing is backfilled: no earlier version read a game pool, so each
 ///   reads as not read until its first refresh.
+/// - **v23 → v24 (#493):** adds two nullable columns to `household_members`:
+///   `pending_collection_sharing`, a sharing change the member made here that
+///   the server has yet to confirm, and `excluded_games_read_at`, when the
+///   member's own excluded games were last read. Adds
+///   `household_excluded_games`, each member's own excluded games. Additive:
+///   two `addColumn` calls and one `createTable`, no table rebuilt. The new
+///   table references `household_members`, which exists, `ON DELETE CASCADE`
+///   and `ON UPDATE CASCADE`, and its key serves that reference, so it needs
+///   no index. Nothing is backfilled: no earlier version queued a sharing
+///   change or read an excluded game, so every member reads with none waiting
+///   and their excluded games as not read.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
@@ -226,7 +239,7 @@ part 'server_database.g.dart';
 /// closure below for the generated `stepByStep(...)` dispatcher. Either
 /// way, the committed schema snapshot must be refreshed:
 /// `melos run schema:dump` writes
-/// `drift_schemas/server/drift_schema_v23.json`, and
+/// `drift_schemas/server/drift_schema_v24.json`, and
 /// `melos run schema:migrations` regenerates `server_database.steps.dart`
 /// plus the `test/drift/` scaffold; the CI schema freshness job
 /// byte-compares the snapshot against a fresh dump.
@@ -257,6 +270,7 @@ part 'server_database.g.dart';
     HouseholdGamePoolReadsTable,
     HouseholdGamePoolGamesTable,
     HouseholdGamePoolOwnersTable,
+    HouseholdExcludedGamesTable,
   ],
 )
 class ServerDatabase extends _$ServerDatabase {
@@ -280,7 +294,7 @@ class ServerDatabase extends _$ServerDatabase {
   // `web_storage` (#288).
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => bgeMigrationStrategy(
@@ -599,6 +613,28 @@ class ServerDatabase extends _$ServerDatabase {
         // createTable does not create a table's indexes.
         await m.createIndex(householdGamePoolReadsHouseholdIdIdx);
         await m.createIndex(householdGamePoolGamesHouseholdIdIdx);
+      }
+      if (from < 24 && to >= 24) {
+        // v23 → v24 (#493): a member's waiting sharing change and when their
+        // excluded games were last read, on their member row, and the excluded
+        // games themselves. Additive: both columns are nullable, and every
+        // member holds null for both, as no earlier version queued a sharing
+        // change or read an excluded game, so there is nothing to backfill.
+        // No earlier step creates `household_members` from the live table,
+        // only `addColumn` calls (v9), so neither column is there already. The
+        // new table starts empty and its foreign key points at the existing
+        // `household_members`, so no table is rebuilt and no FK-off wrapper is
+        // needed (#54 stays deferred). Its key leads with that column, so it
+        // needs no index of its own.
+        await m.addColumn(
+          householdMembersTable,
+          householdMembersTable.pendingCollectionSharing,
+        );
+        await m.addColumn(
+          householdMembersTable,
+          householdMembersTable.excludedGamesReadAt,
+        );
+        await m.createTable(householdExcludedGamesTable);
       }
     },
   );
