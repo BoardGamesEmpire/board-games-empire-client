@@ -60,6 +60,7 @@ void main() {
   setUpAll(() {
     registerFallbackValue(<CollectionEntrySnapshot>[]);
     registerFallbackValue(<PlatformGameSummary>[]);
+    registerFallbackValue(const CollectionCopy(id: 'fallback'));
   });
 
   group('over the real repository', () {
@@ -204,6 +205,32 @@ void main() {
       expect(copy.retractedAt, isNotNull);
       expect((await held())?.quantity, 2);
     });
+
+    test('a restore of an owned copy is stored as it answers, whatever '
+        'becomes of the read again', () async {
+      await hold([
+        CollectionCopy(id: 'c1', createdAt: DateTime.utc(2026), note: 'Old'),
+      ]);
+      when(
+        () => remote.restoreCopyRevision('gc_1', 'c1', 'rev_1'),
+      ).thenAnswer(
+        (_) async => CollectionCopy(
+          id: 'c1',
+          createdAt: DateTime.utc(2026),
+          note: 'Restored',
+        ),
+      );
+      when(() => remote.fetchEntry('gc_1')).thenThrow(
+        const GameCollectionRemoteTransientException('offline'),
+      );
+
+      await corrections.restore('gc_1', 'c1', 'rev_1');
+
+      expect(
+        (await collection.watchCopies('gc_1').first).map((copy) => copy.note),
+        ['Restored'],
+      );
+    });
   });
 
   group('over fakes', () {
@@ -224,6 +251,9 @@ void main() {
       ).thenAnswer((_) async {});
       when(
         () => games.cachePlatformGameSummaries(any()),
+      ).thenAnswer((_) async {});
+      when(
+        () => collection.writeOwnedCopy(any(), any()),
       ).thenAnswer((_) async {});
     });
 

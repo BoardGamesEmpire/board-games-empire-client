@@ -309,11 +309,13 @@ void main() {
     );
     expect(find.text('Version 1 of 1'), findsOneWidget);
 
+    await tapInView(tester, find.byKey(CopyScreen.editKey));
+    await type(tester, CopyForm.noteKey, 'Sleeved');
+    // Only a read made from here on, once the editor is open, finds the
+    // version the save keeps.
     when(() => corrections.versionsOf('gc_1', 'c1')).thenAnswer(
       (_) async => [_version('rev_2', 'Before the edit'), first],
     );
-    await tapInView(tester, find.byKey(CopyScreen.editKey));
-    await type(tester, CopyForm.noteKey, 'Sleeved');
     await submit(tester);
     await tester.pumpAndSettle();
 

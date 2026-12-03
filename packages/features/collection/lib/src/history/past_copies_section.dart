@@ -38,7 +38,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// (backend#1591); the rows are laid out whole, as the copies' own are. A game
 /// the server doesn't have yet asks nothing, and says when they appear.
 /// Offline, it asks nothing and says so, and keeps what it read; it reads once
-/// the connection is back, if it hasn't since. A read that fails says so, with
+/// the connection is back, if it hasn't since, or was uncovered meanwhile, or
+/// had a read waiting on one under way. A read that fails says so, with
 /// a way to try again, and keeps what it read.
 ///
 /// ## On a removed game's page
@@ -68,7 +69,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// refresh here, reads the entry again as a correction does
 /// ([CopyCorrections.readEntryAgain]), so it leaves the copies and isn't
 /// listed twice. Not while the entry has changes queued: the merge leaves it
-/// to the queue, which settles it.
+/// to the queue, which settles it. Not offline either: it is checked again
+/// once back online.
 class PastCopiesSection extends StatefulWidget {
   const PastCopiesSection({
     required this.corrections,
@@ -132,11 +134,16 @@ class PastCopiesSection extends StatefulWidget {
 class _PastCopiesSectionState extends State<PastCopiesSection> {
   late final PastCopiesCubit _cubit = PastCopiesCubit(
     corrections: widget.corrections,
+    offline: () => _offline ?? false,
   );
 
   /// What the page last was: offline, and covered by another route.
   bool? _offline;
   bool _covered = false;
+
+  /// Whether the read asked for as the page was uncovered is still to come:
+  /// one uncovered offline reads once back online, whatever was read before.
+  bool _refreshDue = false;
 
   /// Whether a row was pressed in this frame.
   bool _opening = false;
@@ -163,13 +170,24 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     _offline = offline;
     _covered = covered;
     // Whether the read it asks for begins now or once one under way ends.
-    if (uncovered) _openedUntil = _cubit.readsBegun + 1;
+    if (uncovered) {
+      _openedUntil = _cubit.readsBegun + 1;
+      _refreshDue = true;
+    }
     if (offline || covered) return;
-    final read = _cubit.state.read;
+    final state = _cubit.state;
     final neverRead =
-        read == PastCopiesRead.unread || read == PastCopiesRead.failed;
-    if (wasOffline == null || uncovered || (wasOffline && neverRead)) {
+        state.read == PastCopiesRead.unread ||
+        state.read == PastCopiesRead.failed;
+    final cameOnline = wasOffline ?? false;
+    if (wasOffline == null ||
+        _refreshDue ||
+        (cameOnline && (neverRead || _cubit.readPending))) {
+      _refreshDue = false;
       _load();
+    } else if (cameOnline && state.read == PastCopiesRead.read) {
+      // Not checked against the store's copies while offline.
+      _readBehind(state);
     }
   }
 
@@ -242,10 +260,9 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     if (from != -1) {
       handFocusOnAfterFrame(context, to: () => _inPlaceOf(before, from));
     }
-    final landed =
-        state.read == PastCopiesRead.read ||
-        state.read == PastCopiesRead.failed;
-    if (landed &&
+    // Only a read that landed says whether the copy has left: one that failed
+    // keeps it, so a retry that takes its row away still hands the focus on.
+    if (state.read == PastCopiesRead.read &&
         (ModalRoute.isCurrentOf(context) ?? true) &&
         state.number >= (_openedUntil ?? 0)) {
       _opened = null;
@@ -268,7 +285,9 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
   /// holds as owned. See "Behind the server".
   void _readBehind(PastCopiesState state) {
     final entry = widget.item?.entry;
-    if (widget.removedEntry ||
+    // Offline, it would only fail: it is checked again once back online.
+    if ((_offline ?? false) ||
+        widget.removedEntry ||
         widget.localOnly ||
         entry == null ||
         entry.isDirty ||

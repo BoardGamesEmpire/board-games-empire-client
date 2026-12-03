@@ -488,6 +488,75 @@ void main() {
     verify(() => corrections.copiesOf('gc_1')).called(1);
   });
 
+  testWidgets('a copy the server has as past, found held here as owned while '
+      'offline, reads the entry again once back online', (tester) async {
+    answer([_removed('gone_here')]);
+    when(() => corrections.readEntryAgain('gc_1')).thenAnswer((_) async {});
+    Widget held(Set<String> ownedHere) => app(
+      PastCopiesSection(
+        corrections: corrections,
+        entryId: 'gc_1',
+        item: listItem('gc_1', title: 'Wingspan'),
+        ownedHere: ownedHere,
+      ),
+    );
+    await tester.pumpWidget(held(const {}));
+    await tester.pumpAndSettle();
+    offline.value = true;
+    await tester.pumpAndSettle();
+
+    // As the store's copies come in after the read landed.
+    await tester.pumpWidget(held(const {'gone_here'}));
+    await tester.pumpAndSettle();
+    verifyNever(() => corrections.readEntryAgain(any()));
+
+    offline.value = false;
+    await tester.pumpAndSettle();
+
+    verify(() => corrections.readEntryAgain('gc_1')).called(1);
+    verify(() => corrections.copiesOf('gc_1')).called(1);
+  });
+
+  testWidgets('uncovered offline, it reads once back online, though it read '
+      'before', (tester) async {
+    answer([_removed('sold')]);
+    await tester.pumpWidget(
+      app(
+        Builder(
+          builder: (context) => Column(
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const Text('Over')),
+                ),
+                child: const Text('Open'),
+              ),
+              section(),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    verify(() => corrections.copiesOf('gc_1')).called(1);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    // As a copy brought back on its page, the connection going after.
+    answer(const []);
+    offline.value = true;
+    await tester.pumpAndSettle();
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    verifyNever(() => corrections.copiesOf('gc_1'));
+    expect(find.byType(BgeOutlinedRow), findsOneWidget);
+
+    offline.value = false;
+    await tester.pumpAndSettle();
+
+    verify(() => corrections.copiesOf('gc_1')).called(1);
+    expect(find.byType(BgeOutlinedRow), findsNothing);
+  });
+
   group('accessibility audit', () {
     void auditSection(
       String description, {

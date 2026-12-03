@@ -73,7 +73,9 @@ final class PastCopiesState extends Equatable {
 /// time for an entry: a load while one is under way runs once that one ends,
 /// rather than being dropped, since the one under way may have been answered
 /// before the change that asked, as a copy brought back on its page; several
-/// such loads run one read. A read that fails keeps what an earlier one read.
+/// such loads run one read. One the device is offline for as that read ends
+/// waits, unasked, for the next load ([readPending]). A read that fails keeps
+/// what an earlier one read.
 /// A load for another entry starts from nothing, whatever is under way, and
 /// what an older read answers, or how it fails, says nothing of it: only the
 /// read begun last counts, even for an entry the section has come back to, or
@@ -85,11 +87,19 @@ final class PastCopiesState extends Equatable {
 ///
 /// A late answer, once the cubit is closed, changes nothing.
 class PastCopiesCubit extends Cubit<PastCopiesState> {
-  PastCopiesCubit({required this._corrections, BgeLogger? logger})
-    : _logger = logger ?? BgeLogger('bge.collection.history'),
-      super(const PastCopiesState());
+  PastCopiesCubit({
+    required this._corrections,
+    this._offline,
+    BgeLogger? logger,
+  }) : _logger = logger ?? BgeLogger('bge.collection.history'),
+       super(const PastCopiesState());
 
   final CopyCorrections _corrections;
+
+  /// Whether the device is offline now, asked before a waiting load starts.
+  /// Null is never.
+  final bool Function()? _offline;
+
   final BgeLogger _logger;
 
   /// The entry last read, or asked for.
@@ -105,6 +115,10 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
   /// that answers a load asked for now is numbered above it, whether it starts
   /// at once or once the one under way ends ([PastCopiesState.number]).
   int get readsBegun => _reads;
+
+  /// Whether a load asked for while a read ran is still to start: one the
+  /// device was offline for as that read ended waits for the next [load].
+  bool get readPending => _readNext != null;
 
   /// Reads the past copies of the entry [entryId], and with [readEntry] the
   /// entry. An entry that is [localOnly] asks nothing.
@@ -125,11 +139,20 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
       _readNext = readEntry || (_readNext ?? false);
       return;
     }
-    final number = await _read(entryId, readEntry: readEntry);
+    // A load left waiting while offline is this one.
+    final waiting = entryId == _entryId ? _readNext : null;
+    _readNext = null;
+    final number = await _read(
+      entryId,
+      readEntry: readEntry || (waiting ?? false),
+    );
     // Only a load whose read is still the latest: one begun since, for
-    // another entry or this one again, runs what was asked meanwhile.
+    // another entry or this one again, runs what was asked meanwhile. Offline,
+    // it waits for the next load, as a request now would only fail.
     final next = _readNext;
-    if (next == null || number != _reads) return;
+    if (next == null || number != _reads || (_offline?.call() ?? false)) {
+      return;
+    }
     _readNext = null;
     await load(entryId, readEntry: next);
   }

@@ -411,6 +411,39 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets("opened by a screen reader's tap, where the read as it closes "
+        'fails, once Try again takes its row away', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await open(tester, [taken]);
+      tester.semantics.tap(find.semantics.byLabel(RegExp('^Past copy 1 of 1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(back), findsOneWidget);
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenThrow(const GameCollectionRemoteTransientException('down'));
+      copies.add(const [CollectionCopy(id: 'owned'), owned]);
+      await tester.pump();
+      await tester.tap(find.byKey(back));
+      await tester.pumpAndSettle();
+      expect(find.byKey(PastCopiesSection.rowKey('taken')), findsOneWidget);
+
+      serverHas = [owned];
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) async => serverHas);
+      await tester.ensureVisible(find.byKey(PastCopiesSection.retryKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(PastCopiesSection.retryKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(PastCopiesSection.rowKey('taken')), findsNothing);
+      expect(
+        focusOf(tester, CopiesSection.rowKey('taken')).hasPrimaryFocus,
+        isTrue,
+      );
+      semantics.dispose();
+    });
+
     group("on a removed game's page, revived on the copy's page", () {
       final deletedAt = DateTime.utc(2026, 5, 1, 10);
       final withGame = owned.copyWith(

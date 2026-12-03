@@ -27,6 +27,10 @@ import 'package:observability/observability.dart';
 /// without one. A merge leaves an entry with queued ops to the queue, so they
 /// survive.
 ///
+/// An owned copy it answers with, as a restore of one, is stored first
+/// ([GameCollectionRepository.writeOwnedCopy]), as an edit's answer is, so the
+/// page shows it whatever becomes of that read.
+///
 /// The correction has landed whatever becomes of that read, so a read that
 /// fails is logged and the correction still answers. The next refresh brings
 /// the entry. The read runs to its end even where the page that asked has gone:
@@ -144,6 +148,20 @@ class CopyCorrections {
     await _confirm();
     final copy = await send();
     answered?.call(copy);
+    if (copy.isOwned) {
+      // Stored at once, as an edit's answer is, so a read again that fails
+      // leaves no older copy on the page. One the store doesn't hold, as one
+      // brought back, is left to the read.
+      try {
+        await _collection.writeOwnedCopy(entryId, copy);
+      } on Object catch (error, stackTrace) {
+        _logger.warnByType(
+          'Storing the corrected copy failed',
+          error,
+          stackTrace,
+        );
+      }
+    }
     await _readAgain(entryId, mark);
     return copy;
   }

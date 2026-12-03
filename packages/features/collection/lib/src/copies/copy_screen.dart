@@ -537,7 +537,9 @@ class _CopyScreenState extends State<CopyScreen> {
     );
     if (!mounted) return;
     _onPopUpClosed();
-    if (!(confirmed ?? false)) return;
+    // Gone offline while it asked: the button says so, and waits for the
+    // connection.
+    if (!(confirmed ?? false) || (_offline ?? false)) return;
     unawaited(history.takeBack(_bloc.entryId, copy.id));
   }
 

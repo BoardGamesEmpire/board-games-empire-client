@@ -260,6 +260,37 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('Add waits for the store to say whether the game has synced', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final store = StreamController<GameCollectionListItem?>();
+    addTearDown(store.close);
+    when(
+      () => repository.watchCollectionListItem('gc_1'),
+    ).thenAnswer((_) => store.stream);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(800, 3000);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app());
+    // A spinner shows until the store answers, which never settles.
+    await tester.pump(const Duration(milliseconds: 100));
+
+    var add = nodeOf(tester, find.byKey(RatingHistoryScreen.addKey));
+    expect(add.hint, 'Loading rating history…');
+    expect(add.flagsCollection.isEnabled, Tristate.isFalse);
+
+    store.add(listItem('gc_1', isLocalOnly: true));
+    await tester.pumpAndSettle();
+
+    add = nodeOf(tester, find.byKey(RatingHistoryScreen.addKey));
+    expect(add.hint, _notSynced);
+    expect(add.flagsCollection.isEnabled, Tristate.isFalse);
+    verifyZeroInteractions(corrections);
+    semantics.dispose();
+  });
+
   testWidgets('offline it asks nothing and says so, and reads once back '
       'online', (tester) async {
     offline.value = true;
@@ -455,8 +486,7 @@ void main() {
           statusCode: 404,
           code: CollectionErrorCode.ratingChangeNotFound,
         ),
-        'That change was taken back, or is no longer there. The history has '
-            'been read again.',
+        'That change was taken back, or is no longer there.',
       ),
       (
         const GameCollectionNotFoundException('gone', statusCode: 404),
@@ -532,7 +562,7 @@ void main() {
 
       expect(
         outcome(tester),
-        'That version is no longer there. Its list has been read again.',
+        'That version is no longer there.',
       );
       expect(find.byKey(RatingHistoryScreen.versionKey('rr_1')), findsNothing);
       expect(
@@ -594,8 +624,7 @@ void main() {
 
       expect(
         outcome(tester),
-        'That change was taken back, or is no longer there. The history has '
-        'been read again.',
+        'That change was taken back, or is no longer there.',
       );
       expect(
         find.byKey(RatingHistoryScreen.versionKey('rr_1')),
@@ -710,6 +739,59 @@ void main() {
       ).hasPrimaryFocus,
       isTrue,
     );
+  });
+
+  testWidgets("a correction's sheet closed before the history is read again "
+      'leaves the focus where the user moved it meanwhile', (tester) async {
+    final takenBack = _change(
+      'march',
+      occurredOn: PartialDate.month(2019, 3),
+      takenBack: true,
+    );
+    when(() => corrections.edit('gc_1', 'march', rating: 9)).thenThrow(
+      const GameCollectionRemotePermanentException(
+        'gone',
+        statusCode: 404,
+        code: CollectionErrorCode.ratingChangeNotFound,
+      ),
+    );
+    await show(tester);
+    final edit = find.byKey(RatingHistoryScreen.editKey('march'));
+    await tester.ensureVisible(edit);
+    nodeOfButton(tester, RatingHistoryScreen.editKey('march')).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(RatingChangeSheetKeys.rating));
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byType(MenuItemButton),
+        matching: find.text('9 out of 10'),
+      ),
+    );
+    final reread = Completer<List<RatingChange>>();
+    when(() => corrections.changesOf('gc_1')).thenAnswer((_) => reread.future);
+    await tester.tap(find.byKey(RatingChangeSheetKeys.submit));
+    // The read again shows a spinner, which never settles.
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byKey(RatingChangeSheetKeys.sheet), findsNothing);
+
+    // Another row's control, chosen while the read is out.
+    final chosen = nodeOfButton(
+      tester,
+      RatingHistoryScreen.versionsKey('undated'),
+    )..requestFocus();
+    await tester.pump();
+    expect(chosen.hasPrimaryFocus, isTrue);
+
+    reread.complete([_undated, takenBack]);
+    await tester.pumpAndSettle();
+
+    expect(inRow('march', find.text('Undo taking it back')), findsOneWidget);
+    expect(chosen.hasPrimaryFocus, isTrue);
   });
 
   group('earlier versions', () {

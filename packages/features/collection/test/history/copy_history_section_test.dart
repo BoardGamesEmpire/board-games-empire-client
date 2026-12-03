@@ -252,6 +252,28 @@ void main() {
       );
     });
 
+    testWidgets('confirmed once the page has gone offline, sends nothing and '
+        'waits for the connection', (tester) async {
+      answerTakeBack(_takenBack);
+      await show(tester, _owned);
+      await press(tester, correction());
+      offline.value = true;
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(CopyScreen.takeBackConfirmKey));
+      await tester.pumpAndSettle();
+
+      verifyNever(
+        () => corrections.takeBack(
+          any(),
+          any(),
+          answered: any(named: 'answered'),
+        ),
+      );
+      expect(correctionLabel(tester), _takeBack);
+      expect(outcome(tester), isNull);
+    });
+
     testWidgets('landed, with the store still holding the copy, as where the '
         "entry's read again failed, shows the server's copy and its undo", (
       tester,
@@ -380,7 +402,7 @@ void main() {
 
       expect(
         outcome(tester),
-        'That version is no longer there. The list has been read again.',
+        'That version is no longer there.',
       );
       expect(find.byKey(CopyHistorySection.restoreKey('rev_2')), findsNothing);
       expect(find.text('Version 1 of 1'), findsOneWidget);

@@ -72,6 +72,10 @@ import 'package:observability/observability.dart';
 /// - `COLLECTION_RATING_CHANGE_NOT_FOUND` reads the history again, and
 ///   `COLLECTION_REVISION_NOT_FOUND` the versions.
 ///
+/// An answer that arrives after the entry has moved is the old entry's: it
+/// takes the place of a change the new entry's history lists, and joins it
+/// otherwise never.
+///
 /// Once the bloc is closed, a late answer changes nothing. The write itself
 /// has landed on the server, or not, whatever became of the page.
 ///
@@ -209,15 +213,17 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
 
   /// Reads the history, where it can be read ([_readable]).
   Future<void> _read(Emitter<RatingHistoryState> emit) async {
+    // Asked while one runs, online or not: the pass after it checks first
+    // whether it can read, so one asked offline is kept for the return.
+    if (_reading) {
+      _readAgain = true;
+      return;
+    }
     if (!_readable) {
       // Asked offline: read once back online. What was read stays shown.
       if (state.offline == true && state.read == RatingHistoryRead.read) {
         emit(state.copyWith(read: RatingHistoryRead.unread));
       }
-      return;
-    }
-    if (_reading) {
-      _readAgain = true;
       return;
     }
     _reading = true;
@@ -410,6 +416,7 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     Set<RatingField> sent = const {},
   }) async {
     if (state.running != null) return null;
+    final entryId = state.entryId;
     emit(state.withRunning(run));
     final RatingChange change;
     try {
@@ -450,10 +457,13 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     _landed++;
     final changes = state.changes ?? const <RatingChange>[];
     final listed = changes.any((c) => c.id == change.id);
+    // The entry moved while it ran: the change is the old entry's, so it
+    // joins the list only where the new one's history has it.
+    final moved = state.entryId != entryId;
     final shown = [
       for (final c in changes)
         if (c.id == change.id) change else c,
-      if (!listed) change,
+      if (!listed && !moved) change,
     ];
     emit(
       state
@@ -492,14 +502,16 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
   Future<void> _readVersions(Emitter<RatingHistoryState> emit) async {
     final shown = state.versions;
     if (shown == null) return;
+    // Asked while a read of them runs, online or not: it is asked again once
+    // that ends, which keeps one asked offline for the return.
+    if (shown.read == RatingVersionsRead.reading) {
+      _versionsAgain = shown.ratingId;
+      return;
+    }
     if (state.offline != false) {
       if (state.offline == true && shown.read == RatingVersionsRead.read) {
         emit(state.withVersions(shown.at(RatingVersionsRead.unread)));
       }
-      return;
-    }
-    if (shown.read == RatingVersionsRead.reading) {
-      _versionsAgain = shown.ratingId;
       return;
     }
     final showing = _showings;

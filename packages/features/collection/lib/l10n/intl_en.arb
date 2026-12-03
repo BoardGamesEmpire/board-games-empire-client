@@ -1591,9 +1591,9 @@
       }
     }
   },
-  "collectionCopyVersionGone": "That version is no longer there. The list has been read again.",
+  "collectionCopyVersionGone": "That version is no longer there.",
   "@collectionCopyVersionGone": {
-    "description": "Why a restore was refused: the version was gone from the server, or it couldn't be read back. The list of versions was read again."
+    "description": "Why a restore was refused: the version was gone from the server, or it couldn't be read back. The list of versions is read again, which the page says as it would any read."
   },
   "collectionCopyVersionDateInFuture": "That version's date hasn't come yet, so it can't be restored.",
   "@collectionCopyVersionDateInFuture": {
@@ -1819,13 +1819,13 @@
   "@ratingRestoredDone": {
     "description": "Says a restore (ratingVersionRestore) landed, at the foot of the rating history page."
   },
-  "ratingChangeGone": "That change was taken back, or is no longer there. The history has been read again.",
+  "ratingChangeGone": "That change was taken back, or is no longer there.",
   "@ratingChangeGone": {
-    "description": "Why a correction of a change in the rating history was refused: the server no longer has the change, or it was taken back meanwhile, as on another device. The history was read again from the server."
+    "description": "Why a correction of a change in the rating history was refused: the server no longer has the change, or it was taken back meanwhile, as on another device. The history is read again from the server, which the page says as it would any read."
   },
-  "ratingVersionGone": "That version is no longer there. Its list has been read again.",
+  "ratingVersionGone": "That version is no longer there.",
   "@ratingVersionGone": {
-    "description": "Why a restore of a rating change's earlier version was refused: the version was gone from the server, or it couldn't be read back. The change's earlier versions were read again."
+    "description": "Why a restore of a rating change's earlier version was refused: the version was gone from the server, or it couldn't be read back. The change's earlier versions are read again, which the page says as it would any read."
   },
   "ratingVersionDateInFuture": "That version's date hasn't come yet, so it can't be restored.",
   "@ratingVersionDateInFuture": {

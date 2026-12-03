@@ -200,12 +200,16 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
         .firstWhere((state) => state.read != RatingHistoryRead.reading)
         .then((_) {
           if (!mounted) return;
+          final now = FocusScope.of(
+            context,
+            createDependency: false,
+          ).focusedChild;
+          // Moved meanwhile to anything but where the sheet's close left it:
+          // the user's, and theirs to keep.
+          if (now != null && now != _focusAfterSheet(base)) return;
           handFocusOnAfterFrame(
             context,
-            untouched: FocusScope.of(
-              context,
-              createDependency: false,
-            ).focusedChild,
+            untouched: now,
             to: () => _focusAfterSheet(base),
           );
         }, onError: (Object _) {})
@@ -337,9 +341,12 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
                     label: l10n.ratingHistoryAdd,
                     progressLabel: l10n.ratingHistoryAdding,
                     own: adding,
-                    // A game not on the server has no history to add to.
+                    // A game not on the server has no history to add to, and
+                    // whether this is one isn't known until the store answers.
                     reason: notSynced
                         ? l10n.ratingHistoryNotSynced
+                        : !state.entryKnown
+                        ? l10n.ratingHistoryLoading
                         : running != null
                         ? l10n.ratingHistoryBusy
                         : null,

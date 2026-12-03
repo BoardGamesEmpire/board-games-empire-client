@@ -141,6 +141,42 @@ void main() {
     await cubit.close();
   });
 
+  test('a load waiting on one that ends offline waits, unasked, for the next '
+      'load, which runs it', () async {
+    final first = Completer<List<CollectionCopy>>();
+    var reads = 0;
+    when(() => corrections.copiesOf('gc_1')).thenAnswer(
+      (_) => ++reads == 1 ? first.future : Future.value(const []),
+    );
+    var offline = false;
+    final cubit = PastCopiesCubit(
+      corrections: corrections,
+      offline: () => offline,
+    );
+
+    final load = cubit.load('gc_1');
+    // Asked on the page's removed-game read, while the first read is out.
+    unawaited(cubit.load('gc_1', readEntry: true));
+    offline = true;
+    first.complete([_copy('brought_back', removed: true)]);
+    await load;
+
+    verify(() => corrections.copiesOf('gc_1')).called(1);
+    expect(cubit.readPending, isTrue);
+    expect(cubit.state.copies?.map((copy) => copy.id), ['brought_back']);
+
+    when(() => corrections.entryOf('gc_1')).thenAnswer((_) async => _read());
+    offline = false;
+    await cubit.load('gc_1');
+
+    verify(() => corrections.copiesOf('gc_1')).called(1);
+    // What the load left waiting asked for, the entry too.
+    verify(() => corrections.entryOf('gc_1')).called(1);
+    expect(cubit.readPending, isFalse);
+    expect(cubit.state.copies, isEmpty);
+    await cubit.close();
+  });
+
   test(
     'a load asked meanwhile for another entry drops the one queued',
     () async {

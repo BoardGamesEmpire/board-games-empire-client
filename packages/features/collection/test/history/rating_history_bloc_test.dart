@@ -346,17 +346,6 @@ void main() {
         (_) async =>
             _change('rc_new', rating: 5, occurredOn: PartialDate.year(2018)),
       );
-      when(
-        () => corrections.add(
-          'gc_1',
-          rating: 9,
-          occurredOn: PartialDate.year(2018),
-          clientRequestId: 'key_2',
-        ),
-      ).thenAnswer(
-        (_) async =>
-            _change('rc_2', rating: 9, occurredOn: PartialDate.year(2018)),
-      );
 
       bloc.add(
         RatingChangeAdded(
@@ -372,24 +361,47 @@ void main() {
         'rc_new',
       ]);
       expect(bloc.state.outcome!.run.ratingId, 'rc_new');
-      reread.complete([_change('rc_1'), _change('rc_2', rating: 9)]);
+      final added = _change(
+        'rc_new',
+        rating: 5,
+        occurredOn: PartialDate.year(2018),
+      );
+      reread.complete([_change('rc_1'), _change('rc_2', rating: 9), added]);
       await pumpEventQueue();
+      expect(bloc.state.changes!.map((change) => change.id), [
+        'rc_1',
+        'rc_2',
+        'rc_new',
+      ]);
 
-      // A repeat answered with a change already listed, rc_2.
+      // The same add again, under its key, once the read has listed what it
+      // made: the server answers with that change.
       final again = Completer<List<RatingChange>>();
       when(() => corrections.changesOf('gc_1')).thenAnswer((_) => again.future);
       bloc.add(
         RatingChangeAdded(
-          rating: 9,
+          rating: 5,
           occurredOn: PartialDate.year(2018),
-          clientRequestId: 'key_2',
+          clientRequestId: 'key_1',
         ),
       );
       await pumpEventQueue();
 
-      expect(bloc.state.changes!.map((change) => change.id), ['rc_1', 'rc_2']);
-      expect(bloc.state.outcome!.run.ratingId, 'rc_2');
-      again.complete([_change('rc_1'), _change('rc_2', rating: 9)]);
+      verify(
+        () => corrections.add(
+          'gc_1',
+          rating: 5,
+          occurredOn: PartialDate.year(2018),
+          clientRequestId: 'key_1',
+        ),
+      ).called(2);
+      expect(bloc.state.changes!.map((change) => change.id), [
+        'rc_1',
+        'rc_2',
+        'rc_new',
+      ]);
+      expect(bloc.state.outcome!.run.ratingId, 'rc_new');
+      again.complete([_change('rc_1'), _change('rc_2', rating: 9), added]);
       await pumpEventQueue();
     });
 
@@ -774,6 +786,68 @@ void main() {
       expect(bloc.state.changes!.map((change) => change.id), ['rc_3']);
     });
 
+    test('a read asked for once offline, while one is out, is made once back '
+        'online, whatever that one answers', () async {
+      final bloc = await open();
+      final out = Completer<List<RatingChange>>();
+      when(() => corrections.changesOf('gc_1')).thenAnswer((_) => out.future);
+      bloc.add(const RatingHistoryRequested());
+      await pumpEventQueue();
+      bloc.add(const RatingHistoryConnectivityChanged(offline: true));
+      await pumpEventQueue();
+      // As a take-back refused with its change gone asks, answered offline.
+      bloc.add(const RatingHistoryRequested());
+      await pumpEventQueue();
+
+      out.complete([_change('rc_1'), _change('rc_2')]);
+      await pumpEventQueue();
+
+      // The page's first read, and the one out; the one asked waits.
+      verify(() => corrections.changesOf('gc_1')).called(2);
+      expect(bloc.state.read, RatingHistoryRead.unread);
+      expect(bloc.state.changes, hasLength(2));
+      when(
+        () => corrections.changesOf('gc_1'),
+      ).thenAnswer((_) async => [_change('rc_2')]);
+
+      bloc.add(const RatingHistoryConnectivityChanged(offline: false));
+      await pumpEventQueue();
+
+      verify(() => corrections.changesOf('gc_1')).called(1);
+      expect(bloc.state.read, RatingHistoryRead.read);
+      expect(bloc.state.changes!.map((change) => change.id), ['rc_2']);
+    });
+
+    test("a take-back answered once the entry has moved isn't listed under "
+        "the new one, whose history hasn't the change", () async {
+      when(
+        () => repository.watchCollectionListItem('gc_moved'),
+      ).thenAnswer((_) => Stream.value(listItem('gc_moved')));
+      when(
+        () => corrections.changesOf('gc_moved'),
+      ).thenAnswer((_) async => [_change('rc_moved')]);
+      final answer = Completer<RatingChange>();
+      when(
+        () => corrections.takeBack('gc_1', 'rc_1'),
+      ).thenAnswer((_) => answer.future);
+      final bloc = await open();
+      bloc.add(const RatingChangeTakenBack('rc_1'));
+      await pumpEventQueue();
+      when(
+        () => repository.reconciledCollectionEntryId('gc_1'),
+      ).thenReturn('gc_moved');
+      watch.add(null);
+      await pumpEventQueue();
+      expect(bloc.state.changes!.map((change) => change.id), ['rc_moved']);
+
+      answer.complete(_change('rc_1', takenBack: true));
+      await pumpEventQueue();
+
+      expect(bloc.state.changes!.map((change) => change.id), ['rc_moved']);
+      expect(bloc.state.running, isNull);
+      expect(bloc.state.outcome!.failure, isNull);
+    });
+
     test('a read refused with the entry gone says so', () async {
       final bloc = await open();
       when(() => corrections.changesOf('gc_1')).thenThrow(
@@ -913,6 +987,39 @@ void main() {
       await pumpEventQueue();
       verify(() => corrections.versionsOf('gc_1', 'rc_1')).called(1);
       expect(bloc.state.versions!.read, RatingVersionsRead.read);
+    });
+
+    test('asked for once offline, while a read of them is out, they are read '
+        'once back online, whatever that one answers', () async {
+      final out = Completer<List<RatingRevision>>();
+      when(
+        () => corrections.versionsOf('gc_1', 'rc_1'),
+      ).thenAnswer((_) => out.future);
+      final bloc = await open();
+      bloc.add(const RatingVersionsToggled('rc_1'));
+      await pumpEventQueue();
+      bloc.add(const RatingHistoryConnectivityChanged(offline: true));
+      await pumpEventQueue();
+      // As a restore that lands offline asks.
+      bloc.add(const RatingVersionsRequested());
+      await pumpEventQueue();
+
+      out.complete([_version('rr_1')]);
+      await pumpEventQueue();
+
+      verify(() => corrections.versionsOf('gc_1', 'rc_1')).called(1);
+      expect(bloc.state.versions!.read, RatingVersionsRead.unread);
+      expect(bloc.state.versions!.versions, hasLength(1));
+      when(
+        () => corrections.versionsOf('gc_1', 'rc_1'),
+      ).thenAnswer((_) async => [_version('rr_2'), _version('rr_1')]);
+
+      bloc.add(const RatingHistoryConnectivityChanged(offline: false));
+      await pumpEventQueue();
+
+      verify(() => corrections.versionsOf('gc_1', 'rc_1')).called(1);
+      expect(bloc.state.versions!.read, RatingVersionsRead.read);
+      expect(bloc.state.versions!.versions, hasLength(2));
     });
 
     test('a change taken back keeps its versions shown, here or found so '
