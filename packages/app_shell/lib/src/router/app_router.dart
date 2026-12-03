@@ -864,11 +864,16 @@ typedef CollectionEntryScreenBuilder = Widget? Function(
 /// Builds the page of one copy of a collection entry (#1134) for the
 /// [AppRoutes.collectionCopy] route. Same null contract as
 /// [CollectionEntryScreenBuilder].
+///
+/// [extra] is what the push that opened it carried: a copy the entry's "Past
+/// copies" read, which this device's store doesn't hold. Null after a reload or
+/// a `go` by location, which carry none.
 typedef CollectionCopyScreenBuilder = Widget? Function(
   BuildContext context,
   String entryId,
-  String copyId,
-);
+  String copyId, {
+  Object? extra,
+});
 
 /// Builds the game browse screen (#42) for the [AppRoutes.games] route.
 /// Supplied by `BgeApp`; returns null at navigation time when no active
@@ -1785,6 +1790,7 @@ GoRouter buildAppRouter({
                                   context,
                                   entryId,
                                   copyId,
+                                  extra: state.extra,
                                 ) ??
                                 const NotYetAvailableScreen(),
                           );

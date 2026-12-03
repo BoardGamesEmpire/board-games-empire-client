@@ -61,6 +61,7 @@ export 'src/domain/game/collection_entry_snapshot.dart';
 export 'src/domain/game/collection_filter.dart';
 export 'src/domain/game/content_type.dart';
 export 'src/domain/game/copy_draft.dart';
+export 'src/domain/game/copy_revision.dart';
 export 'src/domain/game/expansion_link.dart';
 export 'src/domain/game/expansion_placement.dart'
     hide countedBaseGameLinks, lacksBaseGame;

@@ -2626,6 +2626,381 @@ void main() {
     });
   });
 
+  group("a copy's history (#1134)", () {
+    /// A coded refusal, as the backend writes one.
+    Map<String, dynamic> coded(int status, String code) => {
+      'statusCode': status,
+      'message': 'errors.game_collection.refused',
+      'error': _reasonPhrase[status] ?? 'Error',
+      'code': code,
+    };
+
+    DioException refusal(int status, String code) => _dioError(
+      DioExceptionType.badResponse,
+      status: status,
+      body: coded(status, code),
+    );
+
+    group('fetchCopies', () {
+      test('reads every copy of the entry, removed and taken back too, in '
+          "the server's order", () async {
+        stubGet(
+          _resp({
+            'copies': [
+              _copyJson(id: 'owned'),
+              _copyJson(
+                id: 'sold',
+                removedAt: '2026-03-01T12:00:00.001Z',
+                removedOn: '2026-02',
+                removeReason: 'Sold',
+              ),
+              _copyJson(id: 'never', retractedAt: '2026-04-01T08:00:00.000Z'),
+            ],
+          }),
+        );
+
+        final copies = await remote.fetchCopies('gc_1');
+
+        verify(
+          () => mockDio.get<String>(
+            '$_path/gc_1/copies',
+            options: any(named: 'options'),
+            queryParameters: any(named: 'queryParameters'),
+          ),
+        ).called(1);
+        expect(copies.map((copy) => copy.id), ['owned', 'sold', 'never']);
+        expect(copies[0].isOwned, isTrue);
+        expect(copies[1].removedAt, DateTime.utc(2026, 3, 1, 12, 0, 0, 1));
+        expect(copies[1].removedOn, PartialDate.month(2026, 2));
+        expect(copies[1].removeReason, GameRemovalReason.sold);
+        expect(copies[2].retractedAt, DateTime.utc(2026, 4, 1, 8));
+        expect(copies.every((copy) => !copy.isLocalOnly), isTrue);
+      });
+
+      test('a reason a newer server adds reads as none', () async {
+        stubGet(
+          _resp({
+            'copies': [
+              _copyJson(
+                removedAt: '2026-03-01T12:00:00.000Z',
+                removedOn: '2026',
+                removeReason: 'Donated',
+              ),
+            ],
+          }),
+        );
+
+        final [copy] = await remote.fetchCopies('gc_1');
+
+        expect(copy.removeReason, isNull);
+        expect(copy.removedOn, PartialDate.year(2026));
+      });
+
+      test('a 2xx with no copies list is permanent', () {
+        stubGet(_resp({'message': 'ok'}));
+
+        expect(
+          () => remote.fetchCopies('gc_1'),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+
+      test('an entry the server has not is not found', () {
+        stubGetThrows(refusal(404, 'COLLECTION_ENTRY_NOT_FOUND'));
+
+        expect(
+          () => remote.fetchCopies('gc_1'),
+          throwsA(isA<GameCollectionNotFoundException>()),
+        );
+      });
+
+      test('a connection fault is transient', () {
+        stubGetThrows(_dioError(DioExceptionType.connectionError));
+
+        expect(
+          () => remote.fetchCopies('gc_1'),
+          throwsA(isA<GameCollectionRemoteTransientException>()),
+        );
+      });
+    });
+
+    group('takeBackCopy', () {
+      test("posts to the copy's retraction, and answers the copy taken "
+          'back', () async {
+        stubPost(
+          _resp({
+            'copy': _copyJson(retractedAt: '2026-04-01T08:00:00.000Z'),
+            'message': 'ok',
+          }),
+        );
+
+        final copy = await remote.takeBackCopy('gc_1', 'copy_1');
+
+        verify(
+          () => mockDio.post<String>(
+            '$_path/gc_1/copies/copy_1/retraction',
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        ).called(1);
+        expect(copy.retractedAt, DateTime.utc(2026, 4, 1, 8));
+        expect(copy.isOwned, isFalse);
+      });
+
+      test('the last copy owned is refused by its code', () {
+        stubPostThrows(refusal(409, 'COLLECTION_LAST_COPY'));
+
+        expect(
+          () => remote.takeBackCopy('gc_1', 'copy_1'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.lastCopy,
+            ),
+          ),
+        );
+      });
+
+      test('a copy the entry has not is not found', () {
+        stubPostThrows(refusal(404, 'COLLECTION_COPY_NOT_FOUND'));
+
+        expect(
+          () => remote.takeBackCopy('gc_1', 'copy_1'),
+          throwsA(isA<GameCollectionCopyNotFoundException>()),
+        );
+      });
+    });
+
+    group('undoTakeBackCopy', () {
+      test("deletes the copy's retraction, and answers the copy", () async {
+        stubDelete(_resp({'copy': _copyJson(), 'message': 'ok'}));
+
+        final copy = await remote.undoTakeBackCopy('gc_1', 'copy_1');
+
+        verify(
+          () => mockDio.delete<String>(
+            '$_path/gc_1/copies/copy_1/retraction',
+            options: any(named: 'options'),
+            queryParameters: any(named: 'queryParameters'),
+          ),
+        ).called(1);
+        expect(copy.isOwned, isTrue);
+      });
+
+      test('an entry that owns the most copies it can is refused by its '
+          'code', () {
+        stubDeleteThrows(refusal(409, 'COLLECTION_COPY_LIMIT_REACHED'));
+
+        expect(
+          () => remote.undoTakeBackCopy('gc_1', 'copy_1'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.copyLimitReached,
+            ),
+          ),
+        );
+      });
+    });
+
+    group('fetchCopyRevisions', () {
+      test("reads each version, newest first, under the copy's id", () async {
+        stubGet(
+          _resp({
+            'revisions': [
+              {
+                'id': 'rev_2',
+                'createdAt': '2026-05-02T10:00:00.000Z',
+                'values': {
+                  'release': null,
+                  'condition': 'Good',
+                  'acquiredOn': '2019',
+                  'acquiredFrom': null,
+                  'pricePaid': null,
+                  'currentValue': null,
+                  'note': null,
+                  'removedAt': '2026-05-01T10:00:00.000Z',
+                  'removedOn': '2026-05-01',
+                  'removeReason': 'Traded',
+                },
+              },
+              {
+                'id': 'rev_1',
+                'createdAt': '2026-04-02T10:00:00.000Z',
+                'values': {
+                  'release': {
+                    'id': 'rel_1',
+                    'editionName': 'Deluxe',
+                    'releaseYear': 2018,
+                  },
+                  'condition': 'VeryGood',
+                  'acquiredOn': '2019-03',
+                  'acquiredFrom': 'Local shop',
+                  'pricePaid': {'amount': 4999, 'currency': 'USD'},
+                  'currentValue': null,
+                  'note': 'Sleeved',
+                  'removedAt': null,
+                  'removedOn': null,
+                  'removeReason': null,
+                },
+              },
+            ],
+          }),
+        );
+
+        final revisions = await remote.fetchCopyRevisions('gc_1', 'copy_1');
+
+        verify(
+          () => mockDio.get<String>(
+            '$_path/gc_1/copies/copy_1/revisions',
+            options: any(named: 'options'),
+            queryParameters: any(named: 'queryParameters'),
+          ),
+        ).called(1);
+        expect(revisions.map((revision) => revision.id), ['rev_2', 'rev_1']);
+        final [removed, owned] = revisions;
+        expect(removed.createdAt, DateTime.utc(2026, 5, 2, 10));
+        expect(removed.values.id, 'copy_1');
+        expect(removed.values.removedOn, PartialDate.day(2026, 5, 1));
+        expect(removed.values.removeReason, GameRemovalReason.traded);
+        expect(removed.values.isOwned, isFalse);
+        expect(owned.values.id, 'copy_1');
+        expect(owned.values.release?.editionName, 'Deluxe');
+        expect(
+          owned.values.pricePaid,
+          const Money(amount: 4999, currency: 'USD'),
+        );
+        expect(owned.values.isOwned, isTrue);
+      });
+
+      test('a version with no id is permanent', () {
+        stubGet(
+          _resp({
+            'revisions': [
+              {
+                'createdAt': '2026-05-02T10:00:00.000Z',
+                'values': <String, dynamic>{},
+              },
+            ],
+          }),
+        );
+
+        expect(
+          () => remote.fetchCopyRevisions('gc_1', 'copy_1'),
+          throwsA(isA<GameCollectionRemotePermanentException>()),
+        );
+      });
+    });
+
+    group('restoreCopyRevision', () {
+      test("posts to the version's restore, and answers the copy", () async {
+        stubPost(
+          _resp({
+            'copy': _copyJson(
+              removedAt: '2026-05-01T10:00:00.000Z',
+              removedOn: '2026-05-01',
+            ),
+            'message': 'ok',
+          }),
+        );
+
+        final copy = await remote.restoreCopyRevision(
+          'gc_1',
+          'copy_1',
+          'rev_2',
+        );
+
+        verify(
+          () => mockDio.post<String>(
+            '$_path/gc_1/copies/copy_1/revisions/rev_2/restore',
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        ).called(1);
+        expect(copy.removedOn, PartialDate.day(2026, 5, 1));
+      });
+
+      test('a version the copy has not is refused by its code', () {
+        stubPostThrows(refusal(404, 'COLLECTION_REVISION_NOT_FOUND'));
+
+        expect(
+          () => remote.restoreCopyRevision('gc_1', 'copy_1', 'rev_2'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.revisionNotFound,
+            ),
+          ),
+        );
+      });
+
+      test("the server's 403 is a refusal, never retried", () {
+        stubPostThrows(_dioError(DioExceptionType.badResponse, status: 403));
+
+        expect(
+          () => remote.restoreCopyRevision('gc_1', 'copy_1', 'rev_2'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>()
+                .having((e) => e.statusCode, 'statusCode', 403)
+                .having((e) => e.isRetryable, 'isRetryable', isFalse),
+          ),
+        );
+      });
+
+      test('a restore that would own one copy too many is refused by its '
+          'code', () {
+        stubPostThrows(refusal(409, 'COLLECTION_COPY_LIMIT_REACHED'));
+
+        expect(
+          () => remote.restoreCopyRevision('gc_1', 'copy_1', 'rev_2'),
+          throwsA(
+            isA<GameCollectionRemotePermanentException>().having(
+              (e) => e.code,
+              'code',
+              CollectionErrorCode.copyLimitReached,
+            ),
+          ),
+        );
+      });
+    });
+
+    group('an id that is not one path segment throws before the request', () {
+      for (final id in ['', 'gc/1', 'gc 1', '../gc', 'gc?x=1']) {
+        test('${id.isEmpty ? '(empty)' : id}, as any id of the route', () {
+          expect(() => remote.fetchCopies(id), throwsArgumentError);
+          for (final (entryId, copyId) in [(id, 'copy_1'), ('gc_1', id)]) {
+            expect(
+              () => remote.takeBackCopy(entryId, copyId),
+              throwsArgumentError,
+            );
+            expect(
+              () => remote.undoTakeBackCopy(entryId, copyId),
+              throwsArgumentError,
+            );
+            expect(
+              () => remote.fetchCopyRevisions(entryId, copyId),
+              throwsArgumentError,
+            );
+          }
+          for (final (entryId, copyId, revisionId) in [
+            (id, 'copy_1', 'rev_1'),
+            ('gc_1', id, 'rev_1'),
+            ('gc_1', 'copy_1', id),
+          ]) {
+            expect(
+              () => remote.restoreCopyRevision(entryId, copyId, revisionId),
+              throwsArgumentError,
+            );
+          }
+          verifyZeroInteractions(mockDio);
+        });
+      }
+    });
+  });
+
   group('an entry id that could reach another route is rejected before the '
       'request (#121)', () {
     // Empty, a second segment, a space, a parent segment, a query: each

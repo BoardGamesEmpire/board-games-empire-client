@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_shell/app_shell.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
@@ -143,7 +145,7 @@ void main() {
             const Scaffold(body: SizedBox(key: _listMarkerKey)),
         collectionEntryBuilder: (_, id) =>
             Scaffold(body: Text('entry $id', key: _entryMarkerKey)),
-        collectionCopyBuilder: (_, entryId, copyId) {
+        collectionCopyBuilder: (_, entryId, copyId, {extra}) {
           seen = (entryId, copyId);
           return const Scaffold(body: SizedBox(key: _copyMarkerKey));
         },
@@ -169,7 +171,7 @@ void main() {
       (String, String)? seen;
       final router = await pumpRouter(
         tester,
-        collectionCopyBuilder: (_, entryId, copyId) {
+        collectionCopyBuilder: (_, entryId, copyId, {extra}) {
           seen = (entryId, copyId);
           return const Scaffold(body: SizedBox(key: _copyMarkerKey));
         },
@@ -179,6 +181,35 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(seen, ('a b/c?d', 'e/f#g'));
+    });
+
+    testWidgets("hands the builder what the push carried, and a go's none", (
+      tester,
+    ) async {
+      final seen = <Object?>[];
+      final router = await pumpRouter(
+        tester,
+        collectionEntryBuilder: (_, id) => const Scaffold(),
+        collectionCopyBuilder: (_, entryId, copyId, {extra}) {
+          seen.add(extra);
+          return const Scaffold(body: SizedBox(key: _copyMarkerKey));
+        },
+      );
+
+      router.go(AppRoutes.collectionEntryOf('gc-1'));
+      await tester.pumpAndSettle();
+      unawaited(
+        router.push<void>(
+          AppRoutes.collectionCopyOf('gc-1', 'c-1'),
+          extra: 'the copy as read',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(seen.last, 'the copy as read');
+
+      router.go(AppRoutes.collectionCopyOf('gc-1', 'c-2'));
+      await tester.pumpAndSettle();
+      expect(seen.last, isNull);
     });
 
     testWidgets('falls back to NotYetAvailable when no builder is supplied', (

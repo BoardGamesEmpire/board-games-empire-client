@@ -12,6 +12,9 @@ import 'package:game_collection/src/entry/edit_collection_entry_sheet.dart';
 import 'package:game_collection/src/entry/held_button.dart';
 import 'package:game_collection/src/entry/remove_from_collection_dialog.dart';
 import 'package:game_collection/src/entry/shown_entry_builder.dart';
+import 'package:game_collection/src/history/copy_corrections.dart';
+import 'package:game_collection/src/history/past_copies_section.dart';
+import 'package:game_collection/src/history/past_copy.dart';
 import 'package:game_collection/src/medium_label.dart';
 import 'package:game_collection/src/sync/collection_sync.dart';
 import 'package:hydration/hydration.dart';
@@ -105,6 +108,14 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// its own: it says why the entry went. An entry the cache doesn't hold yet
 /// is loading while [hydration] says the hydrate could still bring it (see
 /// [CollectionEntryBloc]).
+///
+/// ## Past copies (#1134)
+///
+/// Under the copies, where [corrections] is given, "Past copies" lists those
+/// the user removed or took back, read from the server as the page opens
+/// ([PastCopiesSection]). The gone state lists them too, once the server's
+/// read has the entry removed, so a copy that went with the game says so, and
+/// a restore or an undo from its page can bring the game back.
 class CollectionEntryScreen extends StatefulWidget {
   const CollectionEntryScreen({
     required this.repository,
@@ -114,6 +125,8 @@ class CollectionEntryScreen extends StatefulWidget {
     this.hydration,
     this.onOpenGame,
     this.onOpenCopy,
+    this.corrections,
+    this.onOpenPastCopy,
     super.key,
   });
 
@@ -165,6 +178,12 @@ class CollectionEntryScreen extends StatefulWidget {
 
   /// See [CollectionEntryDetail.onOpenCopy].
   final void Function(BuildContext context, String copyId)? onOpenCopy;
+
+  /// See [CollectionEntryDetail.corrections].
+  final CopyCorrections? corrections;
+
+  /// See [CollectionEntryDetail.onOpenPastCopy].
+  final void Function(BuildContext context, PastCopy copy)? onOpenPastCopy;
 
   @override
   State<CollectionEntryScreen> createState() => _CollectionEntryScreenState();
@@ -427,6 +446,8 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
                 onOpenGame: widget.onOpenGame,
                 onOpenCopy: widget.onOpenCopy,
                 onAddCopy: (_) => unawaited(_addCopy()),
+                corrections: widget.corrections,
+                onOpenPastCopy: widget.onOpenPastCopy,
               ),
             );
           },
@@ -474,14 +495,22 @@ bool _removalBegun(CollectionEntryAction action) =>
 ///
 /// ## What opens a page
 ///
-/// "Game details", a copy's row and "Add a copy" do nothing while a removal
-/// is under way, held as Edit and Remove are, so nothing opens over the screen
-/// the removal is about to close.
+/// "Game details", a copy's row, a past copy's and "Add a copy" do nothing
+/// while a removal is under way, held as Edit and Remove are, so nothing opens
+/// over the screen the removal is about to close.
+///
+/// ## Past copies (#1134)
+///
+/// With [corrections], the last section, under the copies, is "Past copies"
+/// ([PastCopiesSection]). The gone view shows it too, once the server's read
+/// has the entry removed.
 class CollectionEntryDetail extends StatelessWidget {
   const CollectionEntryDetail({
     this.onOpenGame,
     this.onOpenCopy,
     this.onAddCopy,
+    this.corrections,
+    this.onOpenPastCopy,
     super.key,
   });
 
@@ -496,9 +525,17 @@ class CollectionEntryDetail extends StatelessWidget {
   /// See [CopiesSection.onAddCopy].
   final void Function(BuildContext context)? onAddCopy;
 
+  /// The entry's past copies on the server, or null where there are none to
+  /// read, and the section isn't shown.
+  final CopyCorrections? corrections;
+
+  /// See [PastCopiesSection.onOpen].
+  final void Function(BuildContext context, PastCopy copy)? onOpenPastCopy;
+
   @override
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
+    final corrections = this.corrections;
 
     return ShownEntryBuilder(
       buildWhen: (previous, current) =>
@@ -512,7 +549,19 @@ class CollectionEntryDetail extends StatelessWidget {
             label: l10n.collectionEntryLoading,
           ),
         ),
-        CollectionEntryView.gone => _Gone(title: state.item?.title),
+        CollectionEntryView.gone => _Gone(
+          title: state.item?.title,
+          past: corrections == null
+              ? null
+              : PastCopiesSection(
+                  corrections: corrections,
+                  entryId: context.read<CollectionEntryBloc>().entryId,
+                  item: state.item,
+                  localOnly: state.item?.entry.isLocalOnly ?? false,
+                  removedEntry: true,
+                  onOpen: onOpenPastCopy,
+                ),
+        ),
         CollectionEntryView.error => BgeErrorState(
           key: CollectionEntryScreen.errorKey,
           retryKey: CollectionEntryScreen.retryKey,
@@ -531,6 +580,8 @@ class CollectionEntryDetail extends StatelessWidget {
           onOpenGame: onOpenGame,
           onOpenCopy: onOpenCopy,
           onAddCopy: onAddCopy,
+          corrections: corrections,
+          onOpenPastCopy: onOpenPastCopy,
         ),
       },
     );
@@ -538,11 +589,14 @@ class CollectionEntryDetail extends StatelessWidget {
 }
 
 /// The entry went while it was open. Names the game, when it was ever read,
-/// above why.
+/// above why, and lists its past copies under that, where it can.
 class _Gone extends StatelessWidget {
-  const _Gone({this.title});
+  const _Gone({this.title, this.past});
 
   final String? title;
+
+  /// "Past copies", which shows once the server's read has the entry removed.
+  final Widget? past;
 
   @override
   Widget build(BuildContext context) {
@@ -571,6 +625,7 @@ class _Gone extends StatelessWidget {
           title: l10n.collectionEntryGoneTitle,
           body: l10n.collectionEntryGoneBody,
         ),
+        ?past,
       ],
     );
   }
@@ -585,6 +640,8 @@ class _Entry extends StatelessWidget {
     this.onOpenGame,
     this.onOpenCopy,
     this.onAddCopy,
+    this.corrections,
+    this.onOpenPastCopy,
   });
 
   /// Twice the list row's, so the detail shows more of the cover than the
@@ -596,6 +653,8 @@ class _Entry extends StatelessWidget {
   final void Function(BuildContext context, String gameId)? onOpenGame;
   final void Function(BuildContext context, String copyId)? onOpenCopy;
   final void Function(BuildContext context)? onAddCopy;
+  final CopyCorrections? corrections;
+  final void Function(BuildContext context, PastCopy copy)? onOpenPastCopy;
 
   /// [builder] with whether a removal is under way. A page opened over the
   /// screen then would keep it from closing when the removal lands.
@@ -722,6 +781,19 @@ class _Entry extends StatelessWidget {
             onAddCopy: onAddCopy,
           ),
         ),
+        if (corrections case final corrections?) ...[
+          const BgeGap.lg(),
+          _heldByRemoval(
+            (context, {required held}) => PastCopiesSection(
+              corrections: corrections,
+              entryId: context.read<CollectionEntryBloc>().entryId,
+              item: item,
+              localOnly: entry.isLocalOnly,
+              held: held,
+              onOpen: onOpenPastCopy,
+            ),
+          ),
+        ],
       ],
     );
   }

@@ -4,7 +4,8 @@ import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/domain.dart';
 import 'package:bge_test_support/session.dart';
 import 'package:bloc_test/bloc_test.dart';
-import 'package:flutter/material.dart' show BottomSheet, Dialog, ListTile;
+import 'package:flutter/material.dart'
+    show BottomSheet, Dialog, ListTile, Scrollable;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_catalog/game_catalog.dart';
@@ -36,6 +37,8 @@ class _MockGameCollectionRepository extends Mock
 class _MockSyncOperationSender extends Mock implements SyncOperationSender {}
 
 class _MockRemote extends Mock implements GameCollectionRemoteDataSource {}
+
+class _MockGameRepository extends Mock implements GameRepository {}
 
 /// A session guard that gives [answer] and records whom it was asked about.
 class _RecordingGuard implements SessionIdentityGuard {
@@ -224,6 +227,7 @@ void main() {
     SessionIdentityGuard? guard,
     List<CollectionCopy> copies = const [],
     GameCollectionRepository? collection,
+    GameRepository? gameRepository,
   }) async {
     final repository = collection ?? _MockGameCollectionRepository();
     when(repository.watchCollectionListItems).thenAnswer(
@@ -256,6 +260,7 @@ void main() {
       gamesRemoteDataSource: games,
       listLayoutRepository: layouts,
       userSessionScope: userSessionScope,
+      gameRepository: gameRepository,
     );
     if (lease != null) {
       active.container.registerSingleton<SessionLease>(lease);
@@ -900,6 +905,92 @@ void main() {
       final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
       expect(screen.confirmSession, isNull);
       expect(screen.refresh, isNull);
+    });
+
+    group('past (#1134)', () {
+      final sold = CollectionCopy(
+        id: 'c-9',
+        removedAt: DateTime.utc(2026, 5, 2),
+        removedOn: PartialDate.month(2024, 6),
+        removeReason: GameRemovalReason.sold,
+      );
+
+      testWidgets("its entry lists them through the session's caches and the "
+          "server's client, and one opens with the copy as read", (
+        tester,
+      ) async {
+        final remote = _MockRemote();
+        when(() => remote.fetchCopies('e-1')).thenAnswer((_) async => [sold]);
+        when(
+          () => remote.fetchCopyRevisions('e-1', 'c-9'),
+        ).thenAnswer((_) async => const []);
+        await pumpHome(
+          tester,
+          withSender: true,
+          remote: remote,
+          copies: copies,
+          gameRepository: _MockGameRepository(),
+        );
+        await openEntry(tester);
+        final row = find.text('Removed June 2024 · Sold');
+        await tester.scrollUntilVisible(
+          row,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+
+        expect(shown(tester), ('e-1', 'c-9'));
+        final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+        expect(screen.corrections, isNotNull);
+        expect(
+          screen.past,
+          PastCopy(
+            copy: sold,
+            title: 'Catan',
+            platformName: 'Board game',
+            medium: GameMedium.physical,
+          ),
+        );
+        expect(find.byKey(CopyScreen.goneKey), findsNothing);
+        expect(find.text('Removed June 2024 · Sold'), findsOneWidget);
+      });
+
+      testWidgets('a copy opened by its location carries none', (tester) async {
+        await pumpHome(
+          tester,
+          withSender: true,
+          remote: _MockRemote(),
+          copies: copies,
+          gameRepository: _MockGameRepository(),
+        );
+        await openTheList(tester);
+        await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
+
+        final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+        expect(screen.corrections, isNotNull);
+        expect(screen.past, isNull);
+      });
+
+      testWidgets('without the game cache, neither page offers them', (
+        tester,
+      ) async {
+        await pumpCopies(tester);
+        await openEntry(tester);
+
+        final entry = tester.widget<CollectionEntryScreen>(
+          find.byType(CollectionEntryScreen),
+        );
+        expect(entry.corrections, isNull);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await go(tester, AppRoutes.collectionCopyOf('e-1', 'c-1'));
+        final screen = tester.widget<CopyScreen>(find.byType(CopyScreen));
+        expect(screen.corrections, isNull);
+      });
     });
 
     testWidgets("without the server's client its route is not available, and "

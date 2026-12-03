@@ -402,6 +402,118 @@ class GameCollectionRemoteDataSourceImpl
     return _singleCopy(response, action: action, family: failures);
   }
 
+  @override
+  Future<List<CollectionCopy>> fetchCopies(String entryId) async {
+    _checkEntryId(entryId);
+
+    const action = 'Collection copies list';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.get<String>(
+        '$_basePath/$entryId/copies',
+        options: _plainBody,
+        queryParameters: const {},
+      ),
+      action: action,
+      family: failures,
+    );
+    return _list(
+      response,
+      key: 'copies',
+      action: action,
+      family: failures,
+      map: _mapCopy,
+    );
+  }
+
+  @override
+  Future<CollectionCopy> takeBackCopy(String entryId, String copyId) async {
+    _checkEntryId(entryId);
+    _checkCopyId(copyId);
+
+    const action = 'Collection copy take-back';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.post<String>(
+        '$_basePath/$entryId/copies/$copyId/retraction',
+        options: _plainBody,
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleCopy(response, action: action, family: failures);
+  }
+
+  @override
+  Future<CollectionCopy> undoTakeBackCopy(String entryId, String copyId) async {
+    _checkEntryId(entryId);
+    _checkCopyId(copyId);
+
+    const action = 'Collection copy take-back undo';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.delete<String>(
+        '$_basePath/$entryId/copies/$copyId/retraction',
+        options: _plainBody,
+        queryParameters: const {},
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleCopy(response, action: action, family: failures);
+  }
+
+  @override
+  Future<List<CopyRevision>> fetchCopyRevisions(
+    String entryId,
+    String copyId,
+  ) async {
+    _checkEntryId(entryId);
+    _checkCopyId(copyId);
+
+    const action = 'Collection copy revisions';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.get<String>(
+        '$_basePath/$entryId/copies/$copyId/revisions',
+        options: _plainBody,
+        queryParameters: const {},
+      ),
+      action: action,
+      family: failures,
+    );
+    return _list(
+      response,
+      key: 'revisions',
+      action: action,
+      family: failures,
+      map: (json) => _mapRevision(json, copyId: copyId),
+    );
+  }
+
+  @override
+  Future<CollectionCopy> restoreCopyRevision(
+    String entryId,
+    String copyId,
+    String revisionId,
+  ) async {
+    _checkEntryId(entryId);
+    _checkCopyId(copyId);
+    _checkRevisionId(revisionId);
+
+    const action = 'Collection copy restore';
+    const failures = _CollectionFailures(_NotFoundMeaning.codedRow);
+    final response = await sendForJson(
+      () => _dio.post<String>(
+        '$_basePath/$entryId/copies/$copyId/revisions/$revisionId/restore',
+        options: _plainBody,
+      ),
+      action: action,
+      family: failures,
+    );
+    return _singleCopy(response, action: action, family: failures);
+  }
+
   // ── Reading the answer ──────────────────────────────────────────────
 
   /// Unwraps the `{ collection }` envelope every single-entry endpoint returns
@@ -449,6 +561,43 @@ class GameCollectionRemoteDataSourceImpl
       status: response.status,
     );
   }
+
+  /// Unwraps the list under [key] a history route answers with (#1134),
+  /// mapping each row with [map]. A missing list, or a row [map] can't read,
+  /// is a 2xx this source cannot map.
+  List<T> _list<T>(
+    RemoteJson response, {
+    required String key,
+    required String action,
+    required _CollectionFailures family,
+    required T Function(Map<String, dynamic> json) map,
+  }) {
+    final rows = response.body[key];
+    if (rows is! List<dynamic>) {
+      throw GameCollectionRemotePermanentException(
+        '$action response missing a "$key" list',
+        statusCode: response.status,
+      );
+    }
+    return parseRemote(
+      family,
+      () => [for (final row in rows) map(row as Map<String, dynamic>)],
+      action: action,
+      status: response.status,
+    );
+  }
+
+  /// Maps a version of the copy [copyId] (#1134). Its values are read as a
+  /// copy is, under the copy's id, which they don't carry. Its id and stamp
+  /// are required.
+  static CopyRevision _mapRevision(
+    Map<String, dynamic> json, {
+    required String copyId,
+  }) => CopyRevision(
+    id: json['id'] as String,
+    createdAt: DateTime.parse(json['createdAt'] as String),
+    values: _mapCopy({...json['values'] as Map<String, dynamic>, 'id': copyId}),
+  );
 
   /// Maps a read's row to the entry, its copies and the summary it embeds
   /// (#259, #1134).
@@ -681,6 +830,18 @@ class GameCollectionRemoteDataSourceImpl
         id,
         'copyId',
         'is not a well-formed copy id, so the request could reach another '
+            'route',
+      );
+    }
+  }
+
+  /// The same rule for a copy's version, whose id goes into the path last.
+  void _checkRevisionId(String id) {
+    if (!_wellFormedId.hasMatch(id)) {
+      throw ArgumentError.value(
+        id,
+        'revisionId',
+        'is not a well-formed revision id, so the request could reach another '
             'route',
       );
     }

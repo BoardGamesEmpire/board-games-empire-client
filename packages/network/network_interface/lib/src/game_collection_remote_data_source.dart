@@ -48,6 +48,15 @@ typedef GameCollectionWithSummary = ({
 /// | [addCopy] | `POST /api/game-collections/:id/copies` | 201 | `{ copy, message }` |
 /// | [updateCopy] | `PATCH /api/game-collections/:id/copies/:copyId` | 200 | `{ copy, message }` |
 /// | [removeCopy] | `DELETE /api/game-collections/:id/copies/:copyId` | 200 | `{ copy, message }` |
+/// | [fetchCopies] | `GET /api/game-collections/:id/copies` | 200 | `{ copies }` |
+/// | [takeBackCopy] | `POST /api/game-collections/:id/copies/:copyId/retraction` | 200 | `{ copy, message }` |
+/// | [undoTakeBackCopy] | `DELETE /api/game-collections/:id/copies/:copyId/retraction` | 200 | `{ copy, message }` |
+/// | [fetchCopyRevisions] | `GET /api/game-collections/:id/copies/:copyId/revisions` | 200 | `{ revisions }` |
+/// | [restoreCopyRevision] | `POST /api/game-collections/:id/copies/:copyId/revisions/:revisionId/restore` | 200 | `{ copy, message }` |
+///
+/// The last five are a copy's history and its corrections (#1134). None is
+/// queued: a page sends each directly, and reads the entry again after a
+/// write, as its answer is the copy alone.
 ///
 /// Every returned [GameCollection] and [CollectionCopy] is server-confirmed
 /// state: `isDirty` and `isLocalOnly` are `false`.
@@ -561,6 +570,79 @@ abstract class GameCollectionRemoteDataSource {
     PartialDate? removedOn,
     GameRemovalReason? reason,
   });
+
+  /// Every copy of an entry the acting user owns (#1134): those owned, those
+  /// removed and those taken back, oldest first, as the server lists them.
+  /// The entry's owner alone reads them, an entry that is removed included.
+  ///
+  /// Not paged (backend#1591): it is read when a page that shows it opens.
+  ///
+  /// A 404 with [CollectionErrorCode.entryNotFound] is
+  /// [GameCollectionNotFoundException]. An [entryId] that isn't one path
+  /// segment throws [ArgumentError] before the request.
+  Future<List<CollectionCopy>> fetchCopies(String entryId);
+
+  /// Takes back a copy: the owner says they never had it (#1134). It then
+  /// counts as neither owned nor removed, and only [fetchCopies] lists it,
+  /// with its `retractedAt`.
+  ///
+  /// One taken back already is answered as it stands, and nothing is written,
+  /// so a repeat is harmless. A removed copy can be taken back.
+  ///
+  /// Answers the copy, and not the entry. Failures: the last copy the user
+  /// owns, a 409 with [CollectionErrorCode.lastCopy] on a
+  /// [GameCollectionRemotePermanentException]. A 404 is
+  /// [GameCollectionCopyNotFoundException] or
+  /// [GameCollectionNotFoundException]. An [entryId] or [copyId] that isn't
+  /// one path segment throws [ArgumentError] before the request.
+  Future<CollectionCopy> takeBackCopy(String entryId, String copyId);
+
+  /// Undoes a take-back (#1134): the copy counts again, as owned or as
+  /// removed, whichever it was. One owned again on a removed entry brings the
+  /// entry back.
+  ///
+  /// One not taken back is answered as it stands, and nothing is written, so a
+  /// repeat is harmless.
+  ///
+  /// Answers the copy, and not the entry. Failures: an entry that owns the
+  /// most copies it can already, a 409 with
+  /// [CollectionErrorCode.copyLimitReached]. A 404 is as for [takeBackCopy],
+  /// and so is an id that isn't one path segment.
+  Future<CollectionCopy> undoTakeBackCopy(String entryId, String copyId);
+
+  /// What a copy said before each of its owner's corrections, newest first
+  /// (#1134), each under the copy's own id. A taken-back copy's are readable
+  /// too. Not paged (backend#1591).
+  ///
+  /// A version this build can't read a value of reads that value as none, as a
+  /// copy does. One with no id fails the read as permanent. A 404 is as for
+  /// [takeBackCopy], and so is an id that isn't one path segment.
+  Future<List<CopyRevision>> fetchCopyRevisions(String entryId, String copyId);
+
+  /// Writes the version [revisionId] back to the copy (#1134). What the copy
+  /// says now is kept as a version of its own first, so a restore can be
+  /// undone the same way.
+  ///
+  /// A restore can move the copy between owned and removed, and so remove the
+  /// entry with its last owned copy, or bring it back.
+  ///
+  /// Answers the copy, and not the entry. Failures, on a
+  /// [GameCollectionRemotePermanentException]:
+  /// [CollectionErrorCode.revisionNotFound] (404), a version the copy doesn't
+  /// hold, or one the server can't read back;
+  /// [CollectionErrorCode.copyLimitReached] (409); values a copy can no
+  /// longer hold, [CollectionErrorCode.conditionDigital],
+  /// [CollectionErrorCode.dateOrder], [CollectionErrorCode.dateInFuture] and
+  /// [CollectionErrorCode.currencyUnknown] (400). A restore that would remove
+  /// the entry, by an actor that may not remove it, is a 403 with the API's
+  /// envelope: permanent, with no code. A taken-back copy is
+  /// [GameCollectionCopyNotFoundException]. Any id that isn't one path segment
+  /// throws [ArgumentError] before the request.
+  Future<CollectionCopy> restoreCopyRevision(
+    String entryId,
+    String copyId,
+    String revisionId,
+  );
 }
 
 /// A refusal the collection routes name with a `code` beside their message

@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
 import 'package:game_collection/src/copies/condition_label.dart';
+import 'package:game_collection/src/copies/copy_row_shell.dart';
 import 'package:game_collection/src/copies/edition_label.dart';
 import 'package:game_collection/src/entry/collection_entry_state.dart';
 import 'package:game_collection/src/entry/held_button.dart';
@@ -241,12 +241,11 @@ class _CopiesSectionState extends State<CopiesSection> {
   }
 }
 
-/// One copy, as an outlined row (#647) that opens its page.
+/// One copy, as an outlined row (#647) that opens its page, in the shell a
+/// past copy's row shares ([CopyRowShell]).
 ///
-/// While [held] a press does nothing and the row reads as disabled, but its
-/// tile stays enabled underneath, so it keeps the focus it has, as a
-/// [HeldButton] does. Its node is built here for the same reason: the tile's
-/// own would say it is enabled, with a tap to offer.
+/// While [held] a press does nothing and the row reads as disabled, but it
+/// keeps the focus it has, as a [HeldButton] does.
 class _CopyRow extends StatefulWidget {
   const _CopyRow({
     required this.rowId,
@@ -290,8 +289,6 @@ class _CopyRowState extends State<_CopyRow> {
   // now that the one the tile builds is excluded.
   final FocusNode _focusNode = FocusNode(debugLabel: 'Collection copy');
 
-  static void _ignore() {}
-
   @override
   void initState() {
     super.initState();
@@ -322,9 +319,6 @@ class _CopyRowState extends State<_CopyRow> {
   Widget build(BuildContext context) {
     final l10n = GameCollectionLocalizations.of(context);
     final copy = widget.copy;
-    final open = widget.onOpen;
-    final opens = open != null;
-    final held = opens && widget.held;
     final edition = editionLabel(l10n, copy.release);
     // The server takes one for a physical copy only.
     final condition = switch (widget.entry.medium) {
@@ -352,60 +346,27 @@ class _CopyRowState extends State<_CopyRow> {
         ),
       ?syncWords,
     ].join(l10n.collectionListDetailSpokenSeparator);
-    final disabledColor = Theme.of(context).disabledColor;
-    final clear = disabledColor.withValues(alpha: 0);
 
-    return BgeOutlinedRow(
-      child: ListenableBuilder(
-        listenable: _focusNode,
-        builder: (context, tile) => Semantics(
-          container: true,
-          button: opens ? true : null,
-          enabled: opens ? !held : null,
-          focusable: opens ? true : null,
-          focused: opens ? _focusNode.hasPrimaryFocus : null,
-          label: spoken,
-          onTap: held ? null : open,
-          // As `Focus` has it: withheld on iOS (flutter/flutter#150030).
-          onFocus: !opens || defaultTargetPlatform == TargetPlatform.iOS
-              ? null
-              : _focusNode.requestFocus,
-          excludeSemantics: true,
-          child: tile,
-        ),
-        child: BgeRowFocusRing(
-          focusNode: _focusNode,
-          builder: (_, row) => ListTile(
-            focusNode: row.focusNode,
-            onFocusChange: row.onFocusChange,
-            focusColor: row.focusColor,
-            onTap: row.onTap(held ? _ignore : open),
-            // Drawn as a disabled row is, and with no answer to a press or a
-            // hover. The focus ring and tint stay, since they are how a
-            // keyboard user sees where they are.
-            textColor: held ? disabledColor : null,
-            mouseCursor: held ? SystemMouseCursors.basic : null,
-            hoverColor: held ? clear : null,
-            splashColor: held ? clear : null,
-            enableFeedback: !held,
-            title: Text(edition ?? l10n.collectionCopyNumbered(widget.number)),
-            subtitle: details.isEmpty && syncState == null
-                ? null
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (details.isNotEmpty)
-                        Text(details.join(l10n.collectionListDetailSeparator)),
-                      if (syncState != null) ...[
-                        if (details.isNotEmpty) const BgeGap.xs(),
-                        BgeSyncBadge(state: syncState, label: syncWords!),
-                      ],
-                    ],
-                  ),
-          ),
-        ),
-      ),
+    return CopyRowShell(
+      focusNode: _focusNode,
+      label: spoken,
+      held: widget.held,
+      onOpen: widget.onOpen,
+      title: Text(edition ?? l10n.collectionCopyNumbered(widget.number)),
+      subtitle: details.isEmpty && syncState == null
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (details.isNotEmpty)
+                  Text(details.join(l10n.collectionListDetailSeparator)),
+                if (syncState != null) ...[
+                  if (details.isNotEmpty) const BgeGap.xs(),
+                  BgeSyncBadge(state: syncState, label: syncWords!),
+                ],
+              ],
+            ),
     );
   }
 }

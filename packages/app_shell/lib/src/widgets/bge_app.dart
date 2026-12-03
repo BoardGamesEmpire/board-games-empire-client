@@ -2108,6 +2108,17 @@ class _BgeAppState extends State<BgeApp> {
           : (ctx, copyId) => unawaited(
               ctx.push<void>(AppRoutes.collectionCopyOf(entryId, copyId)),
             ),
+      corrections: _copyCorrections(container),
+      // The copy goes with the push, as "Past copies" read it: this device's
+      // store doesn't hold it (#1134).
+      onOpenPastCopy: !_canOpenCopy(container)
+          ? null
+          : (ctx, past) => unawaited(
+              ctx.push<void>(
+                AppRoutes.collectionCopyOf(entryId, past.copy.id),
+                extra: past,
+              ),
+            ),
     );
   }
 
@@ -2121,8 +2132,9 @@ class _BgeAppState extends State<BgeApp> {
   Widget? _buildCollectionCopyRoute(
     BuildContext context,
     String entryId,
-    String copyId,
-  ) {
+    String copyId, {
+    Object? extra,
+  }) {
     final container =
         widget.bootstrapCubit.activeServerScope?.active?.container;
     if (container == null || !_canOpenCopy(container)) return null;
@@ -2142,6 +2154,28 @@ class _BgeAppState extends State<BgeApp> {
           : null,
       confirmSession: _confirmSession(container),
       refresh: _collectionRefreshAfterChange(container),
+      corrections: _copyCorrections(container),
+      // A copy opened from "Past copies", which a reload doesn't carry.
+      past: extra is PastCopy ? extra : null,
+    );
+  }
+
+  /// A copy's history on the server and its corrections (#1134), over the
+  /// active session's collection and game caches and the server's client:
+  /// "Past copies" on the entry's page, and taking a copy back, its undo and
+  /// earlier versions on the copy's. Null where [container] lacks one of them.
+  /// Each request first asks that the session is still the user's.
+  static CopyCorrections? _copyCorrections(DependencyContainer container) {
+    if (!container.isRegistered<GameCollectionRepository>() ||
+        !container.isRegistered<GameRepository>() ||
+        !container.isRegistered<GameCollectionRemoteDataSource>()) {
+      return null;
+    }
+    return CopyCorrections(
+      collection: container.get<GameCollectionRepository>(),
+      games: container.get<GameRepository>(),
+      remote: container.get<GameCollectionRemoteDataSource>(),
+      confirmSession: _confirmSession(container),
     );
   }
 

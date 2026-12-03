@@ -1352,5 +1352,267 @@
   "collectionExportDescription": "Every game in your collection, with each copy's edition, condition, price, value, where you got it and your notes, plus ratings, comments and play history.",
   "@collectionExportDescription": {
     "description": "One-line description under the game collection's name in the export screen's list of the categories a data export includes (#93). It names what the file holds about each copy, including the prices, values, sources and notes that only the owner sees (#1134)."
+  },
+  "collectionPastCopiesHeading": "Past copies",
+  "@collectionPastCopiesHeading": {
+    "description": "Heading over the copies of a game the user no longer has, on a collection entry's page, under the copies they own (#1134): those they removed (sold, gave away and so on) and those they took back, saying they never had them. Read by screen readers as a heading."
+  },
+  "collectionPastCopiesLoading": "Loading past copies…",
+  "@collectionPastCopiesLoading": {
+    "description": "Shown, and read by screen readers, while the copies the user no longer has are read from the server, on a collection entry's page."
+  },
+  "collectionPastCopiesNone": "No past copies. A copy you remove, or take back, is listed here.",
+  "@collectionPastCopiesNone": {
+    "description": "Under collectionPastCopiesHeading when the user has never removed or taken back a copy of this game."
+  },
+  "collectionPastCopiesNotSynced": "Past copies appear once this game has synced.",
+  "@collectionPastCopiesNotSynced": {
+    "description": "Under collectionPastCopiesHeading when the game was added on this device and the server doesn't have it yet, so it has no past copies to read. They are read once it has synced, which the app does on its own."
+  },
+  "collectionPastCopiesFailed": "Couldn't load past copies.",
+  "@collectionPastCopiesFailed": {
+    "description": "Under collectionPastCopiesHeading when reading the copies the user no longer has from the server failed. A button to try again follows it."
+  },
+  "collectionPastCopiesRetry": "Try again",
+  "@collectionPastCopiesRetry": {
+    "description": "Button under collectionPastCopiesFailed that reads the copies the user no longer has from the server again."
+  },
+  "collectionPastCopiesOffline": "You're offline. Past copies load once you're back online.",
+  "@collectionPastCopiesOffline": {
+    "description": "Under collectionPastCopiesHeading while the device is offline and the copies the user no longer has were never read. They are read once the connection is back."
+  },
+  "collectionHistoryOfflineKept": "You're offline, so this may not be up to date.",
+  "@collectionHistoryOfflineKept": {
+    "description": "Under a list read from the server earlier, a game's past copies or a copy's earlier versions, while the device is offline. The list stays as it was last read."
+  },
+  "collectionPastCopyPosition": "Past copy {number} of {total}",
+  "@collectionPastCopyPosition": {
+    "description": "What a screen reader says first for one of the copies the user no longer has, on a collection entry's page, so that each row's name is its own.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "1"
+      },
+      "total": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "collectionPastCopyRemovedOn": "Removed {date}",
+  "@collectionPastCopyRemovedOn": {
+    "description": "Part of a past copy's line: when the copy left the collection, as exactly as the user knows it, for example 'Removed March 2019' or 'Removed Mar 2, 2019'. A screen reader hears the month in full.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "March 2019"
+      }
+    }
+  },
+  "collectionPastCopyRemoved": "Removed",
+  "@collectionPastCopyRemoved": {
+    "description": "Part of a past copy's line, in place of collectionPastCopyRemovedOn, for a copy removed with no date recorded."
+  },
+  "collectionPastCopyWithGame": "Went with the game",
+  "@collectionPastCopyWithGame": {
+    "description": "Part of a past copy's line, in place of why it left (Sold, Given away and so on): the copy was removed when the whole game was removed from the collection."
+  },
+  "collectionPastCopyTakenBack": "Taken back",
+  "@collectionPastCopyTakenBack": {
+    "description": "A past copy's line, for a copy the user took back, saying they never had it, as when it was added by mistake. It counts as neither owned nor removed."
+  },
+  "collectionCopyTakeBack": "I never had this copy",
+  "@collectionCopyTakeBack": {
+    "description": "Button on a copy's page that takes the copy back: the user says they never had it, as when it was added by mistake, and it no longer counts as owned or removed. It asks first, and can be undone."
+  },
+  "collectionCopyTakingBack": "Taking it back…",
+  "@collectionCopyTakingBack": {
+    "description": "Takes the place of collectionCopyTakeBack while the take-back is on its way to the server, and is read by screen readers as it starts."
+  },
+  "collectionCopyUndoTakeBack": "Undo taking it back",
+  "@collectionCopyUndoTakeBack": {
+    "description": "Button on the page of a copy the user took back (collectionCopyTakeBack): the copy counts again, as owned or as removed, whichever it was."
+  },
+  "collectionCopyUndoingTakeBack": "Undoing…",
+  "@collectionCopyUndoingTakeBack": {
+    "description": "Takes the place of collectionCopyUndoTakeBack while the undo is on its way to the server, and is read by screen readers as it starts."
+  },
+  "collectionCopyTakeBackUnsynced": "You can take this copy back once it has synced.",
+  "@collectionCopyTakeBackUnsynced": {
+    "description": "Why a copy's collectionCopyTakeBack is unavailable while the server doesn't have the copy yet. Drawn under the button, and said by a screen reader as its hint."
+  },
+  "collectionCopyCorrectionBusy": "Another change to this copy is on its way.",
+  "@collectionCopyCorrectionBusy": {
+    "description": "Said by a screen reader as the hint of a copy's buttons that are unavailable while another of its changes is on its way to the server."
+  },
+  "collectionCopyTakeBackTitle": "You never had this copy?",
+  "@collectionCopyTakeBackTitle": {
+    "description": "Title of the dialog collectionCopyTakeBack opens, asking the user to confirm."
+  },
+  "collectionCopyTakeBackBody": "It will no longer count as a copy you own, or one you removed. Use this for a copy added by mistake. You can undo it.",
+  "@collectionCopyTakeBackBody": {
+    "description": "Body of the dialog under collectionCopyTakeBackTitle."
+  },
+  "collectionCopyTakeBackConfirm": "I never had it",
+  "@collectionCopyTakeBackConfirm": {
+    "description": "The dialog's button that takes the copy back (collectionCopyTakeBackTitle)."
+  },
+  "collectionCopyTakeBackCancel": "Cancel",
+  "@collectionCopyTakeBackCancel": {
+    "description": "The dialog's button that closes it and takes nothing back (collectionCopyTakeBackTitle)."
+  },
+  "collectionCopyVersionsHeading": "Earlier versions",
+  "@collectionCopyVersionsHeading": {
+    "description": "Heading over what a copy said before each of the user's changes to it, newest first, on the copy's page. Each can be restored. Read by screen readers as a heading."
+  },
+  "collectionCopyVersionsLoading": "Loading earlier versions…",
+  "@collectionCopyVersionsLoading": {
+    "description": "Shown, and read by screen readers, while a copy's earlier versions are read from the server."
+  },
+  "collectionCopyVersionsNone": "No earlier versions. Each change to this copy keeps what it said before here.",
+  "@collectionCopyVersionsNone": {
+    "description": "Under collectionCopyVersionsHeading when the copy was never changed."
+  },
+  "collectionCopyVersionsNotSynced": "Earlier versions appear once this copy has synced.",
+  "@collectionCopyVersionsNotSynced": {
+    "description": "Under collectionCopyVersionsHeading when the copy was added on this device and the server doesn't have it yet."
+  },
+  "collectionCopyVersionsFailed": "Couldn't load earlier versions.",
+  "@collectionCopyVersionsFailed": {
+    "description": "Under collectionCopyVersionsHeading when reading a copy's earlier versions from the server failed. A button to try again follows it."
+  },
+  "collectionCopyVersionsRetry": "Try again",
+  "@collectionCopyVersionsRetry": {
+    "description": "Button under collectionCopyVersionsFailed that reads the copy's earlier versions again."
+  },
+  "collectionCopyVersionsOffline": "You're offline. Earlier versions load once you're back online.",
+  "@collectionCopyVersionsOffline": {
+    "description": "Under collectionCopyVersionsHeading while the device is offline and the copy's earlier versions were never read."
+  },
+  "collectionCopyVersionsTakenBack": "Undo taking this copy back to restore a version.",
+  "@collectionCopyVersionsTakenBack": {
+    "description": "Under collectionCopyVersionsHeading on the page of a copy the user took back: its versions can be read, and restored only once the take-back is undone."
+  },
+  "collectionCopyVersionPosition": "Version {number} of {total}",
+  "@collectionCopyVersionPosition": {
+    "description": "Names one of a copy's earlier versions, newest first, so that each is its own to a screen reader and on screen.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "1"
+      },
+      "total": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "collectionCopyVersionOwned": "Yours then",
+  "@collectionCopyVersionOwned": {
+    "description": "Part of an earlier version's line: the copy was one the user owned in this version, not a removed one."
+  },
+  "collectionCopyVersionFrom": "From {source}",
+  "@collectionCopyVersionFrom": {
+    "description": "Part of an earlier version's line: where the copy came from, in the user's own words.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "A flea market"
+      }
+    }
+  },
+  "collectionCopyVersionPaid": "Paid {amount}",
+  "@collectionCopyVersionPaid": {
+    "description": "Part of an earlier version's line: what the user paid for the copy, formatted for their locale.",
+    "placeholders": {
+      "amount": {
+        "type": "String",
+        "example": "$49.99"
+      }
+    }
+  },
+  "collectionCopyVersionWorth": "Worth {amount}",
+  "@collectionCopyVersionWorth": {
+    "description": "Part of an earlier version's line: what the user said the copy was worth.",
+    "placeholders": {
+      "amount": {
+        "type": "String",
+        "example": "$65.00"
+      }
+    }
+  },
+  "collectionCopyVersionNote": "Note: {note}",
+  "@collectionCopyVersionNote": {
+    "description": "Part of an earlier version, on a line of its own: the note the copy had, as written.",
+    "placeholders": {
+      "note": {
+        "type": "String",
+        "example": "Sleeved"
+      }
+    }
+  },
+  "collectionCopyVersionRestore": "Restore version {number}",
+  "@collectionCopyVersionRestore": {
+    "description": "Button on one of a copy's earlier versions that writes it back to the copy, naming the version by its place among them (collectionCopyVersionPosition), newest first, since every version has one. What the copy says now is kept as a version of its own, so it can be undone the same way. Shown and read alike, so a voice control user can say what they see.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "collectionCopyVersionRestoring": "Restoring…",
+  "@collectionCopyVersionRestoring": {
+    "description": "Takes the place of collectionCopyVersionRestore while the restore is on its way to the server, and is read by screen readers as it starts."
+  },
+  "collectionCopyTakenBackDone": "Taken back. This copy no longer counts as one you had.",
+  "@collectionCopyTakenBackDone": {
+    "description": "Says a take-back (collectionCopyTakeBack) landed, at the foot of the copy's page. Also said for one the server had already taken back."
+  },
+  "collectionCopyTakeBackUndoneDone": "Undone. This copy counts again.",
+  "@collectionCopyTakeBackUndoneDone": {
+    "description": "Says an undo (collectionCopyUndoTakeBack) landed, at the foot of the copy's page."
+  },
+  "collectionCopyVersionRestoredDone": "Version restored.",
+  "@collectionCopyVersionRestoredDone": {
+    "description": "Says a restore (collectionCopyVersionRestore) landed, at the foot of the copy's page."
+  },
+  "collectionCopyLastCopy": "This is your only copy. Add the right one first, or remove the game.",
+  "@collectionCopyLastCopy": {
+    "description": "Why a take-back was refused: it is the only copy the user owns of the game, and a game the user has can't be left with no copy."
+  },
+  "collectionCopyLimitReached": "You already have {max} copies of this.",
+  "@collectionCopyLimitReached": {
+    "description": "Why an undo or a restore was refused: it would make a copy count again on a game of which the user already owns the most copies an entry holds.",
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "example": "100"
+      }
+    }
+  },
+  "collectionCopyVersionGone": "That version is no longer there. The list has been read again.",
+  "@collectionCopyVersionGone": {
+    "description": "Why a restore was refused: the version was gone from the server, or it couldn't be read back. The list of versions was read again."
+  },
+  "collectionCopyCorrectionNotAllowed": "You aren't allowed to make this change.",
+  "@collectionCopyCorrectionNotAllowed": {
+    "description": "Why the server refused a change to a copy's history, such as a restore that would remove the game, where the user may change it but not remove it. Sending it again won't change that."
+  },
+  "collectionCopyCorrectionGone": "The server no longer has this copy.",
+  "@collectionCopyCorrectionGone": {
+    "description": "Why a change to a copy's history was refused: the copy, or its game, isn't on the server any more."
+  },
+  "collectionCopyCorrectionRejected": "The server didn't take this change.",
+  "@collectionCopyCorrectionRejected": {
+    "description": "Why a change to a copy's history was refused for a reason no other message names. Sending it again won't change that."
+  },
+  "collectionCopyCorrectionFailed": "Couldn't confirm the change. Check your connection and try again.",
+  "@collectionCopyCorrectionFailed": {
+    "description": "Why a change to a copy's history may not have landed: there was no answer from the server, or no usable one."
+  },
+  "collectionCopyOutcomeDismiss": "Dismiss",
+  "@collectionCopyOutcomeDismiss": {
+    "description": "Button on the message at the foot of a copy's page, saying how a change to its history went, that puts the message away."
   }
 }
