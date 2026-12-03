@@ -5,7 +5,7 @@ import 'package:bge_test_support/domain.dart';
 import 'package:bge_test_support/session.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart'
-    show BottomSheet, Dialog, ListTile, Scrollable;
+    show BottomSheet, Dialog, ListTile, OutlinedButton, Scrollable;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_catalog/game_catalog.dart';
@@ -655,6 +655,35 @@ void main() {
       expect(find.byType(GameDetailScreen), findsOneWidget);
     });
 
+    // The router's page is there a frame after the push (#1189).
+    testWidgets('game details pressed again before it is up opens it once, '
+        'and Back returns to the entry', (tester) async {
+      await pumpHome(tester, withSender: true, games: _EmptyCatalog());
+      await openTheList(tester);
+      await tester.tap(find.byKey(GameCollectionListScreen.rowKey('e-1')));
+      await tester.pumpAndSettle();
+      final button = find.byKey(CollectionEntryScreen.gameDetailsKey);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+
+      await tester.tap(button);
+      await tester.tap(button);
+      final press = tester.widget<OutlinedButton>(button).onPressed!;
+      // And in the frame it comes in.
+      await tester.pump();
+      press();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(GameDetailScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(GameDetailScreen), findsNothing);
+      expect(find.byType(CollectionEntryScreen), findsOneWidget);
+    });
+
     testWidgets('offers no game details where there is no catalog', (
       tester,
     ) async {
@@ -1233,6 +1262,35 @@ void main() {
       expect(find.text('7 out of 10'), findsOneWidget);
       verify(() => remote.fetchRatings('e-1')).called(1);
 
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(RatingHistoryScreen), findsNothing);
+      expect(find.byType(CollectionEntryScreen), findsOneWidget);
+    });
+
+    // The router's page is there a frame after the push.
+    testWidgets("its entry's button pressed again before it is up opens it "
+        'once, and Back returns to the entry', (tester) async {
+      final remote = _MockRemote();
+      when(() => remote.fetchRatings('e-1')).thenAnswer((_) async => []);
+      await pumpHome(tester, withSender: true, remote: remote);
+      await openEntry(tester);
+      final button = find.byKey(CollectionEntryScreen.ratingHistoryKey);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+
+      await tester.tap(button);
+      await tester.tap(button);
+      final press = tester.widget<OutlinedButton>(button).onPressed!;
+      // And in the frame it comes in.
+      await tester.pump();
+      press();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(RatingHistoryScreen, skipOffstage: false),
+        findsOneWidget,
+      );
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(RatingHistoryScreen), findsNothing);

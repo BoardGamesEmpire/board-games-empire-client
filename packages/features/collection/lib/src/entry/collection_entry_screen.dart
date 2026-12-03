@@ -527,7 +527,9 @@ bool _removalBegun(CollectionEntryAction action) =>
 ///
 /// "Game details", "Rating history", a copy's row, a past copy's and "Add a
 /// copy" do nothing while a removal is under way, held as Edit and Remove are,
-/// so nothing opens over the screen the removal is about to close.
+/// so nothing opens over the screen the removal is about to close. "Game
+/// details" and "Rating history" open one page a frame, and none while
+/// another route covers the screen, as a copy's row does (#1189).
 ///
 /// ## Rating history (#1134)
 ///
@@ -749,6 +751,22 @@ class _EntryState extends State<_Entry> {
   /// there, and its row takes the focus once the screen is the top one again.
   String? _revived;
 
+  /// Whether "Game details" or "Rating history" opened a page this frame.
+  /// The page is there a frame later, to a router's push, so a second press
+  /// in the frame would push it twice (#1189).
+  bool _opening = false;
+
+  /// Runs [open] unless a page was opened this frame or one covers the
+  /// screen.
+  void _openOnce(VoidCallback open) {
+    if (_opening || anyRouteOver(context)) return;
+    _opening = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _opening = false)
+      ..ensureVisualUpdate();
+    open();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -831,7 +849,9 @@ class _EntryState extends State<_Entry> {
               buttonKey: CollectionEntryScreen.gameDetailsKey,
               label: l10n.collectionEntryGameDetails,
               outlined: true,
-              onPressed: held ? null : () => open(context, item.gameId),
+              onPressed: held
+                  ? null
+                  : () => _openOnce(() => open(context, item.gameId)),
             ),
           ),
         ],
@@ -868,9 +888,11 @@ class _EntryState extends State<_Entry> {
               // A game not on the server has no history there yet.
               onPressed: held || entry.isLocalOnly
                   ? null
-                  : () => openRatings(
-                      context,
-                      context.read<CollectionEntryBloc>().entryId,
+                  : () => _openOnce(
+                      () => openRatings(
+                        context,
+                        context.read<CollectionEntryBloc>().entryId,
+                      ),
                     ),
             ),
           ),

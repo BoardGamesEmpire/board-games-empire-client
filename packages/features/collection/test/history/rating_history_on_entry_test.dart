@@ -95,6 +95,22 @@ void main() {
     expect(opened, ['gc_1']);
   });
 
+  // The page it opens is there a frame later, to a router's push.
+  testWidgets('opens one history, though pressed again in the frame, and '
+      'opens it again the next time where it opened nothing', (tester) async {
+    await show(tester, listItem('gc_1', rating: 7));
+    await tester.ensureVisible(button());
+    await tester.pumpAndSettle();
+
+    await tester.tap(button());
+    await tester.tap(button());
+    expect(opened, ['gc_1']);
+
+    await tester.pump();
+    await tester.tap(button());
+    expect(opened, ['gc_1', 'gc_1']);
+  });
+
   testWidgets("a game the server doesn't have yet says why it is "
       'unavailable, and opens nothing', (tester) async {
     final semantics = tester.ensureSemantics();
