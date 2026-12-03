@@ -7,7 +7,7 @@ bespoke migration registry.
 
 ## Current state
 
-`ServerDatabase` is at `schemaVersion == 22`; `MetaDatabase` is at
+`ServerDatabase` is at `schemaVersion == 23`; `MetaDatabase` is at
 `schemaVersion == 2`. Both databases have real forward migrations, so each has
 a generated `<name>_database.steps.dart` and a `test/drift/<name>/**` scaffold
 (schema helpers + migration tests), all **committed** — regenerate them with
@@ -197,6 +197,16 @@ Server schema history:
   the column's default is still true. No earlier step creates `household_members`
   from the live table, only `addColumn` calls (v9), so none needs to put the
   old name back.
+- **v22 → v23 (#492):** adds the game pool cache, each household's game pool as
+  each user last read it whole: `household_game_pool_reads` (that a whole game
+  pool was stored, and when), `household_game_pool_games` and
+  `household_game_pool_owners`. Every row carries the viewer's `user_id`. Three
+  `createTable` calls, reads and games before owners, and two `createIndex`
+  calls, on the reads' and the games' `household_id`. The reads and games
+  tables reference `households` and the owners table references its game, all
+  `ON DELETE CASCADE`. Additive, with nothing rebuilt, so #54 stays deferred.
+  Nothing is backfilled: no earlier version read a game pool, so each reads as
+  not read until its first refresh.
 
 Meta schema history:
 
@@ -207,7 +217,7 @@ Meta schema history:
 
 Committed, generated artefacts (never hand-edited):
 
-- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v22.json`
+- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v23.json`
 - `drift_schemas/meta/drift_schema_v1.json`, `drift_schema_v2.json`
 
 CI fails if the latest snapshot of either database drifts from the live

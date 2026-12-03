@@ -2,6 +2,7 @@ import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:drift_storage/src/repositories/event_repository_impl.dart';
 import 'package:drift_storage/src/repositories/game_collection_repository_impl.dart';
 import 'package:drift_storage/src/repositories/game_repository_impl.dart';
+import 'package:drift_storage/src/repositories/household_game_pool_repository_impl.dart';
 import 'package:drift_storage/src/repositories/household_repository_impl.dart';
 import 'package:drift_storage/src/repositories/list_layout_repository_impl.dart';
 import 'package:drift_storage/src/repositories/sync_queue_repository_impl.dart';
@@ -13,11 +14,11 @@ import 'package:models/domain.dart';
 /// [UserScopeInstaller] for the user-session scope (#39, #135, #150).
 ///
 /// Registers the per-user [SyncQueueRepository], [HouseholdRepository],
-/// [GameCollectionRepository], [GameRepository], [EventRepository] and
-/// [ListLayoutRepository] into
+/// [GameCollectionRepository], [GameRepository], [EventRepository],
+/// [ListLayoutRepository] and [HouseholdGamePoolRepository] into
 /// the **user-session scope** — the per-user child of the per-server scope,
 /// pushed on sign-in and popped on any transition out of the authenticated
-/// state (#135). All six are keyed to the current user, so scoping them to
+/// state (#135). All seven are keyed to the current user, so scoping them to
 /// the session guarantees a live query can never outlive a user change:
 /// popping the scope disposes them, and each closes every vended `watch*`
 /// stream from its dispose path. For the sync queue and the collection
@@ -29,7 +30,8 @@ import 'package:models/domain.dart';
 /// this user's. Its rows are the server's catalog, one copy per server, so
 /// any user's write of a game refreshes the row every user with access to it
 /// reads. The event cache is data-scoped for reads the same way (#496), and
-/// serves an event's roster only to a user on it.
+/// serves an event's roster only to a user on it. The game pool cache keeps
+/// a copy per user (#492): each household's game pool as that user read it.
 ///
 /// ### Naming (#150)
 ///
@@ -43,7 +45,7 @@ import 'package:models/domain.dart';
 /// [SyncQueueRepository] instance registered here, which a split would turn
 /// into a cross-installer ordering constraint.
 ///
-/// All five depend on resources the per-server installers register — the
+/// All of them depend on resources the per-server installers register — the
 /// [ServerDatabase] (`StorageScopeInstaller`) and the [ClockService] +
 /// [AuthRepository] (`registerServerNetwork`) — which the user-scope
 /// container view resolves by falling through to the per-server scope, so
@@ -197,6 +199,15 @@ class UserSessionScopeInstaller implements UserScopeInstaller {
       // closes it without a callback.
       ..registerSingleton<ListLayoutRepository>(
         ListLayoutRepositoryImpl(db, userId: userId),
+      )
+      // Data-scoped like the layouts (#492): each household's game pool is
+      // stored per user, as the server answered that user, and this instance
+      // reads and writes only this user's copy. Fixed-id for the same reason
+      // as the others: a refresh that lands just before the scope pops belongs
+      // to the user it was read for. It is Disposable (WatchDisposal), so the
+      // container closes its streams without a callback.
+      ..registerSingleton<HouseholdGamePoolRepository>(
+        HouseholdGamePoolRepositoryImpl(db, userId: userId, clock: clock),
       );
   }
 

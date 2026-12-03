@@ -297,7 +297,10 @@ void main() {
       final serverId = _uniqueServerId();
       final first = await open(serverId);
       await first.customSelect('SELECT 1').get();
-      // Back to v20: undo what the v21 and v22 steps do.
+      // Back to v20: undo what the v21, v22 and v23 steps do.
+      await first.customStatement('DROP TABLE household_game_pool_owners');
+      await first.customStatement('DROP TABLE household_game_pool_games');
+      await first.customStatement('DROP TABLE household_game_pool_reads');
       await first.customStatement(
         'ALTER TABLE household_members '
         'RENAME COLUMN collection_sharing TO show_all_games',
@@ -316,7 +319,7 @@ void main() {
         WebWasmExecutorFactory.databaseName(serverId),
       );
       expect(header?.userVersion, second.schemaVersion);
-      expect(second.schemaVersion, 22);
+      expect(second.schemaVersion, 23);
     });
   });
 
@@ -363,6 +366,9 @@ void main() {
             ),
           );
       // Back to v20, with an edition on the entry.
+      await first.customStatement('DROP TABLE household_game_pool_owners');
+      await first.customStatement('DROP TABLE household_game_pool_games');
+      await first.customStatement('DROP TABLE household_game_pool_reads');
       await first.customStatement(
         'ALTER TABLE household_members '
         'RENAME COLUMN collection_sharing TO show_all_games',

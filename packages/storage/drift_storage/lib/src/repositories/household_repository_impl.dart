@@ -1,6 +1,7 @@
 import 'package:cuid2/cuid2.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/household_game_pool_repository_impl.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
@@ -82,6 +83,13 @@ import 'package:models/domain.dart';
 /// rejoined membership a new one. That read is of the database, not of
 /// anything this repository remembers, so it holds for any writer,
 /// including a repository in another tab over the same storage.
+///
+/// A household's stored game pool is the reading user's own (#492), so it
+/// goes where their membership does: [purgeHouseholdsAbsentFrom],
+/// [removeCachedMember] and [cacheHouseholdWithRoster] delete that user's
+/// copy with their member row. The purge and [discardQueuedOp] delete every
+/// copy of a household before they delete it, and the tables' cascade covers
+/// any other delete.
 ///
 /// This device's own membership changes go straight to the server (#122).
 /// Their answers are written through [cacheMember] and [removeCachedMember].
@@ -320,10 +328,19 @@ class HouseholdRepositoryImpl
   @override
   Future<void> removeCachedMember(String householdId, String userId) async {
     checkNotDisposed();
-    await (_db.delete(_db.householdMembersTable)..where(
-          (t) => t.householdId.equals(householdId) & t.userId.equals(userId),
-        ))
-        .go();
+    await _db.transaction(() async {
+      // The game pool [userId] read as a member goes with their membership
+      // (#492).
+      await deleteCachedGamePools(
+        _db,
+        (column) => column.equals(householdId),
+        userId: userId,
+      );
+      await (_db.delete(_db.householdMembersTable)..where(
+            (t) => t.householdId.equals(householdId) & t.userId.equals(userId),
+          ))
+          .go();
+    });
   }
 
   Future<void> _upsertMembers(List<HouseholdMember> members) async {
@@ -366,10 +383,24 @@ class HouseholdRepositoryImpl
         return HouseholdRosterWrite.merged;
       }
 
+      final listed = roster.map((m) => m.userId);
+      // Each member the roster drops takes the game pool they read as a
+      // member with them (#492). Only theirs: a copy of a user with no member
+      // row here is not this roster's to judge.
+      final dropped = _db.selectOnly(_db.householdMembersTable)
+        ..addColumns([_db.householdMembersTable.userId])
+        ..where(
+          _db.householdMembersTable.householdId.equals(household.id) &
+              _db.householdMembersTable.userId.isNotIn(listed),
+        );
+      await deleteCachedGamePools(
+        _db,
+        (column) => column.equals(household.id),
+        users: (column) => column.isInQuery(dropped),
+      );
       await (_db.delete(_db.householdMembersTable)..where(
             (t) =>
-                t.householdId.equals(household.id) &
-                t.userId.isNotIn(roster.map((m) => m.userId)),
+                t.householdId.equals(household.id) & t.userId.isNotIn(listed),
           ))
           .go();
       await _upsertMembers(roster);
@@ -426,12 +457,23 @@ class HouseholdRepositoryImpl
       };
       if (purged.isEmpty) return const <String>{};
 
+      // The current user's game pools go with their memberships (#492), and
+      // every user's with a household deleted below.
+      await deleteCachedGamePools(
+        _db,
+        (column) => column.isIn(purged.keys),
+        userId: userId,
+      );
       await (_db.delete(
         _db.householdMembersTable,
       )..where((t) => t.id.isIn(purged.values))).go();
       final stillHeld = _db.selectOnly(_db.householdMembersTable)
         ..addColumns([_db.householdMembersTable.householdId])
         ..where(_db.householdMembersTable.householdId.isIn(purged.keys));
+      await deleteCachedGamePools(
+        _db,
+        (column) => column.isIn(purged.keys) & column.isNotInQuery(stillHeld),
+      );
       await (_db.delete(_db.householdsTable)..where(
             (t) => t.id.isIn(purged.keys) & t.id.isNotInQuery(stillHeld),
           ))
@@ -665,6 +707,11 @@ class HouseholdRepositoryImpl
           _db.householdsTable.id.equals(localId) &
               _db.householdsTable.isLocalOnly.equals(true),
         );
+      // Any game pool read for it goes first (#492).
+      await deleteCachedGamePools(
+        _db,
+        (column) => column.isInQuery(localOnly),
+      );
       await (_db.delete(
         _db.householdMembersTable,
       )..where((t) => t.householdId.isInQuery(localOnly))).go();

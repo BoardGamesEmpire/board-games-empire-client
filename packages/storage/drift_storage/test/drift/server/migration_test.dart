@@ -19,6 +19,7 @@ import 'generated/schema_v2.dart' as v2;
 import 'generated/schema_v20.dart' as v20;
 import 'generated/schema_v21.dart' as v21;
 import 'generated/schema_v22.dart' as v22;
+import 'generated/schema_v23.dart' as v23;
 import 'generated/schema_v3.dart' as v3;
 import 'generated/schema_v4.dart' as v4;
 import 'generated/schema_v5.dart' as v5;
@@ -2028,6 +2029,180 @@ void main() {
         expect(inserted.read<int>('collection_sharing'), 1);
       },
     );
+  });
+
+  // Data-integrity coverage for v22 → v23 (#492): the step only creates the
+  // three game pool tables. A household and its members cached before it must
+  // come through unchanged, and the new tables start empty because no earlier
+  // version read a game pool.
+  test('v22 to v23 creates the three tables empty and keeps household_members '
+      'rows', () async {
+    const at = '2024-01-15T10:30:00.000Z';
+
+    await verifier.testWithDataIntegrity(
+      oldVersion: 22,
+      newVersion: 23,
+      createOld: v22.DatabaseAtV22.new,
+      createNew: v23.DatabaseAtV23.new,
+      openTestedDatabase: ServerDatabase.new,
+      createItems: (batch, oldDb) {
+        batch
+          ..insert(
+            oldDb.households,
+            const v22.HouseholdsData(
+              id: 'hh_v22_1',
+              name: 'Game Night HQ',
+              isDirty: 0,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          )
+          ..insertAll(oldDb.householdMembers, const [
+            v22.HouseholdMembersData(
+              id: 'hm_v22_off',
+              userId: 'user_v22_1',
+              householdId: 'hh_v22_1',
+              collectionSharing: 0,
+              roleName: 'HouseholdOwner',
+              username: 'ada',
+              displayName: 'Ada',
+              avatarUrl: 'https://img.example/ada.png',
+              createdAt: at,
+              updatedAt: at,
+            ),
+            v22.HouseholdMembersData(
+              id: 'hm_v22_on',
+              userId: 'user_v22_2',
+              householdId: 'hh_v22_1',
+              collectionSharing: 1,
+              roleName: 'HouseholdMember',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ]);
+      },
+      validateItems: (newDb) async {
+        expect(await newDb.select(newDb.households).get(), const [
+          v23.HouseholdsData(
+            id: 'hh_v22_1',
+            name: 'Game Night HQ',
+            isDirty: 0,
+            isLocalOnly: 0,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        ]);
+        expect(await newDb.select(newDb.householdMembers).get(), const [
+          v23.HouseholdMembersData(
+            id: 'hm_v22_off',
+            userId: 'user_v22_1',
+            householdId: 'hh_v22_1',
+            collectionSharing: 0,
+            roleName: 'HouseholdOwner',
+            username: 'ada',
+            displayName: 'Ada',
+            avatarUrl: 'https://img.example/ada.png',
+            createdAt: at,
+            updatedAt: at,
+          ),
+          v23.HouseholdMembersData(
+            id: 'hm_v22_on',
+            userId: 'user_v22_2',
+            householdId: 'hh_v22_1',
+            collectionSharing: 1,
+            roleName: 'HouseholdMember',
+            createdAt: at,
+            updatedAt: at,
+          ),
+        ]);
+        // With a household and its members cached, so a step that made up a
+        // game pool for any of them would show here.
+        expect(await newDb.select(newDb.householdGamePoolReads).get(), isEmpty);
+        expect(await newDb.select(newDb.householdGamePoolGames).get(), isEmpty);
+        expect(
+          await newDb.select(newDb.householdGamePoolOwners).get(),
+          isEmpty,
+        );
+      },
+    );
+  });
+
+  // The upgraded database as the app opens it: foreign keys are on after the
+  // step, so deleting a household cached before the tables existed has to
+  // take every game pool stored for it since, owners included.
+  test('deleting a household deletes its game pools in a database upgraded '
+      'from v22', () async {
+    final schema = await verifier.schemaAt(22);
+    const at = '2024-01-15T10:30:00.000Z';
+    final oldDb = v22.DatabaseAtV22(schema.newConnection());
+    for (final id in ['hh_v22_1', 'hh_v22_2']) {
+      await oldDb
+          .into(oldDb.households)
+          .insert(
+            v22.HouseholdsData(
+              id: id,
+              name: 'Household $id',
+              isDirty: 0,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          );
+    }
+    await oldDb.close();
+
+    final db = ServerDatabase(schema.newConnection());
+    addTearDown(db.close);
+    final readAt = DateTime.utc(2026, 12, 2);
+    for (final householdId in ['hh_v22_1', 'hh_v22_2']) {
+      await db
+          .into(db.householdGamePoolReadsTable)
+          .insert(
+            HouseholdGamePoolReadsTableCompanion.insert(
+              userId: 'user_v22_1',
+              householdId: householdId,
+              readAt: readAt,
+            ),
+          );
+      await db
+          .into(db.householdGamePoolGamesTable)
+          .insert(
+            HouseholdGamePoolGamesTableCompanion.insert(
+              userId: 'user_v22_1',
+              householdId: householdId,
+              gameId: 'g_1',
+              title: 'Brass',
+              position: 0,
+            ),
+          );
+      await db
+          .into(db.householdGamePoolOwnersTable)
+          .insert(
+            HouseholdGamePoolOwnersTableCompanion.insert(
+              userId: 'user_v22_1',
+              householdId: householdId,
+              gameId: 'g_1',
+              collectionEntryId: 'ce_$householdId',
+              memberId: 'hm_1',
+              ownerUserId: 'user_v22_2',
+              platformId: 'plat_tabletop',
+              platformName: 'Tabletop',
+              position: 0,
+            ),
+          );
+    }
+
+    await (db.delete(
+      db.householdsTable,
+    )..where((t) => t.id.equals('hh_v22_1'))).go();
+
+    final reads = await db.select(db.householdGamePoolReadsTable).get();
+    expect(reads.map((r) => r.householdId), ['hh_v22_2']);
+    final games = await db.select(db.householdGamePoolGamesTable).get();
+    expect(games.map((g) => g.householdId), ['hh_v22_2']);
+    final owners = await db.select(db.householdGamePoolOwnersTable).get();
+    expect(owners.map((o) => o.collectionEntryId), ['ce_hh_v22_2']);
   });
 
   // The upgraded database as the app opens it: foreign keys are off during

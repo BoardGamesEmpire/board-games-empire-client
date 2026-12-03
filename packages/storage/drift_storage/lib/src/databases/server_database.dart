@@ -14,6 +14,7 @@ import 'package:drift_storage/src/tables/event_table.dart';
 import 'package:drift_storage/src/tables/game_access_table.dart';
 import 'package:drift_storage/src/tables/game_collection_table.dart';
 import 'package:drift_storage/src/tables/game_table.dart';
+import 'package:drift_storage/src/tables/household_game_pool_tables.dart';
 import 'package:drift_storage/src/tables/household_members_table.dart';
 import 'package:drift_storage/src/tables/household_moves_table.dart';
 import 'package:drift_storage/src/tables/household_table.dart';
@@ -50,7 +51,8 @@ part 'server_database.g.dart';
 /// game_access, platform_game_access, events, event_occurrences,
 /// event_attendees, event_policies, event_access, event_generation,
 /// event_moves, list_layouts, event_occurrence_policies, collection_moves,
-/// collection_refresh_markers, collection_copies.
+/// collection_refresh_markers, collection_copies, household_game_pool_reads,
+/// household_game_pool_games, household_game_pool_owners.
 ///
 /// `game_collections` enforces uniqueness on
 /// `(user_id, platform_game_id, medium) WHERE deleted_at IS NULL` via
@@ -60,7 +62,7 @@ part 'server_database.g.dart';
 ///
 /// ## Migrations
 ///
-/// `schemaVersion` is **22**.
+/// `schemaVersion` is **23**.
 ///
 /// - **v1 → v2 (#39):** adds `households.is_dirty` and
 ///   `households.is_local_only`, the optimistic-write flags the household
@@ -200,6 +202,14 @@ part 'server_database.g.dart';
 ///   SQLite rewrites the column's `CHECK` to the new name, so no table is
 ///   rebuilt. Each member's value is kept as written, and the column's default
 ///   is still true.
+/// - **v22 → v23 (#492):** adds the game pool cache:
+///   `household_game_pool_reads`, `household_game_pool_games` and
+///   `household_game_pool_owners`, each household's game pool as each user
+///   last read it whole. Additive: three `createTable` calls, the reads and
+///   games tables each indexed on their household. The new tables reference
+///   `households`, which exists, and each other, and no table is rebuilt.
+///   Nothing is backfilled: no earlier version read a game pool, so each
+///   reads as not read until its first refresh.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
@@ -216,7 +226,7 @@ part 'server_database.g.dart';
 /// closure below for the generated `stepByStep(...)` dispatcher. Either
 /// way, the committed schema snapshot must be refreshed:
 /// `melos run schema:dump` writes
-/// `drift_schemas/server/drift_schema_v22.json`, and
+/// `drift_schemas/server/drift_schema_v23.json`, and
 /// `melos run schema:migrations` regenerates `server_database.steps.dart`
 /// plus the `test/drift/` scaffold; the CI schema freshness job
 /// byte-compares the snapshot against a fresh dump.
@@ -244,6 +254,9 @@ part 'server_database.g.dart';
     CollectionMovesTable,
     CollectionRefreshMarkersTable,
     CollectionCopiesTable,
+    HouseholdGamePoolReadsTable,
+    HouseholdGamePoolGamesTable,
+    HouseholdGamePoolOwnersTable,
   ],
 )
 class ServerDatabase extends _$ServerDatabase {
@@ -267,7 +280,7 @@ class ServerDatabase extends _$ServerDatabase {
   // `web_storage` (#288).
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   MigrationStrategy get migration => bgeMigrationStrategy(
@@ -571,6 +584,21 @@ class ServerDatabase extends _$ServerDatabase {
           'show_all_games',
           householdMembersTable.collectionSharing,
         );
+      }
+      if (from < 23 && to >= 23) {
+        // v22 → v23 (#492): each household's game pool as each user last read
+        // it whole. Three new, empty tables: no earlier version read a game
+        // pool, so there is nothing to backfill. Their foreign keys point at
+        // the existing `households` and at each other, and no table is
+        // rebuilt, so no FK-off wrapper is needed (#54 stays deferred).
+        //
+        // The games table goes before the owners table, which references it.
+        await m.createTable(householdGamePoolReadsTable);
+        await m.createTable(householdGamePoolGamesTable);
+        await m.createTable(householdGamePoolOwnersTable);
+        // createTable does not create a table's indexes.
+        await m.createIndex(householdGamePoolReadsHouseholdIdIdx);
+        await m.createIndex(householdGamePoolGamesHouseholdIdIdx);
       }
     },
   );

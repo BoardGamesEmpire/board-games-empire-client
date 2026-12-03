@@ -240,8 +240,9 @@ abstract class HouseholdRepository {
   /// Only for a create that is stuck: the server refused it, or its retries
   /// ran out. The household is deleted with its member rows, and the queue
   /// entry with them through `SyncQueueRepository.discardStuck`, in one
-  /// transaction; a create that isn't stuck by then, such as one another tab
-  /// retried, changes nothing. Only a household still
+  /// transaction, along with any game pool stored for it (#492); a create
+  /// that isn't stuck by then, such as one another tab retried, changes
+  /// nothing. Only a household still
   /// [Household.isLocalOnly] is deleted. If the server did make it, a lost
   /// answer being how the retries ran out, the next hydrate brings it back.
   ///
@@ -293,12 +294,17 @@ abstract class HouseholdRepository {
   /// does not look at the household's `isDirty` / `isLocalOnly` flags: they
   /// guard the household's own fields against a server copy, and this is
   /// the server's word about one member. User-agnostic, like [cacheMember].
+  ///
+  /// The game pool stored for [userId] in [householdId] goes with the row, in
+  /// one transaction (#492): it was read as a member.
   Future<void> removeCachedMember(String householdId, String userId);
 
   /// Writes one household from a server read together with the roster
   /// that read embedded, and makes the cached roster match it (#268): a
   /// cached member whose user is not in [roster] is deleted and the rest
-  /// are upserted as by [cacheMembers], in one transaction.
+  /// are upserted as by [cacheMembers], in one transaction. A member the
+  /// roster drops takes the game pool stored for them in this household with
+  /// them (#492).
   ///
   /// This is how a member removed on another device leaves this one. It
   /// relies on the server reading each household and its roster together,
@@ -355,6 +361,8 @@ abstract class HouseholdRepository {
   /// is shared by everyone who signs in to this server on this device, and
   /// another of them may still belong to the household. A household left
   /// with no member row at all is deleted with it: no read can reach it.
+  /// The current user's stored game pool of each household goes with their
+  /// membership, and every user's with a household deleted (#492).
   ///
   /// Rows are deleted, not tombstoned: the server has already spoken, and a
   /// tombstone is a local intent waiting for a server to settle it.
