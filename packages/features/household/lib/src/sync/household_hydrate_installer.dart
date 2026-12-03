@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:household/src/sync/household_game_pool_sync.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
 import 'package:household/src/sync/household_hydrator.dart';
 import 'package:household/src/sync/household_refresher.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:interfaces/sync.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
@@ -168,13 +170,15 @@ class HouseholdHydrateInstaller implements UserScopeInstaller {
         ? container.get<SessionIdentityGuard>()
         : null;
 
+    final confirmSession = guard == null
+        ? null
+        : () async =>
+              await guard.confirm(userId) == SessionConfirmation.confirmed;
+
     final hydrator = HouseholdHydrator(
       repository: container.get<HouseholdRepository>(),
       remote: container.get<HouseholdRemoteDataSource>(),
-      confirmSession: guard == null
-          ? null
-          : () async =>
-                await guard.confirm(userId) == SessionConfirmation.confirmed,
+      confirmSession: confirmSession,
     );
 
     final status = HouseholdHydrationStatus(now: now);
@@ -205,6 +209,31 @@ class HouseholdHydrateInstaller implements UserScopeInstaller {
     container.registerSingleton<HouseholdRefresher>(
       HouseholdRefresher(pass.run, afterChange: pass.runAfterSettled),
     );
+
+    // A household's game pool is read when its page opens, not here (#492):
+    // see [HouseholdGamePoolSync]. Registered once, as the sync the page
+    // watches and as the [GamePoolRefresher] the sync queue's sender asks
+    // (#493) — one instance, so a refresh either of them asks joins the
+    // other's. Where the user tier has no game pool repository, as in a
+    // test scope, neither is registered, which a reader takes as "nothing to
+    // refresh" rather than a failure.
+    if (container.isRegistered<HouseholdGamePoolRepository>()) {
+      final gamePool = HouseholdGamePoolSync(
+        repository: container.get<HouseholdGamePoolRepository>(),
+        remote: container.get<HouseholdRemoteDataSource>(),
+        userId: userId,
+        guard: guard,
+        confirmSession: confirmSession,
+      );
+      container
+        // Closed on teardown, which stops a read in flight before it writes
+        // into a repository the same teardown disposes.
+        ..registerSingleton<HouseholdGamePoolSync>(
+          gamePool,
+          dispose: (s) => s.close(),
+        )
+        ..registerSingleton<GamePoolRefresher>(gamePool);
+    }
 
     // Unawaited, and the status is running before this returns: see the
     // class doc.
