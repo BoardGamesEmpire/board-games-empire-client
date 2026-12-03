@@ -336,6 +336,38 @@ void main() {
       verifyZeroInteractions(remote);
     });
 
+    test('the session is asked last before the correction, and again before '
+        'the entry is read: one changed meanwhile reads nothing, and the '
+        'correction still answers', () async {
+      final asked = <String>[];
+      final confirms = [true, false];
+      when(() => collection.removalMark()).thenAnswer((_) async {
+        asked.add('mark');
+        return 41;
+      });
+      when(() => remote.takeBackCopy('gc_1', 'c1')).thenAnswer((_) async {
+        asked.add('send');
+        return _copy('c1', takenBack: true);
+      });
+
+      final copy = await build(
+        confirmSession: () async {
+          asked.add('confirm');
+          return confirms.removeAt(0);
+        },
+      ).takeBack('gc_1', 'c1');
+
+      expect(asked, ['mark', 'confirm', 'send', 'confirm']);
+      expect(copy, _copy('c1', takenBack: true));
+      verifyNever(() => remote.fetchEntry(any()));
+      verifyNever(
+        () => collection.mergeFromServer(
+          any(),
+          removalsSince: any(named: 'removalsSince'),
+        ),
+      );
+    });
+
     test('a refusal is thrown as it came, and nothing is read again', () async {
       when(() => remote.takeBackCopy('gc_1', 'c1')).thenThrow(
         const GameCollectionRemotePermanentException(

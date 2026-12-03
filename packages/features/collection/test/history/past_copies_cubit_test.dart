@@ -185,6 +185,68 @@ void main() {
     },
   );
 
+  test('a read of an entry come back to, answered after the newer one, says '
+      'nothing, and runs nothing queued', () async {
+    final older = Completer<List<CollectionCopy>>();
+    final newer = Completer<List<CollectionCopy>>();
+    final answers = [older, newer];
+    when(
+      () => corrections.copiesOf('gc_1'),
+    ).thenAnswer((_) => answers.removeAt(0).future);
+    when(() => corrections.copiesOf('gc_2')).thenAnswer((_) async => const []);
+    final cubit = PastCopiesCubit(corrections: corrections);
+
+    final first = cubit.load('gc_1');
+    await cubit.load('gc_2');
+    final second = cubit.load('gc_1');
+    newer.complete([_copy('gifted', removed: true)]);
+    await second;
+    older.completeError(const GameCollectionRemoteTransientException('down'));
+    await first;
+
+    expect(cubit.state.read, PastCopiesRead.read);
+    expect(cubit.state.failed, isFalse);
+    expect(cubit.state.copies?.map((copy) => copy.id), ['gifted']);
+    verify(() => corrections.copiesOf('gc_1')).called(2);
+    await cubit.close();
+  });
+
+  test("a read under way says nothing once the entry is found this device's "
+      'alone', () async {
+    final read = Completer<List<CollectionCopy>>();
+    when(() => corrections.copiesOf('gc_1')).thenAnswer((_) => read.future);
+    final cubit = PastCopiesCubit(corrections: corrections);
+
+    final load = cubit.load('gc_1');
+    await cubit.load('gc_1', localOnly: true);
+    read.complete([_copy('sold', removed: true)]);
+    await load;
+
+    expect(cubit.state.read, PastCopiesRead.notSynced);
+    await cubit.close();
+  });
+
+  test('numbers each read that lands, above what had begun when it was '
+      'asked for, queued or not', () async {
+    final first = Completer<List<CollectionCopy>>();
+    var reads = 0;
+    when(() => corrections.copiesOf('gc_1')).thenAnswer(
+      (_) => ++reads == 1 ? first.future : Future.value(const []),
+    );
+    final cubit = PastCopiesCubit(corrections: corrections);
+
+    final load = cubit.load('gc_1');
+    final asked = cubit.readsBegun;
+    unawaited(cubit.load('gc_1'));
+    first.complete([_copy('sold', removed: true)]);
+    await pumpEventQueue();
+    await load;
+
+    expect(cubit.state.number, greaterThan(asked));
+    expect(cubit.state.copies, isEmpty);
+    await cubit.close();
+  });
+
   test('a late answer for a page left behind changes nothing', () async {
     final read = Completer<List<CollectionCopy>>();
     when(() => corrections.copiesOf('gc_1')).thenAnswer((_) => read.future);

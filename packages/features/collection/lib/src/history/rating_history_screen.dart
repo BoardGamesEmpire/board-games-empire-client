@@ -192,6 +192,24 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
       untouched: FocusScope.of(context, createDependency: false).focusedChild,
       to: () => _focusAfterSheet(base),
     );
+    // A history still being read again, as after an edit found its change
+    // gone, may take away the Edit the focus went back to once it lands: the
+    // focus is handed on again then, unless it has moved meanwhile.
+    if (base == null || _bloc.state.read != RatingHistoryRead.reading) return;
+    _bloc.stream
+        .firstWhere((state) => state.read != RatingHistoryRead.reading)
+        .then((_) {
+          if (!mounted) return;
+          handFocusOnAfterFrame(
+            context,
+            untouched: FocusScope.of(
+              context,
+              createDependency: false,
+            ).focusedChild,
+            to: () => _focusAfterSheet(base),
+          );
+        }, onError: (Object _) {})
+        .ignore();
   }
 
   /// Where the focus goes as a sheet closes: back to what opened it where it

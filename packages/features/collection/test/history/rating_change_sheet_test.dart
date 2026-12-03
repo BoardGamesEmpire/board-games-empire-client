@@ -80,6 +80,24 @@ void main() {
     ),
   ).thenAnswer((_) => answer());
 
+  /// Answers every add with the change it asks for, as the server does.
+  void echoAdd() =>
+      when(
+        () => corrections.add(
+          any(),
+          rating: any(named: 'rating'),
+          occurredOn: any(named: 'occurredOn'),
+          clientRequestId: any(named: 'clientRequestId'),
+        ),
+      ).thenAnswer(
+        (invocation) async => RatingChange(
+          id: 'rc_new',
+          createdAt: _at,
+          rating: invocation.namedArguments[#rating] as int?,
+          occurredOn: invocation.namedArguments[#occurredOn] as PartialDate?,
+        ),
+      );
+
   void answerEdit(Future<RatingChange> Function() answer) => when(
     () => corrections.edit(
       any(),
@@ -173,15 +191,35 @@ void main() {
         ),
         findsOneWidget,
       );
-      answerAdd(() async => _change());
+      echoAdd();
       await submit(tester);
 
       expect(keysSent(), ['key_1', 'key_1']);
       expect(sheet(), findsNothing);
     });
 
+    testWidgets('a retry changed after a lost answer, answered with what the '
+        'first attempt sent, lands what the retry says', (tester) async {
+      answerAdd(() async => throw _lost);
+      await show(tester);
+      await pick(tester, RatingChangeSheetKeys.rating, '7 out of 10');
+      await submit(tester);
+
+      // The first attempt had landed, with 7.
+      answerAdd(() async => _change(occurredOn: PartialDate.year(2026)));
+      answerEdit(
+        () async => _change(rating: 9, occurredOn: PartialDate.year(2026)),
+      );
+      await pick(tester, RatingChangeSheetKeys.rating, '9 out of 10');
+      await submit(tester);
+
+      expect(keysSent(), ['key_1', 'key_1']);
+      verify(() => corrections.edit('gc_1', 'rc_1', rating: 9)).called(1);
+      expect(sheet(), findsNothing);
+    });
+
     testWidgets('a second sheet mints another', (tester) async {
-      answerAdd(() async => _change());
+      echoAdd();
       await show(tester);
       await pick(tester, RatingChangeSheetKeys.rating, '7 out of 10');
       await submit(tester);
@@ -420,19 +458,18 @@ void main() {
         await submit(tester);
 
         expect(find.text("Couldn't add the rating"), findsOneWidget);
-        expect(
-          find.semantics.byPredicate(
-            (node) =>
-                node.label.contains(message) &&
-                node.getSemanticsData().flagsCollection.isLiveRegion,
-          ),
-          findsOne,
+        final said = find.semantics.byPredicate(
+          (node) =>
+              node.label.contains(message) &&
+              node.getSemanticsData().flagsCollection.isLiveRegion,
         );
+        expect(said, findsOne);
         // Said here, so not again by the page beneath as the sheet closes.
         expect(bloc.state.outcome, isNull);
 
         // Retired once what it is about is edited.
         await pick(tester, RatingChangeSheetKeys.rating, '8 out of 10');
+        expect(said, findsNothing);
         expect(find.text(message), findsNothing);
         semantics.dispose();
       });
@@ -480,16 +517,10 @@ void main() {
       find.byKey(RatingChangeSheetKeys.submit),
     );
     expect(button.onPressed, isNull);
-    expect(
-      find.bySemanticsLabel(RegExp('Add')),
-      findsWidgets,
-    );
-    expect(
-      tester
-          .getSemantics(find.byKey(RatingChangeSheetKeys.submit))
-          .getSemanticsData()
-          .hint,
-      "You're offline. Connect to change this.",
-    );
+    final submit = tester
+        .getSemantics(find.byKey(RatingChangeSheetKeys.submit))
+        .getSemanticsData();
+    expect(submit.label, 'Add');
+    expect(submit.hint, "You're offline. Connect to change this.");
   });
 }

@@ -121,10 +121,7 @@ class CopyCorrections {
   Future<void> readEntryAgain(String entryId) async {
     final int mark;
     try {
-      await _confirm();
       mark = await _collection.removalMark();
-    } on HistorySessionUnconfirmed {
-      return;
     } on Object catch (error, stackTrace) {
       _logger.warnByType(
         'Reading the entry again for its past copies failed',
@@ -141,17 +138,25 @@ class CopyCorrections {
     Future<CollectionCopy> Function() send,
     ValueSetter<CollectionCopy>? answered,
   ) async {
-    await _confirm();
     // Before the request: see "After each correction".
     final mark = await _collection.removalMark();
+    // Last before the request, so no wait comes between the check and it.
+    await _confirm();
     final copy = await send();
     answered?.call(copy);
     await _readAgain(entryId, mark);
     return copy;
   }
 
-  /// Reads the entry [entryId] and merges it, with [mark]. Never throws.
+  /// Reads the entry [entryId] and merges it, with [mark], once the session
+  /// is confirmed again: it may have changed while the request before ran.
+  /// Never throws.
   Future<void> _readAgain(String entryId, int mark) async {
+    try {
+      await _confirm();
+    } on HistorySessionUnconfirmed {
+      return;
+    }
     try {
       final (:snapshot, :summary) = await _remote.fetchEntry(entryId);
       if (!snapshot.entry.isDeleted) {

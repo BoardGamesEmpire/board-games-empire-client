@@ -529,6 +529,101 @@ void main() {
         isTrue,
       );
     });
+
+    testWidgets("opened by a screen reader's tap while a read from before "
+        'was out, hands it on from the read made since, not that one', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      // The read from before lists as past a copy the store holds again.
+      when(() => corrections.readEntryAgain('gc_1')).thenAnswer((_) async {});
+      await open(tester, [taken]);
+      Future<void> tapRow() async {
+        tester.semantics.tap(
+          find.semantics.byLabel(RegExp('^Past copy 1 of 1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(back), findsOneWidget);
+      }
+
+      // Opened and closed once: the read that asks is still out as the row is
+      // opened again.
+      final out = Completer<List<CollectionCopy>>();
+      when(() => corrections.copiesOf('gc_1')).thenAnswer((_) => out.future);
+      await tapRow();
+      await tester.tap(find.byKey(back));
+      await tester.pumpAndSettle();
+      await tapRow();
+
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) async => [owned]);
+      copies.add(const [CollectionCopy(id: 'owned'), owned]);
+      await tester.pump();
+      await tester.tap(find.byKey(back));
+      await tester.pumpAndSettle();
+      // From before the copy was brought back.
+      out.complete([taken]);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(PastCopiesSection.rowKey('taken')), findsNothing);
+      expect(
+        focusOf(tester, CopiesSection.rowKey('taken')).hasPrimaryFocus,
+        isTrue,
+      );
+      semantics.dispose();
+    });
+  });
+
+  group('the copy held here as owned and gone on the server, found after the '
+      'read', () {
+    const here = CollectionCopy(id: 'gone_here');
+    final goneThere = here.copyWith(
+      removedAt: DateTime.utc(2026, 5, 2),
+      removedOn: PartialDate.month(2026, 5),
+      removeReason: GameRemovalReason.sold,
+    );
+
+    setUp(() {
+      when(
+        () => corrections.copiesOf('gc_1'),
+      ).thenAnswer((_) async => [goneThere]);
+      when(() => corrections.readEntryAgain('gc_1')).thenAnswer((_) async {});
+    });
+
+    testWidgets('as the store comes to hold it, reads the entry again', (
+      tester,
+    ) async {
+      copies.add(const [CollectionCopy(id: 'owned')]);
+      await tester.pumpWidget(app());
+      watch.add(listItem('gc_1', title: 'Wingspan'));
+      await tester.pumpAndSettle();
+      verifyNever(() => corrections.readEntryAgain(any()));
+
+      copies.add(const [CollectionCopy(id: 'owned'), here]);
+      await tester.pumpAndSettle();
+
+      verify(() => corrections.copiesOf('gc_1')).called(1);
+      verify(() => corrections.readEntryAgain('gc_1')).called(1);
+    });
+
+    testWidgets("as the entry's queued changes go, reads the entry again", (
+      tester,
+    ) async {
+      copies.add(const [CollectionCopy(id: 'owned'), here]);
+      await tester.pumpWidget(app());
+      watch.add(
+        listItem('gc_1', title: 'Wingspan', quantity: 2, isDirty: true),
+      );
+      await tester.pumpAndSettle();
+      verifyNever(() => corrections.readEntryAgain(any()));
+
+      watch.add(listItem('gc_1', title: 'Wingspan', quantity: 2));
+      await tester.pumpAndSettle();
+
+      verify(() => corrections.copiesOf('gc_1')).called(1);
+      verify(() => corrections.readEntryAgain('gc_1')).called(1);
+    });
   });
 
   group('accessibility audit', () {

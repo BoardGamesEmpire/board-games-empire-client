@@ -31,6 +31,7 @@ final class PastCopiesState extends Equatable {
     this.copies,
     this.entry,
     this.failed = false,
+    this.number = 0,
   });
 
   final PastCopiesRead read;
@@ -48,15 +49,21 @@ final class PastCopiesState extends Equatable {
   /// a read again is under way, so what says so, and its retry, stay put.
   final bool failed;
 
-  PastCopiesState _at(PastCopiesRead read, {bool? failed}) => PastCopiesState(
-    read: read,
-    copies: copies,
-    entry: entry,
-    failed: failed ?? this.failed,
-  );
+  /// The number of the read that last landed, as [PastCopiesCubit.readsBegun]
+  /// counted it as it began, or 0 before any has.
+  final int number;
+
+  PastCopiesState _at(PastCopiesRead read, {bool? failed, int? number}) =>
+      PastCopiesState(
+        read: read,
+        copies: copies,
+        entry: entry,
+        failed: failed ?? this.failed,
+        number: number ?? this.number,
+      );
 
   @override
-  List<Object?> get props => [read, copies, entry, failed];
+  List<Object?> get props => [read, copies, entry, failed, number];
 }
 
 /// Reads an entry's past copies for "Past copies" (#1134), when the page that
@@ -68,7 +75,9 @@ final class PastCopiesState extends Equatable {
 /// before the change that asked, as a copy brought back on its page; several
 /// such loads run one read. A read that fails keeps what an earlier one read.
 /// A load for another entry starts from nothing, whatever is under way, and
-/// what an older read answers, or how it fails, says nothing of it.
+/// what an older read answers, or how it fails, says nothing of it: only the
+/// read begun last counts, even for an entry the section has come back to, or
+/// one found to be this device's alone.
 ///
 /// On a removed entry's page, the entry is read too ([load]'s `readEntry`), for
 /// whether the server has it removed and when: a copy whose removal is the
@@ -90,6 +99,13 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
   /// that one ends: whether it reads the entry too.
   bool? _readNext;
 
+  int _reads = 0;
+
+  /// How many reads have begun, a load that asks nothing included. The read
+  /// that answers a load asked for now is numbered above it, whether it starts
+  /// at once or once the one under way ends ([PastCopiesState.number]).
+  int get readsBegun => _reads;
+
   /// Reads the past copies of the entry [entryId], and with [readEntry] the
   /// entry. An entry that is [localOnly] asks nothing.
   Future<void> load(
@@ -101,23 +117,27 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
     if (localOnly) {
       _entryId = entryId;
       _readNext = null;
+      // Whatever is under way says nothing of it.
+      _reads++;
       return emit(const PastCopiesState(read: PastCopiesRead.notSynced));
     }
     if (state.read == PastCopiesRead.reading && entryId == _entryId) {
       _readNext = readEntry || (_readNext ?? false);
       return;
     }
-    await _read(entryId, readEntry: readEntry);
-    // Only a load of the entry this read was of: one of another entry, asked
-    // meanwhile, runs its own.
+    final number = await _read(entryId, readEntry: readEntry);
+    // Only a load whose read is still the latest: one begun since, for
+    // another entry or this one again, runs what was asked meanwhile.
     final next = _readNext;
-    if (next == null || entryId != _entryId) return;
+    if (next == null || number != _reads) return;
     _readNext = null;
     await load(entryId, readEntry: next);
   }
 
-  Future<void> _read(String entryId, {required bool readEntry}) async {
+  /// Reads the entry [entryId]'s past copies, and returns the read's number.
+  Future<int> _read(String entryId, {required bool readEntry}) async {
     if (entryId != _entryId) _readNext = null;
+    final number = ++_reads;
     final kept = entryId == _entryId ? state : const PastCopiesState();
     _entryId = entryId;
     emit(kept._at(PastCopiesRead.reading));
@@ -137,13 +157,13 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
         error,
         stackTrace,
       );
-      // A read for an entry the section has moved off says nothing of it.
-      if (!isClosed && entryId == _entryId) {
-        emit(state._at(PastCopiesRead.failed, failed: true));
+      // A read one begun since has taken the place of says nothing.
+      if (!isClosed && number == _reads) {
+        emit(state._at(PastCopiesRead.failed, failed: true, number: number));
       }
-      return;
+      return number;
     }
-    if (isClosed || entryId != _entryId) return;
+    if (isClosed || number != _reads) return number;
     emit(
       PastCopiesState(
         read: PastCopiesRead.read,
@@ -154,8 +174,10 @@ class PastCopiesCubit extends Cubit<PastCopiesState> {
             if (copy.retractedAt != null) copy,
         ],
         entry: entry,
+        number: number,
       ),
     );
+    return number;
   }
 
   /// The entry as the server has it, or null where it has none.

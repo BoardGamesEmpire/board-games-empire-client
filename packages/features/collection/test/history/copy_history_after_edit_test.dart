@@ -326,4 +326,50 @@ void main() {
     );
     expect(find.byKey(CopyHistorySection.restoreKey('rev_2')), findsOneWidget);
   });
+
+  testWidgets('an edit that lands as the page goes offline reads them again '
+      'once it is back online', (tester) async {
+    tester.view.physicalSize = const Size(800, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final first = _version('rev_1', 'First');
+    when(
+      () => corrections.versionsOf('gc_1', 'c1'),
+    ).thenAnswer((_) async => [first]);
+    final saved = Completer<CollectionCopy>();
+    when(
+      () => h.remote.updateCopy(
+        any(),
+        any(),
+        set: any(named: 'set'),
+        clear: any(named: 'clear'),
+      ),
+    ).thenAnswer((_) => saved.future);
+    h.entries.add(listItem('gc_1', title: 'Wingspan'));
+    h.copies.add([fullCopy]);
+    await h.push(tester, page());
+    expect(find.text('Version 1 of 1'), findsOneWidget);
+
+    await tapInView(tester, find.byKey(CopyScreen.editKey));
+    await type(tester, CopyForm.noteKey, 'Sleeved');
+    await tester.ensureVisible(find.byKey(CopyForm.submitKey));
+    await tester.pumpAndSettle();
+    // The save's spinner never settles while it is out.
+    await tester.tap(find.byKey(CopyForm.submitKey));
+    await tester.pump();
+    h.offline.value = true;
+    await tester.pump();
+    when(() => corrections.versionsOf('gc_1', 'c1')).thenAnswer(
+      (_) async => [_version('rev_2', 'Before the edit'), first],
+    );
+    saved.complete(fullCopy.copyWith(note: 'Sleeved'));
+    await tester.pumpAndSettle();
+    verify(() => corrections.versionsOf('gc_1', 'c1')).called(1);
+
+    h.offline.value = false;
+    await tester.pumpAndSettle();
+
+    verify(() => corrections.versionsOf('gc_1', 'c1')).called(1);
+    expect(find.text('Version 1 of 2'), findsOneWidget);
+  });
 }

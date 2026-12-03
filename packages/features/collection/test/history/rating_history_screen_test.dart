@@ -651,6 +651,67 @@ void main() {
     });
   });
 
+  testWidgets("a correction's sheet closed before the history is read again "
+      'hands the focus on once the read lands, where it takes the Edit away', (
+    tester,
+  ) async {
+    final takenBack = _change(
+      'march',
+      occurredOn: PartialDate.month(2019, 3),
+      takenBack: true,
+    );
+    when(() => corrections.edit('gc_1', 'march', rating: 9)).thenThrow(
+      const GameCollectionRemotePermanentException(
+        'gone',
+        statusCode: 404,
+        code: CollectionErrorCode.ratingChangeNotFound,
+      ),
+    );
+    await show(tester);
+    final edit = find.byKey(RatingHistoryScreen.editKey('march'));
+    await tester.ensureVisible(edit);
+    nodeOfButton(tester, RatingHistoryScreen.editKey('march')).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(RatingChangeSheetKeys.rating));
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byType(MenuItemButton),
+        matching: find.text('9 out of 10'),
+      ),
+    );
+    final reread = Completer<List<RatingChange>>();
+    when(() => corrections.changesOf('gc_1')).thenAnswer((_) => reread.future);
+
+    await tester.tap(find.byKey(RatingChangeSheetKeys.submit));
+    // The read again shows a spinner, which never settles.
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byKey(RatingChangeSheetKeys.sheet), findsNothing);
+    expect(
+      nodeOfButton(
+        tester,
+        RatingHistoryScreen.editKey('march'),
+      ).hasPrimaryFocus,
+      isTrue,
+    );
+
+    reread.complete([_undated, takenBack]);
+    await tester.pumpAndSettle();
+
+    expect(inRow('march', find.text('Undo taking it back')), findsOneWidget);
+    expect(
+      nodeOfButton(
+        tester,
+        RatingHistoryScreen.correctionKey('march'),
+      ).hasPrimaryFocus,
+      isTrue,
+    );
+  });
+
   group('earlier versions', () {
     setUp(() {
       when(() => corrections.versionsOf('gc_1', 'march')).thenAnswer(
@@ -887,10 +948,19 @@ void main() {
           matching: find.text('3 out of 10'),
         ),
       );
+      final added = _change(
+        'added',
+        rating: 3,
+        occurredOn: PartialDate.year(2026),
+      );
+      when(
+        () => corrections.changesOf('gc_1'),
+      ).thenAnswer((_) async => [_undated, _cleared, _march, _never, added]);
       await tap(tester, find.byKey(RatingChangeSheetKeys.submit));
 
       expect(find.byKey(RatingChangeSheetKeys.sheet), findsNothing);
       expect(outcome(tester), 'Earlier rating added.');
+      expect(inRow('added', find.text('3 out of 10')), findsOneWidget);
     });
 
     testWidgets('Edit opens it on the change', (tester) async {

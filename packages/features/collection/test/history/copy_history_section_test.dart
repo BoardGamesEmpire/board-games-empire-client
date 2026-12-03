@@ -252,8 +252,39 @@ void main() {
       );
     });
 
+    testWidgets('landed, with the store still holding the copy, as where the '
+        "entry's read again failed, shows the server's copy and its undo", (
+      tester,
+    ) async {
+      when(
+        () => corrections.takeBack(
+          'gc_1',
+          'c1',
+          answered: any(named: 'answered'),
+        ),
+      ).thenAnswer((invocation) async {
+        (invocation.namedArguments[#answered] as void Function(CollectionCopy)?)
+            ?.call(_takenBack);
+        return _takenBack;
+      });
+      await show(tester, _owned);
+
+      await takeBack(tester);
+
+      expect(find.text('Taken back'), findsOneWidget);
+      expect(correctionLabel(tester), _undo);
+      expect(find.byKey(CopyScreen.editKey), findsNothing);
+      expect(find.byKey(CopyScreen.removeKey), findsNothing);
+
+      // Caught up, the store lets go of it, and the page stays as it is.
+      copies.add(const []);
+      await tester.pumpAndSettle();
+      expect(find.byKey(CopyScreen.goneKey), findsNothing);
+      expect(correctionLabel(tester), _undo);
+    });
+
     // A screen reader says the route's name as the dialog opens (#762).
-    testWidgets("asks in a dialog its route names by what it asks", (
+    testWidgets('asks in a dialog its route names by what it asks', (
       tester,
     ) async {
       await show(tester, _owned);

@@ -306,6 +306,10 @@ class _CopyScreenState extends State<CopyScreen> {
   /// what couldn't be read.
   bool? _offline;
 
+  /// Whether an edit landed while the page was offline, so the earlier
+  /// versions are read again once it is back online, whatever was read.
+  bool _versionsChanged = false;
+
   /// Whether the focus goes on once the look-up under way is answered: the
   /// copy's actions had it, or a pop-up of the page's own closed over the copy
   /// going, and what takes it isn't known until then.
@@ -379,8 +383,16 @@ class _CopyScreenState extends State<CopyScreen> {
   /// shows none: the store's copy while it holds it, else the server's, from
   /// "Past copies" or a correction's answer, so a copy that leaves the store,
   /// taken back or removed by a restore, keeps the page on it.
+  ///
+  /// The server's copy is shown over the store's too where the server no
+  /// longer has it owned: the store is behind, as where the entry's read after
+  /// a take-back failed, and lets go of it once it catches up. The cubit drops
+  /// such a copy where the store holds it again, as after an undo elsewhere.
   _Shown? _shownOf(CopyState state, CopyHistoryState? history) {
-    if (state.view == CopyView.ready) {
+    final server = history?.server;
+    final behind =
+        server != null && !server.isOwned && server.id == state.copy?.id;
+    if (state.view == CopyView.ready && !behind) {
       final item = state.item!;
       return _Shown(
         copy: state.copy!,
@@ -390,7 +402,6 @@ class _CopyScreenState extends State<CopyScreen> {
         held: true,
       );
     }
-    final server = history?.server;
     if (server == null || state.view == CopyView.error) return null;
     final item = state.item;
     final past = widget.past;
@@ -476,16 +487,24 @@ class _CopyScreenState extends State<CopyScreen> {
   /// that read failed.
   ///
   /// With [changed], whatever was read: an edit made here keeps a version of
-  /// what the copy said before it, which leads the list from then on.
+  /// what the copy said before it, which leads the list from then on. One
+  /// asked for offline, as by a save that landed as the connection went, is
+  /// kept until the page is back online.
   void _readVersions({bool again = false, bool changed = false}) {
     final history = _history;
-    if (history == null || !mounted || (_offline ?? false)) return;
+    if (history == null || !mounted) return;
+    if (_offline ?? false) {
+      if (changed) _versionsChanged = true;
+      return;
+    }
     final shown = _shownOf(_bloc.state, history.state);
     if (shown == null || shown.copy.isLocalOnly) return;
     final read = history.state.versionsRead;
     if (changed ||
+        _versionsChanged ||
         read == CopyVersionsRead.unread ||
         (again && read == CopyVersionsRead.failed)) {
+      _versionsChanged = false;
       history.loadVersions(_bloc.entryId, shown.copy.id).ignore();
     }
   }

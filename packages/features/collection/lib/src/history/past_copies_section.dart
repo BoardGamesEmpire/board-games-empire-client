@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:game_collection/l10n/game_collection_localizations.dart';
@@ -144,8 +145,10 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
   final Map<String, FocusNode> _rowFocus = {};
 
   /// The copy whose page was opened from here, until a read made since that
-  /// page closed has landed.
+  /// page closed has landed: one numbered from [_openedUntil] on, where the
+  /// page has closed. A read under way as it closed may still list the copy.
   String? _opened;
+  int? _openedUntil;
 
   /// The ids of the copies listed, in their order, as last read.
   List<String> _listed = const [];
@@ -159,6 +162,8 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     final uncovered = _covered && !covered;
     _offline = offline;
     _covered = covered;
+    // Whether the read it asks for begins now or once one under way ends.
+    if (uncovered) _openedUntil = _cubit.readsBegun + 1;
     if (offline || covered) return;
     final read = _cubit.state.read;
     final neverRead =
@@ -174,6 +179,20 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     if (oldWidget.entryId != widget.entryId ||
         oldWidget.localOnly != widget.localOnly) {
       _load();
+      return;
+    }
+    // A read that landed before the store's copies did, or while the entry
+    // had changes queued, is checked again against them. Not under a page
+    // opened from here, as a copy's that brings one back: the read made as it
+    // closes checks them.
+    if (_covered) return;
+    final cleaned =
+        (oldWidget.item?.entry.isDirty ?? false) &&
+        !(widget.item?.entry.isDirty ?? true);
+    final state = _cubit.state;
+    if (state.read == PastCopiesRead.read &&
+        (cleaned || !setEquals(oldWidget.ownedHere, widget.ownedHere))) {
+      _readBehind(state);
     }
   }
 
@@ -205,6 +224,7 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
       ..addPostFrameCallback((_) => _opening = false)
       ..ensureVisualUpdate();
     _opened = copy.copy.id;
+    _openedUntil = null;
     widget.onOpen!(context, copy);
   }
 
@@ -225,7 +245,12 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     final landed =
         state.read == PastCopiesRead.read ||
         state.read == PastCopiesRead.failed;
-    if (landed && (ModalRoute.isCurrentOf(context) ?? true)) _opened = null;
+    if (landed &&
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        state.number >= (_openedUntil ?? 0)) {
+      _opened = null;
+      _openedUntil = null;
+    }
     if (state.read == PastCopiesRead.read) _readBehind(state);
   }
 

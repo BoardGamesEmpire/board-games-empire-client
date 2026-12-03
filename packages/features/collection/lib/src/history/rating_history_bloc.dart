@@ -21,8 +21,10 @@ import 'package:observability/observability.dart';
 /// alone ([RatingHistoryRead.notSynced]) has no history there, and nothing is
 /// asked. Once it has synced it has moved to the server's id
 /// ([GameCollectionRepository.reconciledCollectionEntryId], #693), which is
-/// watched and read from then on. An entry the store doesn't hold, as on a
-/// reload before the collection has been read, is the server's to say.
+/// watched and read from then on. A move is to another entry on the server, as
+/// a merge's or a rebuild's can be, so what was read under the old id goes
+/// with it, and the history is read afresh. An entry the store doesn't hold,
+/// as on a reload before the collection has been read, is the server's to say.
 ///
 /// The store is only watched. Correcting the history never changes the
 /// entry's current rating, so nothing here writes the entry, merges it or
@@ -31,8 +33,9 @@ import 'package:observability/observability.dart';
 /// ## Reading
 ///
 /// Once the entry is known and the page is online, and never paged
-/// (backend#1591). Offline, nothing is asked; the first read, or one that
-/// failed, runs once the page is back online. A read that fails keeps what was
+/// (backend#1591). Offline, nothing is asked; the first read, one that failed,
+/// and one asked for offline, as after a write that landed as the connection
+/// went, run once the page is back online. A read that fails keeps what was
 /// read, and says why ([RatingHistoryState.readFailure]). A read asked while
 /// one runs starts once that ends, so one asked after a write isn't lost to an
 /// older one. A read answered from before a write that landed meanwhile is set
@@ -51,7 +54,11 @@ import 'package:observability/observability.dart';
 ///
 /// - An add's change is listed at once, and the history read again for its
 ///   place: its date decides where it goes. A repeat under the add's key is
-///   answered with the change the key made, which is listed once.
+///   answered with the change the key made, which is listed once. That holds
+///   what the attempt that made it sent, which may not be what the repeat
+///   says, as where the sheet was changed after a lost answer: the repeat's
+///   rating and date then go as a correction of it, so what lands is what was
+///   last asked for.
 /// - A correction sends what differs from the change it opened on, and what
 ///   an earlier attempt from the same sheet sent without an answer
 ///   ([RatingChangeEdited.resend]). One that differs in nothing sends nothing,
@@ -71,7 +78,9 @@ import 'package:observability/observability.dart';
 /// ## Earlier versions
 ///
 /// Those of one change at a time, read as they are shown, and kept on a
-/// failed read as the history is. They go when their change goes from the
+/// failed read as the history is. A read asked for offline runs once back
+/// online, and one answered for an earlier showing of them, hidden and shown
+/// again since, says nothing. They go when their change goes from the
 /// history. A change taken back keeps them: the server reads them, and the
 /// page says they take no restore until the take-back is undone.
 ///
@@ -118,6 +127,10 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
   /// The change whose versions were asked for while a read of them ran.
   String? _versionsAgain;
 
+  /// How many times versions have been shown or hidden: a read answered for
+  /// an earlier showing says nothing.
+  int _showings = 0;
+
   void _watch(String entryId) {
     unawaited(_entry?.cancel());
     _entry = _repository.watchCollectionListItem(entryId).listen(
@@ -137,7 +150,18 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     if (item == null) {
       final moved = _repository.reconciledCollectionEntryId(state.entryId);
       if (moved != null && moved != state.entryId) {
-        emit(state.copyWith(entryId: moved));
+        // Another entry's history: nothing read under the old id is its. It
+        // is read once the entry under the new id is known.
+        _versionsAgain = null;
+        emit(
+          RatingHistoryState(
+            entryId: moved,
+            title: state.title,
+            offline: state.offline,
+            running: state.running,
+            outcome: state.outcome,
+          ),
+        );
         _watch(moved);
         return;
       }
@@ -185,7 +209,13 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
 
   /// Reads the history, where it can be read ([_readable]).
   Future<void> _read(Emitter<RatingHistoryState> emit) async {
-    if (!_readable) return;
+    if (!_readable) {
+      // Asked offline: read once back online. What was read stays shown.
+      if (state.offline == true && state.read == RatingHistoryRead.read) {
+        emit(state.copyWith(read: RatingHistoryRead.unread));
+      }
+      return;
+    }
     if (_reading) {
       _readAgain = true;
       return;
@@ -206,11 +236,13 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
         break;
       }
       final since = _landed;
+      final entryId = state.entryId;
       try {
-        final changes = await _corrections.changesOf(state.entryId);
+        final changes = await _corrections.changesOf(entryId);
         if (isClosed) break;
-        // Answered, maybe, from before a write that has landed since.
-        if (_landed != since) {
+        // Answered, maybe, from before a write that has landed since, or of
+        // the entry before it moved.
+        if (_landed != since || state.entryId != entryId) {
           _readAgain = true;
           continue;
         }
@@ -227,6 +259,10 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
           stackTrace,
         );
         if (isClosed) break;
+        if (state.entryId != entryId) {
+          _readAgain = true;
+          continue;
+        }
         emit(
           state
               .copyWith(read: RatingHistoryRead.failed)
@@ -252,12 +288,26 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     final added = await _send(
       emit,
       const RatingHistoryRun(RatingWrite.add),
-      () => _corrections.add(
-        state.entryId,
-        rating: event.rating,
-        occurredOn: event.occurredOn,
-        clientRequestId: event.clientRequestId,
-      ),
+      () async {
+        final entryId = state.entryId;
+        final change = await _corrections.add(
+          entryId,
+          rating: event.rating,
+          occurredOn: event.occurredOn,
+          clientRequestId: event.clientRequestId,
+        );
+        // A repeat answered with what an earlier attempt sent: see "A write".
+        final rating = change.rating != event.rating;
+        final date = change.occurredOn != event.occurredOn;
+        if (!rating && !date) return change;
+        return _corrections.edit(
+          entryId,
+          change.id,
+          rating: rating ? event.rating : null,
+          clearRating: rating && event.rating == null,
+          occurredOn: date ? event.occurredOn : null,
+        );
+      },
     );
     if (added == null) return;
     // Its place is the server's to say, so it is read again.
@@ -427,6 +477,8 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
     RatingVersionsToggled event,
     Emitter<RatingHistoryState> emit,
   ) async {
+    _showings++;
+    _versionsAgain = null;
     if (state.versions?.ratingId == event.ratingId) {
       emit(state.withVersions(null));
       return;
@@ -436,21 +488,34 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
   }
 
   /// Reads the versions shown, where there are some, and the page is online.
+  /// Asked for offline, they are read once back online.
   Future<void> _readVersions(Emitter<RatingHistoryState> emit) async {
     final shown = state.versions;
-    if (shown == null || state.offline != false) return;
+    if (shown == null) return;
+    if (state.offline != false) {
+      if (state.offline == true && shown.read == RatingVersionsRead.read) {
+        emit(state.withVersions(shown.at(RatingVersionsRead.unread)));
+      }
+      return;
+    }
     if (shown.read == RatingVersionsRead.reading) {
       _versionsAgain = shown.ratingId;
       return;
     }
+    final showing = _showings;
+    // Hidden, or shown again, meanwhile, another change's shown in their
+    // place, or gone with their change or the entry's move.
+    bool stale() =>
+        isClosed ||
+        showing != _showings ||
+        state.versions?.ratingId != shown.ratingId;
     emit(state.withVersions(shown.at(RatingVersionsRead.reading)));
     try {
       final versions = await _corrections.versionsOf(
         state.entryId,
         shown.ratingId,
       );
-      // Hidden meanwhile, or another change's shown in their place.
-      if (isClosed || state.versions?.ratingId != shown.ratingId) return;
+      if (stale()) return;
       emit(
         state.withVersions(
           RatingVersions(
@@ -466,10 +531,11 @@ class RatingHistoryBloc extends Bloc<RatingHistoryEvent, RatingHistoryState> {
         error,
         stackTrace,
       );
-      final now = state.versions;
-      if (isClosed || now?.ratingId != shown.ratingId) return;
+      if (stale()) return;
       emit(
-        state.withVersions(now!.at(RatingVersionsRead.failed, failed: true)),
+        state.withVersions(
+          state.versions!.at(RatingVersionsRead.failed, failed: true),
+        ),
       );
     }
     final again = _versionsAgain;

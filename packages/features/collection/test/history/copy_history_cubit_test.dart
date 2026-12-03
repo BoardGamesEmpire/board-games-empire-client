@@ -604,13 +604,14 @@ void main() {
     answerTakeBack(_takenBack);
     final cubit = CopyHistoryCubit(corrections: corrections, seed: _owned);
     await cubit.takeBack('gc_1', 'c1');
-    final first = cubit.state.outcome;
+    final first = cubit.state.outcome!;
 
     cubit.dismissOutcome();
     expect(cubit.state.outcome, isNull);
     await cubit.takeBack('gc_1', 'c1');
 
-    expect(cubit.state.outcome, isNot(first));
+    final second = cubit.state.outcome!;
+    expect(second.number, greaterThan(first.number));
     await cubit.close();
   });
 }

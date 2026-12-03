@@ -126,6 +126,56 @@ void main() {
       verifyNever(() => corrections.changesOf('gc_1'));
     });
 
+    test('one that moves once read is read afresh under its new id, and a '
+        'read under the old one still out says nothing', () async {
+      when(
+        () => repository.watchCollectionListItem('gc_moved'),
+      ).thenAnswer((_) => Stream.value(listItem('gc_moved')));
+      when(
+        () => corrections.changesOf('gc_moved'),
+      ).thenAnswer((_) async => [_change('rc_moved')]);
+      when(
+        () => corrections.versionsOf('gc_1', 'rc_1'),
+      ).thenAnswer((_) async => [_version('rr_1')]);
+      final bloc = await open();
+      bloc.add(const RatingVersionsToggled('rc_1'));
+      await pumpEventQueue();
+      final out = Completer<List<RatingChange>>();
+      when(() => corrections.changesOf('gc_1')).thenAnswer((_) => out.future);
+      bloc.add(const RatingHistoryRequested());
+      await pumpEventQueue();
+
+      when(
+        () => repository.reconciledCollectionEntryId('gc_1'),
+      ).thenReturn('gc_moved');
+      watch.add(null);
+      await pumpEventQueue();
+      out.complete([_change('rc_1')]);
+      await pumpEventQueue();
+
+      expect(bloc.state.entryId, 'gc_moved');
+      expect(bloc.state.read, RatingHistoryRead.read);
+      expect(bloc.state.changes!.map((change) => change.id), ['rc_moved']);
+      expect(bloc.state.versions, isNull);
+    });
+
+    test('a read asked for offline, once read, runs once back online, and '
+        'what was read stays shown meanwhile', () async {
+      final bloc = await open();
+      bloc.add(const RatingHistoryConnectivityChanged(offline: true));
+      await pumpEventQueue();
+
+      bloc.add(const RatingHistoryRequested());
+      await pumpEventQueue();
+      expect(bloc.state.changes, hasLength(2));
+      verify(() => corrections.changesOf('gc_1')).called(1);
+
+      bloc.add(const RatingHistoryConnectivityChanged(offline: false));
+      await pumpEventQueue();
+      verify(() => corrections.changesOf('gc_1')).called(1);
+      expect(bloc.state.read, RatingHistoryRead.read);
+    });
+
     test("an entry the store doesn't hold is the server's to say", () async {
       final bloc = RatingHistoryBloc(
         repository: repository,
@@ -187,7 +237,10 @@ void main() {
           occurredOn: PartialDate.year(2019),
           clientRequestId: 'key_1',
         ),
-      ).thenAnswer((_) async => _change('rc_new', rating: 4));
+      ).thenAnswer(
+        (_) async =>
+            _change('rc_new', rating: 4, occurredOn: PartialDate.year(2019)),
+      );
       when(
         () => corrections.edit('gc_1', 'rc_1', rating: 8),
       ).thenAnswer((_) async => _change('rc_1', rating: 8));
@@ -232,7 +285,13 @@ void main() {
           occurredOn: PartialDate.month(2019, 3),
           clientRequestId: 'key_1',
         ),
-      ).thenAnswer((_) async => _change('rc_new', rating: null));
+      ).thenAnswer(
+        (_) async => _change(
+          'rc_new',
+          rating: null,
+          occurredOn: PartialDate.month(2019, 3),
+        ),
+      );
       when(
         () => corrections.edit('gc_1', 'rc_2', clearRating: true),
       ).thenAnswer((_) async => _change('rc_2', rating: null));
@@ -283,7 +342,10 @@ void main() {
           occurredOn: PartialDate.year(2018),
           clientRequestId: 'key_1',
         ),
-      ).thenAnswer((_) async => _change('rc_new', rating: 5));
+      ).thenAnswer(
+        (_) async =>
+            _change('rc_new', rating: 5, occurredOn: PartialDate.year(2018)),
+      );
       when(
         () => corrections.add(
           'gc_1',
@@ -291,7 +353,10 @@ void main() {
           occurredOn: PartialDate.year(2018),
           clientRequestId: 'key_2',
         ),
-      ).thenAnswer((_) async => _change('rc_2', rating: 9));
+      ).thenAnswer(
+        (_) async =>
+            _change('rc_2', rating: 9, occurredOn: PartialDate.year(2018)),
+      );
 
       bloc.add(
         RatingChangeAdded(
@@ -326,6 +391,106 @@ void main() {
       expect(bloc.state.outcome!.run.ratingId, 'rc_2');
       again.complete([_change('rc_1'), _change('rc_2', rating: 9)]);
       await pumpEventQueue();
+    });
+
+    test(
+      'a repeat answered with what an earlier attempt sent corrects it to '
+      'what this one says, and one that matches sends nothing more',
+      () async {
+        final first = _change('rc_new', occurredOn: PartialDate.year(2018));
+        final corrected = _change(
+          'rc_new',
+          rating: 9,
+          occurredOn: PartialDate.year(2017),
+        );
+        when(
+          () => corrections.add(
+            'gc_1',
+            rating: any(named: 'rating'),
+            occurredOn: any(named: 'occurredOn'),
+            clientRequestId: 'key_1',
+          ),
+        ).thenAnswer((_) async => first);
+        when(
+          () => corrections.edit(
+            'gc_1',
+            'rc_new',
+            rating: 9,
+            occurredOn: PartialDate.year(2017),
+          ),
+        ).thenAnswer((_) async => corrected);
+        final bloc = await open();
+
+        bloc.add(
+          RatingChangeAdded(
+            rating: 9,
+            occurredOn: PartialDate.year(2017),
+            clientRequestId: 'key_1',
+          ),
+        );
+        await pumpEventQueue();
+
+        verify(
+          () => corrections.edit(
+            'gc_1',
+            'rc_new',
+            rating: 9,
+            occurredOn: PartialDate.year(2017),
+          ),
+        ).called(1);
+        expect(bloc.state.outcome!.failure, isNull);
+        expect(bloc.state.outcome!.run.write, RatingWrite.add);
+
+        bloc
+          ..add(RatingHistoryOutcomeDismissed(bloc.state.outcome!.number))
+          ..add(
+            RatingChangeAdded(
+              rating: 7,
+              occurredOn: PartialDate.year(2018),
+              clientRequestId: 'key_1',
+            ),
+          );
+        await pumpEventQueue();
+        verifyNever(
+          () => corrections.edit(
+            any(),
+            any(),
+            rating: any(named: 'rating'),
+            clearRating: any(named: 'clearRating'),
+            occurredOn: any(named: 'occurredOn'),
+            clearDate: any(named: 'clearDate'),
+          ),
+        );
+      },
+    );
+
+    test('a repeat whose correction is lost may be tried again', () async {
+      when(
+        () => corrections.add(
+          'gc_1',
+          rating: 9,
+          occurredOn: PartialDate.year(2018),
+          clientRequestId: 'key_1',
+        ),
+      ).thenAnswer(
+        (_) async => _change('rc_new', occurredOn: PartialDate.year(2018)),
+      );
+      when(
+        () => corrections.edit('gc_1', 'rc_new', rating: 9),
+      ).thenThrow(const GameCollectionRemoteTransientException('lost'));
+      final bloc = await open();
+
+      bloc.add(
+        RatingChangeAdded(
+          rating: 9,
+          occurredOn: PartialDate.year(2018),
+          clientRequestId: 'key_1',
+        ),
+      );
+      await pumpEventQueue();
+
+      expect(bloc.state.outcome!.failure, RatingHistoryFailure.failed);
+      expect(bloc.state.outcome!.run.write, RatingWrite.add);
     });
 
     test('an edit sends what differs from the change it opened on, and what '
@@ -694,6 +859,60 @@ void main() {
       expect(bloc.state.outcome!.failure, RatingHistoryFailure.versionGone);
       verify(() => corrections.versionsOf('gc_1', 'rc_1')).called(2);
       verify(() => corrections.changesOf('gc_1')).called(1);
+    });
+
+    test('a read for an earlier showing of them, answered after the one '
+        'now, says nothing', () async {
+      final older = Completer<List<RatingRevision>>();
+      final newer = Completer<List<RatingRevision>>();
+      final answers = [older, newer];
+      when(
+        () => corrections.versionsOf('gc_1', 'rc_1'),
+      ).thenAnswer((_) => answers.removeAt(0).future);
+      final bloc = await open();
+
+      bloc
+        ..add(const RatingVersionsToggled('rc_1'))
+        ..add(const RatingVersionsToggled('rc_1'))
+        ..add(const RatingVersionsToggled('rc_1'));
+      await pumpEventQueue();
+      newer.complete([_version('rr_2'), _version('rr_1')]);
+      await pumpEventQueue();
+      older.complete([_version('rr_1')]);
+      await pumpEventQueue();
+
+      expect(bloc.state.versions!.read, RatingVersionsRead.read);
+      expect(bloc.state.versions!.versions!.map((v) => v.id), [
+        'rr_2',
+        'rr_1',
+      ]);
+    });
+
+    test('a restore that lands as the page goes offline reads them again once '
+        'back online', () async {
+      final restored = Completer<RatingChange>();
+      when(
+        () => corrections.restore('gc_1', 'rc_1', 'rr_1'),
+      ).thenAnswer((_) => restored.future);
+      final bloc = await open();
+      bloc.add(const RatingVersionsToggled('rc_1'));
+      await pumpEventQueue();
+
+      bloc.add(
+        const RatingVersionRestored(ratingId: 'rc_1', revisionId: 'rr_1'),
+      );
+      await pumpEventQueue();
+      bloc.add(const RatingHistoryConnectivityChanged(offline: true));
+      await pumpEventQueue();
+      restored.complete(_change('rc_1', rating: 6));
+      await pumpEventQueue();
+      verify(() => corrections.versionsOf('gc_1', 'rc_1')).called(1);
+      expect(bloc.state.versions!.versions, hasLength(2));
+
+      bloc.add(const RatingHistoryConnectivityChanged(offline: false));
+      await pumpEventQueue();
+      verify(() => corrections.versionsOf('gc_1', 'rc_1')).called(1);
+      expect(bloc.state.versions!.read, RatingVersionsRead.read);
     });
 
     test('a change taken back keeps its versions shown, here or found so '
