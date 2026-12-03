@@ -207,6 +207,16 @@ void main() {
             'chip-without-motion',
         'ActionChip(label: l, chipAnimationStyle: ChipAnimationStyle())':
             'chip-without-motion',
+        // Nor does an expression that only starts with the shared one.
+        'FilterChip(label: l, chipAnimationStyle: $_style != null ? null : s)':
+            'chip-without-motion',
+        'FilterChip(label: l, chipAnimationStyle: $_style ?? s)':
+            'chip-without-motion',
+        // A call after a block comment, or after a string that holds a
+        // comment's marks or an interpolation, is still a call.
+        '/* a note */ FilterChip(label: l)': 'chip-without-motion',
+        "Text('a /* b'), FilterChip(label: l)": 'chip-without-motion',
+        r"Text('${f('x')}'), FilterChip(label: l)": 'chip-without-motion',
       };
 
       const shouldNotFire = <String>[
@@ -291,8 +301,14 @@ void main() {
         // A chip in prose is not a call.
         '/// [FilterChip]',
         '/// A FilterChip(label: l) with no style',
-        // Nor is a chip's name in a string.
+        // Nor is a chip's name in a string, even one nested in another's
+        // interpolation with the same quotes.
         "Text('Pick a FilterChip(s)')",
+        r"Text('${format('FilterChip(label: l)')}')",
+        // A block comment is not a call either, nested or a doc comment.
+        '/* FilterChip(label: l) */',
+        '/**\n * A FilterChip(label: l) with no style.\n */',
+        '/* a /* FilterChip(label: l) */ ListTile(onTap: f) */',
       ];
 
       shouldFire.forEach((source, ruleId) {
@@ -823,8 +839,10 @@ int _closingParen(String source, int open) {
 /// allows no newline in one, so a quote left open by a mistake, or by a
 /// literal this scanner misreads, must not run on into the lines after it.
 ///
-/// Not interpolation-aware: a quote of the same kind inside `${…}` ends the
-/// literal early, which splits it in two, both skipped.
+/// A `${…}` interpolation is skipped whole, so a string nested in one,
+/// `'${f('x')}'`, does not end the literal at its opening quote. Ending there
+/// would leave the nested string's text outside both halves, to be read as
+/// code.
 int _stringEnd(String source, int start) {
   final q = source[start];
   if (q != "'" && q != '"') return -1;
@@ -838,6 +856,8 @@ int _stringEnd(String source, int start) {
     final c = source[i];
     if (c == r'\' && !raw) {
       i += 2;
+    } else if (!raw && source.startsWith(r'${', i)) {
+      i = _interpolationEnd(source, i + 2, singleLine: quote.length == 1);
     } else if (source.startsWith(quote, i)) {
       return i + quote.length;
     } else if (c == '\n' && quote.length == 1) {
@@ -845,6 +865,34 @@ int _stringEnd(String source, int start) {
     } else {
       i++;
     }
+  }
+  return source.length;
+}
+
+/// The index just past the `}` that closes the interpolation whose
+/// expression starts at [start], skipping the strings and braces inside it.
+///
+/// In a literal that is not tripled it stops at the line's end, as the
+/// literal itself does, so a misread brace cannot run on into the lines
+/// after it.
+int _interpolationEnd(String source, int start, {required bool singleLine}) {
+  var depth = 0;
+  var i = start;
+  while (i < source.length) {
+    final string = _stringEnd(source, i);
+    if (string != -1) {
+      i = string;
+      continue;
+    }
+    final c = source[i];
+    if (c == '\n' && singleLine) return i;
+    if (c == '{') {
+      depth++;
+    } else if (c == '}') {
+      if (depth == 0) return i + 1;
+      depth--;
+    }
+    i++;
   }
   return source.length;
 }
@@ -914,14 +962,16 @@ List<_Violation> _scanTilesWithoutRing(String source) {
 }
 
 /// Flags a Material chip constructor whose top-level `chipAnimationStyle:`
-/// is missing or is not `BgeMotion.chipAnimationStyleOf(…)`.
+/// is missing or is anything but the call `BgeMotion.chipAnimationStyleOf(…)`
+/// on its own.
 ///
 /// A chip's select, enable and drawer animations ignore
 /// `MediaQuery.disableAnimations` unless the style says otherwise (#772), and
-/// any other value, `null` or a hand-built style, keeps Material's times. The
-/// word boundary and the exact names keep `GameFilterChipLabel(`,
-/// `ChipTheme(` and `ChipThemeData(` out; `.elevated` and the other named
-/// constructors are the chip's own.
+/// any other value, `null` or a hand-built style, keeps Material's times. So
+/// does an expression that only starts with the call, such as one that picks
+/// `null` after it. The word boundary and the exact names keep
+/// `GameFilterChipLabel(`, `ChipTheme(` and `ChipThemeData(` out; `.elevated`
+/// and the other named constructors are the chip's own.
 List<_Violation> _scanChipsWithoutMotion(String source) {
   final found = <_Violation>[];
   final rule = _rules.firstWhere((r) => r.id == 'chip-without-motion');
@@ -930,7 +980,8 @@ List<_Violation> _scanChipsWithoutMotion(String source) {
     r'(?:\.\w+)?\s*\(',
   );
   final shared = RegExp(
-    r'^\s*chipAnimationStyle\s*:\s*BgeMotion\s*\.\s*chipAnimationStyleOf\s*\(',
+    r'^\s*chipAnimationStyle\s*:\s*BgeMotion\s*\.\s*chipAnimationStyleOf\s*'
+    r'\([^()]*\)\s*$',
   );
 
   for (final m in opener.allMatches(source)) {
@@ -974,11 +1025,11 @@ List<_Violation> _scanSource(
     ...exempt,
     if (path.startsWith('packages/ui/')) ..._outsideUiRules,
   };
-  // Strip line comments before matching. Doc comments discuss these values
+  // Strip comments before matching. Doc comments discuss these values
   // constantly ("no literal colors", "16dp gap"), and a scanner that flags its
   // own documentation gets switched off. Done by blanking the comment rather
   // than deleting the line, so line numbers survive.
-  final stripped = _stripLineComments(source);
+  final stripped = _stripComments(source);
   // A rule finds a call by its name, which a string can hold as text:
   // `Text('Use showDialog(…)')` opens nothing. No rule reads a string's text,
   // only its opening quote (`fontFamily: '…'`), so every rule gets the source
@@ -1007,13 +1058,15 @@ List<_Violation> _scanSource(
   return found;
 }
 
-/// [source] with each line comment cut from its `//` to the line's end.
+/// [source] with each line comment cut from its `//` to the line's end, and
+/// each block comment, nested or not, blanked to spaces.
 ///
 /// A `//` in a string literal is text, `Text('https://…')`. Cutting there
 /// would take the string's closing quote and the brackets after it, and a
 /// tile's arguments would then run on past its own `)`, so the tile rule
-/// would flag a tile that does pass `onFocusChange`.
-String _stripLineComments(String source) {
+/// would flag a tile that does pass `onFocusChange`. The same holds for a
+/// `/*`. A block comment keeps its newlines, so line numbers survive.
+String _stripComments(String source) {
   final out = StringBuffer();
   var i = 0;
   while (i < source.length) {
@@ -1024,12 +1077,36 @@ String _stripLineComments(String source) {
     } else if (source.startsWith('//', i)) {
       final eol = source.indexOf('\n', i);
       i = eol == -1 ? source.length : eol;
+    } else if (source.startsWith('/*', i)) {
+      final end = _blockCommentEnd(source, i);
+      out.write(source.substring(i, end).replaceAll(RegExp(r'[^\n]'), ' '));
+      i = end;
     } else {
       out.write(source[i]);
       i++;
     }
   }
   return out.toString();
+}
+
+/// The index just past the `*/` that closes the block comment opening at
+/// [start], or the source's end if none does. Dart's block comments nest.
+int _blockCommentEnd(String source, int start) {
+  var depth = 0;
+  var i = start;
+  while (i < source.length) {
+    if (source.startsWith('/*', i)) {
+      depth++;
+      i += 2;
+    } else if (source.startsWith('*/', i)) {
+      depth--;
+      i += 2;
+      if (depth == 0) return i;
+    } else {
+      i++;
+    }
+  }
+  return source.length;
 }
 
 /// [source] with the text of each string literal blanked to spaces.
