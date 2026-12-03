@@ -354,10 +354,10 @@ void main() {
       // excluded it, and this one's add lands on that entry.
       await sharing.cacheExcludedGames(_kH1, [
         _serverExcluded(reason: 'Server note'),
-      ]);
+      ], settledSince: await sharing.excludedGamesMark());
       await sharing.cacheExcludedGames(_kH2, [
         _serverExcluded(householdId: _kH2, reason: 'Kept'),
-      ]);
+      ], settledSince: await sharing.excludedGamesMark());
       final added = await add();
       final addOp = await newest();
       // Excluded here too, with no reason, so the server keeps its own.
@@ -389,7 +389,9 @@ void main() {
 
     test('a game excluded and put back under the local id leaves the '
         "server's exclusion being put back", () async {
-      await sharing.cacheExcludedGames(_kH1, [_serverExcluded()]);
+      await sharing.cacheExcludedGames(_kH1, [
+        _serverExcluded(),
+      ], settledSince: await sharing.excludedGamesMark());
       final added = await add();
       final addOp = await newest();
       await exclude(_kH1, added);

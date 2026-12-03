@@ -840,7 +840,7 @@ void main() {
     expect(done, isTrue, reason: 'the scope must close it');
     expect(streamError, isNull, reason: 'close, not error');
     await expectLater(
-      sharing.cacheExcludedGames('h-1', const []),
+      sharing.cacheExcludedGames('h-1', const [], settledSince: 0),
       throwsStateError,
     );
   });
@@ -887,6 +887,7 @@ void main() {
     // before A's scope finishes popping. The write is still A's.
     auth.authState = AuthStateAuthenticated(session: _session(userId: userB));
     final sharingA = scopeA.get<CollectionSharingRepository>();
+    final mark = await sharingA.excludedGamesMark();
     await sharingA.cacheExcludedGames('h-1', [
       ExcludedGame(
         householdId: 'h-1',
@@ -896,7 +897,7 @@ void main() {
         platformGameId: 'pg-1',
         excludedAt: at,
       ),
-    ]);
+    ], settledSince: mark);
     final queued = await sharingA.setCollectionSharing('h-1', on: false);
 
     expect(await sharingA.watchExcludedGames('h-1').first, hasLength(1));

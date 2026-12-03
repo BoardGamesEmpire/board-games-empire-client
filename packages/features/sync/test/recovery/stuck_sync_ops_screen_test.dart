@@ -52,6 +52,87 @@ const _copyOps = [
   StuckSyncOp(entryId: 'q10', kind: StuckSyncOpKind.removeCopy),
 ];
 
+/// A stuck collection sharing op of each kind (#493), each with what it
+/// names, and then each with nothing it names known here.
+const _sharingOps = [
+  StuckSyncOp(
+    entryId: 's1',
+    kind: StuckSyncOpKind.setCollectionSharing,
+    household: 'Smiths',
+    collectionSharing: true,
+  ),
+  StuckSyncOp(
+    entryId: 's2',
+    kind: StuckSyncOpKind.setCollectionSharing,
+    household: 'Smiths',
+    collectionSharing: false,
+  ),
+  StuckSyncOp(
+    entryId: 's3',
+    kind: StuckSyncOpKind.excludeGame,
+    subject: 'Brass',
+    household: 'Smiths',
+  ),
+  StuckSyncOp(
+    entryId: 's4',
+    kind: StuckSyncOpKind.excludeGame,
+    subject: 'Brass',
+    household: 'Smiths',
+    changesReason: true,
+  ),
+  StuckSyncOp(
+    entryId: 's5',
+    kind: StuckSyncOpKind.restoreExcludedGame,
+    subject: 'Brass',
+    household: 'Smiths',
+  ),
+];
+
+const _unnamedSharingOps = [
+  StuckSyncOp(
+    entryId: 'u1',
+    kind: StuckSyncOpKind.setCollectionSharing,
+    collectionSharing: true,
+  ),
+  StuckSyncOp(
+    entryId: 'u2',
+    kind: StuckSyncOpKind.setCollectionSharing,
+    collectionSharing: false,
+  ),
+  StuckSyncOp(
+    entryId: 'u3',
+    kind: StuckSyncOpKind.excludeGame,
+    household: 'Smiths',
+  ),
+  StuckSyncOp(
+    entryId: 'u4',
+    kind: StuckSyncOpKind.excludeGame,
+    household: 'Smiths',
+    changesReason: true,
+  ),
+  StuckSyncOp(
+    entryId: 'u5',
+    kind: StuckSyncOpKind.restoreExcludedGame,
+    household: 'Smiths',
+  ),
+  StuckSyncOp(
+    entryId: 'u6',
+    kind: StuckSyncOpKind.excludeGame,
+    subject: 'Brass',
+  ),
+  StuckSyncOp(
+    entryId: 'u7',
+    kind: StuckSyncOpKind.excludeGame,
+    subject: 'Brass',
+    changesReason: true,
+  ),
+  StuckSyncOp(
+    entryId: 'u8',
+    kind: StuckSyncOpKind.restoreExcludedGame,
+    subject: 'Brass',
+  ),
+];
+
 /// The retry-or-discard screen (#190) over a mocked [SyncRecovery].
 void main() {
   late _MockRecovery recovery;
@@ -145,6 +226,30 @@ void main() {
     ]) {
       await tester.scrollUntilVisible(find.text(text), 100);
       expect(find.text(text), findsOneWidget);
+    }
+  });
+
+  testWidgets('describes a stuck collection sharing op in plain words '
+      '(#493)', (tester) async {
+    await show(tester, [..._sharingOps, ..._unnamedSharingOps]);
+
+    for (final text in [
+      'Turn on collection sharing with “Smiths”',
+      'Turn off collection sharing with “Smiths”',
+      'Exclude Brass from the game pool of “Smiths”',
+      'Change why Brass is excluded from the game pool of “Smiths”',
+      'Put Brass back in the game pool of “Smiths”',
+      'Turn on collection sharing with a household',
+      'Turn off collection sharing with a household',
+      'Exclude a game from the game pool of “Smiths”',
+      'Change why a game is excluded from the game pool of “Smiths”',
+      'Put a game back in the game pool of “Smiths”',
+      "Exclude a game from a household's game pool",
+      "Change why a game is excluded from a household's game pool",
+      "Put a game back in a household's game pool",
+    ]) {
+      await tester.scrollUntilVisible(find.text(text), 100);
+      expect(find.text(text), findsWidgets, reason: text);
     }
   });
 
@@ -424,6 +529,24 @@ void main() {
       });
     }
 
+    testWidgets('for a collection sharing op, says it goes alone '
+        '(#493)', (tester) async {
+      await show(tester, _sharingOps);
+
+      for (final op in _sharingOps) {
+        final discard = find.byKey(StuckSyncOpsScreen.discardKey(op.entryId));
+        await tester.scrollUntilVisible(discard, 100);
+        await tester.ensureVisible(discard);
+        await tester.pumpAndSettle();
+        await tester.tap(discard);
+        await tester.pumpAndSettle();
+
+        expect(find.text(alone), findsOneWidget, reason: op.entryId);
+        await tester.tap(find.text('Keep it'));
+        await tester.pumpAndSettle();
+      }
+    });
+
     testWidgets('for an event create, says it goes alone', (tester) async {
       await show(tester, const [_eventCreate]);
 
@@ -528,6 +651,18 @@ void main() {
           tester,
           find.byKey(StuckSyncOpsScreen.discardKey('q1')),
           mustScroll: false,
+        );
+      },
+    );
+
+    auditScreen(
+      'ready, with collection sharing ops (#493)',
+      build: build,
+      arrange: (tester) async {
+        await ready(tester, _sharingOps);
+        await scrollListToEnd(
+          tester,
+          find.byKey(StuckSyncOpsScreen.discardKey('s5')),
         );
       },
     );

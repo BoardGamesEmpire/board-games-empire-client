@@ -296,15 +296,7 @@ class HouseholdRepositoryImpl
   @override
   Future<void> cacheMember(HouseholdMember member) async {
     checkNotDisposed();
-    await _db
-        .into(_db.householdMembersTable)
-        .insert(
-          _memberToCompanion(member),
-          onConflict: DoUpdate(
-            (old) => _memberToCompanion(member),
-            target: _memberConflictTarget,
-          ),
-        );
+    await _upsertMembers([member]);
   }
 
   @override
@@ -321,9 +313,10 @@ class HouseholdRepositoryImpl
     // they do.
     await _db.batch((b) {
       for (final m in members) {
+        _writeSharingIfNewer(b, m);
         b.update(
           _db.householdMembersTable,
-          _memberToCompanion(m),
+          _memberToCompanion(m, withSharing: false),
           where: (t) =>
               t.householdId.equals(m.householdId) & t.userId.equals(m.userId),
         );
@@ -352,16 +345,44 @@ class HouseholdRepositoryImpl
   Future<void> _upsertMembers(List<HouseholdMember> members) async {
     await _db.batch((b) {
       for (final m in members) {
+        _writeSharingIfNewer(b, m);
         b.insert(
           _db.householdMembersTable,
           _memberToCompanion(m),
           onConflict: DoUpdate(
-            (old) => _memberToCompanion(m),
+            (old) => _memberToCompanion(m, withSharing: false),
             target: _memberConflictTarget,
           ),
         );
       }
     });
+  }
+
+  /// Writes [m]'s collection sharing and stamp onto the row of the same
+  /// membership, where the server stamped that row no later than [m] (#493).
+  ///
+  /// A sharing change's answer can land between a roster read and its write,
+  /// and the roster then sends the value from before it: written, the switch
+  /// would flip back. A row under another member id is not the server's copy
+  /// of [m] (a row made here for a household's creator, or an earlier
+  /// membership), so it takes [m]'s whatever it is stamped.
+  ///
+  /// Batched ahead of the write of the rest of the row, which may move the
+  /// row to [m]'s id.
+  void _writeSharingIfNewer(Batch b, HouseholdMember m) {
+    final stamp = Variable<DateTime>(m.updatedAt);
+    b.update(
+      _db.householdMembersTable,
+      HouseholdMembersTableCompanion(
+        collectionSharing: Value(m.collectionSharing),
+        updatedAt: Value(m.updatedAt),
+      ),
+      where: (t) =>
+          t.householdId.equals(m.householdId) &
+          t.userId.equals(m.userId) &
+          (t.id.equals(m.id).not() |
+              t.updatedAt.julianday.isSmallerOrEqual(stamp.julianday)),
+    );
   }
 
   @override
@@ -950,21 +971,34 @@ class HouseholdRepositoryImpl
   /// refresh keeps a waiting sharing change. No other member write here names
   /// them. Each updates a member row in place, and none deletes and re-inserts
   /// one, which would take its excluded games with it.
-  HouseholdMembersTableCompanion _memberToCompanion(HouseholdMember m) =>
-      HouseholdMembersTableCompanion.insert(
-        id: m.id,
-        userId: m.userId,
-        householdId: m.householdId,
-        collectionSharing: Value(m.collectionSharing),
-        roleName: Value(_encodeRole(m.role)),
-        // Written as they arrive, nulls included: a display name the server
-        // stopped sending is cleared, not kept (#304).
-        username: Value(m.username),
-        displayName: Value(m.displayName),
-        avatarUrl: Value(m.avatarUrl),
-        createdAt: m.createdAt,
-        updatedAt: m.updatedAt,
-      );
+  ///
+  /// Without [withSharing], it leaves out the collection sharing and the
+  /// stamp too, for a write over a stored row: [_writeSharingIfNewer] writes
+  /// those.
+  HouseholdMembersTableCompanion _memberToCompanion(
+    HouseholdMember m, {
+    bool withSharing = true,
+  }) {
+    final row = HouseholdMembersTableCompanion.insert(
+      id: m.id,
+      userId: m.userId,
+      householdId: m.householdId,
+      collectionSharing: Value(m.collectionSharing),
+      roleName: Value(_encodeRole(m.role)),
+      // Written as they arrive, nulls included: a display name the server
+      // stopped sending is cleared, not kept (#304).
+      username: Value(m.username),
+      displayName: Value(m.displayName),
+      avatarUrl: Value(m.avatarUrl),
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+    );
+    if (withSharing) return row;
+    return row.copyWith(
+      collectionSharing: const Value.absent(),
+      updatedAt: const Value.absent(),
+    );
+  }
 
   /// Maps a persisted role-name string to a typed [HouseholdRole].
   /// Unknown server-defined names map to [HouseholdRole.unknown].

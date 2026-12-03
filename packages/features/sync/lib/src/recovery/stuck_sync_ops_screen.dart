@@ -224,6 +224,9 @@ class _StuckRow extends StatelessWidget {
       StuckSyncOpKind.removeCopy ||
       StuckSyncOpKind.createHousehold ||
       StuckSyncOpKind.createEvent ||
+      StuckSyncOpKind.setCollectionSharing ||
+      StuckSyncOpKind.excludeGame ||
+      StuckSyncOpKind.restoreExcludedGame ||
       StuckSyncOpKind.unreadable => l10n.syncStuckDiscardBody,
     };
     final title = l10n.syncStuckDiscardTitle;
@@ -324,7 +327,54 @@ class _Change extends StatelessWidget {
       ),
       // So is an event's title.
       StuckSyncOpKind.createEvent => l10n.syncStuckCreateEvent(subject ?? ''),
+      StuckSyncOpKind.setCollectionSharing => _describeSharing(l10n, op),
+      StuckSyncOpKind.excludeGame when op.changesReason => _describeGame(
+        op,
+        named: l10n.syncStuckExclusionReason,
+        unnamed: l10n.syncStuckExclusionReasonUnnamed,
+        unknown: l10n.syncStuckExclusionReasonUnknown,
+      ),
+      StuckSyncOpKind.excludeGame => _describeGame(
+        op,
+        named: l10n.syncStuckExcludeGame,
+        unnamed: l10n.syncStuckExcludeGameUnnamed,
+        unknown: l10n.syncStuckExcludeGameUnknown,
+      ),
+      StuckSyncOpKind.restoreExcludedGame => _describeGame(
+        op,
+        named: l10n.syncStuckRestoreExcludedGame,
+        unnamed: l10n.syncStuckRestoreExcludedGameUnnamed,
+        unknown: l10n.syncStuckRestoreExcludedGameUnknown,
+      ),
       StuckSyncOpKind.unreadable => l10n.syncStuckUnreadable,
     };
+  }
+
+  /// A collection sharing change, by whether it turns sharing on (#493).
+  static String _describeSharing(SyncLocalizations l10n, StuckSyncOp op) {
+    final household = op.household;
+    final on = op.collectionSharing ?? true;
+    if (household == null) {
+      return on
+          ? l10n.syncStuckCollectionSharingOnUnnamed
+          : l10n.syncStuckCollectionSharingOffUnnamed;
+    }
+    return on
+        ? l10n.syncStuckCollectionSharingOn(household)
+        : l10n.syncStuckCollectionSharingOff(household);
+  }
+
+  /// An op on an excluded game (#493): by its game and household, by its
+  /// household alone, or by neither when the household isn't known here.
+  static String _describeGame(
+    StuckSyncOp op, {
+    required String Function(String title, String household) named,
+    required String Function(String household) unnamed,
+    required String unknown,
+  }) {
+    final title = op.subject;
+    final household = op.household;
+    if (household == null) return unknown;
+    return title == null ? unnamed(household) : named(title, household);
   }
 }

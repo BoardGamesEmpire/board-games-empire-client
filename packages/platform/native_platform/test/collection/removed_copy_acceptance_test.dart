@@ -78,6 +78,13 @@ void main() {
       collectionRemote: server,
       events: events,
       eventRemote: _NoEvents(),
+      sharing: CollectionSharingRepositoryImpl(
+        db,
+        userId: _userId,
+        syncQueue: queue,
+        clock: clock,
+      ),
+      sharingRemote: _NoSharing(),
     );
   }
 
@@ -688,6 +695,13 @@ class _NoHouseholds implements HouseholdRemoteDataSource {
 
 /// Nothing in this suite queues an event create.
 class _NoEvents implements EventRemoteDataSource {
+  @override
+  Object? noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} was not expected');
+}
+
+/// Nothing in this suite queues a collection sharing change (#493).
+class _NoSharing implements CollectionSharingRemoteDataSource {
   @override
   Object? noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} was not expected');

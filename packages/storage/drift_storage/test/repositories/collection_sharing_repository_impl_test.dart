@@ -65,6 +65,7 @@ HouseholdMember _serverMember({
   required bool collectionSharing,
   String id = _kMyMemberId,
   String userId = _kUserId,
+  DateTime? updatedAt,
 }) => HouseholdMember(
   id: id,
   userId: userId,
@@ -73,8 +74,18 @@ HouseholdMember _serverMember({
   role: HouseholdRole.householdMember,
   username: 'ada',
   createdAt: _at,
-  updatedAt: _at,
+  updatedAt: updatedAt ?? _at,
 );
+
+extension on CollectionSharingRepositoryImpl {
+  /// Stores [fresh] as a list requested now, after every settle so far.
+  Future<void> cacheRead(String householdId, List<ExcludedGame> fresh) async =>
+      cacheExcludedGames(
+        householdId,
+        fresh,
+        settledSince: await excludedGamesMark(),
+      );
+}
 
 Household _household({String id = _kHouseholdId}) =>
     Household(id: id, name: 'Smiths', createdAt: _at, updatedAt: _at);
@@ -333,6 +344,134 @@ void main() {
       expect(other!.collectionSharingWaiting, isTrue);
     });
 
+    group('a change that lands supersedes the earlier ones (#493)', () {
+      final landed = _at.add(const Duration(minutes: 1));
+
+      Future<SyncStatus> statusOf(String syncQueueId) async =>
+          (await queue.getEntry(syncQueueId))!.status;
+
+      test('a stuck change is completed with a later one that lands, so a '
+          'discard of the next leaves nothing waiting, and nothing is left to '
+          'retry', () async {
+        final turnedOff = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: false,
+        );
+        await queue.park(turnedOff.syncQueueId, error: 'refused: 403');
+        final turnedOn = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: true,
+        );
+        expect(await queue.claim(turnedOn.syncQueueId), isTrue);
+        await sharing.settleCollectionSharing(
+          _serverMember(collectionSharing: true, updatedAt: landed),
+          completedSyncQueueId: turnedOn.syncQueueId,
+        );
+
+        expect(await _sharingColumns(db), (true, null));
+        expect(await statusOf(turnedOff.syncQueueId), SyncStatus.completed);
+
+        final offAgain = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: false,
+        );
+        await queue.park(offAgain.syncQueueId, error: 'refused: 403');
+        expect(await sharing.discardQueuedOp(offAgain.syncQueueId), isTrue);
+
+        // The switch shows what the user last chose that the server holds.
+        expect(await _sharingColumns(db), (true, null));
+        expect(await queue.getOutstandingEntries(), isEmpty);
+        expect(await queue.retry(turnedOff.syncQueueId), isFalse);
+      });
+
+      test('one retried while the later one was being sent is completed with '
+          'it, and is never sent', () async {
+        final turnedOff = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: false,
+        );
+        await queue.park(turnedOff.syncQueueId, error: 'refused: 403');
+        final turnedOn = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: true,
+        );
+        expect(await queue.claim(turnedOn.syncQueueId), isTrue);
+        expect(await queue.retry(turnedOff.syncQueueId), isTrue);
+
+        await sharing.settleCollectionSharing(
+          _serverMember(collectionSharing: true, updatedAt: landed),
+          completedSyncQueueId: turnedOn.syncQueueId,
+        );
+
+        expect(await statusOf(turnedOff.syncQueueId), SyncStatus.completed);
+        expect(await queue.claim(turnedOff.syncQueueId), isFalse);
+        expect(await _sharingColumns(db), (true, null));
+      });
+
+      test('one still being sent is completed with it, and its answer, when '
+          'it comes, changes nothing', () async {
+        final turnedOff = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: false,
+        );
+        expect(await queue.claim(turnedOff.syncQueueId), isTrue);
+        // Its sender outlived its lease, and another sent the later change.
+        final turnedOn = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: true,
+        );
+        await sharing.settleCollectionSharing(
+          _serverMember(collectionSharing: true, updatedAt: landed),
+          completedSyncQueueId: turnedOn.syncQueueId,
+        );
+        expect(await statusOf(turnedOff.syncQueueId), SyncStatus.completed);
+
+        // Whatever the first sender comes back with. The next roster read
+        // stores what the server holds.
+        await sharing.settleCollectionSharing(
+          _serverMember(
+            collectionSharing: false,
+            updatedAt: landed.add(const Duration(minutes: 1)),
+          ),
+          completedSyncQueueId: turnedOff.syncQueueId,
+        );
+        expect(await _sharingColumns(db), (true, null));
+        await queue.markFailed(turnedOff.syncQueueId, error: 'busy: 503');
+        await queue.park(turnedOff.syncQueueId, error: 'refused: 403');
+        await queue.release(turnedOff.syncQueueId);
+        expect(await statusOf(turnedOff.syncQueueId), SyncStatus.completed);
+        await sharing.settleGone(
+          turnedOff.operation,
+          completedSyncQueueId: turnedOff.syncQueueId,
+        );
+        expect(await _sharingColumns(db), (true, null));
+        expect(await queue.getOutstandingEntries(), isEmpty);
+      });
+
+      test("another household's stuck change is left alone", () async {
+        await _seedHousehold(db, id: 'h-2');
+        await _seedMember(
+          db,
+          id: 'm-me-2',
+          userId: _kUserId,
+          householdId: 'h-2',
+        );
+        final elsewhere = await sharing.setCollectionSharing('h-2', on: false);
+        await queue.park(elsewhere.syncQueueId, error: 'refused: 403');
+        final turnedOff = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: false,
+        );
+
+        await sharing.settleCollectionSharing(
+          _serverMember(collectionSharing: false, updatedAt: landed),
+          completedSyncQueueId: turnedOff.syncQueueId,
+        );
+
+        expect(await statusOf(elsewhere.syncQueueId), SyncStatus.failed);
+      });
+    });
+
     test(
       'a member of another user is refused, and nothing is written',
       () async {
@@ -360,6 +499,70 @@ void main() {
         );
       },
     );
+
+    group('a roster read racing a settle (#493)', () {
+      final read = _at.add(const Duration(minutes: 1));
+      final landed = _at.add(const Duration(minutes: 2));
+
+      List<HouseholdMember> roster({
+        required bool mine,
+        required DateTime stamped,
+      }) => [
+        _serverMember(collectionSharing: mine, updatedAt: stamped),
+        _serverMember(
+          collectionSharing: true,
+          id: _kOtherMemberId,
+          userId: _kOtherUserId,
+        ),
+      ];
+
+      test('one read before the change landed, written after it settled, '
+          "doesn't flip the switch back", () async {
+        final off = await sharing.setCollectionSharing(
+          _kHouseholdId,
+          on: false,
+        );
+        expect(await queue.claim(off.syncQueueId), isTrue);
+        await sharing.settleCollectionSharing(
+          _serverMember(collectionSharing: false, updatedAt: landed),
+          completedSyncQueueId: off.syncQueueId,
+        );
+
+        await households.cacheHouseholdWithRoster(
+          _household(),
+          roster(mine: true, stamped: read),
+        );
+        await households.cacheMembers(roster(mine: true, stamped: read));
+
+        expect(await _sharingColumns(db), (false, null));
+        expect((await me()).collectionSharing, isFalse);
+      });
+
+      test(
+        'an answer older than a read stored since leaves that read',
+        () async {
+          final off = await sharing.setCollectionSharing(
+            _kHouseholdId,
+            on: false,
+          );
+          // Another device turned it back on after this change landed, and a
+          // read of that reached here before this change's answer did.
+          await households.cacheHouseholdWithRoster(
+            _household(),
+            roster(mine: true, stamped: landed),
+          );
+
+          expect(await queue.claim(off.syncQueueId), isTrue);
+          await sharing.settleCollectionSharing(
+            _serverMember(collectionSharing: false, updatedAt: read),
+            completedSyncQueueId: off.syncQueueId,
+          );
+
+          expect(await _sharingColumns(db), (true, null));
+          expect(await queue.getOutstandingEntries(), isEmpty);
+        },
+      );
+    });
 
     test('a household the viewer has no member row for, or one still '
         'local-only, is refused, and nothing is queued', () async {
@@ -414,7 +617,7 @@ void main() {
         ['ce-new'],
       );
 
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-old', excludedAt: DateTime.utc(2026, 2)),
         _server('ce-mid', excludedAt: DateTime.utc(2026, 6)),
         _server('ce-late', excludedAt: DateTime.utc(2026, 11)),
@@ -437,7 +640,7 @@ void main() {
     });
 
     test('an empty read is empty, not null', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, const []);
+      await sharing.cacheRead(_kHouseholdId, const []);
 
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
     });
@@ -458,7 +661,7 @@ void main() {
             ),
           );
 
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', excludedAt: DateTime.utc(2026, 2)),
         _server('ce-2', excludedAt: DateTime.utc(2026)),
       ]);
@@ -471,7 +674,7 @@ void main() {
     });
 
     test('the watch emits again only when what it reads changes', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       final seen = <List<ExcludedGame>?>[];
       final sub = sharing.watchExcludedGames(_kHouseholdId).listen(seen.add);
       addTearDown(sub.cancel);
@@ -497,7 +700,7 @@ void main() {
 
     test('excluding several queues one op each and skips one already '
         'excluded', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       await sharing.excludeGames(_kHouseholdId, [_item('ce-waiting')]);
       final before = await queue.getAllEntries();
 
@@ -555,7 +758,7 @@ void main() {
 
     test('a refresh keeps waiting rows and drops excluded rows the server no '
         'longer lists', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', reason: 'kept'),
         _server('ce-2'),
         _server('ce-3'),
@@ -566,7 +769,7 @@ void main() {
 
       // The server's list from before those changes landed, without ce-1,
       // with a newer copy of ce-3 and a game excluded on another device.
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-2'),
         _server('ce-3', reason: 'theirs', title: 'Renamed'),
         _server('ce-5', reason: 'elsewhere'),
@@ -584,11 +787,11 @@ void main() {
     });
 
     test('a refresh writes the server copy over an excluded row', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', reason: 'old'),
       ]);
 
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server(
           'ce-1',
           reason: 'new',
@@ -611,7 +814,7 @@ void main() {
         'nothing', () async {
       await _seedHousehold(db, id: 'h-theirs');
 
-      await sharing.cacheExcludedGames('h-theirs', [
+      await sharing.cacheRead('h-theirs', [
         _server('ce-1', householdId: 'h-theirs'),
       ]);
 
@@ -621,7 +824,7 @@ void main() {
 
     test('a reason is trimmed, blank clears it, and the exclusion is queued '
         'again with it', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', reason: 'old'),
       ]);
 
@@ -664,7 +867,7 @@ void main() {
 
     test('a reason or a restore for a game not excluded here is refused, and '
         'nothing is queued', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
       final before = await queue.getAllEntries();
 
@@ -713,14 +916,14 @@ void main() {
       },
     );
 
-    test('restoring an excluded game hides it at once, and a refresh before '
-        'the restore lands keeps it hidden', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+    test('restoring an excluded game takes it off the list at once, and a '
+        'refresh before the restore lands keeps it off', () async {
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
 
       await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
 
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
       expect(await _rows(db), {
         'ce-1': (ExcludedGameState.waitingToRestore, null, _at),
@@ -729,19 +932,19 @@ void main() {
 
     test('restoring a game the server holds while its reason change waits '
         'keeps it waiting to be put back', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       await sharing.setExclusionReason(_kHouseholdId, 'ce-1', 'lent');
 
       await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
 
       // A refresh before the restore lands must not bring it back.
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
     });
 
     test('excluding a game being put back excludes it again, with no '
         'reason', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', reason: 'lent'),
       ]);
       await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
@@ -810,7 +1013,7 @@ void main() {
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, [
         _server('ce-1', reason: 'lent', excludedAt: landed),
       ]);
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', reason: 'lent', excludedAt: landed),
       ]);
       expect(await _rows(db), {
@@ -836,7 +1039,7 @@ void main() {
 
     test('a restore settles by deleting the row, unless a later op for the '
         'game is outstanding', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       final restore = await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
       final [again] = await sharing.excludeGames(_kHouseholdId, [
         _item('ce-1'),
@@ -868,6 +1071,375 @@ void main() {
       );
       expect(await _rows(db), isEmpty);
       expect(await queue.getOutstandingEntries(), isEmpty);
+    });
+
+    group(
+      'an op that lands supersedes the earlier ones of the game (#493)',
+      () {
+        final landed = DateTime.utc(2026, 12, 3, 10);
+
+        Future<SyncStatus> statusOf(String syncQueueId) async =>
+            (await queue.getEntry(syncQueueId))!.status;
+
+        test("a restore completes the earlier exclusions, so a retry can't "
+            'exclude the game again', () async {
+          await sharing.cacheRead(_kHouseholdId, [
+            _server('ce-1', reason: 'old'),
+          ]);
+          final reason = await sharing.setExclusionReason(
+            _kHouseholdId,
+            'ce-1',
+            'lent',
+          );
+          await queue.park(reason.syncQueueId, error: 'refused: 409');
+          final restore = await sharing.restoreExcludedGame(
+            _kHouseholdId,
+            'ce-1',
+          );
+          expect(await queue.claim(restore.syncQueueId), isTrue);
+
+          await sharing.settleRestored(
+            _kHouseholdId,
+            'ce-1',
+            completedSyncQueueId: restore.syncQueueId,
+          );
+
+          expect(await _rows(db), isEmpty);
+          expect(await statusOf(reason.syncQueueId), SyncStatus.completed);
+          expect(await queue.retry(reason.syncQueueId), isFalse);
+          expect(await queue.getOutstandingEntries(), isEmpty);
+        });
+
+        test('an exclusion that sends a reason completes every earlier op of '
+            'the game', () async {
+          await sharing.cacheRead(_kHouseholdId, [
+            _server('ce-1', reason: 'old'),
+          ]);
+          final restore = await sharing.restoreExcludedGame(
+            _kHouseholdId,
+            'ce-1',
+          );
+          final [again] = await sharing.excludeGames(_kHouseholdId, [
+            _item('ce-1'),
+          ]);
+          await queue.park(restore.syncQueueId, error: 'refused: 409');
+          await queue.park(again.syncQueueId, error: 'refused: 409');
+          final reason = await sharing.setExclusionReason(
+            _kHouseholdId,
+            'ce-1',
+            'new',
+          );
+          expect(await queue.claim(reason.syncQueueId), isTrue);
+
+          await sharing.settleExcluded(
+            _server('ce-1', reason: 'new', excludedAt: landed),
+            completedSyncQueueId: reason.syncQueueId,
+          );
+
+          expect(await _rows(db), {
+            'ce-1': (ExcludedGameState.excluded, 'new', landed),
+          });
+          expect(await statusOf(restore.syncQueueId), SyncStatus.completed);
+          expect(await statusOf(again.syncQueueId), SyncStatus.completed);
+          expect(await queue.getOutstandingEntries(), isEmpty);
+        });
+
+        test('an exclusion that sends none completes the earlier restores, the '
+            'exclusions that send none, and a reason change a restore '
+            'followed', () async {
+          final [first] = await sharing.excludeGames(_kHouseholdId, [
+            _item('ce-1'),
+          ]);
+          final reason = await sharing.setExclusionReason(
+            _kHouseholdId,
+            'ce-1',
+            'lent',
+          );
+          final restore = await sharing.restoreExcludedGame(
+            _kHouseholdId,
+            'ce-1',
+          );
+          final [again] = await sharing.excludeGames(_kHouseholdId, [
+            _item('ce-1'),
+          ]);
+          for (final stuck in [first, reason, restore]) {
+            await queue.park(stuck.syncQueueId, error: 'refused: 409');
+          }
+          expect(await queue.claim(again.syncQueueId), isTrue);
+
+          await sharing.settleExcluded(
+            _server('ce-1', excludedAt: landed),
+            completedSyncQueueId: again.syncQueueId,
+          );
+
+          // The user put the game back after giving the reason, so it doesn't
+          // come back with the exclusion that followed.
+          expect(await _rows(db), {
+            'ce-1': (ExcludedGameState.excluded, null, landed),
+          });
+          for (final stuck in [first, reason, restore]) {
+            expect(await statusOf(stuck.syncQueueId), SyncStatus.completed);
+          }
+          expect(await queue.getOutstandingEntries(), isEmpty);
+        });
+
+        test('a reason change queued since the last restore still stands over '
+            'an exclusion that sends none, waiting', () async {
+          // Queued with no row here, as no write of this repository leaves it.
+          final reason = await queue.enqueue(
+            const ExcludeGameOperation(
+              householdId: _kHouseholdId,
+              collectionEntryId: 'ce-1',
+              sendsReason: true,
+              reason: 'lent',
+            ),
+          );
+          await queue.park(reason.id, error: 'refused: 409');
+          final [exclusion] = await sharing.excludeGames(_kHouseholdId, [
+            _item('ce-1'),
+          ]);
+          expect(await queue.claim(exclusion.syncQueueId), isTrue);
+
+          await sharing.settleExcluded(
+            _server('ce-1', excludedAt: landed),
+            completedSyncQueueId: exclusion.syncQueueId,
+          );
+
+          expect(await _rows(db), {
+            'ce-1': (ExcludedGameState.waitingToExclude, 'lent', landed),
+          });
+          expect(await statusOf(reason.id), SyncStatus.failed);
+        });
+
+        test('one still being sent is completed with it, and its answer, when '
+            'it comes, changes nothing', () async {
+          await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
+          final reason = await sharing.setExclusionReason(
+            _kHouseholdId,
+            'ce-1',
+            'lent',
+          );
+          expect(await queue.claim(reason.syncQueueId), isTrue);
+          // Its sender outlived its lease, and another sent the restore.
+          final restore = await sharing.restoreExcludedGame(
+            _kHouseholdId,
+            'ce-1',
+          );
+          await sharing.settleRestored(
+            _kHouseholdId,
+            'ce-1',
+            completedSyncQueueId: restore.syncQueueId,
+          );
+          expect(await statusOf(reason.syncQueueId), SyncStatus.completed);
+          final mark = await sharing.excludedGamesMark();
+
+          // Whatever the first sender comes back with. The next list read
+          // stores what the server holds.
+          await sharing.settleExcluded(
+            _server('ce-1', reason: 'lent', excludedAt: landed),
+            completedSyncQueueId: reason.syncQueueId,
+          );
+          expect(await _rows(db), isEmpty);
+          await queue.markFailed(reason.syncQueueId, error: 'busy: 503');
+          await queue.park(reason.syncQueueId, error: 'refused: 409');
+          await queue.release(reason.syncQueueId);
+          expect(await statusOf(reason.syncQueueId), SyncStatus.completed);
+          await sharing.settleGone(
+            reason.operation,
+            completedSyncQueueId: reason.syncQueueId,
+          );
+          expect(await _rows(db), isEmpty);
+          expect(await sharing.excludedGamesMark(), mark);
+          expect(await queue.getOutstandingEntries(), isEmpty);
+        });
+
+        test("another game's stuck ops are left alone", () async {
+          final [other, mine] = await sharing.excludeGames(_kHouseholdId, [
+            _item('ce-2'),
+            _item('ce-1'),
+          ]);
+          await queue.park(other.syncQueueId, error: 'refused: 409');
+
+          await sharing.settleExcluded(
+            _server('ce-1', excludedAt: landed),
+            completedSyncQueueId: mine.syncQueueId,
+          );
+
+          expect(await statusOf(other.syncQueueId), SyncStatus.failed);
+        });
+      },
+    );
+
+    group('a list read racing a settle (#493)', () {
+      final landed = DateTime.utc(2026, 12, 3, 10);
+
+      test("one requested before an exclusion settled doesn't delete the "
+          'game, and the rest of it is stored', () async {
+        await sharing.cacheRead(_kHouseholdId, [_server('ce-old')]);
+        final [excluded] = await sharing.excludeGames(_kHouseholdId, [
+          _item('ce-1'),
+        ]);
+        final mark = await sharing.excludedGamesMark();
+        // Answered before the server applied the exclusion.
+        final stale = [_server('ce-2')];
+        expect(await queue.claim(excluded.syncQueueId), isTrue);
+        await sharing.settleExcluded(
+          _server('ce-1', excludedAt: landed),
+          completedSyncQueueId: excluded.syncQueueId,
+        );
+
+        await sharing.cacheExcludedGames(
+          _kHouseholdId,
+          stale,
+          settledSince: mark,
+        );
+
+        expect(await _rows(db), {
+          'ce-1': (ExcludedGameState.excluded, null, landed),
+          'ce-2': (ExcludedGameState.excluded, null, _at),
+        });
+
+        // A list requested after it is stored whole.
+        await sharing.cacheRead(_kHouseholdId, stale);
+        expect(await _rows(db), {
+          'ce-2': (ExcludedGameState.excluded, null, _at),
+        });
+      });
+
+      test("one requested before a restore settled doesn't bring the game "
+          'back', () async {
+        await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
+        final restore = await sharing.restoreExcludedGame(
+          _kHouseholdId,
+          'ce-1',
+        );
+        final mark = await sharing.excludedGamesMark();
+        expect(await queue.claim(restore.syncQueueId), isTrue);
+        await sharing.settleRestored(
+          _kHouseholdId,
+          'ce-1',
+          completedSyncQueueId: restore.syncQueueId,
+        );
+
+        await sharing.cacheExcludedGames(_kHouseholdId, [
+          _server('ce-1'),
+          _server('ce-2'),
+        ], settledSince: mark);
+
+        expect(await _rows(db), {
+          'ce-2': (ExcludedGameState.excluded, null, _at),
+        });
+        expect(
+          (await sharing
+                  .watchExcludedGames(
+                    _kHouseholdId,
+                  )
+                  .first)!
+              .map((g) => g.collectionEntryId),
+          ['ce-2'],
+        );
+      });
+
+      test('nor does one requested before an op settled as gone', () async {
+        await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
+        final restore = await sharing.restoreExcludedGame(
+          _kHouseholdId,
+          'ce-1',
+        );
+        final [excluded] = await sharing.excludeGames(_kHouseholdId, [
+          _item('ce-2'),
+        ]);
+        final mark = await sharing.excludedGamesMark();
+        // The server holds neither now: ce-1 was put back elsewhere, and
+        // ce-2's entry was removed.
+        await sharing.settleGone(
+          restore.operation,
+          completedSyncQueueId: restore.syncQueueId,
+        );
+        await sharing.settleGone(
+          excluded.operation,
+          completedSyncQueueId: excluded.syncQueueId,
+        );
+
+        await sharing.cacheExcludedGames(_kHouseholdId, [
+          _server('ce-1'),
+          _server('ce-2'),
+        ], settledSince: mark);
+
+        expect(await _rows(db), isEmpty);
+      });
+
+      test('a mark read after the settle stores the list as it is', () async {
+        final [excluded] = await sharing.excludeGames(_kHouseholdId, [
+          _item('ce-1'),
+        ]);
+        await sharing.settleExcluded(
+          _server('ce-1', excludedAt: landed),
+          completedSyncQueueId: excluded.syncQueueId,
+        );
+        final mark = await sharing.excludedGamesMark();
+
+        await sharing.cacheExcludedGames(_kHouseholdId, [
+          _server('ce-1', reason: 'Set elsewhere', excludedAt: landed),
+        ], settledSince: mark);
+
+        expect(await _rows(db), {
+          'ce-1': (ExcludedGameState.excluded, 'Set elsewhere', landed),
+        });
+      });
+    });
+
+    group('a list read while ops of a game wait (#493)', () {
+      final landed = DateTime.utc(2026, 12, 3, 10);
+
+      test("doesn't bring back a game put back after an exclusion whose "
+          'answer was lost', () async {
+        await sharing.excludeGames(_kHouseholdId, [_item('ce-1')]);
+        // The server applied the exclusion, and its answer never came, so
+        // the restore takes the row as one the server doesn't hold.
+        await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
+        expect(await _rows(db), isEmpty);
+
+        await sharing.cacheRead(_kHouseholdId, [
+          _server('ce-1', excludedAt: landed),
+        ]);
+
+        expect(await _rows(db), {
+          'ce-1': (ExcludedGameState.waitingToRestore, null, landed),
+        });
+        expect(
+          await sharing.watchExcludedGames(_kHouseholdId).first,
+          isEmpty,
+        );
+      });
+
+      test('stores a game with no row here whose exclusion waits as waiting '
+          'to be excluded', () async {
+        final [excluded] = await sharing.excludeGames(_kHouseholdId, [
+          _item('ce-1'),
+        ]);
+        // Applied, and its answer lost.
+        expect(await queue.claim(excluded.syncQueueId), isTrue);
+        await queue.release(excluded.syncQueueId);
+        final restore = await sharing.restoreExcludedGame(
+          _kHouseholdId,
+          'ce-1',
+        );
+        // The restore is refused and discarded. The entry isn't cached here,
+        // so there is nothing to build the game's row from again: no row is
+        // left, though the exclusion still waits.
+        await queue.park(restore.syncQueueId, error: 'rejected: 409');
+        expect(await sharing.discardQueuedOp(restore.syncQueueId), isTrue);
+        expect(await _rows(db), isEmpty);
+
+        await sharing.cacheRead(_kHouseholdId, [
+          _server('ce-1', reason: 'Set elsewhere', excludedAt: landed),
+        ]);
+
+        expect(await _rows(db), {
+          'ce-1': (ExcludedGameState.waitingToExclude, 'Set elsewhere', landed),
+        });
+      });
     });
 
     group('before the first read', () {
@@ -936,7 +1508,7 @@ void main() {
 
     test('an empty refresh deletes every excluded row and keeps the waiting '
         'ones', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-gone'),
         _server('ce-reason', reason: 'old'),
         _server('ce-restore'),
@@ -945,7 +1517,7 @@ void main() {
       await sharing.restoreExcludedGame(_kHouseholdId, 'ce-restore');
       await sharing.excludeGames(_kHouseholdId, [_item('ce-new')]);
 
-      await sharing.cacheExcludedGames(_kHouseholdId, const []);
+      await sharing.cacheRead(_kHouseholdId, const []);
 
       expect(await _rows(db), {
         'ce-reason': (ExcludedGameState.waitingToExclude, 'new', _at),
@@ -978,15 +1550,15 @@ void main() {
       );
 
       // The server holds it now, and the restore still waits: stored again,
-      // hidden.
+      // waiting to be put back, which no read lists.
       expect(await _rows(db), {
         'ce-1': (ExcludedGameState.waitingToRestore, null, _at),
       });
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
 
       await queue.park(restore.syncQueueId, error: 'refused: 500');
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
       expect(await _rows(db), {
         'ce-1': (ExcludedGameState.waitingToRestore, null, _at),
@@ -1001,15 +1573,15 @@ void main() {
       expect(await queue.getOutstandingEntries(), isEmpty);
     });
 
-    test('an exclusion that settles under a later restore hides the game a '
-        'refresh brought back meanwhile', () async {
+    test('an exclusion that settles under a later restore leaves the game a '
+        'refresh brought back meanwhile waiting to be put back', () async {
       final [exclude] = await sharing.excludeGames(_kHouseholdId, [
         _item('ce-1'),
       ]);
       final restore = await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
       // Excluded from another device before either op is sent.
       final elsewhere = DateTime.utc(2026, 12, 2);
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', excludedAt: elsewhere),
       ]);
 
@@ -1033,7 +1605,7 @@ void main() {
 
     test('put back, excluded and put back again: each settle leaves what the '
         'ops after it make of the server', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       final first = await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
       final [again] = await sharing.excludeGames(_kHouseholdId, [
         _item('ce-1'),
@@ -1056,7 +1628,7 @@ void main() {
       expect(await _rows(db), {
         'ce-1': (ExcludedGameState.waitingToRestore, null, excludedAgain),
       });
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', excludedAt: excludedAgain),
       ]);
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
@@ -1073,7 +1645,7 @@ void main() {
 
   group('settleGone', () {
     test('settleGone of each op drops only its effect', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-restored'),
         _server('ce-reason', reason: 'old'),
         _server('ce-kept'),
@@ -1143,7 +1715,7 @@ void main() {
 
     test('settleGone with a later op outstanding keeps what the later op '
         'did', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       final restore = await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
       await sharing.excludeGames(_kHouseholdId, [_item('ce-1')]);
       final off = await sharing.setCollectionSharing(_kHouseholdId, on: false);
@@ -1181,7 +1753,7 @@ void main() {
 
     test('an exclusion gone under a later restore leaves no row, and the '
         'restore gone after it changes nothing', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-1', reason: 'old'),
       ]);
       final reason = await sharing.setExclusionReason(
@@ -1197,7 +1769,7 @@ void main() {
         completedSyncQueueId: reason.syncQueueId,
       );
       expect(await _rows(db), isEmpty);
-      await sharing.cacheExcludedGames(_kHouseholdId, const []);
+      await sharing.cacheRead(_kHouseholdId, const []);
       expect(await _rows(db), isEmpty);
 
       await sharing.settleGone(
@@ -1207,22 +1779,11 @@ void main() {
       expect(await _rows(db), isEmpty);
       expect(await queue.getOutstandingEntries(), isEmpty);
     });
-
-    test('settleGone of an op of another kind is refused', () async {
-      const op = CreateHouseholdOperation(localId: 'h-local', name: 'Smiths');
-      final entry = await queue.enqueue(op);
-
-      await expectLater(
-        sharing.settleGone(op, completedSyncQueueId: entry.id),
-        throwsArgumentError,
-      );
-      expect((await queue.getEntry(entry.id))!.status, SyncStatus.pending);
-    });
   });
 
   group('discardQueuedOp', () {
     test('each discard restores the state before the op', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-restored'),
         _server('ce-reason', reason: 'old'),
       ]);
@@ -1269,7 +1830,7 @@ void main() {
     });
 
     test('a discard keeps what a later op did', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       final off = await sharing.setCollectionSharing(_kHouseholdId, on: false);
       await sharing.setCollectionSharing(_kHouseholdId, on: true);
       final restore = await sharing.restoreExcludedGame(_kHouseholdId, 'ce-1');
@@ -1320,9 +1881,9 @@ void main() {
       });
     });
 
-    test('a discard under a later restore keeps the game hidden through a '
-        'refresh', () async {
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+    test('a discard under a later restore keeps the game waiting to be put '
+        'back through a refresh', () async {
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
       final reason = await sharing.setExclusionReason(
         _kHouseholdId,
         'ce-1',
@@ -1332,12 +1893,81 @@ void main() {
       await queue.park(reason.syncQueueId, error: 'refused: 403');
 
       expect(await sharing.discardQueuedOp(reason.syncQueueId), isTrue);
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-1')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
 
       expect(await _rows(db), {
         'ce-1': (ExcludedGameState.waitingToRestore, 'new', _at),
       });
       expect(await sharing.watchExcludedGames(_kHouseholdId).first, isEmpty);
+    });
+
+    group('a restore undone while the exclusion before it waits (#493)', () {
+      late ({String restore, CollectionSharingOperation operation}) queued;
+
+      /// The exclusion and the reason change queued before the restore.
+      late List<String> before;
+
+      setUp(() async {
+        await seedPlatformGame(db, id: 'pg-ce-1');
+        await db
+            .into(db.gameCollectionsTable)
+            .insert(
+              GameCollectionsTableCompanion.insert(
+                id: 'ce-1',
+                userId: _kUserId,
+                platformGameId: 'pg-ce-1',
+                medium: 'Physical',
+                createdAt: _at,
+                updatedAt: _at,
+              ),
+            );
+        final [exclude] = await sharing.excludeGames(_kHouseholdId, [
+          _item('ce-1'),
+        ]);
+        final reason = await sharing.setExclusionReason(
+          _kHouseholdId,
+          'ce-1',
+          'Mine',
+        );
+        // Put back before the server held it, so the row goes.
+        final restore = await sharing.restoreExcludedGame(
+          _kHouseholdId,
+          'ce-1',
+        );
+        expect(await _rows(db), isEmpty);
+        await queue.park(exclude.syncQueueId, error: 'refused: 409');
+        await queue.park(reason.syncQueueId, error: 'refused: 409');
+        queued = (restore: restore.syncQueueId, operation: restore.operation);
+        before = [exclude.syncQueueId, reason.syncQueueId];
+      });
+
+      test('by a discard, brings the game back from its cached entry, '
+          'waiting to be excluded', () async {
+        await queue.park(queued.restore, error: 'refused: 409');
+
+        expect(await sharing.discardQueuedOp(queued.restore), isTrue);
+
+        expect(await _rows(db), {
+          'ce-1': (ExcludedGameState.waitingToExclude, 'Mine', null),
+        });
+      });
+
+      test('settled as gone, is put back as one that landed: the server '
+          'holds no exclusion of the game, as the restore asked, so the stuck '
+          'ops before it are done with', () async {
+        expect(await queue.claim(queued.restore), isTrue);
+
+        await sharing.settleGone(
+          queued.operation,
+          completedSyncQueueId: queued.restore,
+        );
+
+        expect(await _rows(db), isEmpty);
+        for (final id in before) {
+          expect((await queue.getEntry(id))!.status, SyncStatus.completed);
+        }
+        expect(await queue.getOutstandingEntries(), isEmpty);
+      });
     });
 
     test('an op that is not stuck is left alone', () async {
@@ -1388,14 +2018,14 @@ void main() {
       addTearDown(theirQueue.onDispose);
 
       await sharing.setCollectionSharing(_kHouseholdId, on: false);
-      await sharing.cacheExcludedGames(_kHouseholdId, [
+      await sharing.cacheRead(_kHouseholdId, [
         _server('ce-mine', reason: 'mine'),
       ]);
       await sharing.excludeGames(_kHouseholdId, [_item('ce-waiting')]);
 
       // Nothing of mine reads as theirs, before their first read or after.
       expect(await theirs.watchExcludedGames(_kHouseholdId).first, isNull);
-      await theirs.cacheExcludedGames(_kHouseholdId, const []);
+      await theirs.cacheRead(_kHouseholdId, const []);
       expect(await theirs.watchExcludedGames(_kHouseholdId).first, isEmpty);
       final roster = await theirHouseholds.getMembers(_kHouseholdId);
       final mine = roster.singleWhere((m) => m.userId == _kUserId);
@@ -1412,7 +2042,7 @@ void main() {
       await theirs.excludeGames(_kHouseholdId, [
         _item('ce-theirs', userId: _kOtherUserId),
       ]);
-      await theirs.cacheExcludedGames(_kHouseholdId, const []);
+      await theirs.cacheRead(_kHouseholdId, const []);
       expect(await _rows(db), {
         'ce-mine': (ExcludedGameState.excluded, 'mine', _at),
         'ce-waiting': (ExcludedGameState.waitingToExclude, null, null),
@@ -1443,9 +2073,9 @@ void main() {
         clock: clock,
       );
       addTearDown(theirs.onDispose);
-      await sharing.cacheExcludedGames(_kHouseholdId, [_server('ce-mine')]);
+      await sharing.cacheRead(_kHouseholdId, [_server('ce-mine')]);
       await sharing.excludeGames(_kHouseholdId, [_item('ce-waiting')]);
-      await theirs.cacheExcludedGames(_kHouseholdId, [_server('ce-theirs')]);
+      await theirs.cacheRead(_kHouseholdId, [_server('ce-theirs')]);
     }
 
     test("removeCachedMember removes the viewer's excluded games", () async {
@@ -1508,7 +2138,7 @@ void main() {
 
     await runZoned(
       () async {
-        await sharing.cacheExcludedGames(_kHouseholdId, [
+        await sharing.cacheRead(_kHouseholdId, [
           _server('ce-1', reason: reason),
         ]);
         final set = await sharing.setExclusionReason(
@@ -1584,7 +2214,7 @@ void main() {
       throwsStateError,
     );
     await expectLater(
-      sharing.cacheExcludedGames(_kHouseholdId, const []),
+      sharing.cacheRead(_kHouseholdId, const []),
       throwsStateError,
     );
   });

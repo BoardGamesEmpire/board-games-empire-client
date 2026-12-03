@@ -11,8 +11,10 @@ import 'package:sync_queue/src/recovery/stuck_sync_op.dart';
 /// (#190).
 ///
 /// A stuck op is one the server refused or that ran out of retries. Nothing
-/// sends or drops it on its own, so this is the only way out of the queue
-/// for it.
+/// sends it on its own. A later op that lands completes the stuck ones it
+/// makes moot: a collection sharing change, those of its household, and an
+/// exclusion or a restore, those of its game (#493). Any other stuck op
+/// leaves the queue only through here.
 ///
 /// - **Retry** puts the op back as new and sends it through the session's
 ///   drain, on every platform. The drain holds a collection op behind an
@@ -20,23 +22,31 @@ import 'package:sync_queue/src/recovery/stuck_sync_op.dart';
 ///   releases, which a send of the one op could not.
 /// - **Discard** deletes the op and undoes what it did locally, through the
 ///   repository that owns its rows, then refreshes that cache from the
-///   server so the undone row shows the server's copy.
+///   server so the undone row shows the server's copy. A collection sharing
+///   change refreshes the households, whose member rows hold collection
+///   sharing, and an exclusion or a restore refreshes that household's
+///   excluded games (#493): a reason a discard took back is shown until the
+///   server's comes.
 ///
 /// Built per screen from the session's container, so it never outlives the
 /// repositories it reads.
 class SyncRecovery {
-  /// `drain` runs a pass that reads the queue after the call. The three
-  /// refreshes each run a hydrate of their cache. Each is optional because a
-  /// composition may not have it, and then that step is skipped.
+  /// `drain` runs a pass that reads the queue after the call. The refreshes
+  /// each run a hydrate of their cache, `refreshExcludedGames` of one
+  /// household's. Each is optional because a composition may not have it,
+  /// and then that step is skipped. So is `sharing`, without which a
+  /// collection sharing op can't be discarded ([discard]) (#493).
   SyncRecovery({
     required this._queue,
     required this._collection,
     required this._households,
     required this._events,
     required this._drain,
+    this._sharing,
     this._refreshCollection,
     this._refreshHouseholds,
     this._refreshEvents,
+    this._refreshExcludedGames,
     BgeLogger? logger,
   }) : _log = logger ?? BgeLogger('bge.sync.recovery');
 
@@ -48,6 +58,8 @@ class SyncRecovery {
   final Future<void> Function()? _refreshCollection;
   final Future<void> Function()? _refreshHouseholds;
   final Future<void> Function()? _refreshEvents;
+  final CollectionSharingRepository? _sharing;
+  final Future<void> Function(String householdId)? _refreshExcludedGames;
   final BgeLogger _log;
 
   /// Every stuck op, in queue order, on subscribe and whenever the stuck set
@@ -92,7 +104,8 @@ class SyncRecovery {
   /// not the user's to drop from here. The repositories check that in the
   /// statement that deletes it, so a retry from another tab can't slip in
   /// between. Throws, changing nothing, when the undo would delete a later
-  /// op for the same entry that is being sent.
+  /// op for the same entry that is being sent, and for a collection sharing
+  /// op without the repository that discards it.
   Future<void> discard(String entryId) async {
     final entry = await _queue.getEntry(entryId);
     if (entry == null) return;
@@ -128,7 +141,33 @@ class SyncRecovery {
         if (await _collection.discardQueuedOp(entryId)) {
           _refresh(_refreshCollection, 'collection');
         }
+      case SetCollectionSharingOperation():
+        if (await _discardSharing(entryId, op)) {
+          _refresh(_refreshHouseholds, 'households');
+        }
+      case ExcludeGameOperation(:final householdId) ||
+          RestoreExcludedGameOperation(:final householdId):
+        if (await _discardSharing(entryId, op)) {
+          final refresh = _refreshExcludedGames;
+          _refresh(
+            refresh == null ? null : () => refresh(householdId),
+            'excluded games',
+          );
+        }
     }
+  }
+
+  /// Discards [entryId], which holds [op], through the collection sharing
+  /// repository (#493), and returns whether it did.
+  Future<bool> _discardSharing(String entryId, SyncOperation op) {
+    final sharing = _sharing;
+    if (sharing == null) {
+      throw StateError(
+        'No collection sharing repository to discard a ${op.runtimeType} '
+        'through',
+      );
+    }
+    return sharing.discardQueuedOp(entryId);
   }
 
   void _refresh(Future<void> Function()? refresh, String cache) {
@@ -190,7 +229,55 @@ class SyncRecovery {
         kind: StuckSyncOpKind.removeCopy,
         subject: await _titleOf(collectionId),
       ),
+      SetCollectionSharingOperation(
+        :final householdId,
+        :final collectionSharing,
+      ) =>
+        StuckSyncOp(
+          entryId: entry.id,
+          kind: StuckSyncOpKind.setCollectionSharing,
+          household: await _householdNameOf(householdId),
+          collectionSharing: collectionSharing,
+        ),
+      // The reason is the member's own note, and goes nowhere from here.
+      ExcludeGameOperation(
+        :final householdId,
+        :final collectionEntryId,
+        :final sendsReason,
+      ) =>
+        StuckSyncOp(
+          entryId: entry.id,
+          kind: StuckSyncOpKind.excludeGame,
+          subject: await _titleOf(collectionEntryId),
+          household: await _householdNameOf(householdId),
+          changesReason: sendsReason,
+        ),
+      RestoreExcludedGameOperation(
+        :final householdId,
+        :final collectionEntryId,
+      ) =>
+        StuckSyncOp(
+          entryId: entry.id,
+          kind: StuckSyncOpKind.restoreExcludedGame,
+          subject: await _titleOf(collectionEntryId),
+          household: await _householdNameOf(householdId),
+        ),
     };
+  }
+
+  /// The household's name, or null if it can't be read: the op is still
+  /// listed, just without it.
+  Future<String?> _householdNameOf(String householdId) async {
+    try {
+      return (await _households.getHousehold(householdId))?.name;
+    } on Object catch (error, stackTrace) {
+      _log.warn(
+        'Could not read the household name for a stuck op',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return null;
+    }
   }
 
   /// As much of a note as is shown: what where a copy came from can be.

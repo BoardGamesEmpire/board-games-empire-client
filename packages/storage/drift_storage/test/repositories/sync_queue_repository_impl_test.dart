@@ -603,6 +603,53 @@ void main() {
         expect(await clockRepo.claim(updateB.id), isTrue);
       });
 
+      test('so are an exclusion and a restore of its game (#493)', () async {
+        final add = await addFor('e1');
+        final exclusion = await clockRepo.enqueue(
+          const ExcludeGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'e1',
+          ),
+        );
+        final restore = await clockRepo.enqueue(
+          const RestoreExcludedGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'e1',
+          ),
+        );
+        expect(await clockRepo.claim(add.id), isTrue);
+
+        expect(await clockRepo.claim(exclusion.id), isFalse);
+        expect(await clockRepo.claim(restore.id), isFalse);
+      });
+
+      test("a collection sharing change waits on its household's other one, "
+          'and on no other (#493)', () async {
+        Future<SyncQueueEntry> sharing(
+          String householdId, {
+          required bool on,
+        }) => clockRepo.enqueue(
+          SetCollectionSharingOperation(
+            householdId: householdId,
+            collectionSharing: on,
+          ),
+        );
+        final off = await sharing('h-1', on: false);
+        final on = await sharing('h-1', on: true);
+        final elsewhere = await sharing('h-2', on: false);
+        final add = await addFor('h-1');
+        expect(await clockRepo.claim(off.id), isTrue);
+
+        expect(await clockRepo.claim(on.id), isFalse);
+        expect(await statusOf(on.id), SyncStatus.pending);
+        expect(await clockRepo.claim(elsewhere.id), isTrue);
+        // A collection entry whose id is the household's names another lane.
+        expect(await clockRepo.claim(add.id), isTrue);
+
+        await clockRepo.markCompleted(off.id);
+        expect(await clockRepo.claim(on.id), isTrue);
+      });
+
       test('a household create is never held', () async {
         final add = await addFor('e1');
         final household = await clockRepo.enqueue(

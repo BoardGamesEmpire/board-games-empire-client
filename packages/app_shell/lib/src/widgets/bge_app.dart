@@ -3042,7 +3042,9 @@ class _BgeAppState extends State<BgeApp> {
   ///
   /// A retry goes through the session's [SyncQueueDrain]. A discard refreshes
   /// the cache it undid through that cache's refresher, the pass a retry
-  /// button runs, so the undone row comes back as the server has it.
+  /// button runs, so the undone row comes back as the server has it. A
+  /// collection sharing op is discarded through the session's
+  /// [CollectionSharingRepository] (#493).
   ///
   /// Resolved per route build, like every route here, so nothing is held
   /// across a session change.
@@ -3060,6 +3062,9 @@ class _BgeAppState extends State<BgeApp> {
         households: container.get<HouseholdRepository>(),
         events: container.get<EventRepository>(),
         drain: container.get<SyncQueueDrain>().drainAfterChange,
+        sharing: container.isRegistered<CollectionSharingRepository>()
+            ? container.get<CollectionSharingRepository>()
+            : null,
         refreshCollection: _collectionRefreshAfterChange(container),
         refreshHouseholds: _householdRetry(container),
         refreshEvents: _eventsRetry(container),

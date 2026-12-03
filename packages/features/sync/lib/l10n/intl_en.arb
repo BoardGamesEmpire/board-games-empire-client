@@ -103,6 +103,107 @@
       }
     }
   },
+  "syncStuckCollectionSharingOn": "Turn on collection sharing with “{household}”",
+  "@syncStuckCollectionSharingOn": {
+    "description": "A stuck change that turns on the user's collection sharing with a household, so their games join its game pool (#493). {household} is the household's name.",
+    "placeholders": {
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckCollectionSharingOnUnnamed": "Turn on collection sharing with a household",
+  "@syncStuckCollectionSharingOnUnnamed": {
+    "description": "A stuck change that turns on the user's collection sharing with a household, when the household's name isn't known on this device (#493)."
+  },
+  "syncStuckCollectionSharingOff": "Turn off collection sharing with “{household}”",
+  "@syncStuckCollectionSharingOff": {
+    "description": "A stuck change that turns off the user's collection sharing with a household, so their games leave its game pool (#493). {household} is the household's name.",
+    "placeholders": {
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckCollectionSharingOffUnnamed": "Turn off collection sharing with a household",
+  "@syncStuckCollectionSharingOffUnnamed": {
+    "description": "A stuck change that turns off the user's collection sharing with a household, when the household's name isn't known on this device (#493)."
+  },
+  "syncStuckExcludeGame": "Exclude {title} from the game pool of “{household}”",
+  "@syncStuckExcludeGame": {
+    "description": "A stuck change that makes one of the user's games an excluded game in a household: it is kept out of that household's game pool (#493). {title} is the game's title. {household} is the household's name.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckExcludeGameUnnamed": "Exclude a game from the game pool of “{household}”",
+  "@syncStuckExcludeGameUnnamed": {
+    "description": "A stuck change that makes one of the user's games an excluded game in a household, when the game's title isn't known on this device (#493). {household} is the household's name.",
+    "placeholders": {
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckExcludeGameUnknown": "Exclude a game from a household's game pool",
+  "@syncStuckExcludeGameUnknown": {
+    "description": "A stuck change that makes one of the user's games an excluded game in a household, when the household isn't known on this device (#493)."
+  },
+  "syncStuckExclusionReason": "Change why {title} is excluded from the game pool of “{household}”",
+  "@syncStuckExclusionReason": {
+    "description": "A stuck change to the reason the user gave for an excluded game: one of their games kept out of a household's game pool (#493). The reason itself is never shown here. {title} is the game's title. {household} is the household's name.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckExclusionReasonUnnamed": "Change why a game is excluded from the game pool of “{household}”",
+  "@syncStuckExclusionReasonUnnamed": {
+    "description": "A stuck change to the reason the user gave for an excluded game, when the game's title isn't known on this device (#493). {household} is the household's name.",
+    "placeholders": {
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckExclusionReasonUnknown": "Change why a game is excluded from a household's game pool",
+  "@syncStuckExclusionReasonUnknown": {
+    "description": "A stuck change to the reason the user gave for an excluded game, when the household isn't known on this device (#493)."
+  },
+  "syncStuckRestoreExcludedGame": "Put {title} back in the game pool of “{household}”",
+  "@syncStuckRestoreExcludedGame": {
+    "description": "A stuck change that puts an excluded game back in a household's game pool (#493). {title} is the game's title. {household} is the household's name.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckRestoreExcludedGameUnnamed": "Put a game back in the game pool of “{household}”",
+  "@syncStuckRestoreExcludedGameUnnamed": {
+    "description": "A stuck change that puts an excluded game back in a household's game pool, when the game's title isn't known on this device (#493). {household} is the household's name.",
+    "placeholders": {
+      "household": {
+        "type": "String"
+      }
+    }
+  },
+  "syncStuckRestoreExcludedGameUnknown": "Put a game back in a household's game pool",
+  "@syncStuckRestoreExcludedGameUnknown": {
+    "description": "A stuck change that puts an excluded game back in a household's game pool, when the household isn't known on this device (#493)."
+  },
   "syncStuckUnreadable": "A change this version of the app can't read",
   "@syncStuckUnreadable": {
     "description": "A stuck change whose stored form this build can't decode, such as one saved by a newer version (#190). It can be discarded; trying it again won't help."

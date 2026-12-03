@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:models/domain.dart';
@@ -29,6 +31,22 @@ import 'package:observability/observability.dart';
 ///   requests are one attempt, under one claim and judged once. A copy add
 ///   goes out keyed, so one whose re-read failed is replayed under its key.
 ///   A re-read that says the entry is gone is settled as a confirmed removal.
+/// - a collection sharing change, an exclusion of a game from a household's
+///   game pool, or a restore of one, is settled with the matching
+///   [CollectionSharingRepository] method (#493). One the server can no
+///   longer apply, since the user is no member, the entry is gone or the game
+///   is not excluded, is settled as done with
+///   [CollectionSharingRepository.settleGone]. Either way the household's game
+///   pool is then read again ([GamePoolRefresher]), without waiting for it,
+///   once no other sharing op for the household is still to go: several
+///   exclusions sent one after another read it once, after the last, rather
+///   than once each against the server's per-route limit.
+///
+/// When [deliver] has held an op back behind an earlier op of its lane, the
+/// next delivery through this sender that ends asks for a drain pass
+/// (`onHeldOpMayGo`), which sends the held op in order. So a change made
+/// while an earlier one is in flight, from another screen or the drain,
+/// doesn't wait for the next connectivity edge or resume.
 ///
 /// A failed request is judged by the exception's variant and status, as
 /// [SyncFailure] sets out, and recorded on the entry: parked, counted, or
@@ -47,6 +65,10 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     required this._collectionRemote,
     required this._events,
     required this._eventRemote,
+    required this._sharing,
+    required this._sharingRemote,
+    this._gamePool,
+    this._onHeldOpMayGo,
     BgeLogger? logger,
   }) : _log = logger ?? BgeLogger('bge.sync.sender');
 
@@ -57,7 +79,22 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   final GameCollectionRemoteDataSource _collectionRemote;
   final EventRepository _events;
   final EventRemoteDataSource _eventRemote;
+  final CollectionSharingRepository _sharing;
+  final CollectionSharingRemoteDataSource _sharingRemote;
+  final GamePoolRefresher? _gamePool;
   final BgeLogger _log;
+
+  /// Households whose game pool read a landed sharing op put off, because
+  /// another sharing op for the household was still to go.
+  final Set<String> _poolReadsOwed = {};
+
+  /// Asks for a drain pass, to send an op [deliver] held back; null asks for
+  /// none. Called without waiting, and never twice for one hold.
+  final void Function()? _onHeldOpMayGo;
+
+  /// Whether [deliver] has held an op back since [_onHeldOpMayGo] was last
+  /// called.
+  bool _holding = false;
 
   @override
   Future<SyncDelivery> deliver(String entryId, SyncOperation operation) async {
@@ -72,7 +109,11 @@ class SyncOperationSenderImpl implements SyncOperationSender {
           UpdateCollectionOperation() ||
           RemoveFromCollectionOperation() ||
           AddCopyOperation() ||
-          RemoveCopyOperation():
+          RemoveCopyOperation() ||
+          // An exclusion or a restore names its entry, and waits in its
+          // entry's order: behind its add, while the entry is local-only.
+          ExcludeGameOperation() ||
+          RestoreExcludedGameOperation():
         // Read back as stored: an earlier add's acknowledgement may have
         // moved the op to the server's id since [operation] was queued
         // (#429), and the order is kept under the id it names now.
@@ -81,14 +122,38 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         if (stored == null) return _notClaimed(entryId, operation);
         if (await _heldBack(stored)) {
           _log.debug(
-            'An earlier op for the same collection entry goes first; left '
-            'for the drain',
+            'An earlier op for the same collection entry goes first; held '
+            'until a delivery ends',
             context: _context(entryId, operation),
           );
+          _holding = true;
           return const SyncNotClaimed();
         }
-        return deliverEntry(stored);
+        return _claimOrHold(stored);
+      case SetCollectionSharingOperation(:final householdId):
+        if (await _sharingHeldBack(entryId, householdId)) {
+          _log.debug(
+            'An earlier collection sharing change for the same household '
+            'goes first; held until a delivery ends',
+            context: _context(entryId, operation),
+          );
+          _holding = true;
+          return const SyncNotClaimed();
+        }
+        final stored = await _queue.getEntry(entryId);
+        if (stored == null) return _notClaimed(entryId, operation);
+        return _claimOrHold(stored);
     }
+  }
+
+  /// Delivers [stored], and holds it, as an op held back is held, when its
+  /// claim is refused: another sender may hold it, or another op of its
+  /// entry a live claim (#677). A drain pass after the next delivery then
+  /// finds it sent, or sends it.
+  Future<SyncDelivery> _claimOrHold(SyncQueueEntry stored) async {
+    final delivery = await deliverEntry(stored);
+    if (delivery is SyncNotClaimed) _holding = true;
+    return delivery;
   }
 
   /// Whether the drain would hold [entry] back behind an earlier op for its
@@ -125,6 +190,30 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       if (!queued.isExhausted && hold != CollectionOpHold.alone) return true;
     }
     return order.next(op) != CollectionOpHold.none;
+  }
+
+  /// Whether an earlier collection sharing change for [householdId] is
+  /// still to go out, so sending [entryId] now could land it first (#493).
+  ///
+  /// The queue drain's rule for one target: an earlier change holds it back
+  /// unless that one is exhausted. The last change sent is the one the
+  /// server keeps.
+  Future<bool> _sharingHeldBack(String entryId, String householdId) async {
+    for (final queued in await _queue.getOutstandingEntries()) {
+      if (queued.id == entryId) return false;
+      if (queued.isExhausted) continue;
+      final SyncOperation op;
+      try {
+        op = queued.operation;
+      } on Object {
+        continue;
+      }
+      if (op case SetCollectionSharingOperation(householdId: final other)
+          when other == householdId) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -179,9 +268,43 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       ),
       AddCopyOperation() => _addCopy(entryId, operation),
       RemoveCopyOperation() => _removeCopy(entryId, operation),
+      SetCollectionSharingOperation() => _setCollectionSharing(
+        entryId,
+        operation,
+      ),
+      ExcludeGameOperation() => _excludeGame(entryId, operation),
+      RestoreExcludedGameOperation() => _restoreExcludedGame(
+        entryId,
+        operation,
+      ),
     };
     _report(entryId, operation, delivery);
+    if (operation case CollectionSharingOperation(:final householdId)) {
+      await _readGamePoolOnceLast(entryId, householdId, delivery);
+    }
+    _heldOpMayGo();
     return delivery;
+  }
+
+  // ── Held-back ops ───────────────────────────────────────────────────
+
+  /// Asks for a drain pass once a delivery ends after [deliver] held an op
+  /// back: the delivery may be the earlier op it waited on. The pass sends
+  /// it in order, and through the sender the session registered, which on
+  /// web confirms the session first. A held op whose earlier op is still to
+  /// go waits on in that pass, for the next delivery's.
+  void _heldOpMayGo() {
+    final ask = _onHeldOpMayGo;
+    if (!_holding || ask == null) return;
+    _holding = false;
+    try {
+      ask();
+    } on Object catch (error) {
+      _log.debug(
+        'Could not ask for a drain pass for a held op; left for the drain',
+        context: {'error': '${error.runtimeType}'},
+      );
+    }
   }
 
   // ── Dispatch ────────────────────────────────────────────────────────
@@ -469,6 +592,175 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         : _reconcile(entryId, entry);
   }
 
+  Future<SyncDelivery> _setCollectionSharing(
+    String entryId,
+    SetCollectionSharingOperation op,
+  ) async {
+    final HouseholdMember member;
+    try {
+      member = await _sharingRemote.setCollectionSharing(
+        op.householdId,
+        collectionSharing: op.collectionSharing,
+      );
+    } on Object catch (error) {
+      return _failedSharingRequest(entryId, op, error);
+    }
+    return _settleSharing(
+      entryId,
+      () => _sharing.settleCollectionSharing(
+        member,
+        completedSyncQueueId: entryId,
+      ),
+    );
+  }
+
+  Future<SyncDelivery> _excludeGame(
+    String entryId,
+    ExcludeGameOperation op,
+  ) async {
+    final ExcludedGame excluded;
+    try {
+      excluded = await _sharingRemote.excludeGame(
+        op.householdId,
+        op.collectionEntryId,
+        sendsReason: op.sendsReason,
+        reason: op.reason,
+      );
+    } on Object catch (error) {
+      return _failedSharingRequest(entryId, op, error);
+    }
+    return _settleSharing(
+      entryId,
+      () => _sharing.settleExcluded(excluded, completedSyncQueueId: entryId),
+    );
+  }
+
+  Future<SyncDelivery> _restoreExcludedGame(
+    String entryId,
+    RestoreExcludedGameOperation op,
+  ) async {
+    try {
+      await _sharingRemote.restoreExcludedGame(
+        op.householdId,
+        op.collectionEntryId,
+      );
+    } on Object catch (error) {
+      return _failedSharingRequest(entryId, op, error);
+    }
+    return _settleSharing(
+      entryId,
+      () => _sharing.settleRestored(
+        op.householdId,
+        op.collectionEntryId,
+        completedSyncQueueId: entryId,
+      ),
+    );
+  }
+
+  /// What a collection sharing request that failed with [error] comes to.
+  ///
+  /// An answer that the op can no longer apply settles it as done, and drops
+  /// what it did here ([CollectionSharingRepository.settleGone]): the user is
+  /// no member, the entry is gone, or the game is not excluded. Each is
+  /// final, so parking the op would leave the user a change that can never
+  /// go. What else a household refresh finds gone it purges.
+  ///
+  /// A request this build can't send is parked, not counted: an over-long
+  /// reason, or an id the path won't take, is refused the same way on every
+  /// attempt, as the server's 400 for it is.
+  Future<SyncDelivery> _failedSharingRequest(
+    String entryId,
+    CollectionSharingOperation op,
+    Object error,
+  ) => switch (error) {
+    CollectionSharingNotMemberException() ||
+    CollectionSharingEntryNotFoundException() ||
+    CollectionSharingNotExcludedException() => _settleSharing(
+      entryId,
+      () => _sharing.settleGone(op, completedSyncQueueId: entryId),
+    ),
+    ArgumentError() => _record(entryId, SyncParked(error)),
+    _ => _failedRequest(entryId, error),
+  };
+
+  /// Runs [settle], the local half of a collection sharing op the server
+  /// answered, as [_acknowledge] does. The game pool the change may have
+  /// changed is read again after it ([_readGamePoolOnceLast]).
+  Future<SyncDelivery> _settleSharing(
+    String entryId,
+    Future<void> Function() settle,
+  ) => _acknowledge(entryId, () async {
+    await settle();
+    return const SyncDelivered();
+  });
+
+  /// Starts a read of [householdId]'s game pool, without waiting for it, once
+  /// [delivery] of the sharing op [entryId] has landed and no other sharing op
+  /// for the household is still to go (#492).
+  ///
+  /// A read put off for one still to go is owed, and paid after whichever
+  /// sharing op for the household ends last, landed or not: a run of
+  /// exclusions reads the game pool once, rather than once each, every page
+  /// of it against the server's per-route limit. An op that won't go again
+  /// without a hand, exhausted or parked, is not waited for.
+  Future<void> _readGamePoolOnceLast(
+    String entryId,
+    String householdId,
+    SyncDelivery delivery,
+  ) async {
+    final gamePool = _gamePool;
+    if (gamePool == null) return;
+    if (delivery is SyncDelivered) _poolReadsOwed.add(householdId);
+    if (!_poolReadsOwed.contains(householdId)) return;
+    if (await _sharingStillToGo(entryId, householdId)) return;
+    _poolReadsOwed.remove(householdId);
+    unawaited(_readGamePool(gamePool, householdId));
+  }
+
+  /// Whether a sharing op for [householdId] other than [entryId] is
+  /// outstanding and not exhausted. False when the queue can't be read, so
+  /// the read owed goes ahead.
+  Future<bool> _sharingStillToGo(String entryId, String householdId) async {
+    final List<SyncQueueEntry> outstanding;
+    try {
+      outstanding = await _queue.getOutstandingEntries();
+    } on Object {
+      return false;
+    }
+    for (final queued in outstanding) {
+      if (queued.id == entryId || queued.isExhausted) continue;
+      final SyncOperation op;
+      try {
+        op = queued.operation;
+      } on Object {
+        continue;
+      }
+      if (op case CollectionSharingOperation(householdId: final other)
+          when other == householdId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Reads [householdId]'s game pool again. A failure is logged, never
+  /// thrown: one that escaped would reach the user as a crash, and the
+  /// cached game pool stays as it was.
+  Future<void> _readGamePool(
+    GamePoolRefresher gamePool,
+    String householdId,
+  ) async {
+    try {
+      await gamePool.refreshAfterChange(householdId);
+    } on Object catch (error, stackTrace) {
+      _log.warn(
+        'Could not read the game pool again after a change landed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
   // ── Recording the outcome ──────────────────────────────────────────
 
   /// Reads the entry [collectionId] back and acknowledges the op with it:
@@ -566,10 +858,12 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     // acknowledgement (see [_acknowledge]).
     HouseholdRemoteException(statusCode: final status?) ||
     GameCollectionRemoteException(statusCode: final status?) ||
-    EventRemoteException(statusCode: final status?)
+    EventRemoteException(statusCode: final status?) ||
+    CollectionSharingRemoteException(statusCode: final status?)
         when status >= 200 && status < 300 =>
       SyncFailed(SyncFailure.localFault, error),
     GameCollectionRemoteException() => _judgeCollection(error),
+    CollectionSharingRemoteException() => _judgeSharing(error),
     HouseholdRemotePermanentException() ||
     // A create the API refused, such as for an invitee it won't take, is
     // refused the same way on every attempt (#499). The two read refusals
@@ -607,6 +901,27 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         // An entry removal settles on it before it gets here, and no other
         // request is answered it. Counted, so it is bounded.
         GameCollectionAlreadyRemovedException() => SyncFailed(
+          SyncFailure.localFault,
+          error,
+        ),
+      };
+
+  /// [_judge] for what the collection sharing remote throws (#493). A switch
+  /// of its own, so that a new variant has to be placed here.
+  static SyncDelivery _judgeSharing(CollectionSharingRemoteException error) =>
+      switch (error) {
+        // A 400 included: an invalid body, such as a reason the server finds
+        // too long, is refused the same way on every attempt.
+        CollectionSharingPermanentException() => SyncParked(error),
+        CollectionSharingTransientException(:final statusCode) => SyncFailed(
+          _transientFailure(statusCode),
+          error,
+        ),
+        // Each settles the op before it gets here. Counted, so it is
+        // bounded.
+        CollectionSharingNotMemberException() ||
+        CollectionSharingEntryNotFoundException() ||
+        CollectionSharingNotExcludedException() => SyncFailed(
           SyncFailure.localFault,
           error,
         ),
@@ -708,6 +1023,9 @@ class SyncOperationSenderImpl implements SyncOperationSender {
       RemoveFromCollectionOperation() => RemoveFromCollectionOperation.type,
       AddCopyOperation() => AddCopyOperation.type,
       RemoveCopyOperation() => RemoveCopyOperation.type,
+      SetCollectionSharingOperation() => SetCollectionSharingOperation.type,
+      ExcludeGameOperation() => ExcludeGameOperation.type,
+      RestoreExcludedGameOperation() => RestoreExcludedGameOperation.type,
     },
   };
 }

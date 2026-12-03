@@ -74,13 +74,13 @@ final class ExcludedGamesDao {
   /// - with none, one the server holds is excluded, and one it doesn't is
   ///   deleted.
   ///
-  /// A game with no row is left with none: only the server's answer to an
-  /// exclusion carries the game to store, and `settleExcluded` stores it
-  /// first. The one order left with no row where one belongs is a restore
-  /// settled or discarded while an exclusion queued before it is still
-  /// outstanding, which the queue's order for one entry doesn't send.
-  /// [reflectQueued], which an entry's discard runs, brings the row back
-  /// from the cached entry instead.
+  /// A game with no row is left with none, unless [ops] leave it waiting to
+  /// be excluded: a restore undone while an exclusion queued before it waits,
+  /// discarded or settled as gone, had deleted the row of a game the server
+  /// didn't hold (#493). The row is then built from the user's cached entry,
+  /// as the picker shows it. With the entry not cached there is nothing to
+  /// build it from, and the answer to that exclusion stores the game when it
+  /// settles, as the next list that holds it does.
   Future<void> reflect(
     String memberId,
     String collectionEntryId, {
@@ -88,7 +88,17 @@ final class ExcludedGamesDao {
     required bool serverHoldsNone,
   }) async {
     final row = await find(memberId, collectionEntryId);
-    if (row == null) return;
+    if (row == null) {
+      if (ops.lastOrNull is ExcludeGameOperation) {
+        final member = await (_db.select(
+          _db.householdMembersTable,
+        )..where((t) => t.id.equals(memberId))).getSingleOrNull();
+        if (member != null) {
+          await _restoreFromEntry(member, collectionEntryId, ops: ops);
+        }
+      }
+      return;
+    }
     final excludedAt = serverHoldsNone ? null : row.excludedAt;
     final last = ops.lastOrNull;
     if (last is ExcludeGameOperation) {
@@ -178,11 +188,10 @@ final class ExcludedGamesDao {
   /// leaves of it, once the ops it discards are gone from the queue.
   ///
   /// A game with no row whose ops leave it waiting to be excluded gets one
-  /// back, from the user's cached entry: a restore discarded with the add of
-  /// that entry had deleted it, and the exclusion queued before them stands.
-  /// The server holds none of it, or the restore would have kept the row.
-  /// With the entry not cached there is nothing to build it from, and the
-  /// answer to that exclusion stores it when it settles.
+  /// back, from the user's cached entry, as [reflect] builds one: a restore
+  /// discarded with the add of that entry had deleted it, and the exclusion
+  /// queued before them stands. The server holds none of it, or the restore
+  /// would have kept the row.
   Future<void> reflectQueued(
     String householdId,
     String collectionEntryId,
@@ -190,11 +199,6 @@ final class ExcludedGamesDao {
     final member = await _membership(householdId);
     if (member == null) return;
     final ops = await queuedFor(householdId, collectionEntryId);
-    if (ops.lastOrNull is ExcludeGameOperation &&
-        await find(member.id, collectionEntryId) == null) {
-      await _restoreFromEntry(member, collectionEntryId, ops: ops);
-      return;
-    }
     await reflect(
       member.id,
       collectionEntryId,

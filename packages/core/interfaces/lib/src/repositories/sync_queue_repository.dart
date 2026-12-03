@@ -69,17 +69,19 @@ abstract class SyncQueueRepository {
   /// another user. Every sender must claim before sending.
   ///
   /// A collection op (an add, an update or a removal, of an entry or of one
-  /// of its copies) is also refused while another op of this user for the
-  /// same collection entry holds a live claim: `inProgress` and claimed no
-  /// longer than [SyncQueueEntry.claimLease] ago, at any retry count. Two ops
-  /// of one entry sent together can reach the server out of order, so the
-  /// later one waits and stays pending (#677). A claim past its lease holds
-  /// nothing back, and household and event ops have no entry and are never
-  /// held. The check and the take run in one transaction, so it is atomic
-  /// wherever a transaction is: native, and web's three durable storage
-  /// modes (#430). It is not across tabs on `unsafeIndexedDb`, where each
-  /// tab works on its own copy of the database, read when it opened, and
-  /// writes it back over the others'. No tab sees another's claim, so no
+  /// of its copies, or an exclusion or a restore of its game, #493) is also
+  /// refused while another op of this user for the same collection entry
+  /// holds a live claim: `inProgress` and claimed no longer than
+  /// [SyncQueueEntry.claimLease] ago, at any retry count. Two ops of one
+  /// entry sent together can reach the server out of order, so the later one
+  /// waits and stays pending (#677). A collection sharing change waits the
+  /// same way on another for the same household. A claim past its lease
+  /// holds nothing back, and household and event creates have no entry and
+  /// are never held. The check and the take run in one transaction, so it is
+  /// atomic wherever a transaction is: native, and web's three durable
+  /// storage modes (#430). It is not across tabs on `unsafeIndexedDb`, where
+  /// each tab works on its own copy of the database, read when it opened,
+  /// and writes it back over the others'. No tab sees another's claim, so no
   /// lock can make it atomic, the drain's Web Lock included. Where the
   /// browser has Web Locks, a second tab can't open the database on that
   /// mode at all, and shows as in use (#686); without them, two tabs open

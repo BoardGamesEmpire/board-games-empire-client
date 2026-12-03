@@ -134,6 +134,13 @@ void main() {
       clock: const LocalClockService(),
     );
     addTearDown(events.onDispose);
+    final sharing = CollectionSharingRepositoryImpl(
+      db,
+      userId: _kUserId,
+      syncQueue: syncQueue,
+      clock: const LocalClockService(),
+    );
+    addTearDown(sharing.onDispose);
     final drain = SyncQueueDrain(
       queue: syncQueue,
       sender: SyncOperationSenderImpl(
@@ -144,6 +151,8 @@ void main() {
         collectionRemote: _NoCollectionWrites(),
         events: events,
         eventRemote: _NoEventCreates(),
+        sharing: sharing,
+        sharingRemote: _NoSharingChanges(),
       ),
       collection: collection,
     );
@@ -299,4 +308,11 @@ class _NoEventCreates implements EventRemoteDataSource {
   @override
   Object? noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} was not expected');
+}
+
+/// Nothing here queues a collection sharing change (#493).
+class _NoSharingChanges implements CollectionSharingRemoteDataSource {
+  @override
+  Object? noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not a send');
 }

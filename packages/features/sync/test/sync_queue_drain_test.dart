@@ -2023,4 +2023,143 @@ void main() {
       await expectLater(drain.drain(), completes);
     });
   });
+
+  group('collection sharing and excluded games (#493)', () {
+    setUp(() => h.joined());
+
+    const exclusionPath = '$kHouseholdId/excluded-games/gc-server';
+
+    /// The viewer's excluded game rows, by entry, with their state.
+    Future<Map<String, ExcludedGameState>> excluded() async => {
+      for (final row
+          in await h.db.select(h.db.householdExcludedGamesTable).get())
+        row.collectionEntryId: ExcludedGameState.values.byName(row.state),
+    };
+
+    test('two sharing changes go out in one pass, in order', () async {
+      await h.sharing.setCollectionSharing(kHouseholdId, on: false);
+      await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+      await h.sharing.setCollectionSharing(kHouseholdId, on: false);
+
+      await drain.drain();
+
+      expect(h.sharingRemote.requests.map((r) => r.collectionSharing), [
+        false,
+        true,
+        false,
+      ]);
+      final me = (await h.households.getCurrentUserMember(kHouseholdId))!;
+      expect(
+        (me.collectionSharing, me.collectionSharingWaiting),
+        (
+          false,
+          false,
+        ),
+      );
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+    });
+
+    test("a refused sharing change holds the household's later one for the "
+        'rest of the pass, not after', () async {
+      final off = await h.sharing.setCollectionSharing(kHouseholdId, on: false);
+      await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+      h.sharingRemote.refuse = (request) {
+        if (request.collectionSharing == false) {
+          throw const CollectionSharingPermanentException(
+            'Request returned 403',
+            statusCode: 403,
+          );
+        }
+      };
+
+      await drain.drain();
+      expect(h.sharingRemote.requests, hasLength(1));
+      expect((await entry(off.syncQueueId)).isStuck, isTrue);
+
+      await drain.drain();
+      expect(h.sharingRemote.requests.map((r) => r.collectionSharing), [
+        false,
+        true,
+      ]);
+    });
+
+    test("another household's sharing change is not held", () async {
+      await h.joined(householdId: 'hh-2');
+      await h.sharing.setCollectionSharing('hh-2', on: false);
+      await h.sharing.setCollectionSharing(kHouseholdId, on: false);
+      h.sharingRemote.refuse = (request) {
+        if (request.path == 'hh-2') {
+          throw const CollectionSharingPermanentException(
+            'Request returned 403',
+            statusCode: 403,
+          );
+        }
+      };
+
+      await drain.drain();
+
+      expect(h.sharingRemote.requests.map((r) => r.path), [
+        'hh-2',
+        kHouseholdId,
+      ]);
+    });
+
+    test("an exclusion behind its entry's local add goes out in the same "
+        'pass, under the server id', () async {
+      final add = await h.queuedAdd();
+      final exclusion = await h.queuedExclusion();
+      expect(exclusion.op.collectionEntryId, add.local.id);
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, ['POST']);
+      expect(h.sharingRemote.requests.map((r) => (r.method, r.path)), [
+        ('POST', exclusionPath),
+      ]);
+      expect((await entry(exclusion.id)).status, SyncStatus.completed);
+      expect(await excluded(), {'gc-server': ExcludedGameState.excluded});
+    });
+
+    test("an exclusion behind its entry's stuck add is held, and named as "
+        'held by it', () async {
+      await h.queuedAdd();
+      final exclusion = await h.queuedExclusion();
+      h.collectionRemote.respond = (_) =>
+          throw const GameCollectionNotFoundException(
+            'Collection add returned 404',
+            statusCode: 404,
+          );
+
+      await drain.drain();
+      await drain.drain();
+
+      expect(h.sharingRemote.requests, isEmpty);
+      expect(
+        SyncQueueDrain.heldByStuckAdd(
+          await h.queue.getOutstandingEntries(),
+          localOnly: await h.collection.getLocalOnlyIds(),
+        ),
+        {exclusion.id},
+      );
+    });
+
+    test('an exclusion of a confirmed entry goes out behind its other '
+        'ops, and a restore after it', () async {
+      await h.confirmedEntry();
+      await h.queuedRating(2);
+      await h.queuedExclusion();
+      await h.sharing.restoreExcludedGame(kHouseholdId, 'gc-server');
+      h.collectionRemote.respond = rated;
+
+      await drain.drain();
+
+      expect(h.collectionRemote.requests, ['PATCH gc-server']);
+      expect(h.sharingRemote.requests.map((r) => r.method), [
+        'POST',
+        'DELETE',
+      ]);
+      expect(await excluded(), isEmpty);
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+    });
+  });
 }

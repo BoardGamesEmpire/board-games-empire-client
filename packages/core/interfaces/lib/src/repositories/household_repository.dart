@@ -58,6 +58,18 @@ enum HouseholdRosterWrite {
 /// Nothing is queued, so there is no pending window to hold against the two
 /// writers above.
 ///
+/// ## A member's collection sharing (#493)
+///
+/// A member's collection sharing is the one member field this device changes
+/// through the sync queue (`CollectionSharingRepository`). Every member write
+/// here ([cacheMember], [cacheMembers], [updateCachedMembers],
+/// [cacheHouseholdWithRoster]) writes it, and the member's `updatedAt`, only
+/// over a row the server stamped no later than the copy written. A copy
+/// stamped earlier is the older read: a roster read before a sharing change
+/// landed, written after its answer, would otherwise turn the switch back.
+/// The rest of the row is written as before. The server stamps a member
+/// whenever its sharing changes, so the two compare on one clock.
+///
 /// ## Access boundary (members-only by default)
 ///
 /// All read methods enforce a household-level visibility gate at the
@@ -269,6 +281,9 @@ abstract class HouseholdRepository {
 
   /// Upserts a [HouseholdMember] from a server response. User-agnostic
   /// by design — the read-side boundary enforces visibility.
+  ///
+  /// Its collection sharing is written only over a row stamped no later than
+  /// [member] (see the class doc), as by every member write here.
   Future<void> cacheMember(HouseholdMember member);
 
   /// Upserts a batch of members. Same user-agnostic semantics as

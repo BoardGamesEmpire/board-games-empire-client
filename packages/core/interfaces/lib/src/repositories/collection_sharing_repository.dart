@@ -2,7 +2,10 @@ import 'package:models/domain.dart';
 
 /// An op a [CollectionSharingRepository] write queued, and the id of its
 /// queue entry.
-typedef QueuedSharingOp = ({String syncQueueId, SyncOperation operation});
+typedef QueuedSharingOp = ({
+  String syncQueueId,
+  CollectionSharingOperation operation,
+});
 
 /// The signed-in member's own say over each household's game pool, kept on
 /// this device and queued for the server (#493): their collection sharing,
@@ -24,6 +27,14 @@ typedef QueuedSharingOp = ({String syncQueueId, SyncOperation operation});
 /// is queue order, and an op counts while it is outstanding: queued, being
 /// sent, failed, or parked. An op that can't be placed, because its queue
 /// entry was purged or discarded, has every outstanding op as later.
+///
+/// A settle of an op the server applied also completes the earlier
+/// outstanding ops of the same thing that it makes moot, stuck ones
+/// included, as each settle method says: sent after it, one would undo what
+/// the user chose last (#493). An answer that comes for an op already
+/// completed, as one still being sent when a later op made it moot, changes
+/// nothing here; the next read of the roster or the excluded games stores
+/// what the server holds.
 ///
 /// ## Whose
 ///
@@ -115,17 +126,54 @@ abstract interface class CollectionSharingRepository {
   ///
   /// Every excluded game the server no longer lists is deleted, and every one
   /// it lists is written as it sent it. A game waiting to be excluded or put
-  /// back is left as it is, until its op settles. Stores nothing for a
-  /// household the viewer has no member row for here.
-  Future<void> cacheExcludedGames(String householdId, List<ExcludedGame> fresh);
+  /// back is left as it is, until its op settles. So is one with no row here
+  /// whose exclusions or restores are still queued, as one excluded here
+  /// whose answer was lost and then put back: it is stored as the server sent
+  /// it with those ops applied, as a settle stores it, so a game the user put
+  /// back stays off the list (#493). Stores nothing for a household the
+  /// viewer has no member row for here.
+  ///
+  /// A game whose exclusion or restore settled here after [settledSince], the
+  /// [excludedGamesMark] read before [fresh] was requested, is left as that
+  /// settle left it, whatever [fresh] says of it. The server may have
+  /// answered the list before it applied that op, so writing [fresh] would
+  /// delete a game just excluded, or bring back one just put back (#493).
+  /// The next read stores it.
+  Future<void> cacheExcludedGames(
+    String householdId,
+    List<ExcludedGame> fresh, {
+    required int settledSince,
+  });
+
+  /// A mark of the exclusions and restores settled here so far, for
+  /// [cacheExcludedGames].
+  ///
+  /// Read it **before** requesting the list that call stores, and pass it
+  /// with it: any read can race a settle. Every settle of an exclusion or a
+  /// restore moves it ([settleExcluded], [settleRestored], and [settleGone]
+  /// of either).
+  ///
+  /// The mark lives in this instance, not the database, as
+  /// `GameCollectionRepository.removalMark` does. A settle made through
+  /// another instance over the same database, such as another browser tab's
+  /// drain, doesn't move it, so a list this instance has in flight can undo
+  /// that settle here until the next read.
+  Future<int> excludedGamesMark();
 
   /// Writes [member], the server's answer to a sharing change, onto the
   /// viewer's member row, and completes [completedSyncQueueId], in one
   /// transaction.
   ///
+  /// Every earlier sharing change for the household still outstanding is
+  /// completed with it: each sends a whole value, so the server holds the
+  /// last one sent.
+  ///
   /// The waiting value is cleared, unless a later sharing change for the
-  /// household is outstanding, whose value it then still shows. Throws
-  /// [ArgumentError] for a member of another user.
+  /// household is outstanding, whose value it then still shows. The value
+  /// at rest is written only over a row the server stamped no later than
+  /// [member], as every member write is (`HouseholdRepository`): a roster
+  /// read since that is newer stands. Throws [ArgumentError] for a member of
+  /// another user.
   Future<void> settleCollectionSharing(
     HouseholdMember member, {
     required String completedSyncQueueId,
@@ -134,10 +182,17 @@ abstract interface class CollectionSharingRepository {
   /// Stores [game], the server's answer to an exclusion, as excluded, and
   /// completes [completedSyncQueueId], in one transaction.
   ///
+  /// An exclusion that sent a reason completes every earlier outstanding
+  /// exclusion and restore of the game with it. One that sent none leaves
+  /// the server's reason as it was: it completes the earlier restores, the
+  /// earlier exclusions that sent none, and a reason change queued before
+  /// an earlier restore, which putting the game back cleared. A reason
+  /// change queued since stands over [game], as a later op does.
+  ///
   /// When a later op for the same game is outstanding, the row is what that
   /// op makes of [game]: one a later restore deleted before the server held
-  /// it is stored again, waiting to be put back and hidden, so a refresh
-  /// before the restore lands doesn't bring the game back.
+  /// it is stored again, waiting to be put back, which no read lists, so a
+  /// refresh before the restore lands doesn't bring the game back.
   Future<void> settleExcluded(
     ExcludedGame game, {
     required String completedSyncQueueId,
@@ -145,8 +200,9 @@ abstract interface class CollectionSharingRepository {
 
   /// Deletes the excluded game of [collectionEntryId] in [householdId], put
   /// back on the server, and completes [completedSyncQueueId], in one
-  /// transaction. When a later op for the same game is outstanding, the row
-  /// is what that op makes of none on the server.
+  /// transaction, with every earlier outstanding exclusion and restore of
+  /// the game. When a later op for the same game is outstanding, the row is
+  /// what that op makes of none on the server.
   Future<void> settleRestored(
     String householdId,
     String collectionEntryId, {
@@ -157,14 +213,18 @@ abstract interface class CollectionSharingRepository {
   /// collection entry is gone, the game is not excluded, or the viewer is
   /// not a member. Completes [completedSyncQueueId] in the same transaction.
   ///
-  /// Drops what [op] did here, unless a later op for the same thing is
-  /// outstanding: a sharing change's waiting value is cleared, or set back
-  /// to an earlier outstanding change's, and an excluded game is deleted, or
-  /// set back to what an earlier outstanding op of it made it. With a later
-  /// op outstanding, an excluded game is what that op makes of none on the
-  /// server. Throws [ArgumentError] for an op of another kind.
+  /// A restore is settled as [settleRestored] settles one: each of those
+  /// answers says the server holds no exclusion of the game, which is what
+  /// the restore asks.
+  ///
+  /// Any other op is dropped: what it did here goes, unless a later op for
+  /// the same thing is outstanding. A sharing change's waiting value is
+  /// cleared, or set back to an earlier outstanding change's, and an
+  /// excluded game is deleted, or set back to what an earlier outstanding op
+  /// of it made it. With a later op outstanding, an excluded game is what
+  /// that op makes of none on the server.
   Future<void> settleGone(
-    SyncOperation op, {
+    CollectionSharingOperation op, {
     required String completedSyncQueueId,
   });
 

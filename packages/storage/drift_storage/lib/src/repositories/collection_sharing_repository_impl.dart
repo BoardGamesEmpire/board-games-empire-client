@@ -42,6 +42,15 @@ import 'package:models/domain.dart';
 /// it: null while the server holds no exclusion of it. A settle records that
 /// even where a later op is outstanding, and then applies the later ops over
 /// what the server said, as a discard applies the earlier ones.
+///
+/// ## Earlier ops a landed one makes moot
+///
+/// A settle of an op the server applied also completes each earlier
+/// outstanding op of the same thing that the landed one makes moot, stuck
+/// or not ([_supersede]): sent after it, an earlier op would undo what the
+/// user chose last. An answer that comes for an op already completed, one
+/// superseded so while it was still being sent, changes nothing
+/// ([_completedAlready]).
 class CollectionSharingRepositoryImpl
     with WatchDisposal
     implements CollectionSharingRepository {
@@ -62,6 +71,15 @@ class CollectionSharingRepositoryImpl
   /// Stamps each read of the excluded games, server-corrected like every
   /// other time the cache keeps (#12).
   final ClockService _clock;
+
+  /// What [excludedGamesMark] reads. It moves on each settle of an exclusion
+  /// or a restore through this instance.
+  int _mark = 0;
+
+  /// Where [_mark] stood after each game's latest settle, keyed by
+  /// `(householdId, collectionEntryId)`, for [cacheExcludedGames] to leave
+  /// alone what a list requested before it says of the game.
+  final Map<(String, String), int> _settledAt = {};
 
   @override
   String get disposedRepositoryName => 'CollectionSharingRepository';
@@ -301,22 +319,38 @@ class CollectionSharingRepositoryImpl
   @override
   Future<void> cacheExcludedGames(
     String householdId,
-    List<ExcludedGame> fresh,
-  ) async {
+    List<ExcludedGame> fresh, {
+    required int settledSince,
+  }) async {
     checkNotDisposed();
     await _db.transaction(() async {
       final member = await _membership(householdId);
       if (member == null) return;
+      // Read inside the transaction: a settle counts itself in its own, so
+      // one this runs after is here.
+      final settledAfter = {
+        for (final MapEntry(key: (household, entryId), value: at)
+            in _settledAt.entries)
+          if (household == householdId && at > settledSince) entryId,
+      };
       final listed = {for (final game in fresh) game.collectionEntryId};
+      final held = {
+        for (final row in await (_db.select(
+          _db.householdExcludedGamesTable,
+        )..where((t) => t.memberId.equals(member.id))).get())
+          row.collectionEntryId,
+      };
       await (_db.delete(_db.householdExcludedGamesTable)..where(
             (t) =>
                 t.memberId.equals(member.id) &
                 t.state.equals(ExcludedGameState.excluded.name) &
-                t.collectionEntryId.isNotIn(listed),
+                t.collectionEntryId.isNotIn(listed) &
+                t.collectionEntryId.isNotIn(settledAfter),
           ))
           .go();
       await _db.batch((b) {
         for (final game in fresh) {
+          if (settledAfter.contains(game.collectionEntryId)) continue;
           final row = _serverRow(member.id, householdId, game);
           b.insert(
             _db.householdExcludedGamesTable,
@@ -334,6 +368,23 @@ class CollectionSharingRepositoryImpl
           );
         }
       });
+      // A game with no row here may still have ops queued: one excluded here
+      // whose answer was lost, then put back, which took the row as one the
+      // server didn't hold. It is what the server holds with those ops
+      // applied, as a settle leaves it, so the list doesn't bring back a game
+      // the user put back.
+      for (final game in fresh) {
+        final entryId = game.collectionEntryId;
+        if (held.contains(entryId) || settledAfter.contains(entryId)) continue;
+        final ops = await _rows.queuedFor(householdId, entryId);
+        if (ops.isEmpty) continue;
+        await _rows.reflect(
+          member.id,
+          entryId,
+          ops: ops,
+          serverHoldsNone: false,
+        );
+      }
       await (_db.update(
         _db.householdMembersTable,
       )..where((t) => t.id.equals(member.id))).write(
@@ -342,6 +393,26 @@ class CollectionSharingRepositoryImpl
         ),
       );
     });
+  }
+
+  @override
+  Future<int> excludedGamesMark() async {
+    checkNotDisposed();
+    return _mark;
+  }
+
+  /// Counts a settle of an exclusion or a restore of [collectionEntryId] in
+  /// [householdId], for [cacheExcludedGames]. Called inside the settling
+  /// transaction: a list stored before it commits finds the row still
+  /// waiting, and leaves it, and one stored after finds the count.
+  ///
+  /// The count lives in memory, so a transaction that rolls back after this
+  /// keeps it. That is harmless: the game's op is still outstanding and its
+  /// row still waiting, which a list leaves alone anyway, and the only other
+  /// effect is that a list requested before the count leaves the game as it
+  /// is once more. A count can make a list store less, never store wrong.
+  void _countSettle(String householdId, String collectionEntryId) {
+    _settledAt[(householdId, collectionEntryId)] = ++_mark;
   }
 
   // ── Settling ───────────────────────────────────────────────────────────
@@ -365,20 +436,37 @@ class CollectionSharingRepositoryImpl
       collectionSharing: member.collectionSharing,
     );
     await _db.transaction(() async {
+      if (await _completedAlready(completedSyncQueueId)) return;
       final placed = await _placed(op, acknowledged: completedSyncQueueId);
+      // A sharing change sends a whole value, so no earlier one stands.
+      await _supersede(placed);
+      if (placed.later.isEmpty) {
+        await (_db.update(_db.householdMembersTable)..where(
+              (t) =>
+                  t.householdId.equals(member.householdId) &
+                  t.userId.equals(_userId),
+            ))
+            .write(
+              const HouseholdMembersTableCompanion(
+                pendingCollectionSharing: Value(null),
+              ),
+            );
+      }
       // The rest of the row is the roster's, which its next refresh writes.
+      // A roster read stored since this change landed is newer, and stands,
+      // as it does against any older copy (`HouseholdRepository`).
+      final stamp = Variable<DateTime>(member.updatedAt);
       await (_db.update(_db.householdMembersTable)..where(
             (t) =>
                 t.householdId.equals(member.householdId) &
-                t.userId.equals(_userId),
+                t.userId.equals(_userId) &
+                (t.id.equals(member.id).not() |
+                    t.updatedAt.julianday.isSmallerOrEqual(stamp.julianday)),
           ))
           .write(
             HouseholdMembersTableCompanion(
               collectionSharing: Value(member.collectionSharing),
               updatedAt: Value(member.updatedAt),
-              pendingCollectionSharing: placed.later.isEmpty
-                  ? const Value(null)
-                  : const Value.absent(),
             ),
           );
       await _syncQueue.markCompleted(completedSyncQueueId);
@@ -396,15 +484,19 @@ class CollectionSharingRepositoryImpl
       collectionEntryId: game.collectionEntryId,
     );
     await _db.transaction(() async {
+      if (await _completedAlready(completedSyncQueueId)) return;
       final placed = await _placed(op, acknowledged: completedSyncQueueId);
+      // What stands over the server's answer: an earlier reason change this
+      // exclusion leaves standing, then the later ops.
+      final standing = [...await _supersede(placed), ...placed.later];
       final member = await _membership(game.householdId);
       if (member != null) {
         final entryId = game.collectionEntryId;
         final row = await _rows.find(member.id, entryId);
-        if (placed.later.isEmpty || row == null) {
+        if (standing.isEmpty || row == null) {
           // The server's row. With a later op outstanding there is none only
           // where a restore deleted one the server didn't hold yet; stored,
-          // the restore keeps it hidden below, so a refresh before the
+          // the restore keeps it off the list below, so a refresh before the
           // restore lands doesn't bring the game back.
           final server = _serverRow(member.id, game.householdId, game);
           await _db
@@ -419,15 +511,16 @@ class CollectionSharingRepositoryImpl
             ),
           );
         }
-        if (placed.later.isNotEmpty) {
+        if (standing.isNotEmpty) {
           await _rows.reflect(
             member.id,
             entryId,
-            ops: placed.later,
+            ops: standing,
             serverHoldsNone: false,
           );
         }
       }
+      _countSettle(game.householdId, game.collectionEntryId);
       await _syncQueue.markCompleted(completedSyncQueueId);
     });
   }
@@ -444,7 +537,10 @@ class CollectionSharingRepositoryImpl
       collectionEntryId: collectionEntryId,
     );
     await _db.transaction(() async {
+      if (await _completedAlready(completedSyncQueueId)) return;
       final placed = await _placed(op, acknowledged: completedSyncQueueId);
+      // A restore leaves the server holding none, so no earlier op stands.
+      await _supersede(placed);
       final member = await _membership(householdId);
       if (member != null) {
         if (placed.later.isEmpty) {
@@ -458,22 +554,36 @@ class CollectionSharingRepositoryImpl
           );
         }
       }
+      _countSettle(householdId, collectionEntryId);
       await _syncQueue.markCompleted(completedSyncQueueId);
     });
   }
 
   @override
   Future<void> settleGone(
-    SyncOperation op, {
+    CollectionSharingOperation op, {
     required String completedSyncQueueId,
   }) async {
     checkNotDisposed();
-    final householdId = _householdOf(op);
+    final householdId = op.householdId;
+    if (op case RestoreExcludedGameOperation(:final collectionEntryId)) {
+      // Every answer that makes a restore gone says the server holds no
+      // exclusion of the game, which is what the restore asks.
+      return settleRestored(
+        householdId,
+        collectionEntryId,
+        completedSyncQueueId: completedSyncQueueId,
+      );
+    }
     await _db.transaction(() async {
+      if (await _completedAlready(completedSyncQueueId)) return;
       final placed = await _placed(op, acknowledged: completedSyncQueueId);
       final member = await _membership(householdId);
       if (member != null) {
         await _undo(op, member, placed, serverHoldsNone: true);
+      }
+      if (op case ExcludeGameOperation(:final collectionEntryId)) {
+        _countSettle(householdId, collectionEntryId);
       }
       await _syncQueue.markCompleted(completedSyncQueueId);
     });
@@ -493,7 +603,14 @@ class CollectionSharingRepositoryImpl
         // Nothing it did can be read back, so there is nothing to undo.
         return _syncQueue.discardStuck(entry.id);
       }
-      final householdId = _householdOf(op, name: 'syncQueueId');
+      if (op is! CollectionSharingOperation) {
+        // Names its kind only.
+        throw ArgumentError(
+          'is a ${op.runtimeType}; its own repository discards it',
+          'syncQueueId',
+        );
+      }
+      final householdId = op.householdId;
       // Placed while the entry is still there to place.
       final placed = await _placed(op, acknowledged: entry.id);
       // Checked in the statement that deletes it: an op another tab retried
@@ -515,7 +632,7 @@ class CollectionSharingRepositoryImpl
   /// Otherwise the state goes back to what the server last said, with the
   /// last earlier outstanding op applied over it.
   Future<void> _undo(
-    SyncOperation op,
+    CollectionSharingOperation op,
     HouseholdMembersTableData member,
     _Placed placed, {
     required bool serverHoldsNone,
@@ -523,7 +640,7 @@ class CollectionSharingRepositoryImpl
     switch (op) {
       case SetCollectionSharingOperation():
         if (placed.later.isNotEmpty) return;
-        final earlier = placed.earlier.lastOrNull;
+        final earlier = placed.earlier.lastOrNull?.op;
         await _writePending(
           member.id,
           earlier is SetCollectionSharingOperation
@@ -548,18 +665,15 @@ class CollectionSharingRepositoryImpl
         await _rows.reflect(
           member.id,
           collectionEntryId,
-          ops: placed.earlier,
+          ops: [for (final earlier in placed.earlier) earlier.op],
           serverHoldsNone: serverHoldsNone,
         );
-      case _:
-        // [_householdOf] has refused every other op.
-        throw StateError('Unreachable: ${op.runtimeType}');
     }
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────
 
-  Future<QueuedSharingOp> _enqueue(SyncOperation op) async {
+  Future<QueuedSharingOp> _enqueue(CollectionSharingOperation op) async {
     final entry = await _syncQueue.enqueue(op);
     return (syncQueueId: entry.id, operation: op);
   }
@@ -644,35 +758,17 @@ class CollectionSharingRepositoryImpl
   static ExcludedGameState _stateOf(HouseholdExcludedGamesTableData row) =>
       ExcludedGameState.values.byName(row.state);
 
-  /// The household [op] is for. Throws [ArgumentError] for an op this
-  /// repository doesn't settle or discard; the error names its kind only.
-  static String _householdOf(SyncOperation op, {String name = 'op'}) =>
-      switch (op) {
-        SetCollectionSharingOperation(:final householdId) ||
-        ExcludeGameOperation(:final householdId) ||
-        RestoreExcludedGameOperation(:final householdId) => householdId,
-        AddToCollectionOperation() ||
-        UpdateCollectionOperation() ||
-        RemoveFromCollectionOperation() ||
-        AddCopyOperation() ||
-        RemoveCopyOperation() ||
-        CreateHouseholdOperation() ||
-        CreateEventOperation() => throw ArgumentError(
-          'is a ${op.runtimeType}; its own repository settles and discards it',
-          name,
-        ),
-      };
-
   /// The outstanding ops of [op]'s record, placed in queue order against
   /// [acknowledged], the entry being settled or discarded, which is listed
-  /// whatever its status. See the class doc.
+  /// whatever its status, and that entry's op as queued: null when it can't
+  /// be placed. See the class doc.
   ///
   /// An exclusion's ops are looked up through its entry, as the collection's
   /// are. A sharing change names no entry, so its household's are picked out
   /// of the whole queue, completed history included, which a drain keeps for
   /// about a day.
   Future<_Placed> _placed(
-    SyncOperation op, {
+    CollectionSharingOperation op, {
     required String acknowledged,
   }) async {
     final entryId = op.collectionEntryId;
@@ -688,7 +784,7 @@ class CollectionSharingRepositoryImpl
                 entry,
           ];
     final record = op.recordId;
-    final ofRecord = <({String id, SyncOperation op})>[];
+    final ofRecord = <_QueuedOp>[];
     for (final entry in queued) {
       final SyncOperation queuedOp;
       try {
@@ -703,12 +799,68 @@ class CollectionSharingRepositoryImpl
     }
     final at = ofRecord.indexWhere((queuedOp) => queuedOp.id == acknowledged);
     return (
-      earlier: [for (final q in ofRecord.take(at < 0 ? 0 : at)) q.op],
+      self: at < 0 ? null : ofRecord[at].op,
+      earlier: ofRecord.take(at < 0 ? 0 : at).toList(),
       later: [for (final q in ofRecord.skip(at + 1)) q.op],
     );
   }
+
+  /// Completes each earlier outstanding op of [placed]'s record that its op,
+  /// applied on the server, makes moot, and returns the earlier ops it
+  /// leaves standing, in queue order (#493).
+  ///
+  /// A sharing change sends a whole value, and so, for a game, do a restore
+  /// and an exclusion that sends a reason: each makes every earlier op of
+  /// its record moot. An exclusion that sends none leaves the server's
+  /// reason as it was, so a reason change queued since the last earlier
+  /// restore stands over it. The rest it makes moot, a reason change queued
+  /// before that restore included: putting the game back cleared it.
+  ///
+  /// An op completed here may be stuck, or still being sent by a sender
+  /// whose claim outlived its lease. Its queue status no longer moves, and
+  /// an answer that comes for it changes nothing ([_completedAlready]).
+  Future<List<SyncOperation>> _supersede(_Placed placed) async {
+    final standing = switch (placed.self) {
+      ExcludeGameOperation(sendsReason: false) => {
+        for (final earlier in placed.earlier.skip(
+          placed.earlier.lastIndexWhere(
+                (earlier) => earlier.op is RestoreExcludedGameOperation,
+              ) +
+              1,
+        ))
+          if (earlier.op case ExcludeGameOperation(sendsReason: true))
+            earlier.id,
+      },
+      _ => const <String>{},
+    };
+    for (final earlier in placed.earlier) {
+      if (!standing.contains(earlier.id)) {
+        await _syncQueue.markCompleted(earlier.id);
+      }
+    }
+    return [
+      for (final earlier in placed.earlier)
+        if (standing.contains(earlier.id)) earlier.op,
+    ];
+  }
+
+  /// Whether the queue entry [syncQueueId] is completed already: made moot
+  /// by a later op that landed while it was still being sent ([_supersede]),
+  /// or settled by another sender after this one's claim ran out. Its answer
+  /// then changes nothing here. The next read of the roster or the excluded
+  /// games stores what the server holds.
+  Future<bool> _completedAlready(String syncQueueId) async =>
+      (await _syncQueue.getEntry(syncQueueId))?.status == SyncStatus.completed;
 }
 
-/// The outstanding ops of one record queued before the one settled or
-/// discarded, and after it, each in queue order.
-typedef _Placed = ({List<SyncOperation> earlier, List<SyncOperation> later});
+/// One outstanding op of a record, and the id of its queue entry.
+typedef _QueuedOp = ({String id, SyncOperation op});
+
+/// The op settled or discarded, as queued, or null when its entry can't be
+/// placed; the outstanding ops of its record queued before it, with their
+/// entries' ids; and those queued after it. Each in queue order.
+typedef _Placed = ({
+  SyncOperation? self,
+  List<_QueuedOp> earlier,
+  List<SyncOperation> later,
+});
