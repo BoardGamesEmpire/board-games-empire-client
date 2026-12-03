@@ -229,6 +229,9 @@ class _FiltersSheetState extends State<_FiltersSheet> {
                     for (final group in NominationStatusGroup.values)
                       FilterChip(
                         key: EventDetailScreen.nominationsStatusKey(group),
+                        chipAnimationStyle: BgeMotion.chipAnimationStyleOf(
+                          context,
+                        ),
                         focusNode: group == NominationStatusGroup.values.last
                             ? _lastStatus
                             : null,

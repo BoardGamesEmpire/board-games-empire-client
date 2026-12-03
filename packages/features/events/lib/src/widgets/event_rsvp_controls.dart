@@ -239,6 +239,7 @@ class _AnswerChip extends StatelessWidget {
         onPressed: onPressed,
         builder: (context, focusNode, onPressed) => ChoiceChip(
           key: EventDetailScreen.rsvpAnswerKey(status),
+          chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
           focusNode: focusNode,
           avatar: saving ? const _Spinner() : null,
           // A chip can't wrap its label, so one too long for the width at

@@ -679,7 +679,7 @@ class _GameSearchPageState extends State<_GameSearchPage> {
               final select = mayImport
                   ? KeyedSubtree(
                       key: _selectToggle,
-                      child: _selectChip(l10n, picks, picksCubit),
+                      child: _selectChip(context, l10n, picks, picksCubit),
                     )
                   : null;
               return Column(
@@ -778,11 +778,13 @@ class _GameSearchPageState extends State<_GameSearchPage> {
 
   /// The toggle that turns Select mode on and off (#595).
   Widget _selectChip(
+    BuildContext context,
     GameCatalogLocalizations l10n,
     ImportPicksState picks,
     ImportPicksCubit picksCubit,
   ) => FilterChip(
     key: GameSearchScreen.selectKey,
+    chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
     focusNode: _selectFocus,
     // A checkbox's picture, empty or ticked, in place of the check mark a chip
     // adds when on: its state isn't told by its colour alone, and it keeps its

@@ -244,6 +244,9 @@ class _GameDetailPlatformsState extends State<GameDetailPlatforms> {
                   _ChipSlot(
                     key: GameDetailScreen.platformKey(platformGame.id),
                     chip: Chip(
+                      chipAnimationStyle: BgeMotion.chipAnimationStyleOf(
+                        context,
+                      ),
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       label: GameFilterChipLabel(platformGame.platformName),
                     ),
@@ -317,6 +320,7 @@ class _GameDetailPlatformsState extends State<GameDetailPlatforms> {
       );
     }
     return ActionChip(
+      chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
       focusNode: _chipFocusOf(platformGame.id),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       label: GameFilterChipLabel(

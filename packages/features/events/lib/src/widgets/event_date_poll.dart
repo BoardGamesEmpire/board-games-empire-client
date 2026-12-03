@@ -276,6 +276,8 @@ class DatePollBlock extends StatelessWidget {
                                 id,
                                 response,
                               ),
+                              chipAnimationStyle:
+                                  BgeMotion.chipAnimationStyleOf(context),
                               // A chip can't wrap its label, so one too long
                               // for the width at large text scales down
                               // instead.

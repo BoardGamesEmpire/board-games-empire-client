@@ -215,7 +215,8 @@ class QuickLookLayout extends StatelessWidget {
               spacing: tokens.spaceSm,
               runSpacing: tokens.spaceSm,
               children: [
-                for (final platform in platforms) _platformChip(l10n, platform),
+                for (final platform in platforms)
+                  _platformChip(context, l10n, platform),
               ],
             ),
           ],
@@ -264,12 +265,14 @@ class QuickLookLayout extends StatelessWidget {
   /// are the detail page's (#707). So none pads itself out to a tap target,
   /// and owned and plain chips are the same height in a row.
   Widget _platformChip(
+    BuildContext context,
     GameCatalogLocalizations l10n,
     QuickLookPlatform platform,
   ) {
     final name = platform.name;
     Widget plain(String? semanticsLabel) => Chip(
       key: platform.key,
+      chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       label: GameFilterChipLabel(name, semanticsLabel: semanticsLabel),
     );

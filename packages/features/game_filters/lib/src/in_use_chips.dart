@@ -179,6 +179,7 @@ class _InUseChipsState<T> extends State<InUseChips<T>> {
             includeSemantics: false,
             child: InputChip(
               key: chip.key,
+              chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
               focusNode: _focus[chip.id]!.chip,
               label: GameFilterChipLabel(
                 chip.label,

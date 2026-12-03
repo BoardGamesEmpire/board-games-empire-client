@@ -206,6 +206,7 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
           for (final type in options.contentTypes)
             FilterChip(
               key: GameFilterKeys.contentType(type),
+              chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
               label: GameFilterChipLabel(contentTypeLabel(l10n, type)!),
               selected: game.contentTypes.contains(type),
               onSelected: (on) => _editGame(
@@ -226,6 +227,7 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
           for (final type in options.platformTypes)
             FilterChip(
               key: GameFilterKeys.platformType(type),
+              chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
               label: GameFilterChipLabel(platformTypeLabel(l10n, type)!),
               selected: game.platformTypes.contains(type),
               onSelected: (on) => _editGame(
@@ -247,6 +249,7 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
             for (final medium in GameMedium.values)
               FilterChip(
                 key: GameFilterKeys.medium(medium),
+                chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
                 label: GameFilterChipLabel(mediumLabel(l10n, medium)),
                 selected: _filter.mediums.contains(medium),
                 onSelected: (on) => _edit(
@@ -483,6 +486,7 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
       children: [
         for (final band in GameLengthBand.values)
           _bandChip(
+            context,
             l10n,
             band,
             selected: band == selected,
@@ -501,6 +505,7 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
   /// A band's choice, labelled with its name and the play times it covers,
   /// read by the one duration formatter (#579): "Medium (1–2 hr)".
   static Widget _bandChip(
+    BuildContext context,
     GameFiltersLocalizations l10n,
     GameLengthBand band, {
     required bool selected,
@@ -510,6 +515,7 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
     final range = playTimeRangeFact(l10n, band.minMinutes, band.maxMinutes)!;
     return ChoiceChip(
       key: GameFilterKeys.band(band),
+      chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
       label: GameFilterChipLabel(
         l10n.gameFiltersBandLabel(name, range.shown),
         semanticsLabel: l10n.gameFiltersBandLabel(name, range.spoken),

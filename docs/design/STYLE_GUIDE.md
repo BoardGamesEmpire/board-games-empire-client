@@ -974,6 +974,19 @@ These are not aspirations; each is enforced somewhere.
   Easing comes from `BgeMotion.enter` / `.exit` / `.standard` / `.emphasized`;
   a duration alone does not describe a motion, and the same 300ms reads as
   mechanical on a linear curve and deliberate on a decelerating one.
+  - **Chips.** Every Material chip (`Chip`, `FilterChip`, `ChoiceChip`, `InputChip`,
+    `ActionChip`, `RawChip`) passes
+    `chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context)`, so a chip's
+    select, enable and drawer animations follow `MediaQuery.disableAnimations`
+    and take no time (#772). Without it they ignore that setting, and the
+    platform flag only shortens them. A chip reads the style when it is first
+    built, so a change to the setting reaches chips built after it; one
+    already on screen keeps its times until it is rebuilt from scratch. The
+    design-system test flags a chip that does not pass it. Two short effects are hard-coded in Flutter, and the platform
+    flag shortens them but never removes them; neither moves anything: the
+    75ms border and colour morph of a chip's `Material` on select, and the
+    150ms fade where a live chip gains or loses its avatar or delete icon (the
+    RSVP chip's saving spinner, and the invitees' delete icons while saving).
 - **Visible focus** — `focusOutlineWidth`, never removed. Text fields get a
   border that wide. Filled, tonal, icon, text, outlined and elevated buttons
   get a `primary` ring on keyboard focus only (#644): `focusRingGap` outside

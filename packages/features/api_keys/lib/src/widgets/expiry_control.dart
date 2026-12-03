@@ -457,6 +457,7 @@ class _ExpiryChip extends StatelessWidget {
     readOnly: readOnly,
     debugLabel: 'ExpiryControl chip',
     builder: (context, focusNode) => ChoiceChip(
+      chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
       focusNode: focusNode,
       // The label can't wrap in a chip: it scales down to fit instead.
       label: FittedBox(fit: BoxFit.scaleDown, child: Text(label)),

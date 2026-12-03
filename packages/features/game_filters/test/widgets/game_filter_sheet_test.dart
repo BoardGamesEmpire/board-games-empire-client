@@ -1,5 +1,6 @@
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_filters/game_filters.dart';
 import 'package:models/domain.dart';
@@ -588,6 +589,39 @@ void main() {
         reason: '${row.widget.key}',
       );
     }
+  });
+
+  group('reduced motion (#772)', () {
+    // The chip's select animation runs on a ticker. A tap would start an ink
+    // splash ticker too and mask the result, so the chip is selected through
+    // its own `onSelected`, the callback a tap reaches, with no pointer.
+    // Another type is already chosen, so Clear all is already enabled: it
+    // animates as it enables, which is Material's own and not the chip's.
+    testWidgets(
+      'a content-type chip selects with no select or drawer animation',
+      (tester) async {
+        final [chosen, type, ...] = const GameFilterOptions().contentTypes;
+        final sent = await openFilterSheet(
+          tester,
+          initial: CollectionFilter(
+            game: GameSearchFilter(contentTypes: {chosen}),
+          ),
+          reduceMotion: true,
+        );
+        final chip = find.byKey(GameFilterKeys.contentType(type));
+        expect(tester.widget<FilterChip>(chip).selected, isFalse);
+
+        tester.widget<FilterChip>(chip).onSelected!(true);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+
+        expect(tester.widget<FilterChip>(chip).selected, isTrue);
+        expect(sent.last.game.contentTypes, {chosen, type});
+        // 80 ms is past the 75 ms `Material` morph Flutter hard-codes, so
+        // what is left running is the chip's own select and drawer animation.
+        expect(SchedulerBinding.instance.transientCallbackCount, 0);
+      },
+    );
   });
 }
 

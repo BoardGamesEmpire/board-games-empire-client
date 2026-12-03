@@ -944,6 +944,7 @@ class _PoolHeader extends StatelessWidget {
             if (viewerId != null)
               FilterChip(
                 key: EventDetailScreen.poolNotMineKey,
+                chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
                 label: GameFilterChipLabel(l10n.eventsGamesNotMine),
                 selected: controller.isNotMine(viewerId),
                 onSelected: (on) => controller.setNotMine(viewerId, on: on),

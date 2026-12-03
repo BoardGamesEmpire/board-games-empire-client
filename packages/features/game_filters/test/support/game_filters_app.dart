@@ -14,8 +14,23 @@ const everyOption = GameFilterOptions(
 
 /// [home] inside an app carrying this package's localizations and the
 /// design system's theme, light unless [theme] says otherwise.
-Widget gameFiltersApp(Widget home, {ThemeData? theme}) => MaterialApp(
+///
+/// With [reduceMotion], every route asks for reduced motion through
+/// `MediaQuery.disableAnimations`, as the OS setting does. Only the query is
+/// set: the platform flag also scales every `AnimationController` by 0.05,
+/// which would hide what a widget's own handling does (#772).
+Widget gameFiltersApp(
+  Widget home, {
+  ThemeData? theme,
+  bool reduceMotion = false,
+}) => MaterialApp(
   theme: theme ?? BgeTheme.light(),
+  builder: reduceMotion
+      ? (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        )
+      : null,
   localizationsDelegates: GameFiltersLocalizations.localizationsDelegates,
   supportedLocales: GameFiltersLocalizations.supportedLocales,
   home: home,
@@ -32,6 +47,9 @@ const openSheetKey = Key('test.open_filter_sheet');
 /// of its own: a SnackBar sent to the root's messenger has no Scaffold to
 /// show in.
 ///
+/// With [reduceMotion], the app asks for reduced motion (see
+/// [gameFiltersApp]).
+///
 /// Returns the list each filter the sheet sends is added to, in order.
 Future<List<CollectionFilter>> openFilterSheet(
   WidgetTester tester, {
@@ -39,6 +57,7 @@ Future<List<CollectionFilter>> openFilterSheet(
   GameFilterOptions options = const GameFilterOptions(),
   ThemeData? theme,
   bool nested = false,
+  bool reduceMotion = false,
 }) async {
   final sent = <CollectionFilter>[];
   final page = Scaffold(
@@ -58,6 +77,7 @@ Future<List<CollectionFilter>> openFilterSheet(
   await tester.pumpWidget(
     gameFiltersApp(
       theme: theme,
+      reduceMotion: reduceMotion,
       nested
           ? ScaffoldMessenger(
               child: Navigator(

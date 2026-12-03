@@ -70,6 +70,9 @@ class _PeopleSheet extends StatelessWidget {
                   for (final (:id, :label) in people)
                     FilterChip(
                       key: EventDetailScreen.poolPersonKey(id),
+                      chipAnimationStyle: BgeMotion.chipAnimationStyleOf(
+                        context,
+                      ),
                       label: GameFilterChipLabel(label),
                       selected: filter.attendeeIds.contains(id),
                       onSelected: (chosen) =>

@@ -188,6 +188,35 @@ void main() {
         'AlertDialog(title: t, semanticLabel: null)': 'alert-without-label',
         'AlertDialog(\n  semanticLabel:\n    null,\n  title: t,\n)':
             'alert-without-label',
+        // A chip passes the shared animation style, or it ignores
+        // `MediaQuery.disableAnimations` (#772).
+        'FilterChip(label: l, onSelected: f)': 'chip-without-motion',
+        'ActionChip.elevated(label: l, onPressed: f)': 'chip-without-motion',
+        'Chip(label: l)': 'chip-without-motion',
+        'ChoiceChip(label: l, selected: s, onSelected: f)':
+            'chip-without-motion',
+        'InputChip(label: l, onDeleted: f)': 'chip-without-motion',
+        'RawChip(label: l)': 'chip-without-motion',
+        'FilterChip.elevated(\n  label: l,\n  onSelected: f,\n)':
+            'chip-without-motion',
+        // A `chipAnimationStyle` nested in an argument is not the chip's own.
+        'FilterChip(label: Builder(builder: (c) => X(chipAnimationStyle: s)))':
+            'chip-without-motion',
+        // A style that is not the shared one keeps Material's times.
+        'FilterChip(label: l, chipAnimationStyle: null, onSelected: f)':
+            'chip-without-motion',
+        'ActionChip(label: l, chipAnimationStyle: ChipAnimationStyle())':
+            'chip-without-motion',
+        // Nor does an expression that only starts with the shared one.
+        'FilterChip(label: l, chipAnimationStyle: $_style != null ? null : s)':
+            'chip-without-motion',
+        'FilterChip(label: l, chipAnimationStyle: $_style ?? s)':
+            'chip-without-motion',
+        // A call after a block comment, or after a string that holds a
+        // comment's marks or an interpolation, is still a call.
+        '/* a note */ FilterChip(label: l)': 'chip-without-motion',
+        "Text('a /* b'), FilterChip(label: l)": 'chip-without-motion',
+        r"Text('${f('x')}'), FilterChip(label: l)": 'chip-without-motion',
       };
 
       const shouldNotFire = <String>[
@@ -261,6 +290,25 @@ void main() {
         // A directive names a call without making one.
         "import 'm.dart'\n    hide showDialog, showModalBottomSheet;",
         "export 'src/messenger.dart' hide showSnackBar;",
+        // A chip that passes the style, in any constructor (#772).
+        'FilterChip(label: l, chipAnimationStyle: $_style, onSelected: f)',
+        'ActionChip.elevated(label: l, chipAnimationStyle: $_style)',
+        _styledChip,
+        // Names that only contain a chip's, and the theme around one.
+        'GameFilterChipLabel(name)',
+        'ChipTheme(data: d, child: c)',
+        'ChipThemeData(color: c)',
+        // A chip in prose is not a call.
+        '/// [FilterChip]',
+        '/// A FilterChip(label: l) with no style',
+        // Nor is a chip's name in a string, even one nested in another's
+        // interpolation with the same quotes.
+        "Text('Pick a FilterChip(s)')",
+        r"Text('${format('FilterChip(label: l)')}')",
+        // A block comment is not a call either, nested or a doc comment.
+        '/* FilterChip(label: l) */',
+        '/**\n * A FilterChip(label: l) with no style.\n */',
+        '/* a /* FilterChip(label: l) */ ListTile(onTap: f) */',
       ];
 
       shouldFire.forEach((source, ruleId) {
@@ -320,6 +368,18 @@ void main() {
           );
         });
       }
+
+      // A chip has no shared wrapper: every chip passes the style itself, so
+      // this rule holds inside `packages/ui` too (#772).
+      test('flags a chip without the style inside packages/ui', () {
+        expect(
+          _scanSource(
+            'FilterChip(label: l, onSelected: f)',
+            path: 'packages/ui/widgets/lib/src/chips/bge_chip.dart',
+          ).map((v) => v.rule.id),
+          contains('chip-without-motion'),
+        );
+      });
     });
 
     test('the allowlist has not gone stale', () {
@@ -365,6 +425,15 @@ void main() {
     });
   });
 }
+
+/// The shared chip style, the one value the chip rule accepts (#772).
+const _style = 'BgeMotion.chipAnimationStyleOf(context)';
+
+/// A chip that passes the shared style, as `dart format` lays it out (#772).
+const _styledChip =
+    'FilterChip(\n  label: l,\n'
+    '  chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),\n'
+    '  onSelected: f,\n)';
 
 /// Files exempted from specific rules, each with the reason it is exempt.
 ///
@@ -490,6 +559,16 @@ final List<_Rule> _rules = [
     null,
     'tappable list tile outside BgeRowFocusRing (pass its onFocusChange, '
         '#758)',
+  ),
+  // Reached only via `_scanChipsWithoutMotion`: a chip's
+  // `chipAnimationStyle` is an argument anywhere in a call whose children
+  // nest calls of their own.
+  const _Rule(
+    'chip-without-motion',
+    null,
+    'chip without BgeMotion.chipAnimationStyleOf(context) as its '
+        'chipAnimationStyle, which ignores MediaQuery.disableAnimations '
+        '(#772)',
   ),
   // Outside `packages/ui` only. `BgeExtendedFab` wraps the raw one in a ring.
   _Rule(
@@ -760,8 +839,10 @@ int _closingParen(String source, int open) {
 /// allows no newline in one, so a quote left open by a mistake, or by a
 /// literal this scanner misreads, must not run on into the lines after it.
 ///
-/// Not interpolation-aware: a quote of the same kind inside `${…}` ends the
-/// literal early, which splits it in two, both skipped.
+/// A `${…}` interpolation is skipped whole, so a string nested in one,
+/// `'${f('x')}'`, does not end the literal at its opening quote. Ending there
+/// would leave the nested string's text outside both halves, to be read as
+/// code.
 int _stringEnd(String source, int start) {
   final q = source[start];
   if (q != "'" && q != '"') return -1;
@@ -775,6 +856,8 @@ int _stringEnd(String source, int start) {
     final c = source[i];
     if (c == r'\' && !raw) {
       i += 2;
+    } else if (!raw && source.startsWith(r'${', i)) {
+      i = _interpolationEnd(source, i + 2, singleLine: quote.length == 1);
     } else if (source.startsWith(quote, i)) {
       return i + quote.length;
     } else if (c == '\n' && quote.length == 1) {
@@ -782,6 +865,34 @@ int _stringEnd(String source, int start) {
     } else {
       i++;
     }
+  }
+  return source.length;
+}
+
+/// The index just past the `}` that closes the interpolation whose
+/// expression starts at [start], skipping the strings and braces inside it.
+///
+/// In a literal that is not tripled it stops at the line's end, as the
+/// literal itself does, so a misread brace cannot run on into the lines
+/// after it.
+int _interpolationEnd(String source, int start, {required bool singleLine}) {
+  var depth = 0;
+  var i = start;
+  while (i < source.length) {
+    final string = _stringEnd(source, i);
+    if (string != -1) {
+      i = string;
+      continue;
+    }
+    final c = source[i];
+    if (c == '\n' && singleLine) return i;
+    if (c == '{') {
+      depth++;
+    } else if (c == '}') {
+      if (depth == 0) return i + 1;
+      depth--;
+    }
+    i++;
   }
   return source.length;
 }
@@ -850,6 +961,42 @@ List<_Violation> _scanTilesWithoutRing(String source) {
   return found;
 }
 
+/// Flags a Material chip constructor whose top-level `chipAnimationStyle:`
+/// is missing or is anything but the call `BgeMotion.chipAnimationStyleOf(…)`
+/// on its own.
+///
+/// A chip's select, enable and drawer animations ignore
+/// `MediaQuery.disableAnimations` unless the style says otherwise (#772), and
+/// any other value, `null` or a hand-built style, keeps Material's times. So
+/// does an expression that only starts with the call, such as one that picks
+/// `null` after it. The word boundary and the exact names keep
+/// `GameFilterChipLabel(`, `ChipTheme(` and `ChipThemeData(` out; `.elevated`
+/// and the other named constructors are the chip's own.
+List<_Violation> _scanChipsWithoutMotion(String source) {
+  final found = <_Violation>[];
+  final rule = _rules.firstWhere((r) => r.id == 'chip-without-motion');
+  final opener = RegExp(
+    r'\b(?:Chip|FilterChip|ChoiceChip|InputChip|ActionChip|RawChip)'
+    r'(?:\.\w+)?\s*\(',
+  );
+  final shared = RegExp(
+    r'^\s*chipAnimationStyle\s*:\s*BgeMotion\s*\.\s*chipAnimationStyleOf\s*'
+    r'\([^()]*\)\s*$',
+  );
+
+  for (final m in opener.allMatches(source)) {
+    final end = _closingParen(source, m.end - 1);
+    if (end == -1) continue;
+    final passes = _topLevelArgs(
+      source.substring(m.end, end),
+    ).any(shared.hasMatch);
+    if (passes) continue;
+    final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
+    found.add(_Violation('', line, rule, m.group(0)!));
+  }
+  return found;
+}
+
 /// Scans one file's source. Exposed for the allowlist staleness check.
 ///
 /// [path] is the file's workspace-relative path. A file in `packages/ui`
@@ -878,11 +1025,11 @@ List<_Violation> _scanSource(
     ...exempt,
     if (path.startsWith('packages/ui/')) ..._outsideUiRules,
   };
-  // Strip line comments before matching. Doc comments discuss these values
+  // Strip comments before matching. Doc comments discuss these values
   // constantly ("no literal colors", "16dp gap"), and a scanner that flags its
   // own documentation gets switched off. Done by blanking the comment rather
   // than deleting the line, so line numbers survive.
-  final stripped = _stripLineComments(source);
+  final stripped = _stripComments(source);
   // A rule finds a call by its name, which a string can hold as text:
   // `Text('Use showDialog(…)')` opens nothing. No rule reads a string's text,
   // only its opening quote (`fontFamily: '…'`), so every rule gets the source
@@ -895,6 +1042,7 @@ List<_Violation> _scanSource(
       ..._scanDimensionalConstructors(calls),
       ..._scanAlertsWithoutLabel(calls),
       ..._scanTilesWithoutRing(calls),
+      ..._scanChipsWithoutMotion(calls),
     ])
       if (!skipped.contains(v.rule.id)) v,
   ];
@@ -910,13 +1058,15 @@ List<_Violation> _scanSource(
   return found;
 }
 
-/// [source] with each line comment cut from its `//` to the line's end.
+/// [source] with each line comment cut from its `//` to the line's end, and
+/// each block comment, nested or not, blanked to spaces.
 ///
 /// A `//` in a string literal is text, `Text('https://…')`. Cutting there
 /// would take the string's closing quote and the brackets after it, and a
 /// tile's arguments would then run on past its own `)`, so the tile rule
-/// would flag a tile that does pass `onFocusChange`.
-String _stripLineComments(String source) {
+/// would flag a tile that does pass `onFocusChange`. The same holds for a
+/// `/*`. A block comment keeps its newlines, so line numbers survive.
+String _stripComments(String source) {
   final out = StringBuffer();
   var i = 0;
   while (i < source.length) {
@@ -927,12 +1077,36 @@ String _stripLineComments(String source) {
     } else if (source.startsWith('//', i)) {
       final eol = source.indexOf('\n', i);
       i = eol == -1 ? source.length : eol;
+    } else if (source.startsWith('/*', i)) {
+      final end = _blockCommentEnd(source, i);
+      out.write(source.substring(i, end).replaceAll(RegExp(r'[^\n]'), ' '));
+      i = end;
     } else {
       out.write(source[i]);
       i++;
     }
   }
   return out.toString();
+}
+
+/// The index just past the `*/` that closes the block comment opening at
+/// [start], or the source's end if none does. Dart's block comments nest.
+int _blockCommentEnd(String source, int start) {
+  var depth = 0;
+  var i = start;
+  while (i < source.length) {
+    if (source.startsWith('/*', i)) {
+      depth++;
+      i += 2;
+    } else if (source.startsWith('*/', i)) {
+      depth--;
+      i += 2;
+      if (depth == 0) return i;
+    } else {
+      i++;
+    }
+  }
+  return source.length;
 }
 
 /// [source] with the text of each string literal blanked to spaces.

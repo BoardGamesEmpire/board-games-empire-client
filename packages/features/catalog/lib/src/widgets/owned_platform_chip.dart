@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:game_filters/game_filters.dart';
+import 'package:ui_tokens/ui_tokens.dart';
 
 /// A platform the user owns a game on: a chip filled in `primary`, with a
 /// check and its name in `onPrimary` (#708). The detail page's and the quick
@@ -51,6 +52,7 @@ class OwnedPlatformChip extends StatelessWidget {
     final onPressed = this.onPressed;
     if (onPressed == null) {
       return Chip(
+        chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         avatar: avatar,
         label: label,
@@ -60,6 +62,7 @@ class OwnedPlatformChip extends StatelessWidget {
       );
     }
     return ActionChip(
+      chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
       focusNode: focusNode,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       avatar: avatar,
