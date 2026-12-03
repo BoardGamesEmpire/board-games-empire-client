@@ -297,7 +297,11 @@ void main() {
       final serverId = _uniqueServerId();
       final first = await open(serverId);
       await first.customSelect('SELECT 1').get();
-      // Back to v20: undo what the v21 step does.
+      // Back to v20: undo what the v21 and v22 steps do.
+      await first.customStatement(
+        'ALTER TABLE household_members '
+        'RENAME COLUMN collection_sharing TO show_all_games',
+      );
       await first.customStatement('DROP TABLE collection_copies');
       await first.customStatement(
         'ALTER TABLE game_collections ADD COLUMN release_id TEXT NULL',
@@ -312,7 +316,7 @@ void main() {
         WebWasmExecutorFactory.databaseName(serverId),
       );
       expect(header?.userVersion, second.schemaVersion);
-      expect(second.schemaVersion, 21);
+      expect(second.schemaVersion, 22);
     });
   });
 
@@ -359,6 +363,10 @@ void main() {
             ),
           );
       // Back to v20, with an edition on the entry.
+      await first.customStatement(
+        'ALTER TABLE household_members '
+        'RENAME COLUMN collection_sharing TO show_all_games',
+      );
       await first.customStatement('DROP TABLE collection_copies');
       await first.customStatement(
         'ALTER TABLE game_collections ADD COLUMN release_id TEXT NULL',

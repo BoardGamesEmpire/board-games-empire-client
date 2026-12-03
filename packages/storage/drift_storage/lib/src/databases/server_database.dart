@@ -60,7 +60,7 @@ part 'server_database.g.dart';
 ///
 /// ## Migrations
 ///
-/// `schemaVersion` is **21**.
+/// `schemaVersion` is **22**.
 ///
 /// - **v1 → v2 (#39):** adds `households.is_dirty` and
 ///   `households.is_local_only`, the optimistic-write flags the household
@@ -194,6 +194,12 @@ part 'server_database.g.dart';
 ///   `game_collections`, and `ALTER TABLE … DROP COLUMN` works in place, so no
 ///   table is rebuilt. Nothing is backfilled: an entry keeps its quantity, and
 ///   its copies arrive with the session's first full read.
+/// - **v21 → v22 (#1098):** renames `household_members.show_all_games` to
+///   `collection_sharing`, as the server renamed the field. One
+///   `renameColumn`. `ALTER TABLE … RENAME COLUMN` renames in place and
+///   SQLite rewrites the column's `CHECK` to the new name, so no table is
+///   rebuilt. Each member's value is kept as written, and the column's default
+///   is still true.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
@@ -210,7 +216,7 @@ part 'server_database.g.dart';
 /// closure below for the generated `stepByStep(...)` dispatcher. Either
 /// way, the committed schema snapshot must be refreshed:
 /// `melos run schema:dump` writes
-/// `drift_schemas/server/drift_schema_v21.json`, and
+/// `drift_schemas/server/drift_schema_v22.json`, and
 /// `melos run schema:migrations` regenerates `server_database.steps.dart`
 /// plus the `test/drift/` scaffold; the CI schema freshness job
 /// byte-compares the snapshot against a fresh dump.
@@ -261,7 +267,7 @@ class ServerDatabase extends _$ServerDatabase {
   // `web_storage` (#288).
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 22;
 
   @override
   MigrationStrategy get migration => bgeMigrationStrategy(
@@ -550,6 +556,21 @@ class ServerDatabase extends _$ServerDatabase {
         // createTable does not create a table's indexes.
         await m.createIndex(collectionCopiesEntryIdIdx);
         await m.dropColumn(gameCollectionsTable, 'release_id');
+      }
+      if (from < 22 && to >= 22) {
+        // v21 → v22 (#1098): the server renamed a member's showAllGames to
+        // collectionSharing. ALTER TABLE renames the column in place and
+        // SQLite rewrites its CHECK (`show_all_games IN (0, 1)`) to the new
+        // name, so no table is rebuilt and no FK-off wrapper is needed (#54
+        // stays deferred). No earlier step creates `household_members` from the
+        // live table, only `addColumn` calls (v9), so the rename finds the
+        // column under its old name on every path. Every member keeps its
+        // value.
+        await m.renameColumn(
+          householdMembersTable,
+          'show_all_games',
+          householdMembersTable.collectionSharing,
+        );
       }
     },
   );

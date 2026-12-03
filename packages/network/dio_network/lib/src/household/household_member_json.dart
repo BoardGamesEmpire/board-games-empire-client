@@ -34,7 +34,7 @@ HouseholdMember mapHouseholdMember(Map<String, dynamic> json) {
     // Read strictly, not `?? true`: this is a non-nullable server column,
     // and defaulting a *sharing* flag to its permissive value on a payload
     // we could not read is the wrong direction to fail in.
-    showAllGames: json['showAllGames'] as bool,
+    collectionSharing: json['collectionSharing'] as bool,
     role: mapHouseholdRole(json['role']),
     username: user.username,
     displayName: user.displayName,

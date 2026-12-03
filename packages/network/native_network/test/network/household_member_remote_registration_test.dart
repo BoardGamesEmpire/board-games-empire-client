@@ -83,7 +83,7 @@ void main() {
             'id': 'm1',
             'userId': 'u1',
             'householdId': 'h1',
-            'showAllGames': false,
+            'collectionSharing': false,
             'createdAt': '2026-10-19T10:00:00.000Z',
             'updatedAt': '2026-10-26T10:00:00.000Z',
             'user': null,

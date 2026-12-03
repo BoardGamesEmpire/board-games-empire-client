@@ -54,7 +54,7 @@ Map<String, dynamic> _member(String id, String username) => {
   'id': id,
   'userId': 'user_$id',
   'householdId': 'hh_1',
-  'showAllGames': true,
+  'collectionSharing': true,
   'createdAt': '2026-10-01T10:30:00.000Z',
   'updatedAt': '2026-10-02T10:30:00.000Z',
   'user': {

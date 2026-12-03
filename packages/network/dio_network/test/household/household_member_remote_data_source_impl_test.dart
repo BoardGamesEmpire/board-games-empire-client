@@ -22,7 +22,7 @@ Map<String, dynamic> _member({
   'id': id,
   'userId': 'u1',
   'householdId': 'h1',
-  'showAllGames': false,
+  'collectionSharing': false,
   'createdAt': '2026-10-19T10:00:00.000Z',
   'updatedAt': '2026-10-26T10:00:00.000Z',
   'user': user,
@@ -123,7 +123,7 @@ void main() {
       expect(member.userId, 'u1');
       expect(member.householdId, 'h1');
       expect(member.role, HouseholdRole.householdGuest);
-      expect(member.showAllGames, isFalse);
+      expect(member.collectionSharing, isFalse);
       expect(member.username, 'ada');
       expect(member.displayName, 'Ada');
       expect(member.avatarUrl, 'https://cdn.test/ada.png');

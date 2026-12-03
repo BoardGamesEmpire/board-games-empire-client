@@ -12,7 +12,8 @@ class HouseholdMembersTable extends Table {
   TextColumn get id => text()();
   TextColumn get userId => text()();
   TextColumn get householdId => text().references(HouseholdsTable, #id)();
-  BoolColumn get showAllGames => boolean().withDefault(const Constant(true))();
+  BoolColumn get collectionSharing =>
+      boolean().withDefault(const Constant(true))();
   TextColumn get roleName => text().nullable()();
 
   /// The member's account name, display name and avatar, as the household
