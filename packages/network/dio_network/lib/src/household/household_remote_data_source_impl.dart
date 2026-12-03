@@ -1,7 +1,9 @@
 import 'package:dio/dio.dart';
 import 'package:dio_network/src/games/game_summary_json.dart';
+import 'package:dio_network/src/household/game_pool_json.dart';
 import 'package:dio_network/src/household/household_member_json.dart';
 import 'package:dio_network/src/network/json_reads.dart';
+import 'package:dio_network/src/network/read_all_pages.dart';
 import 'package:dio_network/src/network/remote_failure.dart';
 import 'package:dio_network/src/network/request_guards.dart';
 import 'package:models/domain.dart';
@@ -114,6 +116,52 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
           gameCount: gameCount,
         );
       },
+    );
+  }
+
+  @override
+  Future<List<GamePoolGame>> fetchGamePool(
+    String householdId, {
+    Future<void>? cancelled,
+  }) async {
+    checkPathId(householdId, name: 'householdId');
+
+    const action = 'Household game pool';
+    // The path names one household, so an enveloped 404 is the service
+    // saying it is gone.
+    const failures = _HouseholdFailures(rowRoute: true);
+    final path = '$_basePath/${Uri.encodeComponent(householdId)}/games';
+
+    // One token for the whole read. However `cancelled` completes, the read
+    // stops: Dio fails the request that is out, and no later page is sent.
+    final token = CancelToken();
+    cancelled?.whenComplete(token.cancel).ignore();
+
+    // A game added mid-read shifts the offsets of the title order, so a later
+    // page can repeat a game an earlier one held: the first is kept.
+    return readAllPages(
+      fetchPage: (page) => sendForJson(
+        () => _dio.get<String>(
+          path,
+          options: _plainBody,
+          queryParameters: {
+            'page': page,
+            'limit': HouseholdRemoteDataSource.maxPageSize,
+          },
+          cancelToken: token,
+        ),
+        action: action,
+        family: failures,
+      ),
+      family: failures,
+      action: action,
+      key: 'games',
+      noun: 'game',
+      item: mapGamePoolGame,
+      idOf: (game) => game.gameId,
+      contradiction: (message, status) =>
+          HouseholdRemotePermanentException(message, statusCode: status),
+      cancelled: cancelled,
     );
   }
 
@@ -297,7 +345,7 @@ final class _HouseholdFailures
       );
 
   /// Whether the route names a household by id, so that an enveloped 404 from
-  /// it is about that household. Only the update sets it.
+  /// it is about that household. The update and the game pool read set it.
   final bool rowRoute;
 
   /// On a route that names the household, an enveloped 404 says it is gone

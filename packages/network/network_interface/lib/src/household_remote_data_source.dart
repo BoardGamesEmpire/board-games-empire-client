@@ -32,12 +32,12 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// session the endpoints require; this interface adds no auth handling
 /// of its own.
 ///
-/// ## Scope today: create + list + update + game pool sample
+/// ## Scope today: create + list + update + game pool sample + game pool
 ///
 /// [createHousehold] (#39), [fetchHouseholds] (#266), [updateHousehold]
-/// (#476) and [fetchGamePoolSample] (#615). Membership changes have their own
-/// online-only source, `HouseholdMemberRemoteDataSource` (#122). Delete is
-/// still to come (#477).
+/// (#476), [fetchGamePoolSample] (#615) and [fetchGamePool] (#492).
+/// Membership changes have their own online-only source,
+/// `HouseholdMemberRemoteDataSource` (#122). Delete is still to come (#477).
 ///
 /// ## Failure classification
 ///
@@ -53,10 +53,10 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// - [HouseholdRemotePermanentException]: 400 (validation), every 4xx the
 ///   four rules below do not carve out, and a 2xx whose body doesn't carry a
 ///   parseable household — retrying cannot succeed.
-/// - [HouseholdNotFoundException]: a 404 from [updateHousehold] that carries
-///   the API's error envelope. Permanent: the household is gone. This is the
-///   one per-route clause, and the 404 rule below says why only this route
-///   has it.
+/// - [HouseholdNotFoundException]: a 404 from [updateHousehold] or
+///   [fetchGamePool] that carries the API's error envelope. Permanent: the
+///   household is gone. These are the two per-route clauses, and the 404 rule
+///   below says why only these routes have them.
 ///
 /// The governing question is not "did this fail" but **"will the same request
 /// fail the same way again?"**, because that is what the drain acts on. So the
@@ -100,15 +100,17 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// envelope — so an envelope-gated rule would still call a partial deploy a
 /// rejection.
 ///
-/// **A 404 from [updateHousehold] that carries the envelope is
-/// [HouseholdNotFoundException]** (#476). That route names a household by id,
-/// and the server answers 404 when it is unknown or deleted, so it is the
-/// first household route whose 404 can be about a row. The envelope is the
-/// minimum bar for that reading, and a 404 without it stays transient, as
-/// everywhere else. The envelope is not proof: Nest's route-not-found carries
-/// it too, so a server without the route reads as "gone". That is accepted
-/// because an edit is never queued, so a misread costs the user one message
-/// and a refresh, not a parked operation. A queued caller of this method
+/// **A 404 from [updateHousehold] or [fetchGamePool] that carries the envelope
+/// is [HouseholdNotFoundException]** (#476, #492). Those routes name a
+/// household by id, and the server answers 404 when it is unknown or deleted,
+/// so they are the household routes whose 404 can be about a row. The
+/// envelope is the minimum bar for that reading, and a 404 without it stays
+/// transient, as everywhere else. The envelope is not proof: Nest's
+/// route-not-found carries it too, so a server without the route reads as
+/// "gone". That is accepted because neither is queued. A misread of an edit
+/// costs the user one message and a refresh. A misread of the game pool read
+/// costs only that household's cached game pool, which the next successful
+/// read restores, not a parked operation. A queued caller of either method
 /// would have to weigh it again.
 abstract class HouseholdRemoteDataSource {
   /// The server's `limit` ceiling for the household list. A larger `limit`
@@ -264,6 +266,44 @@ abstract class HouseholdRemoteDataSource {
   Future<GamePoolSample> fetchGamePoolSample({
     int size = GamesRemoteDataSource.defaultSampleSize,
   });
+
+  /// One household's whole game pool: every game its members share with it,
+  /// each with the owners the caller can see (#492).
+  ///
+  /// Wire contract (backend `libs/api/household` at `3bfa6f601`): `GET
+  /// /api/households/:id/games?page=&limit=` → 200 the shared list envelope
+  /// with the rows under `games`, ordered by title and then id. A row is a
+  /// game and its `owners`, one per collection entry that puts it in the game
+  /// pool, so a member who owns it on two platforms is named twice. Members
+  /// and guests read it, and so do friends of a member when the household's
+  /// `gamePoolReach` is `Friends`; a friend sees only the entries they could
+  /// already read.
+  ///
+  /// This reads **every page** at [maxPageSize], and returns each game once,
+  /// by `gameId`, in the order first read. Pages are offsets into a live
+  /// list, so a game added mid-read can shift one already read onto the next
+  /// page, which repeats it: the first is kept. A game removed mid-read can
+  /// pull one onto a page already read, which the read then misses until the
+  /// next one. A page that says there is more past its own last page, or adds
+  /// no game not already read, contradicts itself and is
+  /// [HouseholdRemotePermanentException], as a page the read cannot map is.
+  ///
+  /// [cancelled] stops the read: the request that is out fails, and no later
+  /// page is sent. It fails as [HouseholdRemoteTransientException].
+  ///
+  /// The path names one household, so a 404 that carries the API's error
+  /// envelope is [HouseholdNotFoundException]: the household is gone, or the
+  /// server's reading of it as unknown. The read is never queued, and a
+  /// refresh that reads "gone" only clears that household's cached game pool,
+  /// which the next successful read restores (see the 404 rule in the class
+  /// doc). Any other refusal is classified as
+  /// [fetchHouseholds]'s are (see the class doc): a 404 without the envelope
+  /// is transient, a 403 with it permanent. Throws [ArgumentError] before any
+  /// request for an empty [householdId].
+  Future<List<GamePoolGame>> fetchGamePool(
+    String householdId, {
+    Future<void>? cancelled,
+  });
 }
 
 /// What [HouseholdRemoteDataSource.updateHousehold] changes.
@@ -376,7 +416,8 @@ final class HouseholdRemotePermanentException extends HouseholdRemoteException {
 }
 
 /// The household is gone: a 404 from
-/// [HouseholdRemoteDataSource.updateHousehold] that carries the API's error
+/// [HouseholdRemoteDataSource.updateHousehold] or
+/// [HouseholdRemoteDataSource.fetchGamePool] that carries the API's error
 /// envelope. Permanent.
 ///
 /// Callers refresh rather than delete the cached row: the next hydrate
@@ -384,9 +425,10 @@ final class HouseholdRemotePermanentException extends HouseholdRemoteException {
 ///
 /// The residual: Nest answers an unmatched route with the same envelope, so
 /// a server that does not have the route yet, as in a partial deploy, reads
-/// as "gone" too. That is accepted because an edit is never queued, so a
-/// misread costs one message and one refresh. See the 404 rule on
-/// [HouseholdRemoteDataSource].
+/// as "gone" too. That is accepted because neither route is queued: a misread
+/// of an edit costs one message and one refresh, and one of the game pool
+/// read costs only that household's cached game pool until the next
+/// successful read. See the 404 rule on [HouseholdRemoteDataSource].
 final class HouseholdNotFoundException extends HouseholdRemoteException {
   const HouseholdNotFoundException(
     super.message, {
