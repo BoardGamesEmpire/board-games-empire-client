@@ -18,6 +18,7 @@ import 'generated/schema_v19.dart' as v19;
 import 'generated/schema_v2.dart' as v2;
 import 'generated/schema_v20.dart' as v20;
 import 'generated/schema_v21.dart' as v21;
+import 'generated/schema_v22.dart' as v22;
 import 'generated/schema_v3.dart' as v3;
 import 'generated/schema_v4.dart' as v4;
 import 'generated/schema_v5.dart' as v5;
@@ -1923,6 +1924,108 @@ void main() {
           columns.map((row) => row.read<String>('name')),
           isNot(contains('release_id')),
         );
+      },
+    );
+  });
+
+  // Data-integrity coverage for v21 → v22 (#1098): the step renames
+  // `household_members.show_all_games` to `collection_sharing`. Each member's
+  // value must come through as it was, and a row written without the column
+  // still reads true, as the column's default says.
+  test('v21 to v22 renames show_all_games to collection_sharing and keeps '
+      "each member's value", () async {
+    const at = '2024-01-15T10:30:00.000Z';
+
+    await verifier.testWithDataIntegrity(
+      oldVersion: 21,
+      newVersion: 22,
+      createOld: v21.DatabaseAtV21.new,
+      createNew: v22.DatabaseAtV22.new,
+      openTestedDatabase: ServerDatabase.new,
+      createItems: (batch, oldDb) {
+        batch
+          ..insert(
+            oldDb.households,
+            const v21.HouseholdsData(
+              id: 'hh_v21_1',
+              name: 'Game Night HQ',
+              isDirty: 0,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          )
+          ..insertAll(oldDb.householdMembers, const [
+            v21.HouseholdMembersData(
+              id: 'hm_v21_off',
+              userId: 'user_v21_1',
+              householdId: 'hh_v21_1',
+              showAllGames: 0,
+              roleName: 'HouseholdOwner',
+              username: 'ada',
+              displayName: 'Ada',
+              createdAt: at,
+              updatedAt: at,
+            ),
+            v21.HouseholdMembersData(
+              id: 'hm_v21_on',
+              userId: 'user_v21_2',
+              householdId: 'hh_v21_1',
+              showAllGames: 1,
+              roleName: 'HouseholdMember',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ]);
+      },
+      validateItems: (newDb) async {
+        final members = await newDb.select(newDb.householdMembers).get();
+        expect(members, const [
+          v22.HouseholdMembersData(
+            id: 'hm_v21_off',
+            userId: 'user_v21_1',
+            householdId: 'hh_v21_1',
+            collectionSharing: 0,
+            roleName: 'HouseholdOwner',
+            username: 'ada',
+            displayName: 'Ada',
+            createdAt: at,
+            updatedAt: at,
+          ),
+          v22.HouseholdMembersData(
+            id: 'hm_v21_on',
+            userId: 'user_v21_2',
+            householdId: 'hh_v21_1',
+            collectionSharing: 1,
+            roleName: 'HouseholdMember',
+            createdAt: at,
+            updatedAt: at,
+          ),
+        ]);
+
+        final columns = await newDb
+            .customSelect(
+              "SELECT name FROM pragma_table_info('household_members')",
+            )
+            .get();
+        expect(
+          columns.map((row) => row.read<String>('name')),
+          isNot(contains('show_all_games')),
+        );
+
+        // A row written without the column still reads true.
+        await newDb.customStatement(
+          'INSERT INTO household_members '
+          '(id, user_id, household_id, created_at, updated_at) '
+          "VALUES ('hm_v22_new', 'user_v22_1', 'hh_v21_1', '$at', '$at')",
+        );
+        final inserted = await newDb
+            .customSelect(
+              'SELECT collection_sharing FROM household_members '
+              "WHERE id = 'hm_v22_new'",
+            )
+            .getSingle();
+        expect(inserted.read<int>('collection_sharing'), 1);
       },
     );
   });

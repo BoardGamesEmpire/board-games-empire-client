@@ -849,7 +849,7 @@ class HouseholdRepositoryImpl
     id: row.id,
     userId: row.userId,
     householdId: row.householdId,
-    showAllGames: row.showAllGames,
+    collectionSharing: row.collectionSharing,
     role: _decodeRole(row.roleName),
     username: row.username,
     displayName: row.displayName,
@@ -880,7 +880,7 @@ class HouseholdRepositoryImpl
         id: m.id,
         userId: m.userId,
         householdId: m.householdId,
-        showAllGames: Value(m.showAllGames),
+        collectionSharing: Value(m.collectionSharing),
         roleName: Value(_encodeRole(m.role)),
         // Written as they arrive, nulls included: a display name the server
         // stopped sending is cleared, not kept (#304).

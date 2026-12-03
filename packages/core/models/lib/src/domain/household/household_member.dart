@@ -25,8 +25,9 @@ abstract class HouseholdMember with _$HouseholdMember {
     required DateTime createdAt,
     required DateTime updatedAt,
 
-    /// When true, household game pool includes all member games.
-    @Default(true) bool showAllGames,
+    /// When true, the member shares their collection into the household's game
+    /// pool (collection sharing), except any game they have excluded.
+    @Default(true) bool collectionSharing,
 
     /// Membership role. Null when the server returns no role binding.
     /// Unrecognized server role names deserialize to [HouseholdRole.unknown].

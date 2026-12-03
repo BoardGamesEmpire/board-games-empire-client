@@ -51,13 +51,13 @@ Map<String, dynamic> _memberRow({
   String userId = 'user-abc',
   String householdId = 'hh_1',
   String? roleName = 'HouseholdOwner',
-  bool showAllGames = true,
+  bool collectionSharing = true,
   Object? user = _defaultUser,
 }) => {
   'id': id,
   'userId': userId,
   'householdId': householdId,
-  'showAllGames': showAllGames,
+  'collectionSharing': collectionSharing,
   'origin': 'Founder',
   'addedById': null,
   'createdAt': '2026-01-15T10:30:00.000Z',
@@ -290,7 +290,7 @@ void main() {
       stubGet(
         _resp(
           _envelope([
-            _householdRow(members: [_memberRow(showAllGames: false)]),
+            _householdRow(members: [_memberRow(collectionSharing: false)]),
           ]),
         ),
       );
@@ -301,7 +301,7 @@ void main() {
       expect(member.id, 'hm_1');
       expect(member.userId, 'user-abc');
       expect(member.householdId, 'hh_1');
-      expect(member.showAllGames, isFalse);
+      expect(member.collectionSharing, isFalse);
     });
 
     test('a member with no role binding maps to a null role', () async {
@@ -376,11 +376,24 @@ void main() {
       );
     });
 
-    test('a member missing showAllGames is permanent, not permissive', () {
+    test('a member missing collectionSharing is permanent, not permissive', () {
       final row = _householdRow(members: [_memberRow()]);
       ((row['members']! as List).first as Map<String, dynamic>).remove(
-        'showAllGames',
+        'collectionSharing',
       );
+      stubGet(_resp(_envelope([row])));
+
+      expect(
+        () => remote.fetchHouseholds(),
+        throwsA(isA<HouseholdRemotePermanentException>()),
+      );
+    });
+
+    test('a member that still sends only showAllGames is permanent', () {
+      final row = _householdRow(members: [_memberRow()]);
+      final member = (row['members']! as List).first as Map<String, dynamic>
+        ..remove('collectionSharing');
+      member['showAllGames'] = true;
       stubGet(_resp(_envelope([row])));
 
       expect(

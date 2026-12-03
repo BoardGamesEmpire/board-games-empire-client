@@ -74,7 +74,7 @@ Map<String, Object?> householdPage(String id) => {
           'id': 'hm_1',
           'userId': kWebUserId,
           'householdId': id,
-          'showAllGames': true,
+          'collectionSharing': true,
           'origin': 'Founder',
           'addedById': null,
           'createdAt': '2026-01-15T10:30:00.000Z',

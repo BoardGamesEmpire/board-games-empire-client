@@ -38,19 +38,27 @@ names a household they are not a member of receives the same answer as one namin
 household that does not exist.
 _Avoid_: Auth check, permission check, filter
 
-**Pool**:
-The set of games a household's members have made available to that household. A
-collection entry joins the pool only when its **visibility** is household-level, its
-owner is sharing their collection with that household, and it has not been
-individually excluded from it. All three, always.
-_Avoid_: Household collection, household library, shared games, household inventory
+**Game pool**:
+The set of games a household's members share with each other. A collection entry is in
+it when its owner has **collection sharing** on for that household and has not made it
+an **excluded game** there. A collection entry's reach plays no part: a game only its
+owner can see is still in it.
+_Avoid_: Pool (on its own), household pool, household collection, household library,
+household inventory, shared games
+
+**Collection sharing**:
+A member's choice to put their games into a household's **game pool**. It is on by
+default, and single games can be held back as **excluded games**. It works apart from
+reach: a shared game is in the game pool even when its collection entry reaches only the
+owner. The field is `collectionSharing`.
+_Avoid_: Show all games
 
 **Games pool**:
 The games an event's attendees have offered to bring to it, each one copy from the
 offering attendee's own **collection**. It belongs to one event, not to a household,
-and is unrelated to a household's **pool**: a game joins it only by being offered, and
-leaves when its attendee takes the offer back. Nominations for the event are made from
-it. The code calls it the pool and its rows offered games. On the event's screen it is
+and is unrelated to a household's **game pool**: a game joins it only by being offered,
+and leaves when its attendee takes the offer back. Nominations for the event are made
+from it. The code calls it the pool and its rows offered games. On the event's screen it is
 the Games tab's **Pool** sub-tab, where the Games tab above it says which pool (#945).
 _Avoid_: Pool (unqualified, in an event context, except as that sub-tab's label), event
 collection, event library
@@ -71,7 +79,7 @@ _Avoid_: Hidden game, private game
 
 **Collection**:
 The games one user owns, personally. Always belongs to exactly one user — a household
-has a **pool**, never a collection.
+has a **game pool**, never a collection.
 _Avoid_: Library, inventory, shelf
 
 **Collection entry**:

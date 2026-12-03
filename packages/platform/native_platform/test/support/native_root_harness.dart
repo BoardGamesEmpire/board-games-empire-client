@@ -123,7 +123,7 @@ class NativeRootHarness {
             'id': 'hm_1',
             'userId': userId,
             'householdId': householdId,
-            'showAllGames': true,
+            'collectionSharing': true,
             'origin': 'Founder',
             'addedById': null,
             'createdAt': '2026-01-15T10:30:00.000Z',

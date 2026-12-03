@@ -505,7 +505,7 @@ void main() {
         expect(me, isNotNull);
         expect(me!.id, equals('m-1'));
         expect(me.role, equals(HouseholdRole.householdOwner));
-        expect(me.showAllGames, isTrue);
+        expect(me.collectionSharing, isTrue);
       });
 
       test(
@@ -526,7 +526,7 @@ void main() {
           );
 
           // Promote the same member to owner. id, userId,
-          // householdId are unchanged; only role and showAllGames
+          // householdId are unchanged; only role and collectionSharing
           // differ. The upsert path must pick up the new values.
           await repo.cacheMember(
             HouseholdMember(
@@ -542,7 +542,7 @@ void main() {
           final me = await repo.getCurrentUserMember('h-1');
           expect(me, isNotNull);
           expect(me!.role, equals(HouseholdRole.householdOwner));
-          expect(me.showAllGames, isTrue);
+          expect(me.collectionSharing, isTrue);
         },
       );
 

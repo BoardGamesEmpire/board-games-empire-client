@@ -5,7 +5,7 @@ DateTime get _now => DateTime.parse('2024-01-15T10:30:00Z');
 
 HouseholdMember _make({
   HouseholdRole? role,
-  bool showAllGames = true,
+  bool collectionSharing = true,
   String? username,
   String? displayName,
   String? avatarUrl,
@@ -14,7 +14,7 @@ HouseholdMember _make({
   userId: 'user_1',
   householdId: 'h_1',
   role: role,
-  showAllGames: showAllGames,
+  collectionSharing: collectionSharing,
   username: username,
   displayName: displayName,
   avatarUrl: avatarUrl,
@@ -24,9 +24,9 @@ HouseholdMember _make({
 
 void main() {
   group('HouseholdMember', () {
-    test('defaults: showAllGames true, role null', () {
+    test('defaults: collectionSharing true, role null', () {
       final m = _make();
-      expect(m.showAllGames, isTrue);
+      expect(m.collectionSharing, isTrue);
       expect(m.role, isNull);
     });
 
@@ -53,16 +53,22 @@ void main() {
     });
 
     test('round-trips with role enum field', () {
-      final m = _make(role: HouseholdRole.householdAdmin, showAllGames: false);
+      final m = _make(
+        role: HouseholdRole.householdAdmin,
+        collectionSharing: false,
+      );
       final round = HouseholdMember.fromJson(m.toJson());
       expect(round, equals(m));
     });
 
-    test('json contains showAllGames as boolean and role as PascalCase', () {
-      final json = _make(role: HouseholdRole.householdOwner).toJson();
-      expect(json['showAllGames'], isTrue);
-      expect(json['role'], equals('HouseholdOwner'));
-    });
+    test(
+      'json contains collectionSharing as boolean and role as PascalCase',
+      () {
+        final json = _make(role: HouseholdRole.householdOwner).toJson();
+        expect(json['collectionSharing'], isTrue);
+        expect(json['role'], equals('HouseholdOwner'));
+      },
+    );
 
     group("the member's name (#304)", () {
       test('name prefers the display name', () {

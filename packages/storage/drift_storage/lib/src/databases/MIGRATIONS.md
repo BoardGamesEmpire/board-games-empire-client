@@ -7,7 +7,7 @@ bespoke migration registry.
 
 ## Current state
 
-`ServerDatabase` is at `schemaVersion == 21`; `MetaDatabase` is at
+`ServerDatabase` is at `schemaVersion == 22`; `MetaDatabase` is at
 `schemaVersion == 2`. Both databases have real forward migrations, so each has
 a generated `<name>_database.steps.dart` and a `test/drift/<name>/**` scaffold
 (schema helpers + migration tests), all **committed** — regenerate them with
@@ -189,6 +189,14 @@ Server schema history:
   earlier version queued with a `quantity` loses it: an add makes one copy, and
   an update of a quantity alone is completed with the entry as the server has
   it, and neither shows as stuck. Accepted, as nothing is deployed (#1134).
+- **v21 → v22 (#1098):** renames `household_members.show_all_games` to
+  `collection_sharing`, as the server renamed the field (backend PR #1501). One
+  `renameColumn` (`ALTER TABLE … RENAME COLUMN`, in place). The column's
+  `CHECK (show_all_games IN (0, 1))` is rewritten by SQLite to the new name, so
+  nothing is rebuilt and #54 stays deferred. Each member keeps their value, and
+  the column's default is still true. No earlier step creates `household_members`
+  from the live table, only `addColumn` calls (v9), so none needs to put the
+  old name back.
 
 Meta schema history:
 
@@ -199,7 +207,7 @@ Meta schema history:
 
 Committed, generated artefacts (never hand-edited):
 
-- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v21.json`
+- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v22.json`
 - `drift_schemas/meta/drift_schema_v1.json`, `drift_schema_v2.json`
 
 CI fails if the latest snapshot of either database drifts from the live
@@ -290,9 +298,9 @@ promote `drift_dev` from a dev-dependency to a runtime dependency, so it is
 
 - **#54 — step-by-step harness activation.** The `stepByStep` dispatcher and
   the FK-off + transaction wrapper decision above. Every migration so far
-  has shipped without them: additive ones, one FK-free rebuild (v3), and v11's
-  and v21's in-place renames and drops. The trigger is the first rebuild of an
-  FK-referenced table (see "Adding a schema change"). The
+  has shipped without them: additive ones, one FK-free rebuild (v3), and the
+  in-place renames and drops of v11, v21 and v22. The trigger is the first
+  rebuild of an FK-referenced table (see "Adding a schema change"). The
   generated `test/drift/**` migration tests already exist and are committed.
 - **#55 — app-layer downgrade handling.** Catching `SchemaDowngradeError`,
   refusing to open the affected database, and rendering the localized
