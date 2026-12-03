@@ -6,6 +6,7 @@ import 'package:app_shell/src/bootstrap/app_bootstrap_state.dart';
 import 'package:app_shell/src/widgets/router_back_interceptor.dart';
 import 'package:flutter/material.dart';
 import 'package:models/domain.dart';
+import 'package:ui/ui.dart' show bgeWebSemantics;
 
 /// Tells the user that the data saved on this device for a server could not
 /// be opened and was rebuilt empty, so changes made on this device that the
@@ -232,7 +233,7 @@ class _NoticeDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final i18n = ShellLocalizations.of(context);
     final title = i18n.shellDatabaseRecoveredTitle;
-    return AlertDialog(
+    final alert = AlertDialog(
       // Named explicitly: AlertDialog names its route only on some
       // platforms by default, and the title is what should be announced.
       semanticLabel: title,
@@ -256,5 +257,11 @@ class _NoticeDialog extends StatelessWidget {
         ),
       ],
     );
+    // The web engine names the alertdialog element only from that element's
+    // own node, and the label above sits on a node inside it. The notice is
+    // no route, so showBgeDialog can't do this for it (#762). Not a
+    // container: it joins the node AlertDialog gives its role.
+    if (!bgeWebSemantics) return alert;
+    return Semantics(namesRoute: true, label: title, child: alert);
   }
 }
