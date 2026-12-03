@@ -287,6 +287,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Link "Czech" to a language'), findsOneWidget);
+      routeNameNode(tester, 'Link "Czech" to a language');
     });
 
     testSemantics('a screen reader is told what the dialog is for as it '

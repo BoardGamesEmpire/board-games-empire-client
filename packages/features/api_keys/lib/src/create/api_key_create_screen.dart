@@ -651,8 +651,9 @@ class _LeaveDialog extends StatelessWidget {
   /// Shows the question over [context]'s page, and completes with whether
   /// the user chose to leave.
   static Future<bool> show(BuildContext context) async {
-    final leave = await showDialog<bool>(
-      context: context,
+    final leave = await showBgeDialog<bool>(
+      context,
+      semanticLabel: ApiKeysLocalizations.of(context).apiKeyLeaveTitle,
       builder: (_) => const _LeaveDialog(),
     );
     return leave ?? false;
@@ -664,6 +665,7 @@ class _LeaveDialog extends StatelessWidget {
 
     return AlertDialog(
       scrollable: true,
+      semanticLabel: l10n.apiKeyLeaveTitle,
       title: Text(l10n.apiKeyLeaveTitle),
       content: Text(l10n.apiKeyLeaveBody),
       actions: [

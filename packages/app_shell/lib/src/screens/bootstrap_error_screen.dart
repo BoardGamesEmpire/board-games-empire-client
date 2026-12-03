@@ -41,10 +41,13 @@ class BootstrapErrorScreen extends StatelessWidget {
 
   Future<void> _confirmReset(BuildContext context) async {
     final i18n = ShellLocalizations.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final title = i18n.shellBootstrapErrorResetConfirmTitle;
+    final confirmed = await showBgeDialog<bool>(
+      context,
+      semanticLabel: title,
       builder: (dialogContext) => AlertDialog(
-        title: Text(i18n.shellBootstrapErrorResetConfirmTitle),
+        semanticLabel: title,
+        title: Text(title),
         content: Text(
           isWeb
               ? i18n.shellBootstrapErrorResetConfirmBodyWeb

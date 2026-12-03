@@ -2545,23 +2545,18 @@ void main() {
       }
     });
 
-    // A drafted finding, skipped until it is fixed (#50). Opening the sheet
-    // opens a route, and a screen reader says the route's name. Material
-    // leaves it empty on iOS and macOS, on a node the sheet's builder can't
-    // reach, since the route's children are nodes of their own.
-    group("the sheet's route is named on every platform", skip: 'see #762', () {
+    // Opening the sheet opens a route, and a screen reader says the route's
+    // name. The sheet is a `showBgePopup` pop-up, named by its heading on
+    // every platform, where Material's sheet left the name empty on iOS and
+    // macOS (#50, #762).
+    group("the sheet's route is named on every platform", () {
       testWidgets('its route node', (tester) async {
         final handle = tester.ensureSemantics();
         await show(tester);
         await openFilters(tester);
 
-        final route = find.semantics.ancestor(
-          of: find.semantics.byLabel('Base game'),
-          matching: find.semantics.byFlag(SemanticsFlag.namesRoute),
-        );
-        final data = route.evaluate().single.getSemanticsData();
+        final data = routeNameNode(tester, 'Filters');
         expect(data.flagsCollection.scopesRoute, isTrue);
-        expect(data.label, 'Dialog');
 
         handle.dispose();
       }, variant: TargetPlatformVariant.all());

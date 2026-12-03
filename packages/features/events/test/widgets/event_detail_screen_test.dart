@@ -3426,6 +3426,7 @@ void main() {
       await openDialog(tester);
 
       expect(find.text('Delete Catan night?'), findsOneWidget);
+      routeNameNode(tester, 'Delete Catan night?');
       expect(find.text(_deleteBodyCopy), findsOneWidget);
       expect(
         tester

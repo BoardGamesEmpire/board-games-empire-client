@@ -71,8 +71,9 @@ Future<AddToLineupChoice?> showAddToLineupDialog(
   required DateTime now,
   int? Function(NominationScope scope)? fillerMaxPlayTimeOf,
   bool Function(NominationScope scope)? startedOf,
-}) => showDialog<AddToLineupChoice>(
-  context: context,
+}) => showBgeDialog<AddToLineupChoice>(
+  context,
+  semanticLabel: EventsLocalizations.of(context).eventsLineupAddTitle(title),
   builder: (_) => _AddToLineupDialog(
     title: title,
     scopes: scopes,
@@ -191,7 +192,7 @@ class _AddToLineupDialogState extends State<_AddToLineupDialog> {
       formGroup: _form,
       child: AlertDialog(
         scrollable: true,
-        // Without it the dialog has no name on iOS and macOS (#762).
+        // The label [showAddToLineupDialog] names the route with (#762).
         semanticLabel: title,
         title: Text(title),
         content: Column(

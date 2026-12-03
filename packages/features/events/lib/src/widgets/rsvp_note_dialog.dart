@@ -14,8 +14,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// none. Saving a note takes nothing away, so Save is drawn as an ordinary
 /// button, not a destructive one.
 Future<String?> showRsvpNoteDialog(BuildContext context, {String? note}) =>
-    showDialog<String>(
-      context: context,
+    showBgeDialog<String>(
+      context,
+      semanticLabel: EventsLocalizations.of(context).eventsRsvpNoteTitle,
       builder: (_) => _RsvpNoteDialog(note: note),
     );
 
@@ -56,6 +57,7 @@ class _RsvpNoteDialogState extends State<_RsvpNoteDialog> {
       child: AlertDialog(
         // At 2.0 text the body and a long note can outgrow a phone's height.
         scrollable: true,
+        semanticLabel: l10n.eventsRsvpNoteTitle,
         title: Text(l10n.eventsRsvpNoteTitle),
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

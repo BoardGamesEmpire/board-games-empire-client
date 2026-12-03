@@ -71,7 +71,8 @@ Future<void> showAddCopySheet(
   try {
     await _openSheet(
       context,
-      BlocProvider<AddCopyBloc>.value(
+      label: l10n.addCopyTitle(title),
+      sheet: BlocProvider<AddCopyBloc>.value(
         value: bloc,
         child: _AddCopySheet(
           title: title,
@@ -125,7 +126,8 @@ Future<void> showEditCopySheet(
   if (action == CopyAction.removing || action == CopyAction.removed) return;
   await _openSheet(
     context,
-    BlocProvider<CopyBloc>.value(
+    label: GameCollectionLocalizations.of(context).editCopyTitle(item.title),
+    sheet: BlocProvider<CopyBloc>.value(
       value: bloc,
       child: _EditCopySheet(
         base: copy,
@@ -151,16 +153,17 @@ Future<List<String>> _currencies(
   return [first, ?localCurrency(device)];
 }
 
-Future<void> _openSheet(BuildContext context, Widget sheet) =>
-    showModalBottomSheet<void>(
-      context: context,
-      // Over the navigation shell's bar or rail too, not only the page (#414).
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (_) => sheet,
-    );
+/// Opens [sheet] as a pop-up, which [label], the heading it shows, names to
+/// a screen reader on every platform (#762).
+Future<void> _openSheet(
+  BuildContext context, {
+  required String label,
+  required Widget sheet,
+}) => showBgePopup<void>(
+  context,
+  semanticLabel: label,
+  builder: (_) => sheet,
+);
 
 /// Closes the sheet round [child] once [landed] says what it was for is done:
 /// at once, or where something covers the sheet, once that has gone. A sheet on

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/domain.dart';
 import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
+import 'package:ui/ui.dart' show debugBgeWebSemanticsOverride;
 
 import '../support/fake_platform_bootstrap.dart';
 import '../support/stub_feedback_service.dart';
@@ -232,6 +234,39 @@ void main() {
     );
     // The auth placeholder is the screen behind the notice.
     expect(find.bySemanticsLabel(i18n.shellPlaceholderBody), findsNothing);
+    semantics.dispose();
+  });
+
+  // The web engine names a dialog's element only from that element's own
+  // node, and the notice is no route, so showBgeDialog can't name it (#762).
+  testWidgets('on the web its alertdialog element carries the name', (
+    tester,
+  ) async {
+    debugBgeWebSemanticsOverride = true;
+    addTearDown(() => debugBgeWebSemanticsOverride = null);
+    final semantics = tester.ensureSemantics();
+    await pumpApp(tester, recoveredServers: [_server('Game Night')]);
+
+    final i18n = ShellLocalizations.of(
+      tester.element(find.byType(AlertDialog)),
+    );
+    final roles = <SemanticsData>[];
+    void walk(SemanticsNode node) {
+      final data = node.getSemanticsData();
+      if (data.role == SemanticsRole.alertDialog) roles.add(data);
+      node.visitChildren((child) {
+        walk(child);
+        return true;
+      });
+    }
+
+    tester.binding.rootPipelineOwner.visitChildren((owner) {
+      final root = owner.semanticsOwner?.rootSemanticsNode;
+      if (root != null) walk(root);
+    });
+    expect(roles, hasLength(1), reason: 'one alertDialog role node');
+    expect(roles.single.flagsCollection.namesRoute, isTrue);
+    expect(roles.single.label, i18n.shellDatabaseRecoveredTitle);
     semantics.dispose();
   });
 

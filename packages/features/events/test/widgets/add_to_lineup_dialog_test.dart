@@ -130,6 +130,7 @@ void main() {
     await open(tester);
 
     expect(inDialog(find.text('Add Catan to the lineup')), findsOneWidget);
+    routeNameNode(tester, 'Add Catan to the lineup');
     expect(find.byType(RadioListTile<NominationScope>), findsNothing);
     expect(scope(null), findsNothing);
     // Primary unless the host says otherwise, with no minutes to give.

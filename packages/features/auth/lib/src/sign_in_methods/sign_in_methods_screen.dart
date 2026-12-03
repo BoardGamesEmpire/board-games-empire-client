@@ -217,17 +217,18 @@ class _SignInMethodsScreenState extends State<SignInMethodsScreen> {
     // A provider the server no longer offers has no name to give, and can't
     // be linked again, so its confirm says that instead (#582).
     final removed = row.label is RemovedProviderLabel;
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final title = removed
+        ? l10n.signInMethodsUnlinkRemovedConfirmTitle
+        : l10n.signInMethodsUnlinkConfirmTitle(name);
+    final confirmed = await showBgeDialog<bool>(
+      context,
+      semanticLabel: title,
       builder: (dialogContext) => AlertDialog(
         // A provider's name has no length limit, and is in both the title
         // and the body.
         scrollable: true,
-        title: Text(
-          removed
-              ? l10n.signInMethodsUnlinkRemovedConfirmTitle
-              : l10n.signInMethodsUnlinkConfirmTitle(name),
-        ),
+        semanticLabel: title,
+        title: Text(title),
         content: Text(
           removed
               ? l10n.signInMethodsUnlinkRemovedConfirmBody

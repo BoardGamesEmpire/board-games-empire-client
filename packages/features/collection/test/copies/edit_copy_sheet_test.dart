@@ -155,6 +155,22 @@ void main() {
     }
   });
 
+  // A screen reader says the route's name as the sheet opens. Material's
+  // sheet left it empty on iOS and macOS (#762).
+  testWidgets("the sheet's route is named by its heading", (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+
+    expect(
+      routeNameNode(
+        tester,
+        'Edit your copy of Wingspan',
+      ).flagsCollection.scopesRoute,
+      isTrue,
+    );
+    semantics.dispose();
+  }, variant: TargetPlatformVariant.all());
+
   testWidgets('that changes nothing sends nothing, closes and says nothing', (
     tester,
   ) async {

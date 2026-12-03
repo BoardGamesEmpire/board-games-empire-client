@@ -235,10 +235,13 @@ class _InboxRow extends StatelessWidget {
     // Read before the dialog opens: a reload meanwhile can take this row,
     // and its context, off the screen.
     final bloc = context.read<InviteInboxBloc>();
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final title = l10n.inviteInboxDeclineConfirmTitle;
+    final confirmed = await showBgeDialog<bool>(
+      context,
+      semanticLabel: title,
       builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.inviteInboxDeclineConfirmTitle),
+        semanticLabel: title,
+        title: Text(title),
         content: Text(l10n.inviteInboxDeclineConfirmBody),
         actions: [
           TextButton(

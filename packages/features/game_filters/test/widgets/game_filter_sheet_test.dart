@@ -523,7 +523,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(GameFilterKeys.sheet), findsNothing);
     expect(find.text('from 4'), findsOneWidget);
   });
 
@@ -533,7 +533,7 @@ void main() {
       "says why a range was dropped on the opener's messenger", (tester) async {
     await openFilterSheet(tester, nested: true);
 
-    final sheet = tester.element(find.byType(BottomSheet));
+    final sheet = tester.element(find.byKey(GameFilterKeys.sheet));
     final opener = tester.element(find.byKey(openSheetKey));
     expect(
       Navigator.of(sheet),
@@ -551,7 +551,7 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(GameFilterKeys.sheet), findsNothing);
     expect(
       find.descendant(
         of: find.byType(SnackBar),

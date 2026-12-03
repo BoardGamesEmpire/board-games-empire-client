@@ -58,7 +58,8 @@ void main() {
             '  radii      -> BgeTokens.of(context).radiusMd\n'
             '  type       -> Theme.of(context).textTheme.<role>\n'
             '  widths     -> BgeTokens.of(context).contentMaxWidth\n'
-            '  sheets     -> showModalBottomSheet(useRootNavigator: true, …)\n'
+            '  dialogs    -> showBgeDialog(…)\n'
+            '  sheets     -> showBgePopup(…)\n'
             '  snack bars -> messenger.replaceSnackBar(message)\n\n'
             'If one is genuinely correct, add it to _allowlist in\n'
             'test/design_system_enforcement_test.dart WITH A REASON.\n',
@@ -104,18 +105,14 @@ void main() {
         'backgroundColor: Colors.transparent': 'color',
         // type — both shapes, including the one that never says TextStyle
         "TextStyle(fontFamily: 'monospace', fontSize: 12)": 'type',
+        // A string's text is blanked before matching, but its quote stays.
+        "TextStyle(fontFamily: 'monospace')": 'type',
         'textTheme.bodySmall?.copyWith(fontSize: 12)': 'type',
         'TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12)':
             'type',
         // radius / width
         'BorderRadius.circular(12)': 'radius',
         'BoxConstraints(maxWidth: 480)': 'width',
-        // A sheet on the nearest navigator opens beside the navigation
-        // shell's bar or rail, which stay live under it (#414).
-        'showModalBottomSheet(context: context, builder: build)': 'root-modal',
-        'showModalBottomSheet<void>(context: context, '
-                'useRootNavigator: false, builder: (_) => f(x))':
-            'root-modal',
         // snackbar — bare, dotted and cascaded calls all queue, and so does
         // a tear-off once it is called
         'messenger.showSnackBar(SnackBar(content: Text(m)))': 'snackbar',
@@ -148,6 +145,49 @@ void main() {
         // The shared extended FAB carries the ring (#760).
         'FloatingActionButton.extended(onPressed: f, label: Text(l))':
             'raw-extended-fab',
+        // A raw dialog or sheet is unnamed on some platform, and ignores
+        // reduced motion; both go through the shared openers (#762).
+        'showDialog<bool>(context: c, builder: b)': 'raw-dialog',
+        'showModalBottomSheet(context: c, builder: b)': 'raw-modal-sheet',
+        // Neither a type argument nor the root-navigator flag excuses one.
+        'showModalBottomSheet<void>(builder: (_) => f(x), '
+                'useRootNavigator: true)':
+            'raw-modal-sheet',
+        // A type argument that nests another ends at its own `>>`.
+        'showModalBottomSheet<Set<String>>(context: c, builder: b)':
+            'raw-modal-sheet',
+        'showDialog<Map<String, int>>(context: c, builder: b)': 'raw-dialog',
+        // A record or function type has parentheses of its own.
+        'showDialog<({bool keep})>(context: c, builder: b)': 'raw-dialog',
+        'showDialog<void Function()>(context: c, builder: b)': 'raw-dialog',
+        'showModalBottomSheet<(int, String)>(context: c, builder: b)':
+            'raw-modal-sheet',
+        // Every raw dialog opener, not only `showDialog`.
+        'showAdaptiveDialog<bool>(context: c, builder: b)': 'raw-dialog',
+        'showGeneralDialog(context: c, pageBuilder: p)': 'raw-dialog',
+        'showCupertinoDialog<void>(context: c, builder: b)': 'raw-dialog',
+        // A tear-off opens one as surely once it is called.
+        'final open = showDialog;': 'raw-dialog',
+        'final open = showModalBottomSheet;': 'raw-modal-sheet',
+        'future.then((_) => open(showDialog))': 'raw-dialog',
+        // A directive hides only its own names, not the call after it.
+        "import 'm.dart' hide showDialog;\nfinal open = showDialog;":
+            'raw-dialog',
+        // An `AlertDialog` names its own route natively, so it passes the
+        // same `semanticLabel` as `showBgeDialog` does (#762).
+        'AlertDialog(title: t, actions: a)': 'alert-without-label',
+        'AlertDialog.adaptive(title: t)': 'alert-without-label',
+        // A `semanticLabel` nested in an argument is not the dialog's own.
+        'AlertDialog(title: t, content: f(semanticLabel: l))':
+            'alert-without-label',
+        'AlertDialog(actions: [B(semanticLabel: l)], title: t)':
+            'alert-without-label',
+        // Nor is one inside a string.
+        "AlertDialog(title: Text('semanticLabel: x'))": 'alert-without-label',
+        // A literal null is no label at all.
+        'AlertDialog(title: t, semanticLabel: null)': 'alert-without-label',
+        'AlertDialog(\n  semanticLabel:\n    null,\n  title: t,\n)':
+            'alert-without-label',
       };
 
       const shouldNotFire = <String>[
@@ -177,8 +217,6 @@ void main() {
         // The one sanctioned type override: a token reference, not a literal.
         'copyWith(fontFamily: BgeTypography.monospaceFamily)',
         'TextStyle(fontSize: size, height: height)',
-        // The flag after a builder whose nested call ends in a `)`.
-        'showModalBottomSheet(builder: (_) => f(x), useRootNavigator: true)',
         // The helper, and the call that only clears. A commented-out raw call
         // is not a call.
         'messenger.replaceSnackBar(message)',
@@ -201,6 +239,28 @@ void main() {
         // A `//` in a string starts no comment, so the string's line keeps
         // the bracket that closes `Text`.
         '$_urlTileOpen      onFocusChange: row.onFocusChange,\n$_urlTileClose',
+        // The shared openers, and a doc line that names the raw ones. A
+        // comment is not a call.
+        'showBgeDialog(context, semanticLabel: l, builder: b)',
+        'showBgePopup(context, semanticLabel: l, builder: b)',
+        '/// [showDialog] opens one, and leaves the route current',
+        '// showModalBottomSheet(context: c, builder: b)',
+        // A dialog that passes its own `semanticLabel`, first or last, after
+        // an argument that spans lines and nests a call.
+        'AlertDialog(semanticLabel: l, title: t)',
+        'AlertDialog.adaptive(title: t, semanticLabel: l)',
+        'AlertDialog(\n  content: f(\n    a,\n  ),\n  semanticLabel: l,\n)',
+        // Names that only contain a dialog's.
+        'AlertDialogTheme(data: d, child: c)',
+        // A string holds text, not calls, whatever the text says.
+        "final example = 'showDialog(context: c, builder: b)';",
+        "Text('Opened with showModalBottomSheet(context: c)')",
+        'Text("Never call showSnackBar(bar)")',
+        "Text('''AlertDialog(title: t)''')",
+        "Text('ListTile(title: t, onTap: f)')",
+        // A directive names a call without making one.
+        "import 'm.dart'\n    hide showDialog, showModalBottomSheet;",
+        "export 'src/messenger.dart' hide showSnackBar;",
       ];
 
       shouldFire.forEach((source, ruleId) {
@@ -220,6 +280,25 @@ void main() {
             _scanSource(source).map((v) => v.rule.id),
             isEmpty,
             reason: '"$source" is the sanctioned form and must be legal',
+          );
+        });
+      }
+
+      // The shared opener builds on the raw route functions, and the alert
+      // it opens is the caller's, so these rules end at `packages/ui`.
+      for (final source in [
+        'showDialog<T>(context: c, builder: b)',
+        'showModalBottomSheet(context: c, builder: b)',
+        'AlertDialog(title: t)',
+      ]) {
+        test('allows $source inside packages/ui', () {
+          expect(
+            _scanSource(
+              source,
+              path: 'packages/ui/widgets/lib/src/popups/bge_dialog.dart',
+            ).map((v) => v.rule.id),
+            isEmpty,
+            reason: 'the shared popups wrap "$source" themselves',
           );
         });
       }
@@ -395,13 +474,6 @@ final List<_Rule> _rules = [
     RegExp(r'''\bfontSize:\s*\d|\bfontFamily:\s*['"]'''),
     'literal type (font size or family)',
   ),
-  // Reached only via `_scanRootModals`: the flag is an argument anywhere in
-  // a call whose builder nests calls of its own.
-  const _Rule(
-    'root-modal',
-    null,
-    'bottom sheet off the root navigator (pass useRootNavigator: true)',
-  ),
   // Queued bars replay stale outcomes, so every bar goes through
   // `replaceSnackBar`. The pattern catches bare, dotted and cascaded calls,
   // and a tear-off, which queues as surely once it is called.
@@ -425,11 +497,54 @@ final List<_Rule> _rules = [
     RegExp(r'\bFloatingActionButton\.extended\s*\('),
     'raw extended FAB, which has no focus ring (use BgeExtendedFab, #760)',
   ),
+  // Outside `packages/ui` only. `showBgeDialog` names the route for a screen
+  // reader and follows reduced motion; a raw opener, `showDialog` or one of
+  // its kin, leaves the web's dialog unnamed and fades in full. The name is
+  // enough, as for `showSnackBar`: a call, whatever its type argument holds,
+  // and a tear-off, which opens one as surely once it is called.
+  _Rule(
+    'raw-dialog',
+    RegExp(
+      r'\b(?:showDialog|showAdaptiveDialog|showGeneralDialog|'
+      r'showCupertinoDialog)\b',
+    ),
+    'raw dialog opener, which leaves the dialog unnamed on the web and '
+        'ignores reduced motion (use showBgeDialog, #762)',
+  ),
+  // Outside `packages/ui` only. A raw sheet has two faults: its route is
+  // unnamed on iOS and macOS, and under the shell it can open on the nearest
+  // navigator, inside the page area, so the navigation bar or rail beside it
+  // stays live, tappable and read out while the sheet is up (#414).
+  // `showBgePopup` has both right: it names the route and goes on the root
+  // navigator. As for `raw-dialog`, the name is enough.
+  _Rule(
+    'raw-modal-sheet',
+    RegExp(r'\bshowModalBottomSheet\b'),
+    'raw showModalBottomSheet, whose route is unnamed on iOS and macOS (use '
+        'showBgePopup, #762)',
+  ),
+  // Outside `packages/ui` only, reached only via `_scanAlertsWithoutLabel`.
+  // An `AlertDialog` names its own route natively, "Alert" on Android or its
+  // title on macOS, so `showBgeDialog`'s label reaches a screen reader only
+  // through the `AlertDialog`'s own `semanticLabel`. Whether it passes one is
+  // an argument anywhere in a call whose children nest calls of their own.
+  const _Rule(
+    'alert-without-label',
+    null,
+    'AlertDialog without semanticLabel, which leaves its route named "Alert" '
+        'or by its title natively (pass the same label as showBgeDialog, #762)',
+  ),
 ];
 
 /// Rules that hold outside `packages/ui` only. The shared widgets there are
 /// built from the raw controls these rules flag.
-const Set<String> _outsideUiRules = {'tile-without-ring', 'raw-extended-fab'};
+const Set<String> _outsideUiRules = {
+  'tile-without-ring',
+  'raw-extended-fab',
+  'raw-dialog',
+  'raw-modal-sheet',
+  'alert-without-label',
+};
 
 class _Violation {
   _Violation(this.file, this.line, this.rule, this.text);
@@ -671,25 +786,28 @@ int _stringEnd(String source, int start) {
   return source.length;
 }
 
-/// Finds bottom sheets opened off the root navigator (#414).
+/// Finds alerts that don't pass their own `semanticLabel` (#762).
 ///
-/// Every signed-in page sits in the navigation shell's nested navigator, so
-/// a sheet on the nearest navigator opens in the page area alone, and the
-/// bar or rail beside it stays live, tappable and read out, while the sheet
-/// is up. `showDialog` and `showBgePopup` go on the root navigator by
-/// default; `showModalBottomSheet` has to be told.
-List<_Violation> _scanRootModals(String source) {
+/// A bare `AlertDialog` names its route natively, as "Alert" on Android or by
+/// its title on macOS, so the name a screen reader gets is the one on the
+/// `AlertDialog` itself, equal to `showBgeDialog`'s. The check is only that
+/// the alert passes a `semanticLabel` of its own that is not a literal
+/// `null`, which is the same as passing none: one nested in an argument,
+/// such as a child's, names that child.
+List<_Violation> _scanAlertsWithoutLabel(String source) {
   final found = <_Violation>[];
-  final rule = _rules.firstWhere((r) => r.id == 'root-modal');
-  final opener = RegExp(r'\bshowModalBottomSheet\s*(?:<[^(]*>)?\s*\(');
-  final onRoot = RegExp(r'^\s*useRootNavigator\s*:\s*true\s*$');
+  final rule = _rules.firstWhere((r) => r.id == 'alert-without-label');
+  final opener = RegExp(r'\bAlertDialog(?:\.adaptive)?\s*\(');
+  final label = RegExp(r'^\s*semanticLabel\s*:\s*([\s\S]*)$');
 
   for (final m in opener.allMatches(source)) {
     final end = _closingParen(source, m.end - 1);
     if (end == -1) continue;
-    if (_topLevelArgs(source.substring(m.end, end)).any(onRoot.hasMatch)) {
-      continue;
-    }
+    final labels = [
+      for (final arg in _topLevelArgs(source.substring(m.end, end)))
+        ?label.firstMatch(arg)?.group(1)!.trim(),
+    ];
+    if (labels.any((value) => value != 'null')) continue;
     final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
     found.add(_Violation('', line, rule, m.group(0)!));
   }
@@ -765,12 +883,18 @@ List<_Violation> _scanSource(
   // own documentation gets switched off. Done by blanking the comment rather
   // than deleting the line, so line numbers survive.
   final stripped = _stripLineComments(source);
+  // A rule finds a call by its name, which a string can hold as text:
+  // `Text('Use showDialog(…)')` opens nothing. No rule reads a string's text,
+  // only its opening quote (`fontFamily: '…'`), so every rule gets the source
+  // with every string emptied. A directive's `show` and `hide` lists name a
+  // call without making one, so directives go too.
+  final calls = _blankDirectives(_blankStrings(stripped));
 
   final found = <_Violation>[
     for (final v in [
-      ..._scanDimensionalConstructors(stripped),
-      ..._scanRootModals(stripped),
-      ..._scanTilesWithoutRing(stripped),
+      ..._scanDimensionalConstructors(calls),
+      ..._scanAlertsWithoutLabel(calls),
+      ..._scanTilesWithoutRing(calls),
     ])
       if (!skipped.contains(v.rule.id)) v,
   ];
@@ -778,9 +902,8 @@ List<_Violation> _scanSource(
     if (skipped.contains(rule.id)) continue;
     final pattern = rule.pattern;
     if (pattern == null) continue;
-    for (final match in pattern.allMatches(stripped)) {
-      final line =
-          '\n'.allMatches(stripped.substring(0, match.start)).length + 1;
+    for (final match in pattern.allMatches(calls)) {
+      final line = '\n'.allMatches(calls.substring(0, match.start)).length + 1;
       found.add(_Violation('', line, rule, match.group(0)!));
     }
   }
@@ -811,6 +934,47 @@ String _stripLineComments(String source) {
   }
   return out.toString();
 }
+
+/// [source] with the text of each string literal blanked to spaces.
+///
+/// The quotes stay, so a string is still a string to [_stringEnd], and so do
+/// newlines, so line numbers survive. A string's `$` interpolations go with
+/// its text: a call is never written inside one.
+String _blankStrings(String source) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < source.length) {
+    final string = _stringEnd(source, i);
+    if (string == -1) {
+      out.write(source[i]);
+      i++;
+      continue;
+    }
+    // An unclosed literal ends at its line's end with no closing quote.
+    final quote = source.startsWith(source[i] * 3, i) ? 3 : 1;
+    final body = i + quote;
+    final closed =
+        string - quote >= body &&
+        source.startsWith(source[i] * quote, string - quote);
+    final close = closed ? string - quote : string;
+    out
+      ..write(source.substring(i, body))
+      ..write(source.substring(body, close).replaceAll(RegExp(r'[^\n]'), ' '))
+      ..write(source.substring(close, string));
+    i = string;
+  }
+  return out.toString();
+}
+
+/// [source] with each import and export directive blanked to spaces.
+///
+/// `hide showDialog` keeps a raw opener out of a file; it opens nothing. The
+/// newlines stay, so line numbers survive. Run it after [_blankStrings]: a
+/// blanked URI holds no `;` to end a directive early.
+String _blankDirectives(String source) => source.replaceAllMapped(
+  RegExp(r'''^[ \t]*(?:import|export)\s+['"][^;]*;''', multiLine: true),
+  (m) => m.group(0)!.replaceAll(RegExp(r'[^\n]'), ' '),
+);
 
 /// Walks up from the test's working directory to the pub workspace root.
 String _workspaceRoot() {

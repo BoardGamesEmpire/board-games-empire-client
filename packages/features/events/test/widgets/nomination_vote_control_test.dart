@@ -908,8 +908,8 @@ void main() {
       expect(outcome(), findsNothing);
     });
 
-    testWidgets('the note dialog is named by its title, as iOS and macOS '
-        'need (#762)', (tester) async {
+    testWidgets('the note dialog is named by its title, once, on every '
+        'platform (#762)', (tester) async {
       nominationsAnswer = (_) => [
         _nomination('n-1', votes: [_vote('att-me', VoteType.forGame)]),
       ];
@@ -919,8 +919,7 @@ void main() {
       await animate(tester);
 
       final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
-      expect(dialog.semanticLabel, isNotNull);
-      expect(dialog.semanticLabel, (dialog.title! as Text).data);
+      routeNameNode(tester, (dialog.title! as Text).data!);
     });
   });
 

@@ -26,14 +26,13 @@ Future<void> showEditCollectionEntrySheet(
   BuildContext context, {
   required CollectionEntryBloc bloc,
 }) async {
-  if (bloc.state.item == null) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    // Over the navigation shell's bar or rail too, not only the page (#414).
-    useRootNavigator: true,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
+  final item = bloc.state.item;
+  if (item == null) return;
+  await showBgePopup<void>(
+    context,
+    semanticLabel: GameCollectionLocalizations.of(
+      context,
+    ).editCollectionTitle(item.title),
     builder: (_) => BlocProvider<CollectionEntryBloc>.value(
       value: bloc,
       child: const _EditCollectionEntrySheet(),
@@ -202,8 +201,13 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
         ),
         child: SingleChildScrollView(
           key: EditCollectionEntrySheet.sheetKey,
+          // As a dialog it has no drag handle above the heading, so it makes
+          // the room itself (#762).
           padding: EdgeInsets.only(
             left: tokens.spaceMd,
+            top: BgePopupForm.maybeOf(context) == BgePopupForm.dialog
+                ? tokens.spaceMd
+                : 0,
             right: tokens.spaceMd,
             bottom: tokens.spaceLg,
           ),

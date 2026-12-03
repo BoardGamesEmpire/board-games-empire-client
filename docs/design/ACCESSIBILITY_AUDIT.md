@@ -583,8 +583,9 @@ The same flows as the keyboard tests, plus the screens they don't reach:
 - On macOS, use VO+arrow to move and VO+Space to activate. Run the flows
   with the keyboard alone too.
 - The drawer is named "Navigation menu" on iOS and macOS as elsewhere. The
-  filter sheet and `AlertDialog` routes are unnamed there today
-  (#762). Check that each is read as something.
+  filter sheet and every dialog are named on every platform (#762): the
+  sheet by its heading, a dialog by its title. Check that each is read by
+  that name as it opens.
 - Check the focus hand-offs from #479 and #478, from #684 and #685, from
   #715, and from #516 (below).
 
@@ -967,7 +968,6 @@ can express what the finding wants, that check is in the suite, skipped with
 |---|---|---|
 | #761 | Drawer entries and the date and time pickers show focus as a fill only, 1.14 to 1.40:1. No fill passes on a drawer entry (the decision is back with #414), the day grid has none, and the time dial never reports focus | `packages/ui/tokens/test/accessibility/bge_button_focus_ring_test.dart`, for the drawer entry |
 | #909 | A focused *selected* bar or rail destination is under 3:1: the fill paints over its indicator, and no colour stands clear of that and carries both icons | `packages/ui/tokens/test/accessibility/bge_button_focus_ring_test.dart` for the bar, and `packages/app_shell/test/navigation/navigation_shell_test.dart` for the rail |
-| #762 | The filter sheet and every `AlertDialog` without `semanticLabel` have no accessible name on iOS and macOS | `packages/features/catalog/test/widgets/game_search_screen_test.dart`, for the sheet |
 | #763 | Drawer entries read "Tab n of m" though the drawer is a launcher | `packages/app_shell/test/screens/home_screen_test.dart` |
 | #764 | `TextButton()`, `OutlinedButton()` and `ElevatedButton()` clip their content to their shape once the ring's builder is set, so a label that wraps at 2.0 text loses glyph pixels at the curved ends | `packages/ui/tokens/test/accessibility/bge_button_focus_ring_test.dart` |
 | #765 | Shift+Tab from the top of a lazily built list wraps to the last child still built, not the list's end: focus can't reach a child the list hasn't built | `packages/ui/widgets/test/layout/bge_page_test.dart` |
@@ -1044,6 +1044,15 @@ Fixed after the run, so no longer in the findings table:
   `primary` on it holds 4.88:1. A token test asserts it in all four themes
   (`bge_theme_test.dart`), and the audit call on `ready, scrolled to the end`
   in `collection_entry_screen_test.dart` is no longer skipped.
+- #762, fixed 2026-12-01: the filter sheet and every `AlertDialog` had no
+  accessible name on iOS and macOS. The sheet now opens through
+  `showBgePopup` and every dialog through `showBgeDialog`, and each names
+  its route on every platform: the sheet by its heading, a dialog by its
+  title. On the web the dialog element carries the name, and an alert's
+  own node inside it keeps the name too, so it may be read twice. Widget
+  tests show that through `debugBgeWebSemanticsOverride`; no browser has
+  checked it yet (#482, #641). The sheet's check in
+  `game_search_screen_test.dart` is no longer skipped.
 
 Two failures the guidelines report are not defects, and §3 describes both: a
 disabled control's dimmed label, and a control clipped by the viewport's top

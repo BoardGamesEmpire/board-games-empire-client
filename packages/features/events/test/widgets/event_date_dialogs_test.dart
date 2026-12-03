@@ -119,6 +119,7 @@ void main() {
         (context) => showAddDateDialog(context, now: () => now),
       );
       expect(find.text('Add a date'), findsOneWidget);
+      routeNameNode(tester, 'Add a date');
 
       await submit(tester);
       expect(find.text('Pick when it starts.'), findsOneWidget);
@@ -233,6 +234,7 @@ void main() {
         (context) => showEditDateDialog(context, opening, now: () => now),
       );
       expect(find.text('Edit Opening night'), findsOneWidget);
+      routeNameNode(tester, 'Edit Opening night');
       expect(find.text('Opening night'), findsOneWidget);
       expect(find.text('The back room'), findsOneWidget);
       // The form holds the times in local time, and the date in UTC: the
@@ -494,6 +496,7 @@ void main() {
       final popped = await openCancel(tester, removing: true);
 
       expect(find.text('Remove Opening night?'), findsOneWidget);
+      routeNameNode(tester, 'Remove Opening night?');
       expect(
         find.text(
           "It's cancelled first, so everyone who answered is told, then "
@@ -537,6 +540,7 @@ void main() {
     ) async {
       var popped = await openConfirm(tester);
       expect(find.text('Confirm Opening night?'), findsOneWidget);
+      routeNameNode(tester, 'Confirm Opening night?');
       expect(find.text(body), findsOneWidget);
       expect(find.text('Confirm'), findsOneWidget);
       await submit(tester);
@@ -645,6 +649,7 @@ void main() {
         (context) => dialog.show(context, 'Opening night'),
       );
       expect(find.text(dialog.title), findsOneWidget, reason: action);
+      routeNameNode(tester, dialog.title);
       expect(find.text(dialog.body), findsOneWidget, reason: action);
       expect(find.text(action), findsOneWidget, reason: action);
       await submit(tester);

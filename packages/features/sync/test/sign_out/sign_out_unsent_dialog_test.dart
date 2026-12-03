@@ -168,6 +168,7 @@ void main() {
           canReview: canReview,
         );
 
+        routeNameNode(tester, 'Sign out with unsent changes?');
         expect(
           review,
           offered ? findsOneWidget : findsNothing,

@@ -11,12 +11,12 @@ import 'package:models/domain.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// Opens every control a list of games can be narrowed by, in a modal bottom
-/// sheet (#474).
+/// Opens every control a list of games can be narrowed by, in a pop-up
+/// (#474).
 ///
-/// The same sheet at every width, scroll-controlled and inside the safe
-/// area; Material 3 caps its width at 640dp, so a wide window doesn't
-/// stretch it. [options] says which sections it offers: always the content
+/// A [showBgePopup]: a bottom sheet in a compact window and a dialog from
+/// `medium` up, named by its heading to a screen reader on every platform
+/// (#762). [options] says which sections it offers: always the content
 /// types and platform types it names and the three ranges; with
 /// [GameFilterOptions.medium], a Medium section after Platform; with
 /// [GameFilterOptions.missingBaseGame], a switch, last, keeping only the
@@ -76,13 +76,9 @@ Future<void> showGameFilterSheet(
     pending.add(message);
   }
 
-  return showModalBottomSheet<void>(
-    context: context,
-    // Over the navigation shell's bar or rail too, not only the page (#414).
-    useRootNavigator: true,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
+  return showBgePopup<void>(
+    context,
+    semanticLabel: GameFiltersLocalizations.of(context).gameFiltersTitle,
     builder: (_) => _GameFilterSheet(
       initial: initial,
       onChanged: onChanged,
@@ -320,13 +316,17 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
     // above the keyboard, which the sheet itself doesn't make room for, so
     // the field being typed in stays in view. Not a lazy list: every control
     // stays built while the sheet is open, so what a field holds, and why it
-    // can't be sent, outlive scrolling it out of view.
+    // can't be sent, outlive scrolling it out of view. As a dialog it has
+    // no drag handle above the heading, so it makes the room itself (#762).
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
         key: GameFilterKeys.sheet,
         padding: EdgeInsets.only(
           left: tokens.spaceMd,
+          top: BgePopupForm.maybeOf(context) == BgePopupForm.dialog
+              ? tokens.spaceMd
+              : 0,
           right: tokens.spaceMd,
           bottom: tokens.spaceLg,
         ),

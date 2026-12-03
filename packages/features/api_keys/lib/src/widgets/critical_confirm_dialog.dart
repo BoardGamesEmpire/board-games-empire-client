@@ -1,6 +1,7 @@
 import 'package:api_keys/l10n/api_keys_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:models/domain.dart';
+import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// Asks before an API key is given the Critical permissions [critical]
@@ -18,8 +19,9 @@ Future<bool> showCriticalConfirm(
   BuildContext context,
   List<GrantablePermission> critical,
 ) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
+  final confirmed = await showBgeDialog<bool>(
+    context,
+    semanticLabel: ApiKeysLocalizations.of(context).apiKeyCriticalConfirmTitle,
     builder: (_) => CriticalConfirmDialog(critical: critical),
   );
   return confirmed ?? false;
@@ -43,6 +45,7 @@ class CriticalConfirmDialog extends StatelessWidget {
     return AlertDialog(
       // A long list, or a short one at 200% text, runs past a phone's height.
       scrollable: true,
+      semanticLabel: l10n.apiKeyCriticalConfirmTitle,
       title: Text(l10n.apiKeyCriticalConfirmTitle),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

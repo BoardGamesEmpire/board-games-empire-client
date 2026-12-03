@@ -316,6 +316,7 @@ void main() {
 
     await tester.tap(find.byKey(InviteInboxScreen.declineKey('i_1')));
     await tester.pumpAndSettle();
+    routeNameNode(tester, 'Decline this invite?');
     expect(remote.calls.where((c) => c.startsWith('decline')), isEmpty);
 
     await tester.tap(find.byKey(InviteInboxScreen.declineConfirmKey));

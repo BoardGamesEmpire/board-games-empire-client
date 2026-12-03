@@ -185,11 +185,11 @@ without a tokenized harness.
   between that tab and the rows' tab moves nothing the two share, such as
   the tab bar.
 - Dialogs take `contentMaxWidth` too, from the theme. `BgeTheme` caps every
-  dialog at the reading measure, so a `showDialog` call site sets no width of
-  its own. A dialog is a title, a sentence or two and its buttons: prose, so the
-  prose decides. Left to Flutter, a dialog may grow to the window minus 40dp
-  insets, up to 2480 on a 2560 monitor. Bottom sheets keep Flutter's own 640
-  cap. The cap reaches Flutter's pickers too. The date and time pickers
+  dialog at the reading measure, so a `showBgeDialog` call site sets no width
+  of its own. A dialog is a title, a sentence or two and its buttons: prose,
+  so the prose decides. Left to Flutter, a dialog may grow to the window minus
+  40dp insets, up to 2480 on a 2560 monitor. Bottom sheets keep Flutter's own
+  640 cap. The cap reaches Flutter's pickers too. The date and time pickers
   narrow and stay dialogs: in a landscape window the date picker goes from 496
   to 480 and the time picker from 572, and neither overflows. The calendar form
   of `showDateRangePicker` is the exception. Flutter builds it as a plain
@@ -198,7 +198,13 @@ without a tokenized harness.
   picker into a full-height 480 strip. A range picker lifts the cap in its
   `builder`, by wrapping the child in a `DialogTheme` whose constraints are
   `const BoxConstraints()`. The app has no picker yet, so check the first one
-  against this.
+  against this. An alert opens through `showBgeDialog`, never a raw
+  `showDialog`, and its `AlertDialog` passes the same `semanticLabel` as the
+  call: the title it shows, worked out once as it opens. That names it to a
+  screen reader on every platform, once natively. On the web the
+  `alertdialog` element carries the name, and the alert's own node inside it
+  keeps it too, so a browser may read it twice; none has checked yet (#482).
+  It doesn't fade under reduced motion (#762, #1096).
 - `breakpointMedium` (600) / `breakpointExpanded` (840).
 
 **Measures are caps; breakpoints are thresholds.** A cap is already adaptive —
@@ -262,6 +268,7 @@ Use these. They exist because the hand-rolled versions drifted.
 | `foldNested` (with `BgeFoldedRow`, `BgeOpenRows` and `BgeFoldedHandoffs`) | nothing: each list screen would have decided for itself which nested rows to lay out, and how (#1048) | Pure layout of top-level games and the games nested under them: a folded base game is its `BgeTopRow` alone, which carries its nested games for its `BgeFocusHandoff.folded`; an open one adds a `BgeNestedRow` for each of up to `BgeNestedRowsBox.inlineLimit` nested games, or one `BgeNestedBox` for more. Every base game starts folded, and any number can be open at once. `BgeOpenRows`, which the screen's `State` owns, holds the open set by base game id, so it survives new pages and a sync, and not a switch to thumbnails or a restart; `open` is a live view of the set; `retain` drops a game that goes or has nothing nested left, so it comes back folded, and tells no one, so a build can call it; `foldAll` folds every game, as a switch to thumbnails does, and tells no one either. An entry's `items` are the games it draws rows for. `BgeFoldedHandoffs` is the hand-off both lists share: `topRow` wraps a top row in its `BgeFocusHandoff`; `box` makes a box that is a stop of its own, where the rows take no focus, an item under `boxIdentity`, folded behind the control wherever it isn't shown, and leaves any other box bare, as its rows' own items hand their focus on (a list whose rows can come to take focus keeps the box's state with a global key); and `isShownIn` is the scope's lookup |
 | `BgeLayoutToggle` (with `BgeRememberedLayout`) | a per-screen list/thumbnail switch and the preference behind it | One control for the choice, with its selected state announced; the choice is remembered per user, and the builder gets `null` until it has been read, so a screen holds its rows back until then rather than flash the other layout (#710) |
 | `showBgePopup` | `showModalBottomSheet` at every width, a wide strip along the bottom edge from 840dp up | A bottom sheet in the `compact` window class, a dialog from `medium` up; the form follows the window while the pop-up is open, and content that lays out differently in each reads `BgePopupForm.maybeOf(context)`. It goes on the root navigator, so its barrier covers the navigation bar or rail; a page opened from it removes it once the page has arrived, so back lands where the pop-up was opened from. A page pushed inside the navigation shell arrives beneath the pop-up, which hears of it through the shell navigator's `BgePopupCoverObserver`; the pop-up goes once the page has arrived; a pop-up opened from another takes that one's observer, so the page removes both (#707, #414, #733, #1072) |
+| `showBgeDialog` | `showDialog` with an `AlertDialog` that named its route "Alert" on Android, Linux and Windows, by its title on macOS and not at all on iOS, left the web's `alertdialog` element unnamed, and faded in full under reduced motion | Requires `semanticLabel`, the title the alert shows, and its builder's `AlertDialog` passes the same string as its own `semanticLabel`. Natively that names the route once, from a node a screen reader announces as the dialog arrives and doesn't stop on; on the web the `alertdialog` element carries the name too, since the web engine names it only from its own node, and the alert's node inside it keeps its own, so a browser may read the name twice. The label is worked out once, as it opens, so an `AlertDialog` whose title could change while it is open takes that same string rather than working out its own. Under reduced motion it opens and closes with no fade, and a change to the setting while it is open governs the close. Otherwise it is `showDialog`'s dialog: on the root navigator, so its barrier covers the navigation bar or rail, with its barrier, the theme's width cap, Tab staying inside it and its fade (#762, #1096, #414) |
 | `BgeWindowClass` | a `MediaQuery` width compared to `breakpointMedium` or `breakpointExpanded` at each call site, or read from a `LayoutBuilder`, which sees the width under the page's padding (#414) | `compact`, `medium` or `expanded` for the window the layout is in, each threshold belonging to the wider class; resolved against the theme's `BgeTokens`; rebuilds only when the width changes |
 | `NavigationShell` (with `NavDestination` and `MenuDrawer`) | each page keeping its own drawer, with the app's sections reachable only through Home's menu (#414) | The bar or rail above every signed-in page: a `NavigationBar` at `compact`, a `NavigationRail` from `medium` up, shown only with two or more destinations and the page inside one of them. The drawer lists the destinations exactly when no bar or rail does, then the menu entries, a destructive one (sign out) set apart; a pick closes the drawer and runs once it has gone, so a pushed page's transition plays in full (#643), and an entry for the page already on top only closes it. Sign out runs at once, and while the session has changes that haven't reached the server it asks first, in a dialog on the root navigator (#459). Under the drawer's header, wherever the stuck-changes page can open, a line says where the session's changes stand: all synced, how many are waiting, how many couldn't sync. Its Review is a pick like an entry's: it closes the drawer, then opens that page, or only closes the drawer when that page is already on top (#47). Its chrome is a `SelectionContainer.disabled`, so a drag across it selects no text (#625). The page area has its own `ScaffoldMessenger`, so a page's SnackBar shows in that page's `Scaffold` and moves its floating action button. On iOS the drawer's edge drag is off, to keep the back swipe. Picking a destination `go`es to it; System Back closes an open drawer first, then goes home from another destination's own screen. A modal opened over a shell page on the root navigator is closed when that page leaves (`ShellModalGuard`), and so is the drawer when its page goes by any way but a pick, such as browser Back, with focus going to the menu button the new screen shows, or staying on the page (#611) |
 | `BgeNavigationMenu` (with `BgeMenuButton`) | a page deciding for itself whether to draw a menu button or a back arrow | An inherited hook the shell puts above its pages: a `BgePage` on a route with nothing beneath it swaps its implied back arrow for a `BgeMenuButton`, the control the rail's top shows too, that opens the shell's menu, and shows no leading control while a rail carries the button. Where the browser owns Back (`browserOwnsBack`, on the web), a section's top, which the router marks with `BgeTopLevelRoute`, shows the button however it was reached, and every other page shows no leading control, since the browser's Back is its way back; a page's own `leading`, such as the feedback review's cancel, stays (#611). `BgeNavigationMenu.isSectionTop` is that test for a page's own control: the four top-level screens (Home, Collection, Games, Events) take an app-supplied `headerAction`, the notifications bell (#475), last in the app bar and shown only on a section's top, and each keeps room for it at 320dp and 2.0 text. A page does not otherwise know the shell is there; with no shell above, it behaves as before |
@@ -295,17 +302,23 @@ Use these. They exist because the hand-rolled versions drifted.
 ### Modals under the shell
 
 Every pop-up goes on the root navigator, so its barrier covers the navigation
-bar or rail rather than leaving it live. `showDialog` and `showBgePopup` do so
-already. `showModalBottomSheet` does not: pass `useRootNavigator: true` under
-the shell, or the sheet opens inside the page area, beside the bar. Three call
-sites do (#414), and the design-system enforcement test fails on one that
-doesn't.
+bar or rail rather than leaving it live. `showBgeDialog` and `showBgePopup` do
+so already. `showModalBottomSheet` does not: under the shell it opens inside
+the page area, beside the bar, unless told `useRootNavigator: true` (#414).
+Its route is unnamed on iOS and macOS too, so no feature calls it: a sheet
+opens through `showBgePopup`, and the design-system enforcement test fails a
+raw one outside `packages/ui` (#762).
 
 A `showBgePopup` pop-up is a sheet in a compact window and a dialog in a
 wider one, and it is redrawn as the other, at once and with its content's
 state and focus kept, when the window changes class while it is open (#733).
 Its entrance and exit animate in the form it has when they run: a sheet
-slides, and a dialog fades.
+slides, and a dialog fades. Under reduced motion neither form slides or
+fades, and a change to the setting while it is open governs the close. A
+sheet dragged down still follows the finger, and lands at once, open or
+closed, as it is let go (#1096). Its `semanticLabel` names it once to a
+screen reader on every platform, the web's `dialog` element included
+(#762).
 
 A shell whose pages open pop-ups needs both a `BgePopupCoverObserver` on its
 navigator, so that a page pushed there removes them (#414), and a
@@ -956,7 +969,8 @@ These are not aspirations; each is enforced somewhere.
 - **200% text scale** (`BgeTextScale.maxScaleFactor`, WCAG 1.4.4). Test new
   screens at 320dp × 2.0 — that combination is where layouts break, and it is
   the user the feature was for.
-- **Reduced motion** — resolve every duration through `BgeMotion.durationOf`.
+- **Reduced motion** — resolve every duration through `BgeMotion.durationOf`,
+  or `BgeMotion.reduceMotionOf` where a route holds the times (#1096).
   Easing comes from `BgeMotion.enter` / `.exit` / `.standard` / `.emphasized`;
   a duration alone does not describe a motion, and the same 300ms reads as
   mechanical on a linear curve and deliberate on a decelerating one.
@@ -1121,8 +1135,11 @@ legible body text on every surface role.
 - [ ] A top-level screen is a destination of the navigation shell or an entry
       of its menu, not only a button on another page, and its route wraps its
       page in `BgeTopLevelRoute` (#611)
-- [ ] A bottom sheet passes `useRootNavigator: true`, so its barrier covers
-      the bar or rail
+- [ ] A dialog opens through `showBgeDialog`, whose `AlertDialog` passes the
+      same `semanticLabel`, and a sheet or pop-up through `showBgePopup`. Both
+      go on the root navigator, over the shell's bar or rail (#414). The
+      enforcement test fails a raw `showDialog`, a raw `showModalBottomSheet`
+      or an `AlertDialog` without `semanticLabel` outside `packages/ui` (#762)
 - [ ] A list surface passes `semanticChildCount` — the count it currently
       holds, grown as pages arrive, never left null on a known list
 - [ ] A list whose rows can leave or move is a `BgeKeyedSliverList`, keyed by

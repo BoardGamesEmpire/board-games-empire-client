@@ -86,9 +86,10 @@ final class RemovalChoice extends Equatable {
 /// Resolves to what was said on the confirm button, and to null on Cancel, the
 /// barrier and the back gesture, or where another route is up already.
 ///
-/// What it says and checks follows [bloc] while it is open. The date starts at
-/// [today], or where what goes was acquired later than that, then, and is
-/// checked against [latestToday] as any date of a copy's is
+/// What it says and checks follows [bloc] while it is open, save its title:
+/// the question as it opened, which names it on every platform (#762). The
+/// date starts at [today], or where what goes was acquired later than that,
+/// then, and is checked against [latestToday] as any date of a copy's is
 /// (`GameCollectionRepository.latestToday`).
 Future<RemovalChoice?> showRemoveFromCollectionDialog<S>(
   BuildContext context, {
@@ -99,12 +100,18 @@ Future<RemovalChoice?> showRemoveFromCollectionDialog<S>(
 }) async {
   // A second press before the first one's dialog is up.
   if (anyRouteOver(context)) return null;
-  return showDialog<RemovalChoice>(
-    context: context,
+  final title = _removalTitle(
+    GameCollectionLocalizations.of(context),
+    subjectOf(bloc.state),
+  );
+  return showBgeDialog<RemovalChoice>(
+    context,
+    semanticLabel: title,
     builder: (_) => BlocSelector<StateStreamable<S>, S, RemovalSubject>(
       bloc: bloc,
       selector: subjectOf,
       builder: (_, subject) => RemoveFromCollectionDialog(
+        title: title,
         subject: subject,
         today: today,
         latestToday: latestToday,
@@ -112,6 +119,15 @@ Future<RemovalChoice?> showRemoveFromCollectionDialog<S>(
     ),
   );
 }
+
+/// What the dialog asks, as its title says it and as its route is named
+/// (#762).
+String _removalTitle(
+  GameCollectionLocalizations l10n,
+  RemovalSubject subject,
+) => subject.isCopy
+    ? l10n.removeCopyTitle
+    : l10n.removeFromCollectionTitle(subject.title);
 
 /// The dialog behind [showRemoveFromCollectionDialog].
 ///
@@ -133,6 +149,7 @@ Future<RemovalChoice?> showRemoveFromCollectionDialog<S>(
 /// room a keyboard leaves it.
 class RemoveFromCollectionDialog extends StatefulWidget {
   const RemoveFromCollectionDialog({
+    required this.title,
     required this.subject,
     required this.today,
     required this.latestToday,
@@ -145,6 +162,10 @@ class RemoveFromCollectionDialog extends StatefulWidget {
 
   /// The name of the date's group, which its fields' keys are made from.
   static const String removedOn = 'removedOn';
+
+  /// What it asks, as it shows it and is named: the question as it opened,
+  /// which stays as [subject] changes (#762).
+  final String title;
 
   final RemovalSubject subject;
 
@@ -234,16 +255,14 @@ class _RemoveFromCollectionDialogState
     final l10n = GameCollectionLocalizations.of(context);
     final subject = widget.subject;
     final takes = _takes(l10n);
+    final title = widget.title;
 
     return ReactiveForm(
       formGroup: _form,
       child: AlertDialog(
         scrollable: true,
-        title: Text(
-          subject.isCopy
-              ? l10n.removeCopyTitle
-              : l10n.removeFromCollectionTitle(subject.title),
-        ),
+        semanticLabel: title,
+        title: Text(title),
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,

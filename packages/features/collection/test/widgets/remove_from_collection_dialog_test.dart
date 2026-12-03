@@ -185,6 +185,7 @@ void main() {
       await open(tester, _game());
 
       expect(find.text('Remove Wingspan?'), findsOneWidget);
+      routeNameNode(tester, 'Remove Wingspan?');
       expect(find.text(_owned), findsOneWidget);
       expect(find.text('Keep it'), findsOneWidget);
     });
@@ -253,10 +254,34 @@ void main() {
       semantics.dispose();
     });
 
+    // showBgeDialog names the dialog on the web with the label it was given
+    // as it opened, so the alert's own label, and the title it shows, stay
+    // that question too (#762).
+    testWidgets('the question it opened with, as the game is renamed', (
+      tester,
+    ) async {
+      await open(tester, _game());
+      subject.change(
+        RemovalSubject.game(
+          title: 'Wingspan 2nd',
+          copies: 1,
+          acquired: const [],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Remove Wingspan?'), findsOneWidget);
+      expect(
+        tester.widget<AlertDialog>(find.byType(AlertDialog)).semanticLabel,
+        'Remove Wingspan?',
+      );
+    });
+
     testWidgets('that one copy of several goes, and no more', (tester) async {
       await open(tester, _copy());
 
       expect(find.text('Remove this copy?'), findsOneWidget);
+      routeNameNode(tester, 'Remove this copy?');
       expect(find.text(_onlyCopy), findsNothing);
       expect(find.textContaining('Wingspan'), findsNothing);
       expect(find.text('Keep it'), findsOneWidget);

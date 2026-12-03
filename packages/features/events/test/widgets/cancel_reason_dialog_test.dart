@@ -67,6 +67,7 @@ void main() {
   testWidgets('returns the trimmed reason', (tester) async {
     await open(tester);
     expect(find.text('Cancel it?'), findsOneWidget);
+    routeNameNode(tester, 'Cancel it?');
     expect(find.text('Everyone is told.'), findsOneWidget);
     expect(find.text('Reason (optional)'), findsOneWidget);
 

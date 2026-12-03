@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:ui/src/popups/bge_web_semantics.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// Opens [builder]'s content as a pop-up over the page: a bottom sheet in a
@@ -28,6 +29,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// so a sheet slides and a dialog fades. Only the sheet form can be dragged
 /// down to close.
 ///
+/// **Under reduced motion neither form slides or fades** (#1096), as
+/// `BgeMotion` reads the setting: as the pop-up opens, and again whenever the
+/// setting changes while it is open, so the close follows the setting it
+/// has as it runs. A sheet dragged down still follows the finger, and lands
+/// at once, open or closed, as it is let go.
+///
 /// For content authors: across a change of form the content's subtree is
 /// moved to a new parent under a [GlobalKey], so its [State]s are kept, but
 /// their [State.didChangeDependencies] runs again.
@@ -50,12 +57,21 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// One opened after, while the page is still arriving, stays over it.
 ///
 /// [semanticLabel] names the pop-up to a screen reader as it opens, as
-/// `AlertDialog.semanticLabel` does.
+/// `AlertDialog.semanticLabel` does, so a blank one is refused, as
+/// `showBgeDialog` refuses one. Natively the content's node names the
+/// route. On the web the pop-up's `dialog` element carries the name instead
+/// ([bgeWebSemantics]), since the web engine names that element only from
+/// its own node, and the content's node then names nothing, so the name is
+/// read once (#762).
 Future<T?> showBgePopup<T>(
   BuildContext context, {
   required WidgetBuilder builder,
   required String semanticLabel,
 }) {
+  assert(
+    semanticLabel.trim().isNotEmpty,
+    'semanticLabel names the pop-up to a screen reader',
+  );
   final opener = Navigator.of(context);
   final navigator = Navigator.of(context, rootNavigator: true);
   // A pop-up opened from a pop-up has the root navigator for its opener,
@@ -74,24 +90,34 @@ Future<T?> showBgePopup<T>(
   // barrier and the transition are built where the root navigator's theme
   // is, so they are given it rather than read it there.
   final tokens = BgeTokens.of(context);
+  // Read once, so the content's node and the dialog role's agree on which
+  // of them carries the name for as long as the pop-up is open.
+  final webSemantics = bgeWebSemantics;
   // A node of its own in both forms (`container`). Left to merge upwards,
   // it joins a node of `Dialog`'s in dialog form, and is then a different
   // node in each form: see `_PopupPage` for what that costs in a browser.
+  // On the web the name is the dialog role's, in `_PopupPage`, so it is
+  // read once there (#762).
   Widget named(BuildContext context) => Semantics(
     container: true,
     scopesRoute: true,
-    namesRoute: true,
+    namesRoute: !webSemantics,
     explicitChildNodes: true,
-    label: semanticLabel,
+    label: webSemantics ? null : semanticLabel,
     child: builder(context),
   );
 
   return navigator.push<T>(
     BgePopupRoute<T>._(
       builder: named,
+      semanticLabel: semanticLabel,
+      webSemantics: webSemantics,
       themes: themes,
       tokens: tokens,
       form: BgePopupForm._forWindow(context, tokens),
+      // The page reads it again from where it is drawn, and keeps the
+      // route's times in step with it (#1096).
+      reduceMotion: BgeMotion.reduceMotionOf(context),
       // Both forms' barrier colours and labels are settled here, from the
       // opener's theme and localizations, as `showModalBottomSheet` and
       // `showDialog` settle theirs. The barrier is built beside the page,
@@ -589,7 +615,10 @@ class _FormTraits {
 ///
 /// **The change of form takes no time.** A resize is not something to
 /// animate. The entrance and the exit are the ones of the form it has while
-/// they run: a sheet slides up and down, and a dialog fades.
+/// they run: a sheet slides up and down, and a dialog fades. Under reduced
+/// motion they take no time either (#1096): the route reads the setting as
+/// it opens, and its page keeps the route's times in step with it, so a
+/// change made while the pop-up is open governs its close.
 ///
 /// Everything that reads the form reads the window's width from its own
 /// place in the tree, against the opener's breakpoint ([_formIn]): the page,
@@ -602,15 +631,27 @@ class _FormTraits {
 class BgePopupRoute<T> extends PopupRoute<T> with BgeRemoveWhenCovered<T> {
   BgePopupRoute._({
     required this._builder,
+    required this._semanticLabel,
+    required this._webSemantics,
     required this._themes,
     required this._tokens,
     required this._form,
+    required this._reduceMotion,
     required this._sheetTraits,
     required this._dialogTraits,
     this.coverObserver,
   });
 
   final WidgetBuilder _builder;
+
+  /// What [showBgePopup] was given to name the pop-up with.
+  final String _semanticLabel;
+
+  /// Whether to build the semantics only the web needs ([bgeWebSemantics]),
+  /// as it was when the pop-up opened: then the dialog role's node carries
+  /// [_semanticLabel], and the content's node names nothing (#762).
+  final bool _webSemantics;
+
   final CapturedThemes _themes;
 
   /// The opener's tokens, whose breakpoint decides the form.
@@ -639,10 +680,16 @@ class BgePopupRoute<T> extends PopupRoute<T> with BgeRemoveWhenCovered<T> {
   /// on the form its page was last built in. The route's own answers follow
   /// it: [barrierColor], [barrierLabel], [transitionDuration],
   /// [reverseTransitionDuration] and [traversalEdgeBehavior] are a sheet's
-  /// while it is a sheet and a dialog's while it is a dialog.
+  /// while it is a sheet and a dialog's while it is a dialog. The two
+  /// durations are none at all under reduced motion.
   @visibleForTesting
   BgePopupForm get form => _form;
   BgePopupForm _form;
+
+  /// Whether the OS asked for reduced motion: as the opener read it, until
+  /// the page is first built, and from then on as the page last read it
+  /// where it is drawn (#1096).
+  bool _reduceMotion;
 
   /// The form for the window [context] is in, at the opener's breakpoint.
   /// [context] is rebuilt when the window's width changes.
@@ -665,16 +712,37 @@ class BgePopupRoute<T> extends PopupRoute<T> with BgeRemoveWhenCovered<T> {
   @override
   bool get barrierDismissible => true;
 
+  /// The form's, or none under reduced motion.
   @override
-  Duration get transitionDuration => _traitsOf(_form).transitionDuration;
+  Duration get transitionDuration =>
+      _reduceMotion ? Duration.zero : _traitsOf(_form).transitionDuration;
 
   @override
-  Duration get reverseTransitionDuration =>
-      _traitsOf(_form).reverseTransitionDuration;
+  Duration get reverseTransitionDuration => _reduceMotion
+      ? Duration.zero
+      : _traitsOf(_form).reverseTransitionDuration;
 
   @override
   TraversalEdgeBehavior? get traversalEdgeBehavior =>
       _traitsOf(_form).traversalEdgeBehavior;
+
+  /// Gives the controller the route's times. The exit, and an entrance not
+  /// yet started, take them. One under way keeps the time it started with.
+  void _retime() => _controller
+    ..duration = transitionDuration
+    ..reverseDuration = reverseTransitionDuration;
+
+  /// Sets the route's times to follow [reduceMotion], as the page reads it
+  /// where it is drawn: as it is first built, and again each time the
+  /// setting changes (#1096).
+  ///
+  /// Called from the page's build phase, as [_drawnAs] is. It changes only
+  /// the controller's times, which no widget is built from.
+  void _followReducedMotion(bool reduceMotion) {
+    if (reduceMotion == _reduceMotion) return;
+    _reduceMotion = reduceMotion;
+    _retime();
+  }
 
   /// The page is drawn in [form] from this frame on, under [scope], the
   /// route's focus scope.
@@ -686,10 +754,8 @@ class BgePopupRoute<T> extends PopupRoute<T> with BgeRemoveWhenCovered<T> {
     if (form == _form) return;
     _form = form;
     // The exit, and an entrance not yet started, take as long as this
-    // form's do. One under way keeps the time it started with.
-    _controller
-      ..duration = transitionDuration
-      ..reverseDuration = reverseTransitionDuration;
+    // form's do.
+    _retime();
     // What the route's scope was given when it was built, for the form it
     // had then.
     scope.traversalEdgeBehavior =
@@ -824,13 +890,18 @@ class _PopupBarrier<T> extends StatelessWidget {
 /// So the three nodes over the content stay, whichever form is drawn:
 ///
 /// 1. **The route's.** In sheet form it is named as a modal sheet's is. In
-///    dialog form it has no name, as a dialog's has none.
+///    dialog form it has no name, as a dialog's has none, and on the web it
+///    has none in either form: node 3 carries the pop-up's name there
+///    (#762).
 /// 2. **The one that keeps a click on the pop-up from reaching the
 ///    barrier.**
 /// 3. **The dialog role's**, which [Dialog] would give itself. A modal sheet
 ///    is a modal dialog to a browser too, and only the web engine reads the
 ///    role. It is a node of its own (`container`), so what [Dialog] still
-///    annotates joins it and adds none between it and the content.
+///    annotates joins it and adds none between it and the content. On the
+///    web it carries the pop-up's name, in both forms, since the engine
+///    names the `dialog` element only from this node; the content's node
+///    then names nothing (#762).
 ///
 /// The dialog form's nodes are [DialogRoute]'s, in its order. The sheet
 /// form's are [ModalBottomSheetRoute]'s with the first two the other way
@@ -882,6 +953,7 @@ class _PopupPageState<T> extends State<_PopupPage<T>> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    widget.route._followReducedMotion(BgeMotion.reduceMotionOf(context));
     _form = widget.route._formIn(context);
     // No dependency: the scope is the route's for the route's whole life,
     // and one would rebuild this page each time focus moves in it.
@@ -892,7 +964,9 @@ class _PopupPageState<T> extends State<_PopupPage<T>> {
   }
 
   /// What a modal sheet's route is called to a screen reader, as
-  /// `showModalBottomSheet` has it. The pop-up's own name is on its content.
+  /// `showModalBottomSheet` has it, natively. The pop-up's own name is on
+  /// its content. On the web the route's node names nothing, and the
+  /// pop-up's name is on the dialog role's node.
   String _sheetRouteLabel(MaterialLocalizations localizations) =>
       switch (defaultTargetPlatform) {
         TargetPlatform.iOS || TargetPlatform.macOS => '',
@@ -906,13 +980,18 @@ class _PopupPageState<T> extends State<_PopupPage<T>> {
   Widget build(BuildContext context) {
     final route = widget.route;
     final sheet = _form == BgePopupForm.sheet;
+    // Not on the web, where the dialog role's node carries the only name.
+    // There a sheet's route label would name a second, role-less element,
+    // and with an iOS or macOS browser name it with nothing, which the
+    // engine warns of (#762).
+    final namesSheetRoute = sheet && !route._webSemantics;
     final content = _PopupFormScope(form: _form, child: _content);
     return route._themes.wrap(
       Semantics(
         scopesRoute: true,
         explicitChildNodes: true,
-        namesRoute: sheet,
-        label: sheet
+        namesRoute: namesSheetRoute,
+        label: namesSheetRoute
             ? _sheetRouteLabel(MaterialLocalizations.of(context))
             : null,
         // The sheet's: its surface reaches the bottom edge.
@@ -933,6 +1012,11 @@ class _PopupPageState<T> extends State<_PopupPage<T>> {
                 child: Semantics(
                   container: true,
                   role: SemanticsRole.dialog,
+                  // On the web the pop-up's name, which the engine gives the
+                  // dialog element only from this node (#762). Natively the
+                  // content's node names the route.
+                  namesRoute: route._webSemantics ? true : null,
+                  label: route._webSemantics ? route._semanticLabel : null,
                   child: switch (_form) {
                     BgePopupForm.sheet => _PopupSheet<T>(
                       route: route,
@@ -1015,6 +1099,11 @@ class _PopupSheetState<T> extends State<_PopupSheet<T>> {
 
   /// Let go, the sheet eases the rest of the way from where it was, up or
   /// down, with no jump.
+  ///
+  /// Under reduced motion nothing is left to ease (#1096). The route's times
+  /// are none, so [BottomSheet] puts the sheet back at rest at once, and a
+  /// close's pop takes it down at once, stopping the fling [BottomSheet]
+  /// started.
   void _onDragEnd(DragEndDetails details, {required bool isClosing}) {
     final animation = widget.route.animation!;
     final released = Split(animation.value, endCurve: _curve);

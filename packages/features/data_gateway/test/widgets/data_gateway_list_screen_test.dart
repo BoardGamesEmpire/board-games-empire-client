@@ -942,6 +942,7 @@ void main() {
 
       await choose(tester, 'dg_1', DataGatewayListScreen.deleteKey);
       expect(find.text('Delete BGG?'), findsOneWidget);
+      routeNameNode(tester, 'Delete BGG?');
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();

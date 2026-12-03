@@ -1021,6 +1021,7 @@ void main() {
       await openConfirm(tester, 'h_gone');
 
       expect(find.text('Restore Old crew?'), findsOneWidget);
+      routeNameNode(tester, 'Restore Old crew?');
       expect(
         find.text('It comes back with its members. Owners: Cy, Di.'),
         findsOneWidget,

@@ -751,6 +751,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Delete CI deploy?'), findsOneWidget);
+      routeNameNode(tester, 'Delete CI deploy?');
       expect(
         find.text(
           "Programs using it stop working at once. This can't be undone.",

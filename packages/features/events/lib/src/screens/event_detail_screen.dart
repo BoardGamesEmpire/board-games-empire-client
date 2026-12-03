@@ -3006,8 +3006,10 @@ class _ActionsMenu extends StatelessWidget {
   Future<_DeleteChoice> _confirmDelete(BuildContext context) async {
     final l10n = EventsLocalizations.of(context);
     final offersCancel = writes.contains(EventStatusWrite.cancel);
-    final choice = await showDialog<_DeleteChoice>(
-      context: context,
+    final dialogTitle = l10n.eventsDeleteConfirmTitle(title);
+    final choice = await showBgeDialog<_DeleteChoice>(
+      context,
+      semanticLabel: dialogTitle,
       builder: (dialogContext) {
         void choose(_DeleteChoice choice) =>
             Navigator.of(dialogContext).pop(choice);
@@ -3017,7 +3019,8 @@ class _ActionsMenu extends StatelessWidget {
           // height. Buttons that don't fit side by side stack, each as wide
           // as its label needs, up to the dialog's width.
           scrollable: true,
-          title: Text(l10n.eventsDeleteConfirmTitle(title)),
+          semanticLabel: dialogTitle,
+          title: Text(dialogTitle),
           content: Text(l10n.eventsDeleteConfirmBody),
           actions: [
             TextButton(

@@ -1566,8 +1566,11 @@ class _MemberMenu extends StatelessWidget {
     // Read before the dialog opens: a refresh that lands meanwhile can take
     // this row, and the context it was asked from, off the screen.
     final bloc = context.read<HouseholdMemberActionsBloc>();
-    final role = await showDialog<HouseholdRole>(
-      context: context,
+    final role = await showBgeDialog<HouseholdRole>(
+      context,
+      semanticLabel: HouseholdLocalizations.of(
+        context,
+      ).householdMemberRoleDialogTitle,
       builder: (_) => _RoleDialog(roles: roles, current: member.role),
     );
     if (role == null || bloc.isClosed) return;
@@ -1624,11 +1627,13 @@ Future<bool> _confirm(
   required bool destructive,
 }) async {
   final l10n = HouseholdLocalizations.of(context);
-  final confirmed = await showDialog<bool>(
-    context: context,
+  final confirmed = await showBgeDialog<bool>(
+    context,
+    semanticLabel: title,
     builder: (dialogContext) => AlertDialog(
       // At 2.0 text the title and body can outgrow a phone's height.
       scrollable: true,
+      semanticLabel: title,
       title: Text(title),
       content: Text(body),
       actions: [
@@ -1700,6 +1705,7 @@ class _RoleDialogState extends State<_RoleDialog> {
       // Three options, each with a line on what the role may do, outgrow a
       // phone's height at 2.0 text.
       scrollable: true,
+      semanticLabel: l10n.householdMemberRoleDialogTitle,
       title: Text(l10n.householdMemberRoleDialogTitle),
       content: RadioGroup<HouseholdRole>(
         groupValue: chosen,
