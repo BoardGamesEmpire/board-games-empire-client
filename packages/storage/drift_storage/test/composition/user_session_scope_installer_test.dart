@@ -763,6 +763,20 @@ void main() {
             updatedAt: at,
           ),
         );
+    // Both are members: a game pool is stored only for one.
+    for (final userId in [_kUserId, 'user-someone-else']) {
+      await db
+          .into(db.householdMembersTable)
+          .insert(
+            HouseholdMembersTableCompanion.insert(
+              id: 'm-$userId',
+              userId: userId,
+              householdId: 'h-1',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          );
+    }
 
     // B is signed in by the time A's scope writes, as when a refresh lands
     // before A's scope finishes popping. The write is still A's.

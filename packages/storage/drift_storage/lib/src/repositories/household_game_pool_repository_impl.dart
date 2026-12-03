@@ -40,6 +40,23 @@ class HouseholdGamePoolRepositoryImpl
   ) async {
     checkNotDisposed();
     await _db.transaction(() async {
+      // A read that comes back after the viewer's membership went: the
+      // household repository deleted their copy with their member row, and
+      // writing it back would keep other members' names and games for a
+      // household they no longer belong to. Asked inside the transaction, so
+      // the removal lands wholly before or after it.
+      final members = _db.householdMembersTable;
+      final membership =
+          await (_db.selectOnly(members)
+                ..addColumns([members.id])
+                ..where(
+                  members.householdId.equals(householdId) &
+                      members.userId.equals(_userId),
+                )
+                ..limit(1))
+              .getSingleOrNull();
+      if (membership == null) return;
+
       await deleteCachedGamePools(
         _db,
         (column) => column.equals(householdId),

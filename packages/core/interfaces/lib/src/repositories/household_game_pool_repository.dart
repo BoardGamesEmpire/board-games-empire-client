@@ -20,6 +20,10 @@ abstract interface class HouseholdGamePoolRepository {
   /// a mix. A write that fails leaves the old one. [games] holds each game
   /// once and each of its owners' collection entries once, as the read gives
   /// them; a repeat fails the write. [householdId] must be cached.
+  ///
+  /// Writes nothing when the viewer has no member
+  /// row in [householdId]: a read that comes back after their membership was
+  /// removed would otherwise put back the copy the removal deleted.
   Future<void> replaceGamePool(String householdId, List<GamePoolGame> games);
 
   /// Deletes [householdId]'s stored game pool, so it reads as never read.

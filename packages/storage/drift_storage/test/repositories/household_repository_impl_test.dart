@@ -1323,9 +1323,19 @@ void main() {
           userId: _kUserId,
           householdId: 'h-gone',
         );
+        await _seedMember(
+          db,
+          id: 'm-other',
+          userId: _kOtherUserId,
+          householdId: 'h-gone',
+        );
         await myPool.replaceGamePool('h-gone', games);
-        // Cached for a user with no member row left, as after they left.
         await otherPool.replaceGamePool('h-gone', games);
+        // Cached for a user with no member row left, as when their removal
+        // landed elsewhere and left the copy.
+        await (db.delete(
+          db.householdMembersTable,
+        )..where((t) => t.id.equals('m-other'))).go();
         final purgeable = await repo.purgeableMemberships();
 
         await repo.purgeHouseholdsAbsentFrom(const {}, purgeable: purgeable);
@@ -1434,6 +1444,12 @@ void main() {
         addTearDown(local.onDispose);
         final created = await local.create(name: 'Smiths');
         final householdId = created.household.id;
+        await _seedMember(
+          db,
+          id: 'm-other',
+          userId: _kOtherUserId,
+          householdId: householdId,
+        );
         await myPool.replaceGamePool(householdId, games);
         await otherPool.replaceGamePool(householdId, games);
         await queue.park(created.syncQueueId, error: 'rejected: 400');

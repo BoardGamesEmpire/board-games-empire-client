@@ -66,6 +66,27 @@ Future<void> _seedHousehold(ServerDatabase db, String id) async {
       );
 }
 
+/// [userId]'s member row in [householdId]: a game pool is stored only for a
+/// member.
+Future<void> _seedMember(
+  ServerDatabase db,
+  String householdId,
+  String userId,
+) async {
+  final at = DateTime.utc(2026, 12);
+  await db
+      .into(db.householdMembersTable)
+      .insert(
+        HouseholdMembersTableCompanion.insert(
+          id: 'm-$userId-$householdId',
+          userId: userId,
+          householdId: householdId,
+          createdAt: at,
+          updatedAt: at,
+        ),
+      );
+}
+
 /// The household game pool cache (#492): stored whole, read per viewer.
 void main() {
   late ServerDatabase db;
@@ -77,6 +98,7 @@ void main() {
     clock = FixedClockService(DateTime.utc(2026, 12, 2, 18));
     pool = HouseholdGamePoolRepositoryImpl(db, userId: _kUserId, clock: clock);
     await _seedHousehold(db, _kHouseholdId);
+    await _seedMember(db, _kHouseholdId, _kUserId);
   });
 
   tearDown(() async {
@@ -209,6 +231,7 @@ void main() {
       clock: clock,
     );
     addTearDown(other.onDispose);
+    await _seedMember(db, _kHouseholdId, _kOtherUserId);
     final mine = [_game('g-1')];
     final theirs = [_game('g-2'), _game('g-3')];
 
@@ -226,6 +249,7 @@ void main() {
 
   test('each household keeps its own game pool', () async {
     await _seedHousehold(db, 'h-2');
+    await _seedMember(db, 'h-2', _kUserId);
     final first = [_game('g-1')];
     final second = [_game('g-1'), _game('g-2')];
 
@@ -235,6 +259,23 @@ void main() {
 
     expect(await pool.watchGamePool(_kHouseholdId).first, first);
     expect(await pool.watchGamePool('h-2').first, isNull);
+  });
+
+  test('a read that comes back after the viewer left writes nothing', () async {
+    await pool.replaceGamePool(_kHouseholdId, [_game('g-1')]);
+    // The removal deletes the copy with the member row, as the household
+    // repository does, while a refresh's read is still out.
+    await db.transaction(() async {
+      await pool.clearGamePool(_kHouseholdId);
+      await db.delete(db.householdMembersTable).go();
+    });
+
+    await pool.replaceGamePool(_kHouseholdId, [_game('g-1'), _game('g-2')]);
+
+    expect(await pool.watchGamePool(_kHouseholdId).first, isNull);
+    expect(await db.select(db.householdGamePoolReadsTable).get(), isEmpty);
+    expect(await db.select(db.householdGamePoolGamesTable).get(), isEmpty);
+    expect(await db.select(db.householdGamePoolOwnersTable).get(), isEmpty);
   });
 
   test('clear leaves null', () async {
@@ -263,9 +304,13 @@ void main() {
         clock: clock,
       );
       addTearDown(other.onDispose);
+      await _seedMember(db, _kHouseholdId, _kOtherUserId);
       await pool.replaceGamePool(_kHouseholdId, [_game('g-1')]);
       await other.replaceGamePool(_kHouseholdId, [_game('g-1')]);
 
+      // Member rows hold no cascade; they go first, as the household
+      // repository's purge takes them.
+      await db.delete(db.householdMembersTable).go();
       await (db.delete(
         db.householdsTable,
       )..where((t) => t.id.equals(_kHouseholdId))).go();
