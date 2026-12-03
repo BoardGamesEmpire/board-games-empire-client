@@ -517,6 +517,7 @@ class _BgeAppState extends State<BgeApp> {
       sendHouseholdInviteBuilder: _buildSendHouseholdInviteRoute,
       editHouseholdBuilder: _buildEditHouseholdRoute,
       householdGamesBuilder: _buildHouseholdGamesRoute,
+      householdExcludeGamesBuilder: _buildHouseholdExcludeGamesRoute,
       inviteInboxBuilder: _buildInviteInboxRoute,
       profileBuilder: _buildProfileRoute,
       notificationsBuilder: _buildNotificationsRoute,
@@ -1672,6 +1673,11 @@ class _BgeAppState extends State<BgeApp> {
       // for a household the server does not know yet; here it is only
       // whether this composition has a game pool cache to count from.
       gamesEntry: _householdGamesEntry(container),
+      // #493: the viewer's own collection sharing and excluded games. The
+      // screen itself leaves the block out for a household the server does
+      // not know yet; here it is only whether this composition has a
+      // sharing store and a signed-in user to write it for.
+      sharingSection: _householdSharingSection(container),
     );
   }
 
@@ -1681,8 +1687,9 @@ class _BgeAppState extends State<BgeApp> {
   /// Keyed on the repository, as home's section is (#613): the section reads
   /// its inputs once, so another user's session must be a new one. The sync
   /// is optional: without it the section shows the cache and reads nothing.
-  Widget Function(BuildContext context, String householdId)?
-  _householdEventsSection(DependencyContainer container) {
+  HouseholdBlockBuilder? _householdEventsSection(
+    DependencyContainer container,
+  ) {
     if (!container.isRegistered<EventRepository>()) return null;
 
     final repository = container.get<EventRepository>();
@@ -1707,8 +1714,7 @@ class _BgeAppState extends State<BgeApp> {
   /// optional: without it the entry shows the cached count alone and reads
   /// nothing. With it, showing the entry reads the household's game pool, as
   /// the events block reads its events, and the page it opens reads too.
-  Widget Function(BuildContext context, String householdId)?
-  _householdGamesEntry(DependencyContainer container) {
+  HouseholdBlockBuilder? _householdGamesEntry(DependencyContainer container) {
     if (!container.isRegistered<HouseholdGamePoolRepository>()) return null;
 
     final repository = container.get<HouseholdGamePoolRepository>();
@@ -1720,6 +1726,47 @@ class _BgeAppState extends State<BgeApp> {
       sync: sync,
       onOpen: () => unawaited(
         context.push<void>(AppRoutes.householdGamesOf(householdId)),
+      ),
+    );
+  }
+
+  /// The household screen's "Your sharing" section (#493), or null where
+  /// [container] holds no user-session [CollectionSharingRepository], no
+  /// [SyncOperationSender] its writes are sent through at once, or no
+  /// signed-in user whose member row it reflects, which leaves it out.
+  ///
+  /// Keyed on the repository, as the Games entry is: the section reads its
+  /// inputs once, so another user's session must be a new one. The sync is
+  /// optional: without it the section shows the store and reads nothing.
+  /// With it, showing the section reads the viewer's excluded games.
+  HouseholdBlockBuilder? _householdSharingSection(
+    DependencyContainer container,
+  ) {
+    if (!container.isRegistered<CollectionSharingRepository>() ||
+        !container.isRegistered<HouseholdRepository>() ||
+        !container.isRegistered<SyncOperationSender>() ||
+        !container.isRegistered<UserSessionScope>()) {
+      return null;
+    }
+    final userId = container.get<UserSessionScope>().activeUserId;
+    if (userId == null) return null;
+
+    final repository = container.get<CollectionSharingRepository>();
+    final households = container.get<HouseholdRepository>();
+    final sender = container.get<SyncOperationSender>();
+    final sync = container.isRegistered<ExcludedGamesSync>()
+        ? container.get<ExcludedGamesSync>()
+        : null;
+    return (context, householdId) => CollectionSharingSection(
+      key: ObjectKey(repository),
+      householdId: householdId,
+      repository: repository,
+      households: households,
+      sender: sender,
+      sync: sync,
+      currentUserId: userId,
+      onExcludeGames: () => unawaited(
+        context.push<void>(AppRoutes.householdExcludeGamesOf(householdId)),
       ),
     );
   }
@@ -1858,6 +1905,37 @@ class _BgeAppState extends State<BgeApp> {
       repository: repository,
       sync: _householdGamePoolSync(container),
       currentUserId: userId,
+    );
+  }
+
+  /// The #493 Exclude games wiring. Null (→ `NotYetAvailableScreen`)
+  /// without an active server, the user-session
+  /// [CollectionSharingRepository] the picks are excluded through, the
+  /// [GameCollectionRepository] they are picked from, or the
+  /// [SyncOperationSender] each exclusion is sent through at once. All three
+  /// are installed with the user's session.
+  ///
+  /// Not gated on membership: a deep link by someone outside the household
+  /// reaches the page, and excluding there fails and says so. The page pops
+  /// its own route once the picks are excluded.
+  Widget? _buildHouseholdExcludeGamesRoute(
+    BuildContext context,
+    String householdId,
+  ) {
+    final active = widget.bootstrapCubit.activeServerScope?.active;
+    if (active == null) return null;
+
+    final container = active.container;
+    if (!container.isRegistered<CollectionSharingRepository>() ||
+        !container.isRegistered<GameCollectionRepository>() ||
+        !container.isRegistered<SyncOperationSender>()) {
+      return null;
+    }
+    return ExcludeGamesScreen(
+      householdId: householdId,
+      collection: container.get<GameCollectionRepository>(),
+      sharing: container.get<CollectionSharingRepository>(),
+      sender: container.get<SyncOperationSender>(),
     );
   }
 

@@ -603,6 +603,8 @@ The pages that pin, and this list is where a new one is added:
 - feedback compose and review;
 - the Offer games page, a picker of the viewer's whole collection, whose
   Offer button counts the picks (#516);
+- the Exclude games page, a picker of the viewer's collection to keep out of
+  a household's game pool, whose Exclude button counts the picks (#493);
 - the banners that answer actions on a DataGateway's page: on the DataGateway
   itself, and on its language worklist (#457);
 - an event's screen, whose footer holds the line saying how many games a run
@@ -657,8 +659,10 @@ without it. While the app is offline its control is disabled, through the
 and sent when the connection returns, so its control stays enabled. Offline
 is the state the app is built to work in, and a queued write is the work.
 
-Seven operations are queued today (`SyncOperation`): add, update and remove a
-collection entry; add and remove a copy; create a household; create an event.
+Ten operations are queued today (`SyncOperation`): add, update and remove a
+collection entry; add and remove a copy; create a household; create an event;
+turn a member's collection sharing on or off; exclude a game from a
+household's game pool, with its reason; put an excluded game back (#493).
 Every other write is direct. A new direct-write control takes the gate; a new
 queued operation leaves its control alone.
 
