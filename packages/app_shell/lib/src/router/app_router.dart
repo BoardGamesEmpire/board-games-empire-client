@@ -116,6 +116,13 @@ abstract final class AppRoutes {
 
   static const _householdEditSegment = 'edit';
 
+  /// One household's game pool (#492), beneath its detail screen beside its
+  /// invites and its edit form. Build a concrete location with
+  /// [householdGamesOf].
+  static const householdGames = '$householdDetail/$_householdGamesSegment';
+
+  static const _householdGamesSegment = 'games';
+
   /// The query parameter that picks the filter the invites open on (#475),
   /// and the values that pick Awaiting approval and Declined. Any other
   /// value is Open.
@@ -152,6 +159,10 @@ abstract final class AppRoutes {
   /// The location of one household's edit form.
   static String householdEditOf(String householdId) =>
       '${householdDetailOf(householdId)}/$_householdEditSegment';
+
+  /// The location of one household's game pool page.
+  static String householdGamesOf(String householdId) =>
+      '${householdDetailOf(householdId)}/$_householdGamesSegment';
 
   /// The invites sent to the current user (#455). Top-level: the inbox
   /// spans every household, so it belongs under none of them.
@@ -849,6 +860,19 @@ typedef EditHouseholdScreenBuilder = Widget? Function(
   String householdId,
 );
 
+/// Builds one household's game pool page (#492) for the
+/// [AppRoutes.householdGames] route. Supplied by `BgeApp`; returns null when
+/// no active server is resolvable, or its container carries no user-session
+/// `HouseholdGamePoolRepository` or no signed-in user, in which case the
+/// route falls back to [NotYetAvailableScreen].
+///
+/// Not gated on the viewer's membership. A deep link by someone outside the
+/// household reaches the page, which shows what this device holds: nothing.
+typedef HouseholdGamesScreenBuilder = Widget? Function(
+  BuildContext context,
+  String householdId,
+);
+
 /// Builds the collection list (#44) for the [AppRoutes.collection] route.
 /// Supplied by `BgeApp`; returns null at navigation time when no active
 /// server is resolvable or its container carries no
@@ -1190,6 +1214,7 @@ GoRouter buildAppRouter({
   HouseholdInvitesScreenBuilder? householdInvitesBuilder,
   SendHouseholdInviteScreenBuilder? sendHouseholdInviteBuilder,
   EditHouseholdScreenBuilder? editHouseholdBuilder,
+  HouseholdGamesScreenBuilder? householdGamesBuilder,
   InviteInboxScreenBuilder? inviteInboxBuilder,
   ProfileScreenBuilder? profileBuilder,
   NotificationsScreenBuilder? notificationsBuilder,
@@ -1629,12 +1654,13 @@ GoRouter buildAppRouter({
                             const NotYetAvailableScreen(),
                       );
                     },
-                    // #455: the household's invites, its send form (#569) and
-                    // its edit form (#476), side by side and nested for the
-                    // reason the household children are (#308): a `go` to any
-                    // of them builds the household beneath it, so leaving is a
-                    // plain pop. A member's send is the exception, which leaves
-                    // for the Sent screen above the household.
+                    // #455: the household's invites, its send form (#569), its
+                    // edit form (#476) and its game pool (#492), side by side
+                    // and nested for the reason the household children are
+                    // (#308): a `go` to any of them builds the household
+                    // beneath it, so leaving is a plain pop. A member's send
+                    // is the exception, which leaves for the Sent screen above
+                    // the household.
                     routes: [
                       GoRoute(
                         path: AppRoutes._householdInvitesSegment,
@@ -1694,6 +1720,22 @@ GoRouter buildAppRouter({
                           return _materialPage(
                             state,
                             editHouseholdBuilder?.call(context, id) ??
+                                const NotYetAvailableScreen(),
+                          );
+                        },
+                      ),
+                      // #492: the household's game pool, from its Games
+                      // entry.
+                      GoRoute(
+                        path: AppRoutes._householdGamesSegment,
+                        pageBuilder: (context, state) {
+                          final id =
+                              state.pathParameters[AppRoutes
+                                  .householdIdParam] ??
+                              '';
+                          return _materialPage(
+                            state,
+                            householdGamesBuilder?.call(context, id) ??
                                 const NotYetAvailableScreen(),
                           );
                         },

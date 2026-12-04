@@ -145,10 +145,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// Where the composition passes an [eventsSection], a household the server
 /// knows shows an Events block to every role, guests included: a heading,
 /// the section the composition builds for this household, and under it the
-/// New event row. The household package doesn't depend on the events
-/// package, so the section arrives as a builder. It is left out for a
-/// household the server does not know yet, and where the composition passes
-/// none; the New event row then stays after the Invite row.
+/// New event row, after the Games entry where there is one. The household
+/// package doesn't depend on the events package, so the section arrives as
+/// a builder. It is left out for a household the server does not know yet,
+/// and where the composition passes none; the New event row then stays
+/// after the Invite row, or after the Games entry.
 ///
 /// The New event row (#499) goes to an owner, an admin or a member, as the
 /// role table allows (#483), under the section or, without one, after the
@@ -157,6 +158,16 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// a guest, and for a role this app does not recognise. It is left out for a
 /// household the server does not know yet, whose id it would not recognise,
 /// and where the composition passes no [onNewEvent].
+///
+/// ## Games (#492)
+///
+/// Where the composition passes a [gamesEntry], a household the server knows
+/// shows its Games entry to every role, guests included: the row the
+/// composition builds for this household, under the events block and before
+/// the New event row. It opens the household's game pool, and showing it
+/// reads that game pool, as the events block reads the household's events.
+/// It is left out for a household the server does not know yet, which has
+/// no game pool, and where the composition passes none.
 ///
 /// ## Not-found is an answer, not an error
 ///
@@ -180,6 +191,7 @@ class HouseholdDetailScreen extends StatelessWidget {
     this.onInvite,
     this.onNewEvent,
     this.eventsSection,
+    this.gamesEntry,
     this.members,
     this.onMembershipChanged,
     super.key,
@@ -341,6 +353,10 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// was.
   final Widget Function(BuildContext context, String householdId)?
   eventsSection;
+
+  /// Builds the household's Games entry, with the household's current id
+  /// (#492). Null leaves it out.
+  final Widget Function(BuildContext context, String householdId)? gamesEntry;
 
   /// The per-server member client, for changing a member's role, removing
   /// them or making them owner (#480, #478), and for leaving the household
@@ -531,6 +547,7 @@ class _HouseholdDetailBlocsState extends State<_HouseholdDetailBlocs> {
       onInvite: screen.onInvite,
       onNewEvent: screen.onNewEvent,
       eventsSection: screen.eventsSection,
+      gamesEntry: screen.gamesEntry,
       hasMemberActionsBloc: member != null,
     );
     final back = screen.onBack;
@@ -592,6 +609,7 @@ class _HouseholdDetailView extends StatelessWidget {
     this.onInvite,
     this.onNewEvent,
     this.eventsSection,
+    this.gamesEntry,
     this.hasMemberActionsBloc = false,
   });
 
@@ -611,6 +629,10 @@ class _HouseholdDetailView extends StatelessWidget {
   /// was.
   final Widget Function(BuildContext context, String householdId)?
   eventsSection;
+
+  /// Builds the household's Games entry, with the household's current id
+  /// (#492). Null leaves it out.
+  final Widget Function(BuildContext context, String householdId)? gamesEntry;
 
   /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
   /// provided above, which is whether the composition passed a member
@@ -662,6 +684,7 @@ class _HouseholdDetailView extends StatelessWidget {
             onInvite: onInvite,
             onNewEvent: onNewEvent,
             eventsSection: eventsSection,
+            gamesEntry: gamesEntry,
             hasMemberActionsBloc: hasMemberActionsBloc,
           ),
         };
@@ -775,6 +798,7 @@ class _ReadyPage extends StatefulWidget {
     this.onInvite,
     this.onNewEvent,
     this.eventsSection,
+    this.gamesEntry,
     this.hasMemberActionsBloc = false,
   });
 
@@ -798,6 +822,10 @@ class _ReadyPage extends StatefulWidget {
   /// was.
   final Widget Function(BuildContext context, String householdId)?
   eventsSection;
+
+  /// Builds the household's Games entry, with the household's current id
+  /// (#492). Null leaves it out.
+  final Widget Function(BuildContext context, String householdId)? gamesEntry;
 
   /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
   /// provided above.
@@ -842,6 +870,7 @@ class _ReadyPageState extends State<_ReadyPage> {
     final invite = widget.onInvite;
     final newEvent = widget.onNewEvent;
     final eventsSection = widget.eventsSection;
+    final gamesEntry = widget.gamesEntry;
     final back = widget.onBack;
     final hasMemberActionsBloc = widget.hasMemberActionsBloc;
     final showsEvents = eventsSection != null && !state.household.isLocalOnly;
@@ -949,9 +978,19 @@ class _ReadyPageState extends State<_ReadyPage> {
               child: eventsSection(context, state.household.id),
             ),
           ],
-          // Under the events, or after the Invite row where there is no
-          // section, for an owner, an admin or a member: a guest may not
-          // create an event here (#499).
+          // Every role sees the game pool of a household the server knows
+          // (#492). Keyed on the id, which a reconcile changes (#306), and
+          // tagged, as the events block is.
+          if (gamesEntry != null && !state.household.isLocalOnly) ...[
+            const BgeGap.lg(),
+            KeyedSubtree(
+              key: ValueKey<(String, String)>(('games', state.household.id)),
+              child: gamesEntry(context, state.household.id),
+            ),
+          ],
+          // Under the events and the Games entry, or after the Invite row
+          // where there is neither, for an owner, an admin or a member: a
+          // guest may not create an event here (#499).
           if (newEvent != null &&
               actions.contains(HouseholdAction.createEvent)) ...[
             const BgeGap.lg(),

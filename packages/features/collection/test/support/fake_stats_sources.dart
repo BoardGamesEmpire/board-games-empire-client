@@ -31,6 +31,12 @@ class FakeGamePool implements HouseholdRemoteDataSource {
   }
 
   @override
+  Future<List<GamePoolGame>> fetchGamePool(
+    String householdId, {
+    Future<void>? cancelled,
+  }) => throw UnimplementedError('fetchGamePool was not expected');
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

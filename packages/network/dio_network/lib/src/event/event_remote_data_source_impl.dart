@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:dio_network/src/event/event_json.dart';
 import 'package:dio_network/src/network/api_error_envelope.dart';
 import 'package:dio_network/src/network/json_reads.dart';
+import 'package:dio_network/src/network/read_all_pages.dart';
 import 'package:dio_network/src/network/remote_failure.dart';
 import 'package:dio_network/src/network/request_guards.dart';
 import 'package:models/domain.dart';
@@ -585,46 +586,37 @@ class EventRemoteDataSourceImpl implements EventRemoteDataSource {
     // The path names one event, so an application 404 is the service saying
     // it is gone. Naming an attendee who is not on it narrows to no rows,
     // not a 404.
-    return _readAllPages(
-      _poolPath(eventId),
-      action: 'Offered games',
+    const action = 'Offered games';
+    return readAllPages(
+      fetchPage: _pageFetcher(
+        _poolPath(eventId),
+        action: action,
+        query: {
+          if (attendeeIds != null) 'attendeeIds': attendeeIds.join(','),
+        },
+        cancel: token,
+      ),
+      family: const _EventFailures(_Route.row),
+      action: action,
       key: 'offeredGames',
       noun: 'game',
       item: mapOfferedGame,
       idOf: (game) => game.id,
-      query: {
-        if (attendeeIds != null) 'attendeeIds': attendeeIds.join(','),
-      },
-      cancel: token,
+      contradiction: _contradiction,
+      cancelled: cancelled,
     );
   }
 
-  /// Reads [path] from page 1 to the last, [EventRemoteDataSource.maxPageSize]
-  /// a page, each row of the envelope's [key] through [item], kept once by
-  /// [idOf] in the order first read. [query] goes on every page's request.
-  ///
-  /// More past the last page the server itself counted, or a page that adds
-  /// nothing new, is an envelope that contradicts itself, and nothing else
-  /// would stop the read until the server refused a page past its offset
-  /// ceiling: either throws [EventRemotePermanentException], naming
-  /// [action] and a [noun] for one row.
-  ///
-  /// [cancel] stops the read: Dio fails the request that is out, and a
-  /// cancel that lands as a page is answered sends no later page.
-  Future<List<T>> _readAllPages<T>(
+  /// Sends one page of the list at [path] for [readAllPages], at the largest
+  /// page size. [query] goes on every page's request, and [cancel] fails the
+  /// request that is out.
+  Future<RemoteJson> Function(int page) _pageFetcher(
     String path, {
     required String action,
-    required String key,
-    required String noun,
-    required T Function(Map<String, dynamic> json) item,
-    required String Function(T row) idOf,
     Map<String, Object> query = const {},
     CancelToken? cancel,
-  }) async {
-    const failures = _EventFailures(_Route.row);
-    final all = <String, T>{};
-    for (var page = 1; ; page++) {
-      final response = await sendForJson(
+  }) =>
+      (page) => sendForJson(
         () => _dio.get<String>(
           path,
           options: _plainBody,
@@ -636,42 +628,14 @@ class EventRemoteDataSourceImpl implements EventRemoteDataSource {
           cancelToken: cancel,
         ),
         action: action,
-        family: failures,
+        family: const _EventFailures(_Route.row),
       );
-      final result = parseRemote(
-        failures,
-        () => PaginatedResult.fromEnvelope(response.body, key: key, item: item),
-        action: action,
-        status: response.status,
-      );
-      final before = all.length;
-      for (final row in result.items) {
-        all.putIfAbsent(idOf(row), () => row);
-      }
-      if (!result.meta.hasMore) return all.values.toList();
 
-      if (page >= result.meta.totalPages) {
-        throw EventRemotePermanentException(
-          '$action page $page reports another page past its own last page, '
-          '${result.meta.totalPages}',
-          statusCode: response.status,
-        );
-      }
-      if (all.length == before) {
-        throw EventRemotePermanentException(
-          '$action page $page reports another page but adds no $noun not '
-          'already read',
-          statusCode: response.status,
-        );
-      }
-
-      // A cancel that landed after this page was answered: what Dio would
-      // throw for the next page, without sending it.
-      if (cancel?.cancelError case final cancelled?) {
-        throw failureForDioException(failures, cancelled, action: action);
-      }
-    }
-  }
+  /// What [readAllPages] throws for an envelope that contradicts itself.
+  static EventRemotePermanentException _contradiction(
+    String message,
+    int? status,
+  ) => EventRemotePermanentException(message, statusCode: status);
 
   @override
   Future<List<GameOfferResult>> offerGames(
@@ -754,13 +718,16 @@ class EventRemoteDataSourceImpl implements EventRemoteDataSource {
     // list, so a later page can repeat a row an earlier one held: the first
     // is kept. The path names one event, so an application 404 is the
     // service saying it is gone.
-    return _readAllPages(
-      _nominationsPath(eventId),
-      action: 'Nominations',
+    const action = 'Nominations';
+    return readAllPages(
+      fetchPage: _pageFetcher(_nominationsPath(eventId), action: action),
+      family: const _EventFailures(_Route.row),
+      action: action,
       key: 'nominations',
       noun: 'nomination',
       item: mapNomination,
       idOf: (nomination) => nomination.id,
+      contradiction: _contradiction,
     );
   }
 
@@ -773,13 +740,16 @@ class EventRemoteDataSourceImpl implements EventRemoteDataSource {
     // it, so a page can repeat a row an earlier one held: the first is kept.
     // The path names one event, so an application 404 is the service saying
     // it is gone.
-    return _readAllPages(
-      _lineupPath(eventId),
-      action: 'Lineup',
+    const action = 'Lineup';
+    return readAllPages(
+      fetchPage: _pageFetcher(_lineupPath(eventId), action: action),
+      family: const _EventFailures(_Route.row),
+      action: action,
       key: 'lineup',
       noun: 'game',
       item: mapLineupGame,
       idOf: (game) => game.id,
+      contradiction: _contradiction,
     );
   }
 

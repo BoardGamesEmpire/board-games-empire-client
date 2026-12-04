@@ -2,9 +2,11 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/household_game_pool_repository_impl.dart';
 import 'package:drift_storage/src/repositories/household_repository_impl.dart';
 import 'package:drift_storage/src/repositories/sync_queue_repository_impl.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:interfaces/repositories.dart' show HouseholdRosterWrite;
 import 'package:models/domain.dart';
 
 import '../support/fixed_clock.dart';
@@ -1233,6 +1235,241 @@ void main() {
           );
         },
       );
+    });
+
+    // #492: a household's game pool is the viewer's own copy, and goes when
+    // their membership or the household does.
+    group('game pool purges (#492)', () {
+      late FixedClockService clock;
+      late HouseholdGamePoolRepositoryImpl myPool;
+      late HouseholdGamePoolRepositoryImpl otherPool;
+
+      setUp(() {
+        clock = FixedClockService(DateTime.utc(2026, 12, 2, 18));
+        myPool = HouseholdGamePoolRepositoryImpl(
+          db,
+          userId: _kUserId,
+          clock: clock,
+        );
+        otherPool = HouseholdGamePoolRepositoryImpl(
+          db,
+          userId: _kOtherUserId,
+          clock: clock,
+        );
+      });
+
+      tearDown(() async {
+        await myPool.onDispose();
+        await otherPool.onDispose();
+      });
+
+      const games = [
+        GamePoolGame(
+          gameId: 'g-1',
+          title: 'Brass',
+          owners: [
+            GamePoolOwner(
+              memberId: 'm-other',
+              userId: _kOtherUserId,
+              collectionEntryId: 'ce-1',
+              platformId: 'plat-tabletop',
+              platformName: 'Tabletop',
+            ),
+          ],
+        ),
+      ];
+
+      Future<void> seedShared(String householdId) async {
+        await _seedHousehold(db, id: householdId);
+        await _seedMember(
+          db,
+          id: 'm-me-$householdId',
+          userId: _kUserId,
+          householdId: householdId,
+        );
+        await _seedMember(
+          db,
+          id: 'm-other-$householdId',
+          userId: _kOtherUserId,
+          householdId: householdId,
+        );
+        await myPool.replaceGamePool(householdId, games);
+        await otherPool.replaceGamePool(householdId, games);
+      }
+
+      test("purgeHouseholdsAbsentFrom removes the viewer's game pool for a "
+          'household it purges', () async {
+        await seedShared('h-gone');
+        await seedShared('h-kept');
+        final purgeable = await repo.purgeableMemberships();
+
+        final purged = await repo.purgeHouseholdsAbsentFrom({
+          'h-kept',
+        }, purgeable: purgeable);
+
+        expect(purged, {'h-gone'});
+        expect(await myPool.watchGamePool('h-gone').first, isNull);
+        expect(await myPool.watchGamePool('h-kept').first, games);
+        // The other user is still a member, so theirs stays.
+        expect(await otherPool.watchGamePool('h-gone').first, games);
+      });
+
+      test('purgeHouseholdsAbsentFrom removes every game pool of a household '
+          'it deletes', () async {
+        await _seedHousehold(db, id: 'h-gone');
+        await _seedMember(
+          db,
+          id: 'm-me',
+          userId: _kUserId,
+          householdId: 'h-gone',
+        );
+        await _seedMember(
+          db,
+          id: 'm-other',
+          userId: _kOtherUserId,
+          householdId: 'h-gone',
+        );
+        await myPool.replaceGamePool('h-gone', games);
+        await otherPool.replaceGamePool('h-gone', games);
+        // Cached for a user with no member row left, as when their removal
+        // landed elsewhere and left the copy.
+        await (db.delete(
+          db.householdMembersTable,
+        )..where((t) => t.id.equals('m-other'))).go();
+        final purgeable = await repo.purgeableMemberships();
+
+        await repo.purgeHouseholdsAbsentFrom(const {}, purgeable: purgeable);
+
+        expect(
+          await db.select(db.householdsTable).get(),
+          isEmpty,
+        );
+        expect(
+          await db.select(db.householdGamePoolReadsTable).get(),
+          isEmpty,
+        );
+        expect(
+          await db.select(db.householdGamePoolGamesTable).get(),
+          isEmpty,
+        );
+        expect(
+          await db.select(db.householdGamePoolOwnersTable).get(),
+          isEmpty,
+        );
+      });
+
+      test("removeCachedMember removes the viewer's game pool for that "
+          'household', () async {
+        await seedShared('h-1');
+        await seedShared('h-2');
+
+        await repo.removeCachedMember('h-1', _kUserId);
+
+        expect(await myPool.watchGamePool('h-1').first, isNull);
+        expect(await myPool.watchGamePool('h-2').first, games);
+        expect(await otherPool.watchGamePool('h-1').first, games);
+      });
+
+      test("removeCachedMember for another member leaves the viewer's game "
+          'pool', () async {
+        await seedShared('h-1');
+
+        await repo.removeCachedMember('h-1', _kOtherUserId);
+
+        expect(await myPool.watchGamePool('h-1').first, games);
+        // Theirs goes with their membership.
+        expect(await otherPool.watchGamePool('h-1').first, isNull);
+      });
+
+      Household household(String id) => Household(
+        id: id,
+        name: 'Household $id',
+        createdAt: DateTime.utc(2026, 12),
+        updatedAt: DateTime.utc(2026, 12),
+      );
+
+      HouseholdMember member(String householdId, String id, String userId) =>
+          HouseholdMember(
+            id: id,
+            userId: userId,
+            householdId: householdId,
+            role: HouseholdRole.householdMember,
+            createdAt: DateTime.utc(2026, 12),
+            updatedAt: DateTime.utc(2026, 12),
+          );
+
+      test('a roster write that no longer lists another member removes their '
+          "game pool and keeps the viewer's", () async {
+        await seedShared('h-1');
+        await seedShared('h-2');
+
+        final write = await repo.cacheHouseholdWithRoster(household('h-1'), [
+          member('h-1', 'm-me-h-1', _kUserId),
+        ]);
+
+        expect(write, HouseholdRosterWrite.replaced);
+        expect(await otherPool.watchGamePool('h-1').first, isNull);
+        expect(await myPool.watchGamePool('h-1').first, games);
+        // Their membership of another household stands, and so does its copy.
+        expect(await otherPool.watchGamePool('h-2').first, games);
+      });
+
+      test('a roster write that keeps every member, or is only merged, '
+          'removes no game pool', () async {
+        await seedShared('h-1');
+
+        await repo.cacheHouseholdWithRoster(household('h-1'), [
+          member('h-1', 'm-me-h-1', _kUserId),
+          member('h-1', 'm-other-h-1', _kOtherUserId),
+        ]);
+        // Leaves the viewer out, so it is merged and deletes no one.
+        final merged = await repo.cacheHouseholdWithRoster(household('h-1'), [
+          member('h-1', 'm-other-h-1', _kOtherUserId),
+        ]);
+
+        expect(merged, HouseholdRosterWrite.merged);
+        expect(await myPool.watchGamePool('h-1').first, games);
+        expect(await otherPool.watchGamePool('h-1').first, games);
+      });
+
+      test('discarding a local-only create leaves no game pool rows and no FK '
+          'failure', () async {
+        final queue = SyncQueueRepositoryImpl(db, clock, userId: _kUserId);
+        final local = HouseholdRepositoryImpl(
+          db: db,
+          currentUserId: () => _kUserId,
+          syncQueue: queue,
+          clock: clock,
+        );
+        addTearDown(local.onDispose);
+        final created = await local.create(name: 'Smiths');
+        final householdId = created.household.id;
+        await _seedMember(
+          db,
+          id: 'm-other',
+          userId: _kOtherUserId,
+          householdId: householdId,
+        );
+        await myPool.replaceGamePool(householdId, games);
+        await otherPool.replaceGamePool(householdId, games);
+        await queue.park(created.syncQueueId, error: 'rejected: 400');
+
+        expect(await local.discardQueuedOp(created.syncQueueId), isTrue);
+
+        expect(await db.select(db.householdsTable).get(), isEmpty);
+        expect(
+          await db.select(db.householdGamePoolReadsTable).get(),
+          isEmpty,
+        );
+        expect(
+          await db.select(db.householdGamePoolGamesTable).get(),
+          isEmpty,
+        );
+        expect(
+          await db.select(db.householdGamePoolOwnersTable).get(),
+          isEmpty,
+        );
+      });
     });
   });
 }

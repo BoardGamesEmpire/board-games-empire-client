@@ -232,6 +232,7 @@ void main() {
       GameRepository,
       EventRepository,
       ListLayoutRepository,
+      HouseholdGamePoolRepository,
     });
     expect(container.registered.values, everyElement(isA<Disposable>()));
     expect(container.withCallback, isEmpty);
@@ -701,5 +702,106 @@ void main() {
     expect(await eventsB.getEvent('e-1'), isNull);
     expect(await eventsB.getCurrentUserAttendance('e-1'), isNull);
     expect(await eventsB.watchAttendingEvents().first, isEmpty);
+  });
+
+  // ── HouseholdGamePoolRepository (#492) ───────────────────────────────
+
+  test('disposing the container closes a live game pool stream, and a stale '
+      'reference throws (#492)', () async {
+    // The database outlives the scope, as the per-server one does, so only
+    // the repository's own dispose hook can close the stream.
+    final db = inMemoryServerDatabase();
+    addTearDown(db.close);
+    final container = _scopeContainer(
+      _FakeAuthRepository(AuthStateAuthenticated(session: _session())),
+      db: db,
+    );
+    await installer.install(container, _server(), _kUserId);
+    final pool = container.get<HouseholdGamePoolRepository>();
+
+    var done = false;
+    Object? streamError;
+    final sub = pool
+        .watchGamePool('h-1')
+        .listen(
+          (_) {},
+          onError: (Object e) => streamError = e,
+          onDone: () => done = true,
+        );
+    addTearDown(sub.cancel);
+    await pumpEventQueue();
+    expect(done, isFalse);
+
+    await container.dispose();
+    await pumpEventQueue();
+
+    expect(done, isTrue, reason: 'the scope must close it');
+    expect(streamError, isNull, reason: 'close, not error');
+    await expectLater(pool.clearGamePool('h-1'), throwsStateError);
+  });
+
+  test('the registered game pool cache is data-scoped to the install user id, '
+      'whoever is signed in when it writes (#492)', () async {
+    final auth = _FakeAuthRepository(
+      AuthStateAuthenticated(session: _session()),
+    );
+    final db = inMemoryServerDatabase();
+    final (a: scopeA, b: scopeB) = await _siblingScopes(
+      auth,
+      db,
+      userA: _kUserId,
+      userB: 'user-someone-else',
+    );
+    final at = DateTime.utc(2026, 12);
+    await db
+        .into(db.householdsTable)
+        .insert(
+          HouseholdsTableCompanion.insert(
+            id: 'h-1',
+            name: 'Smiths',
+            createdAt: at,
+            updatedAt: at,
+          ),
+        );
+    // Both are members: a game pool is stored only for one.
+    for (final userId in [_kUserId, 'user-someone-else']) {
+      await db
+          .into(db.householdMembersTable)
+          .insert(
+            HouseholdMembersTableCompanion.insert(
+              id: 'm-$userId',
+              userId: userId,
+              householdId: 'h-1',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          );
+    }
+
+    // B is signed in by the time A's scope writes, as when a refresh lands
+    // before A's scope finishes popping. The write is still A's.
+    auth.authState = AuthStateAuthenticated(
+      session: _session(userId: 'user-someone-else'),
+    );
+    const games = [GamePoolGame(gameId: 'g-1', title: 'Brass', owners: [])];
+    await scopeA.get<HouseholdGamePoolRepository>().replaceGamePool(
+      'h-1',
+      games,
+    );
+
+    expect(
+      await scopeA
+          .get<HouseholdGamePoolRepository>()
+          .watchGamePool('h-1')
+          .first,
+      games,
+    );
+    expect(
+      await scopeB
+          .get<HouseholdGamePoolRepository>()
+          .watchGamePool('h-1')
+          .first,
+      isNull,
+    );
   });
 }

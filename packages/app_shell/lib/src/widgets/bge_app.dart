@@ -516,6 +516,7 @@ class _BgeAppState extends State<BgeApp> {
       householdInvitesBuilder: _buildHouseholdInvitesRoute,
       sendHouseholdInviteBuilder: _buildSendHouseholdInviteRoute,
       editHouseholdBuilder: _buildEditHouseholdRoute,
+      householdGamesBuilder: _buildHouseholdGamesRoute,
       inviteInboxBuilder: _buildInviteInboxRoute,
       profileBuilder: _buildProfileRoute,
       notificationsBuilder: _buildNotificationsRoute,
@@ -1667,6 +1668,10 @@ class _BgeAppState extends State<BgeApp> {
       // block out for a household the server does not know yet; here it is
       // only whether this composition has an event cache to list from.
       eventsSection: _householdEventsSection(container),
+      // #492: the household's Games entry. The screen itself leaves it out
+      // for a household the server does not know yet; here it is only
+      // whether this composition has a game pool cache to count from.
+      gamesEntry: _householdGamesEntry(container),
     );
   }
 
@@ -1692,6 +1697,40 @@ class _BgeAppState extends State<BgeApp> {
       onOpen: _openEvent,
     );
   }
+
+  /// The household screen's Games entry (#492), or null where [container]
+  /// holds no user-session [HouseholdGamePoolRepository], which leaves it
+  /// out.
+  ///
+  /// Keyed on the repository, as the events block is: the entry reads its
+  /// inputs once, so another user's session must be a new one. The sync is
+  /// optional: without it the entry shows the cached count alone and reads
+  /// nothing. With it, showing the entry reads the household's game pool, as
+  /// the events block reads its events, and the page it opens reads too.
+  Widget Function(BuildContext context, String householdId)?
+  _householdGamesEntry(DependencyContainer container) {
+    if (!container.isRegistered<HouseholdGamePoolRepository>()) return null;
+
+    final repository = container.get<HouseholdGamePoolRepository>();
+    final sync = _householdGamePoolSync(container);
+    return (context, householdId) => HouseholdGamesEntry(
+      key: ObjectKey(repository),
+      householdId: householdId,
+      repository: repository,
+      sync: sync,
+      onOpen: () => unawaited(
+        context.push<void>(AppRoutes.householdGamesOf(householdId)),
+      ),
+    );
+  }
+
+  /// The session's game pool reads (#492), or null where this composition
+  /// registers none.
+  static HouseholdGamePoolSync? _householdGamePoolSync(
+    DependencyContainer container,
+  ) => container.isRegistered<HouseholdGamePoolSync>()
+      ? container.get<HouseholdGamePoolSync>()
+      : null;
 
   /// What a screen runs once a change to a household's membership has
   /// answered, a join (#455), a role change or removal (#480), a transfer
@@ -1783,6 +1822,42 @@ class _BgeAppState extends State<BgeApp> {
       session: _sessionLease(container),
       onRefresh: _householdRetry(container),
       onSaved: (ctx) => _leaveIfCurrent(ctx, () => ctx.pop()),
+    );
+  }
+
+  /// The #492 game pool wiring. Null (→ `NotYetAvailableScreen`) without
+  /// an active server, the user-session [HouseholdGamePoolRepository], or a
+  /// signed-in user to say which games are the viewer's own. The repository
+  /// is installed with the user's session, so where it is, so is the user.
+  ///
+  /// Not gated on membership: a deep link by someone outside the household
+  /// shows what this device holds for it, which is nothing, and the read
+  /// it starts is refused. No `onBack`: the page's one way back, where its
+  /// cache can't be read and no read can run, pops its own route, and this
+  /// composition always has the read.
+  Widget? _buildHouseholdGamesRoute(BuildContext context, String householdId) {
+    final active = widget.bootstrapCubit.activeServerScope?.active;
+    if (active == null) return null;
+
+    final container = active.container;
+    if (!container.isRegistered<HouseholdGamePoolRepository>() ||
+        !container.isRegistered<UserSessionScope>()) {
+      return null;
+    }
+    final userId = container.get<UserSessionScope>().activeUserId;
+    if (userId == null) return null;
+
+    final repository = container.get<HouseholdGamePoolRepository>();
+    return HouseholdGamePoolScreen(
+      // The page reads its inputs once. go_router keeps it when only the id
+      // changes, so a `go` to another household's games needs the key to
+      // read that household's instead; another user's session, the
+      // repository, needs it too.
+      key: ValueKey((householdId, repository)),
+      householdId: householdId,
+      repository: repository,
+      sync: _householdGamePoolSync(container),
+      currentUserId: userId,
     );
   }
 

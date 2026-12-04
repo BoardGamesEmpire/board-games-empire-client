@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
 import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -14,6 +15,9 @@ class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
 
 class _MockHouseholdRemoteDataSource extends Mock
     implements HouseholdRemoteDataSource {}
+
+class _MockHouseholdGamePoolRepository extends Mock
+    implements HouseholdGamePoolRepository {}
 
 /// Answers [confirm] with [answer], recording whom it was asked about
 /// (#432).
@@ -913,6 +917,107 @@ void main() {
         status.isStaleAfter(HouseholdHydrateInstaller.staleAfter),
         isFalse,
       );
+    });
+  });
+
+  group('the game pool sync (#492)', () {
+    setUp(() {
+      when(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) async => _emptyPage());
+    });
+
+    test(
+      'is registered as the sync and as the refresher, one instance',
+      () async {
+        container.registerSingleton<HouseholdGamePoolRepository>(
+          _MockHouseholdGamePoolRepository(),
+        );
+
+        await const HouseholdHydrateInstaller().install(
+          container,
+          _server(),
+          'user-1',
+        );
+
+        expect(
+          container.get<GamePoolRefresher>(),
+          same(container.get<HouseholdGamePoolSync>()),
+        );
+      },
+    );
+
+    test('reads nothing at install', () async {
+      container.registerSingleton<HouseholdGamePoolRepository>(
+        _MockHouseholdGamePoolRepository(),
+      );
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      await pumpEventQueue();
+
+      verifyNever(
+        () => remote.fetchGamePool(any(), cancelled: any(named: 'cancelled')),
+      );
+    });
+
+    test('closes the sync when the scope is torn down', () async {
+      container.registerSingleton<HouseholdGamePoolRepository>(
+        _MockHouseholdGamePoolRepository(),
+      );
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      final sync = container.get<HouseholdGamePoolSync>();
+
+      await container.dispose();
+
+      // A closed sync runs nothing.
+      await sync.refresh('h1');
+      verifyNever(
+        () => remote.fetchGamePool(any(), cancelled: any(named: 'cancelled')),
+      );
+    });
+
+    test('gives the sync the session guard, so a refused one sends no '
+        'request', () async {
+      container
+        ..registerSingleton<HouseholdGamePoolRepository>(
+          _MockHouseholdGamePoolRepository(),
+        )
+        ..registerSingleton<SessionIdentityGuard>(
+          _FakeIdentityGuard(answer: SessionConfirmation.notThisUser),
+        );
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      await container.get<HouseholdGamePoolSync>().refresh('h1');
+
+      verifyNever(
+        () => remote.fetchGamePool(any(), cancelled: any(named: 'cancelled')),
+      );
+    });
+
+    test('registers nothing where there is no game pool repository', () async {
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      expect(container.isRegistered<HouseholdGamePoolSync>(), isFalse);
+      expect(container.isRegistered<GamePoolRefresher>(), isFalse);
     });
   });
 }
