@@ -28,6 +28,13 @@ void main() {
             final schema = await verifier.schemaAt(fromVersion);
             final db = MetaDatabase(schema.newConnection());
             await verifier.migrateAndValidate(db, toVersion);
+            // Foreign keys are off while the steps run (#1225), so nothing
+            // checked them during the upgrade. Every reference must still
+            // resolve.
+            final violations = await db
+                .customSelect('PRAGMA foreign_key_check')
+                .get();
+            expect(violations, isEmpty);
             await db.close();
           });
         }

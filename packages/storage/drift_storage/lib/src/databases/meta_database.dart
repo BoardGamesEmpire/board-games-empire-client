@@ -29,7 +29,8 @@ part 'meta_database.g.dart';
 /// (`drift_schemas/meta/`). `schemaVersion` is **2**. The [migration] strategy
 /// is built by `bgeMigrationStrategy()` (see `migration_policy.dart`), which
 /// refuses schema *downgrades* by throwing a `SchemaDowngradeError`, runs the
-/// `steps` closure on upgrade, and applies the standard PRAGMAs (FK
+/// `steps` closure on upgrade in one transaction with the new version (#1225),
+/// and applies the standard PRAGMAs (FK
 /// enforcement + WAL). See `MIGRATIONS.md`.
 ///
 /// - **v1 → v2 (#356):** adds a nullable `server_configs.session_revoked_at`,
