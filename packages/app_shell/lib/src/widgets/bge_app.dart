@@ -1849,7 +1849,11 @@ class _BgeAppState extends State<BgeApp> {
 
     final repository = container.get<HouseholdGamePoolRepository>();
     return HouseholdGamePoolScreen(
-      key: ObjectKey(repository),
+      // The page reads its inputs once. go_router keeps it when only the id
+      // changes, so a `go` to another household's games needs the key to
+      // read that household's instead; another user's session, the
+      // repository, needs it too.
+      key: ValueKey((householdId, repository)),
       householdId: householdId,
       repository: repository,
       sync: _householdGamePoolSync(container),

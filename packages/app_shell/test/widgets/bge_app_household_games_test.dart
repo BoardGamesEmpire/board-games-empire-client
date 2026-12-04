@@ -56,16 +56,42 @@ class _GamePool implements HouseholdGamePoolRepository {
       _changes.add(_stored = null);
 }
 
-/// The signed-in user: `testAuthResponse()`'s, whom the shell activates the
+/// A game pool cache in memory that keeps each household's apart: each
+/// watch replays the household's stored copy, then hears its changes.
+class _GamePoolsByHousehold implements HouseholdGamePoolRepository {
+  final _stored = <String, List<GamePoolGame>?>{};
+  final _changes = StreamController<(String, List<GamePoolGame>?)>.broadcast();
+
+  @override
+  Stream<List<GamePoolGame>?> watchGamePool(String householdId) async* {
+    yield _stored[householdId];
+    yield* _changes.stream
+        .where((change) => change.$1 == householdId)
+        .map((change) => change.$2);
+  }
+
+  @override
+  Future<void> replaceGamePool(
+    String householdId,
+    List<GamePoolGame> games,
+  ) async => _changes.add((householdId, _stored[householdId] = games));
+
+  @override
+  Future<void> clearGamePool(String householdId) async =>
+      _changes.add((householdId, _stored[householdId] = null));
+}
+
+/// The signed-in user:`testAuthResponse()`'s, whom the shell activates the
 /// session's scope for.
 const _myUserId = 'u1';
 
-Household _household() => Household(
-  id: 'hh_a',
-  name: 'Alpha Crew',
-  createdAt: DateTime.utc(2026),
-  updatedAt: DateTime.utc(2026),
-);
+Household _household({String id = 'hh_a', String name = 'Alpha Crew'}) =>
+    Household(
+      id: id,
+      name: name,
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
 
 HouseholdMember _me() => HouseholdMember(
   id: 'm-me',
@@ -142,7 +168,7 @@ void main() {
   /// register it.
   Future<GoRouter> pumpApp(
     WidgetTester tester, {
-    _GamePool? pool,
+    HouseholdGamePoolRepository? pool,
     FakeConnectivity? connectivity,
   }) async {
     final sync = pool == null
@@ -322,6 +348,44 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  group('a go from one household to another', () {
+    // The route's page key is its path pattern, so a `go` between two
+    // households keeps the page and rebuilds it with the new id.
+    setUp(() {
+      when(households.watchHouseholds).thenAnswer(
+        (_) => Stream.value([
+          _household(),
+          _household(id: 'hh_b', name: 'Beta Crew'),
+        ]),
+      );
+      when(
+        () => remote.fetchGamePool('hh_a', cancelled: any(named: 'cancelled')),
+      ).thenAnswer((_) async => const [_azul]);
+      when(
+        () => remote.fetchGamePool('hh_b', cancelled: any(named: 'cancelled')),
+      ).thenAnswer((_) async => const [_azul, _celeste]);
+    });
+
+    testWidgets("the game pool page shows the second household's games", (
+      tester,
+    ) async {
+      final router = await pumpApp(tester, pool: _GamePoolsByHousehold());
+      router.go(AppRoutes.householdGamesOf('hh_a'));
+      await tester.pumpAndSettle();
+      expect(find.text('Azul'), findsOneWidget);
+      expect(find.text('Celeste'), findsNothing);
+
+      router.go(AppRoutes.householdGamesOf('hh_b'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Azul'), findsOneWidget);
+      expect(find.text('Celeste'), findsOneWidget);
+      verify(
+        () => remote.fetchGamePool('hh_b', cancelled: any(named: 'cancelled')),
+      ).called(1);
+    });
   });
 
   testWidgets('without a game pool cache there is no entry and no page', (
