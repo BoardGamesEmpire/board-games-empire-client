@@ -3001,6 +3001,44 @@ void main() {
         expect(asked, 1, reason: 'nothing was held since');
       });
 
+      test('a change held while the one it waits on ends asks for a drain '
+          'pass at once', () async {
+        var asked = 0;
+        final queue = h.openHoldingQueue();
+        h.sender = h.openSender(
+          onHeldOpMayGo: () => asked++,
+          queueOverride: queue,
+        );
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+        final answer = Completer<void>();
+        h.sharingRemote.until = answer.future;
+        final sending = send(off.syncQueueId);
+        await pumpEventQueue();
+
+        // The later change reads the earlier one as still to go, and the
+        // earlier one's delivery ends before the later is held.
+        final hold = Completer<void>();
+        queue.holdNextOutstandingRead = hold;
+        final holding = h.sender.deliver(on.syncQueueId, on.operation);
+        await queue.heldRead.future;
+        answer.complete();
+        expect(await sending, isA<SyncDelivered>());
+        expect(asked, 0, reason: 'nothing was held yet');
+        hold.complete();
+
+        expect(await holding, isA<SyncNotClaimed>());
+        expect(asked, 1);
+
+        // The delivery that ended may not have been the one it waits on, so
+        // the next one to end asks again.
+        expect(await send(on.syncQueueId), isA<SyncDelivered>());
+        expect(asked, 2);
+      });
+
       test('a change whose claim is refused asks for a drain pass once a '
           'delivery ends', () async {
         var asked = 0;
@@ -3088,6 +3126,27 @@ void main() {
 
         expect(await send(exclusion.id), isA<SyncDelivered>());
         await pumpEventQueue();
+        expect(h.gamePool.asked, [kHouseholdId]);
+      });
+
+      test('is asked once when two changes in flight land together', () async {
+        // Of two lanes, so both can be in flight at once.
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        await h.confirmedEntry();
+        final exclusion = await h.queuedExclusion();
+        final answer = Completer<void>();
+        h.sharingRemote.until = answer.future;
+
+        final sends = [send(off.syncQueueId), send(exclusion.id)];
+        await pumpEventQueue();
+        expect(h.sharingRemote.requests, hasLength(2));
+        answer.complete();
+        expect(await Future.wait(sends), everyElement(isA<SyncDelivered>()));
+        await pumpEventQueue();
+
         expect(h.gamePool.asked, [kHouseholdId]);
       });
 

@@ -392,10 +392,13 @@ void main() {
         }
 
         final delivered = await run();
+        expect(sender.attempted, ['q-1', 'q-2', 'q-3']);
         fail(sender);
         repository = FakeCollectionSharingRepository(members: members);
         final failed = await run();
 
+        // Each run sends every change it queued, the failing one included.
+        expect(sender.attempted, ['q-1', 'q-2', 'q-3', 'q-1', 'q-2', 'q-3']);
         expect(failed, delivered);
       });
     }

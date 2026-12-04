@@ -131,6 +131,13 @@ const _unnamedSharingOps = [
     kind: StuckSyncOpKind.restoreExcludedGame,
     subject: 'Brass',
   ),
+  StuckSyncOp(entryId: 'u9', kind: StuckSyncOpKind.excludeGame),
+  StuckSyncOp(
+    entryId: 'u10',
+    kind: StuckSyncOpKind.excludeGame,
+    changesReason: true,
+  ),
+  StuckSyncOp(entryId: 'u11', kind: StuckSyncOpKind.restoreExcludedGame),
 ];
 
 /// The retry-or-discard screen (#190) over a mocked [SyncRecovery].
@@ -244,6 +251,9 @@ void main() {
       'Exclude a game from the game pool of “Smiths”',
       'Change why a game is excluded from the game pool of “Smiths”',
       'Put a game back in the game pool of “Smiths”',
+      "Exclude Brass from a household's game pool",
+      "Change why Brass is excluded from a household's game pool",
+      "Put Brass back in a household's game pool",
       "Exclude a game from a household's game pool",
       "Change why a game is excluded from a household's game pool",
       "Put a game back in a household's game pool",

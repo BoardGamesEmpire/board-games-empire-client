@@ -2149,15 +2149,19 @@ void main() {
       await h.queuedRating(2);
       await h.queuedExclusion();
       await h.sharing.restoreExcludedGame(kHouseholdId, 'gc-server');
-      h.collectionRemote.respond = rated;
+      // Both remotes' requests, in the order they went out.
+      final sent = <String>[];
+      h.collectionRemote.respond = (write) {
+        sent.add('collection PATCH');
+        return rated(write);
+      };
+      h.sharingRemote.refuse = (request) =>
+          sent.add('sharing ${request.method}');
 
       await drain.drain();
 
       expect(h.collectionRemote.requests, ['PATCH gc-server']);
-      expect(h.sharingRemote.requests.map((r) => r.method), [
-        'POST',
-        'DELETE',
-      ]);
+      expect(sent, ['collection PATCH', 'sharing POST', 'sharing DELETE']);
       expect(await excluded(), isEmpty);
       expect(await h.queue.getOutstandingEntries(), isEmpty);
     });

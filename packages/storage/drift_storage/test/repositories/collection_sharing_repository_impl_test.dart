@@ -1847,6 +1847,29 @@ void main() {
       });
     });
 
+    test(
+      'a discard between ops that stay replays them all: a reason change '
+      'before a discarded restore stands under the exclusion after it',
+      () async {
+        await sharing.cacheRead(_kHouseholdId, [_server('ce-1')]);
+        await sharing.setExclusionReason(_kHouseholdId, 'ce-1', 'Mine');
+        final restore = await sharing.restoreExcludedGame(
+          _kHouseholdId,
+          'ce-1',
+        );
+        // Excluded again with no reason, which leaves the server's as it is.
+        await sharing.excludeGames(_kHouseholdId, [_item('ce-1')]);
+        expect((await _rows(db))['ce-1']!.$2, isNull);
+        await queue.park(restore.syncQueueId, error: 'refused: 403');
+
+        expect(await sharing.discardQueuedOp(restore.syncQueueId), isTrue);
+
+        expect(await _rows(db), {
+          'ce-1': (ExcludedGameState.waitingToExclude, 'Mine', _at),
+        });
+      },
+    );
+
     test('a discard sets the state back to what an earlier outstanding op '
         'made it', () async {
       final off = await sharing.setCollectionSharing(_kHouseholdId, on: false);

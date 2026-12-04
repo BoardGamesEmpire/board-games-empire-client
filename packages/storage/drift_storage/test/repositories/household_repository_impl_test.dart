@@ -1634,40 +1634,38 @@ void main() {
         await repo.cacheMember(
           member('m-me', _kUserId, collectionSharing: false, updatedAt: landed),
         );
-        final older = member(
-          'm-me',
-          _kUserId,
-          role: HouseholdRole.householdAdmin,
-          updatedAt: read,
-        );
+        // Each writer gets a role other than the one stored, so each shows
+        // it writes the rest of the row.
+        HouseholdMember older(HouseholdRole role) =>
+            member('m-me', _kUserId, role: role, updatedAt: read);
 
-        Future<void> expectKept(String writer) async {
+        Future<void> expectKept(String writer, String role) async {
           final row = await (db.select(
             db.householdMembersTable,
           )..where((t) => t.id.equals('m-me'))).getSingle();
           expect(
             (row.collectionSharing, row.updatedAt, row.roleName),
-            (false, landed, 'HouseholdAdmin'),
+            (false, landed, role),
             reason: writer,
           );
           final mine = (await repo.getCurrentUserMember('h-1'))!;
           expect(mine.collectionSharing, isFalse, reason: writer);
         }
 
-        await repo.cacheMember(older);
-        await expectKept('cacheMember');
-        await repo.cacheMembers([older]);
-        await expectKept('cacheMembers');
-        await repo.updateCachedMembers([older]);
-        await expectKept('updateCachedMembers');
+        await repo.cacheMember(older(HouseholdRole.householdAdmin));
+        await expectKept('cacheMember', 'HouseholdAdmin');
+        await repo.cacheMembers([older(HouseholdRole.householdMember)]);
+        await expectKept('cacheMembers', 'HouseholdMember');
+        await repo.updateCachedMembers([older(HouseholdRole.householdAdmin)]);
+        await expectKept('updateCachedMembers', 'HouseholdAdmin');
         expect(
           await repo.cacheHouseholdWithRoster(household(), [
-            older,
+            older(HouseholdRole.householdMember),
             member('m-other', _kOtherUserId),
           ]),
           HouseholdRosterWrite.replaced,
         );
-        await expectKept('cacheHouseholdWithRoster');
+        await expectKept('cacheHouseholdWithRoster', 'HouseholdMember');
 
         // A copy stamped the same, or later, is written whole.
         await repo.cacheMembers([

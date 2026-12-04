@@ -225,10 +225,13 @@ String _describeExclusion(
     'exclude $householdId $entryId '
     '${sendsReason ? 'reason ${_shortReason(reason)}' : 'no reason'}';
 
+/// [reason], cut short when long. A long one keeps its length and a hash
+/// of the whole, so two that differ past the cut still compare unequal.
 String _shortReason(String? reason) => reason == null
     ? 'none'
     : reason.length > 20
-    ? '"${reason.substring(0, 12)}…" (${reason.length})'
+    ? '"${reason.substring(0, 12)}…" (${reason.length}, '
+          '#${reason.hashCode.toRadixString(16)})'
     : '"$reason"';
 
 String _describeQueued(SyncOperation op) => switch (op) {
@@ -762,9 +765,17 @@ class _Watched implements SyncOperationSender {
 class _Walk {
   _Walk._(this.seed, this.db) : random = Random(seed);
 
+  /// A walk seeded with [seed], closed again if seeding it fails, as the
+  /// test's teardown only closes one it is given.
   static Future<_Walk> open(int seed) async {
     final walk = _Walk._(seed, inMemoryServerDatabase());
-    await walk._seed();
+    try {
+      await walk._seed();
+    } on Object {
+      // Seeding opens the repositories and the drain first, synchronously.
+      await walk.close();
+      rethrow;
+    }
     return walk;
   }
 
@@ -1385,7 +1396,11 @@ class _Walk {
     final outcome = outcomes.single;
     final came = outcome.invalid ? 'not sendable' : outcome.fault.name;
     steps.add('  $op: $came${outcome.gone ? ' (gone)' : ''}');
-    if (!outcome.invalid && outcome.fault == _Fault.lost) op.reached = true;
+    // Only a write the server applied: an answer that the op can no longer
+    // apply changed nothing there, lost or not.
+    if (!outcome.invalid && !outcome.gone && outcome.fault == _Fault.lost) {
+      op.reached = true;
+    }
     if (outcome.invalid || outcome.fault == _Fault.refuse) {
       expect(delivery, isA<SyncParked>(), reason: '$op');
       op
@@ -1603,11 +1618,15 @@ class _Walk {
       return;
     }
     final key = (op.household!, op.entry!);
-    if (placed.later.isNotEmpty) {
-      if (serverHoldsNone) _reflect(key, placed.later, serverHoldsNone: true);
-      return;
-    }
-    _reflect(key, placed.earlier, serverHoldsNone: serverHoldsNone);
+    // A discard leaves every op left standing, in queue order, over what the
+    // server last said; a game gone from the server, the later ops over none.
+    _reflect(
+      key,
+      serverHoldsNone && placed.later.isNotEmpty
+          ? placed.later
+          : [...placed.earlier, ...placed.later],
+      serverHoldsNone: serverHoldsNone,
+    );
   }
 
   /// What [ops], applied in order, leave of the row of [key] over what the
@@ -1835,12 +1854,14 @@ class _Walk {
 
   // ── Stuck ops ──────────────────────────────────────────────────────────
 
-  Future<void> _retry(_Op op) async {
+  /// Retries [op] by hand, with the server's faults from then on drawn by
+  /// [faults], or at random.
+  Future<void> _retry(_Op op, {_Fault Function()? faults}) async {
     steps.add('retry $op');
     op
       ..retryCount = 0
       ..failed = false;
-    server.fault = _faults();
+    server.fault = faults ?? _faults();
     final sent = await recovery.retry(op.id);
     expect(sent, !op.stuck, reason: _describe());
   }
@@ -1943,7 +1964,8 @@ class _Walk {
         if (op.overLong) {
           await _discard(op);
         } else {
-          await _retry(op);
+          // The connection holds through the ending.
+          await _retry(op, faults: () => _Fault.none);
         }
         await _check('the end, round $round');
       }

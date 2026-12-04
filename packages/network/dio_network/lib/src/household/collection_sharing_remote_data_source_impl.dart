@@ -20,6 +20,8 @@ import 'package:network_interface/network_interface.dart';
 /// Failure taxonomy per the [CollectionSharingRemoteDataSource] contract. A
 /// reason is the member's own note: it goes into the request body and
 /// nowhere else, so no message, exception or argument error here holds it.
+/// A failure's cause is the [DioException] it arrived in, which holds the
+/// request, so a failure of an exclusion that sends a reason has none.
 class CollectionSharingRemoteDataSourceImpl
     implements CollectionSharingRemoteDataSource {
   const CollectionSharingRemoteDataSourceImpl(this._dio);
@@ -60,8 +62,9 @@ class CollectionSharingRemoteDataSourceImpl
   }) async {
     checkPathId(householdId, name: 'householdId');
     checkIdNotEmpty(collectionEntryId, name: 'collectionEntryId');
-    if (sendsReason && reason != null) _checkReasonLength(reason);
-    return _write(
+    final holdsNote = sendsReason && reason != null;
+    if (holdsNote) _checkReasonLength(reason);
+    final sent = _write(
       householdId,
       () => sendForParsed(
         () => _dio.post<String>(
@@ -82,7 +85,32 @@ class CollectionSharingRemoteDataSourceImpl
         ),
       ),
     );
+    if (!holdsNote) return sent;
+    try {
+      return await sent;
+    } on CollectionSharingRemoteException catch (failure, stackTrace) {
+      Error.throwWithStackTrace(_withoutCause(failure), stackTrace);
+    }
   }
+
+  /// [failure] with no cause, and the rest as it is.
+  static CollectionSharingRemoteException _withoutCause(
+    CollectionSharingRemoteException failure,
+  ) => switch (failure) {
+    CollectionSharingTransientException(:final message, :final statusCode) =>
+      CollectionSharingTransientException(message, statusCode: statusCode),
+    CollectionSharingPermanentException(:final message, :final statusCode) =>
+      CollectionSharingPermanentException(message, statusCode: statusCode),
+    CollectionSharingNotMemberException(:final message, :final statusCode) =>
+      CollectionSharingNotMemberException(message, statusCode: statusCode),
+    CollectionSharingEntryNotFoundException(
+      :final message,
+      :final statusCode,
+    ) =>
+      CollectionSharingEntryNotFoundException(message, statusCode: statusCode),
+    CollectionSharingNotExcludedException(:final message, :final statusCode) =>
+      CollectionSharingNotExcludedException(message, statusCode: statusCode),
+  };
 
   @override
   Future<List<ExcludedGame>> fetchExcludedGames(String householdId) async {

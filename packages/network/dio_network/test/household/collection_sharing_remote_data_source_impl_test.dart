@@ -344,6 +344,80 @@ void main() {
       );
     });
 
+    group('a failure of one that sends a reason has no cause, which would '
+        'hold the request', () {
+      const note = 'my secret note';
+
+      Matcher noCause<E>({int? statusCode}) => isA<E>()
+          .having(
+            (e) => (e as CollectionSharingRemoteException).cause,
+            'cause',
+            isNull,
+          )
+          .having(
+            (e) => (e as CollectionSharingRemoteException).statusCode,
+            'statusCode',
+            statusCode,
+          );
+
+      test('at the transport', () async {
+        final dio = Dio(BaseOptions(validateStatus: (_) => true))
+          ..httpClientAdapter = _UnreachableAdapter();
+        final remote = CollectionSharingRemoteDataSourceImpl(dio);
+
+        await expectLater(
+          remote.excludeGame('h1', 'entry_1', sendsReason: true, reason: note),
+          throwsA(noCause<CollectionSharingTransientException>()),
+        );
+      });
+
+      test('in a refusal Dio throws', () async {
+        adapter = _RecordingAdapter(_envelope(400), 400);
+        final remote = CollectionSharingRemoteDataSourceImpl(
+          Dio()..httpClientAdapter = adapter,
+        );
+
+        await expectLater(
+          remote.excludeGame('h1', 'entry_1', sendsReason: true, reason: note),
+          throwsA(
+            noCause<CollectionSharingPermanentException>(statusCode: 400),
+          ),
+        );
+      });
+
+      test('in an answer that will not read', () async {
+        final remote = answering(
+          jsonEncode({
+            'excludedGame': {'reason': note},
+          }),
+        );
+
+        await expectLater(
+          remote.excludeGame('h1', 'entry_1', sendsReason: true, reason: note),
+          throwsA(
+            noCause<CollectionSharingPermanentException>(statusCode: 200),
+          ),
+        );
+      });
+
+      test('while one that sends none keeps it', () async {
+        final dio = Dio(BaseOptions(validateStatus: (_) => true))
+          ..httpClientAdapter = _UnreachableAdapter();
+        final remote = CollectionSharingRemoteDataSourceImpl(dio);
+
+        await expectLater(
+          remote.excludeGame('h1', 'entry_1'),
+          throwsA(
+            isA<CollectionSharingTransientException>().having(
+              (e) => e.cause,
+              'cause',
+              isA<DioException>(),
+            ),
+          ),
+        );
+      });
+    });
+
     test('a failure carries no reason', () async {
       final remote = answering(_envelope(400), status: 400);
 

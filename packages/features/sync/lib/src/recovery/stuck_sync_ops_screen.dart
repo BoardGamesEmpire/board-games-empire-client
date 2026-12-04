@@ -332,18 +332,21 @@ class _Change extends StatelessWidget {
         op,
         named: l10n.syncStuckExclusionReason,
         unnamed: l10n.syncStuckExclusionReasonUnnamed,
+        noHousehold: l10n.syncStuckExclusionReasonNoHousehold,
         unknown: l10n.syncStuckExclusionReasonUnknown,
       ),
       StuckSyncOpKind.excludeGame => _describeGame(
         op,
         named: l10n.syncStuckExcludeGame,
         unnamed: l10n.syncStuckExcludeGameUnnamed,
+        noHousehold: l10n.syncStuckExcludeGameNoHousehold,
         unknown: l10n.syncStuckExcludeGameUnknown,
       ),
       StuckSyncOpKind.restoreExcludedGame => _describeGame(
         op,
         named: l10n.syncStuckRestoreExcludedGame,
         unnamed: l10n.syncStuckRestoreExcludedGameUnnamed,
+        noHousehold: l10n.syncStuckRestoreExcludedGameNoHousehold,
         unknown: l10n.syncStuckRestoreExcludedGameUnknown,
       ),
       StuckSyncOpKind.unreadable => l10n.syncStuckUnreadable,
@@ -364,17 +367,19 @@ class _Change extends StatelessWidget {
         : l10n.syncStuckCollectionSharingOff(household);
   }
 
-  /// An op on an excluded game (#493): by its game and household, by its
-  /// household alone, or by neither when the household isn't known here.
+  /// An op on an excluded game (#493): by its game and household, by
+  /// whichever of the two is known here, or by neither. The title tells two
+  /// stuck ops apart even where the household can't be read.
   static String _describeGame(
     StuckSyncOp op, {
     required String Function(String title, String household) named,
     required String Function(String household) unnamed,
+    required String Function(String title) noHousehold,
     required String unknown,
-  }) {
-    final title = op.subject;
-    final household = op.household;
-    if (household == null) return unknown;
-    return title == null ? unnamed(household) : named(title, household);
-  }
+  }) => switch ((op.subject, op.household)) {
+    (final title?, final household?) => named(title, household),
+    (null, final household?) => unnamed(household),
+    (final title?, null) => noHousehold(title),
+    (null, null) => unknown,
+  };
 }

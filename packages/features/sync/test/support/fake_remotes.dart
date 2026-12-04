@@ -419,6 +419,10 @@ class FakeSharingRemote implements CollectionSharingRemoteDataSource {
   /// When the server stamps what it answers, swappable mid-test.
   DateTime stamp = DateTime.utc(2026, 10, 12, 9);
 
+  /// While set, a collection sharing change or an exclusion is answered
+  /// only once it completes, so several can be in flight at once.
+  Future<void>? until;
+
   final List<SharingRequest> requests = [];
 
   /// The reason the server holds for each excluded entry, by household and
@@ -442,6 +446,7 @@ class FakeSharingRemote implements CollectionSharingRemoteDataSource {
       sendsReason: false,
       reason: null,
     ));
+    await until;
     return HouseholdMember(
       id: 'm-$householdId',
       userId: 'user-abc',
@@ -467,6 +472,7 @@ class FakeSharingRemote implements CollectionSharingRemoteDataSource {
       sendsReason: sendsReason,
       reason: reason,
     ));
+    await until;
     final key = (householdId, collectionEntryId);
     if (sendsReason) {
       final trimmed = reason?.trim();

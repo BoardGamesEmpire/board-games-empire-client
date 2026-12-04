@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:di/di.dart' show LocalClockService;
 import 'package:drift_storage/drift_storage.dart';
 import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
-import 'package:interfaces/repositories.dart' show QueuedCollectionOp;
+import 'package:interfaces/repositories.dart'
+    show QueuedCollectionOp, SyncQueueRepository;
 import 'package:models/domain.dart';
 import 'package:observability/observability.dart';
 import 'package:sync_queue/sync_queue.dart';
@@ -186,6 +189,10 @@ class Harness {
     localNowUtc: deviceNow,
   );
 
+  /// Another queue over this session's database, for a sender built over it
+  /// to have one of its reads held ([HoldingQueue.holdNextOutstandingRead]).
+  HoldingQueue openHoldingQueue() => HoldingQueue(db, localNowUtc: deviceNow);
+
   HouseholdRepositoryImpl _openHouseholds() => HouseholdRepositoryImpl(
     db: db,
     currentUserId: () => kUserId,
@@ -253,14 +260,16 @@ class Harness {
 
   /// A sender over this session's repositories and the fake remotes, as
   /// [sender] is, logging to [logger] when one is given, with no game pool
-  /// to refresh without [withGamePool], and asking [onHeldOpMayGo] for a
-  /// drain pass when one is given.
+  /// to refresh without [withGamePool], asking [onHeldOpMayGo] for a
+  /// drain pass when one is given, and reading the queue through
+  /// [queueOverride] when one is given.
   SyncOperationSenderImpl openSender({
     BgeLogger? logger,
     bool withGamePool = true,
     void Function()? onHeldOpMayGo,
+    SyncQueueRepository? queueOverride,
   }) => SyncOperationSenderImpl(
-    queue: queue,
+    queue: queueOverride ?? queue,
     households: households,
     householdRemote: householdRemote,
     collection: collection,
@@ -474,4 +483,32 @@ class _DeviceClock {
   _DeviceClock(this.now);
 
   DateTime now;
+}
+
+/// A queue whose next read of the outstanding entries, once armed, reads
+/// and then waits for the completer it was armed with: what a sender does
+/// meanwhile, another delivery ending, lands between its read and what it
+/// does with it.
+class HoldingQueue extends SyncQueueRepositoryImpl {
+  /// The user's queue over [db], on the device clock [localNowUtc].
+  HoldingQueue(ServerDatabase db, {required super.localNowUtc})
+    : super(db, const LocalClockService(), userId: kUserId);
+
+  /// Held after the next read of the outstanding entries, then disarmed.
+  Completer<void>? holdNextOutstandingRead;
+
+  /// Completes once the held read has read.
+  final Completer<void> heldRead = Completer<void>();
+
+  @override
+  Future<List<SyncQueueEntry>> getOutstandingEntries() async {
+    final read = await super.getOutstandingEntries();
+    final hold = holdNextOutstandingRead;
+    if (hold != null) {
+      holdNextOutstandingRead = null;
+      heldRead.complete();
+      await hold.future;
+    }
+    return read;
+  }
 }

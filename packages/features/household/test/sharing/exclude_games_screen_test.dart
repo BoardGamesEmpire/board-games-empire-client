@@ -321,6 +321,65 @@ void main() {
 
   // Nothing wakes the queue's drain when a write enqueues, so the page
   // sends each exclusion it queued at once (#493).
+  group('while the picks are written', () {
+    SemanticsNode node(WidgetTester tester, String id) => tester.getSemantics(
+      find.descendant(of: row(id), matching: find.byType(CheckboxListTile)),
+    );
+
+    /// Picks c-azul and confirms, with the write held.
+    Future<void> confirmHeld(WidgetTester tester) async {
+      sharing.holdWrites = true;
+      await open(tester);
+      await pick(tester, 'c-azul');
+      await tester.tap(send, warnIfMissed: false);
+      // Fixed pumps: the button's spinner never settles.
+      await tester.pump();
+      await tester.pump();
+      expect(sharing.held, hasLength(1));
+    }
+
+    testWidgets('the rows are read-only: a pick changes nothing, and each '
+        'row stays in the focus order, enabled', (tester) async {
+      final handle = tester.ensureSemantics();
+      await confirmHeld(tester);
+
+      await tester.ensureVisible(row('c-ark'));
+      await tester.pump();
+      await tester.tap(row('c-ark'), warnIfMissed: false);
+      await tester.pump();
+
+      expect(tile(tester, 'c-ark').value, isFalse);
+      expect(tile(tester, 'c-azul').value, isTrue);
+      expect(
+        node(tester, 'c-ark'),
+        isSemantics(
+          isReadOnly: true,
+          isEnabled: true,
+          isFocusable: true,
+          hasTapAction: false,
+        ),
+      );
+
+      sharing.held.single.complete();
+      await tester.pumpAndSettle();
+      expect(sharing.writes, ['exclude h1 c-azul']);
+      expect(popped, isTrue);
+      handle.dispose();
+    });
+
+    testWidgets('a write that fails gives the rows back', (tester) async {
+      await confirmHeld(tester);
+      sharing.writeError = StateError('no member row');
+
+      sharing.held.single.complete();
+      await tester.pumpAndSettle();
+      await pick(tester, 'c-ark');
+
+      expect(tile(tester, 'c-ark').value, isTrue);
+      expect(popped, isFalse);
+    });
+  });
+
   testWidgets('confirming sends each exclusion it queued, in list order', (
     tester,
   ) async {
@@ -364,6 +423,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(sharing.writes, ['exclude h1 c-azul']);
+      expect(sender.attempted, ['q-1']);
       expect(popped, isTrue);
       expect(find.byType(ExcludeGamesScreen), findsNothing);
     });

@@ -72,6 +72,10 @@ class FakeMemberStore implements HouseholdRepository {
 /// While [holdSends] is set, each send waits for the completer it adds to
 /// [held].
 class FakeSyncOperationSender implements SyncOperationSender {
+  /// The queue ids of every send tried, in order, those whose claim threw
+  /// included.
+  final attempted = <String>[];
+
   /// The queue ids sent, in order.
   final sent = <String>[];
 
@@ -94,6 +98,7 @@ class FakeSyncOperationSender implements SyncOperationSender {
       held.add(hold);
       await hold.future;
     }
+    attempted.add(entryId);
     final error = claimError;
     if (error != null) throw error;
     sent.add(entryId);
@@ -137,6 +142,11 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
   final held = <Completer<void>>[];
 
   final _stored = <String, List<ExcludedGame>?>{};
+
+  /// The games put back whose restore is still to settle, by household and
+  /// entry: hidden, as the drift repository keeps them waiting to be put
+  /// back, and left out of a list read meanwhile.
+  final _restoring = <(String, String)>{};
   final _watchers =
       <({String householdId, StreamController<List<ExcludedGame>?> out})>[];
   var _ops = 0;
@@ -163,6 +173,12 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
   List<ExcludedGame>? storedFor(String householdId) => _stored[householdId];
 
   Future<void> _land(String line) async {
+    await _ready();
+    writes.add(line);
+  }
+
+  /// Waits out [holdWrites], then throws [writeError] if it is set.
+  Future<void> _ready() async {
     if (holdWrites) {
       final hold = Completer<void>();
       held.add(hold);
@@ -170,7 +186,6 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
     }
     final error = writeError;
     if (error != null) throw error;
-    writes.add(line);
   }
 
   QueuedSharingOp _queued(CollectionSharingOperation operation) =>
@@ -223,6 +238,9 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
             state: ExcludedGameState.waitingToExclude,
           ),
     ];
+    for (final game in added) {
+      _restoring.remove((householdId, game.collectionEntryId));
+    }
     store(householdId, _ordered([...added.reversed, ...listed]));
     return [
       for (final game in added)
@@ -243,11 +261,13 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
   ) async {
     final trimmed = reason?.trim();
     final kept = trimmed == null || trimmed.isEmpty ? null : trimmed;
-    await _land('reason $householdId $collectionEntryId $kept');
+    await _ready();
     final listed = _stored[householdId] ?? const <ExcludedGame>[];
     if (!listed.any((game) => game.collectionEntryId == collectionEntryId)) {
+      // Refused, so not a write.
       throw StateError('no such excluded game');
     }
+    writes.add('reason $householdId $collectionEntryId $kept');
     store(
       householdId,
       _ordered([
@@ -277,6 +297,7 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
     String collectionEntryId,
   ) async {
     await _land('restore $householdId $collectionEntryId');
+    _restoring.add((householdId, collectionEntryId));
     store(householdId, [
       for (final game in _stored[householdId] ?? const <ExcludedGame>[])
         if (game.collectionEntryId != collectionEntryId) game,
@@ -312,7 +333,8 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
   Future<int> excludedGamesMark() async => 0;
 
   /// Stores [fresh], keeping the rows still waiting, as the drift repository
-  /// does.
+  /// does: one waiting to be excluded as it is, and one waiting to be put
+  /// back left out.
   @override
   Future<void> cacheExcludedGames(
     String householdId,
@@ -327,7 +349,9 @@ class FakeCollectionSharingRepository implements CollectionSharingRepository {
     store(householdId, [
       ...waiting,
       for (final game in fresh)
-        if (!ids.contains(game.collectionEntryId)) game,
+        if (!ids.contains(game.collectionEntryId) &&
+            !_restoring.contains((householdId, game.collectionEntryId)))
+          game,
     ]);
   }
 
@@ -380,11 +404,31 @@ class FakeCollection implements GameCollectionRepository {
 
   Future<void> end() => _items.close();
 
+  /// The last list, then each one after it. Subscribed to [_items] as it
+  /// delivers the last, so a list given while a listener is paused waits
+  /// behind it rather than being lost.
   @override
-  Stream<List<GameCollectionListItem>> watchCollectionListItems() async* {
-    final last = _last;
-    if (last != null) yield last;
-    yield* _items.stream;
+  Stream<List<GameCollectionListItem>> watchCollectionListItems() {
+    late final StreamController<List<GameCollectionListItem>> out;
+    StreamSubscription<List<GameCollectionListItem>>? live;
+    out = StreamController<List<GameCollectionListItem>>(
+      onListen: () {
+        final last = _last;
+        if (last != null) out.add(last);
+        live = _items.stream.listen(
+          out.add,
+          onError: out.addError,
+          onDone: () {
+            // Ended, so there is nothing to cancel: the end reaches the
+            // listener without waiting on a cancel.
+            live = null;
+            unawaited(out.close());
+          },
+        );
+      },
+      onCancel: () => live?.cancel(),
+    );
+    return out.stream;
   }
 
   @override

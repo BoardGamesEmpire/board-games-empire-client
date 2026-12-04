@@ -850,6 +850,7 @@ void main() {
 
       // The banner says it is trying again; there is no second spinner.
       expect(remote.reads, [_household, _household]);
+      expect(find.text('Refreshing\u{2026}'), findsWidgets);
       expect(loading, findsNothing);
       expect(find.text('Not loaded yet'), findsNothing);
 

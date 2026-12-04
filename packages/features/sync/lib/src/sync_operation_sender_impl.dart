@@ -46,7 +46,11 @@ import 'package:observability/observability.dart';
 /// next delivery through this sender that ends asks for a drain pass
 /// (`onHeldOpMayGo`), which sends the held op in order. So a change made
 /// while an earlier one is in flight, from another screen or the drain,
-/// doesn't wait for the next connectivity edge or resume.
+/// doesn't wait for the next connectivity edge or resume. A delivery that
+/// ends while [deliver] is still deciding to hold one, after it read the
+/// earlier op as still to go, finds nothing held: the hold then asks for the
+/// pass itself, and stays for the next delivery's end too, since the one
+/// that ended may not be the one it waits on.
 ///
 /// A failed request is judged by the exception's variant and status, as
 /// [SyncFailure] sets out, and recorded on the entry: parked, counted, or
@@ -96,8 +100,13 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   /// called.
   bool _holding = false;
 
+  /// How many deliveries through this sender have ended, for [_hold] to see
+  /// one that ended while it decided.
+  int _deliveriesEnded = 0;
+
   @override
   Future<SyncDelivery> deliver(String entryId, SyncOperation operation) async {
+    final endedBefore = _deliveriesEnded;
     switch (operation) {
       case CreateHouseholdOperation() || CreateEventOperation():
         // A create names a row of its own, so nothing is queued ahead of it.
@@ -126,10 +135,9 @@ class SyncOperationSenderImpl implements SyncOperationSender {
             'until a delivery ends',
             context: _context(entryId, operation),
           );
-          _holding = true;
-          return const SyncNotClaimed();
+          return _hold(endedBefore);
         }
-        return _claimOrHold(stored);
+        return _claimOrHold(stored, endedBefore);
       case SetCollectionSharingOperation(:final householdId):
         if (await _sharingHeldBack(entryId, householdId)) {
           _log.debug(
@@ -137,12 +145,11 @@ class SyncOperationSenderImpl implements SyncOperationSender {
             'goes first; held until a delivery ends',
             context: _context(entryId, operation),
           );
-          _holding = true;
-          return const SyncNotClaimed();
+          return _hold(endedBefore);
         }
         final stored = await _queue.getEntry(entryId);
         if (stored == null) return _notClaimed(entryId, operation);
-        return _claimOrHold(stored);
+        return _claimOrHold(stored, endedBefore);
     }
   }
 
@@ -150,10 +157,22 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   /// claim is refused: another sender may hold it, or another op of its
   /// entry a live claim (#677). A drain pass after the next delivery then
   /// finds it sent, or sends it.
-  Future<SyncDelivery> _claimOrHold(SyncQueueEntry stored) async {
+  Future<SyncDelivery> _claimOrHold(
+    SyncQueueEntry stored,
+    int endedBefore,
+  ) async {
     final delivery = await deliverEntry(stored);
-    if (delivery is SyncNotClaimed) _holding = true;
+    if (delivery is SyncNotClaimed) return _hold(endedBefore);
     return delivery;
+  }
+
+  /// Holds an op [deliver] won't send now, for the next delivery's end to
+  /// ask for a drain pass. One that ended since [endedBefore], while
+  /// [deliver] decided, found nothing held, so the pass is asked for now.
+  SyncDelivery _hold(int endedBefore) {
+    _holding = true;
+    if (_deliveriesEnded != endedBefore) _askForPass();
+    return const SyncNotClaimed();
   }
 
   /// Whether the drain would hold [entry] back behind an earlier op for its
@@ -282,6 +301,7 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     if (operation case CollectionSharingOperation(:final householdId)) {
       await _readGamePoolOnceLast(entryId, householdId, delivery);
     }
+    _deliveriesEnded++;
     _heldOpMayGo();
     return delivery;
   }
@@ -294,9 +314,15 @@ class SyncOperationSenderImpl implements SyncOperationSender {
   /// web confirms the session first. A held op whose earlier op is still to
   /// go waits on in that pass, for the next delivery's.
   void _heldOpMayGo() {
-    final ask = _onHeldOpMayGo;
-    if (!_holding || ask == null) return;
+    if (!_holding) return;
     _holding = false;
+    _askForPass();
+  }
+
+  /// Asks [_onHeldOpMayGo] for a drain pass, if there is one to ask.
+  void _askForPass() {
+    final ask = _onHeldOpMayGo;
+    if (ask == null) return;
     try {
       ask();
     } on Object catch (error) {
@@ -713,7 +739,9 @@ class SyncOperationSenderImpl implements SyncOperationSender {
     if (delivery is SyncDelivered) _poolReadsOwed.add(householdId);
     if (!_poolReadsOwed.contains(householdId)) return;
     if (await _sharingStillToGo(entryId, householdId)) return;
-    _poolReadsOwed.remove(householdId);
+    // Taken once: two deliveries that end together can both find nothing
+    // else to go, and only the first reads.
+    if (!_poolReadsOwed.remove(householdId)) return;
     unawaited(_readGamePool(gamePool, householdId));
   }
 

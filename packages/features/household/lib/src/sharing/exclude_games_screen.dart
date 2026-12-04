@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:game_filters/game_filters.dart';
 import 'package:household/l10n/household_localizations.dart';
@@ -205,7 +206,9 @@ class _ExcludeGamesPageState extends State<_ExcludeGamesPage> {
   /// Whether the picks are being excluded, or have been. The excluded
   /// games read meanwhile are held, not shown: the picks are on their way
   /// into them, and the rows stay as they were picked while the page
-  /// leaves.
+  /// leaves. The rows are read-only meanwhile, as a form's fields are
+  /// while it submits (STYLE_GUIDE, "In-flight forms"): a pick made then
+  /// would not be among those sent.
   bool _sending = false;
 
   /// The excluded games last read, held while [_sending].
@@ -320,6 +323,7 @@ class _ExcludeGamesPageState extends State<_ExcludeGamesPage> {
   }
 
   void _toggle(String id, {required bool picked}) => setState(() {
+    if (_sending) return;
     _sendFailed = false;
     if (picked) {
       _picked.add(id);
@@ -494,6 +498,7 @@ class _ExcludeGamesPageState extends State<_ExcludeGamesPage> {
               return _ExcludeRow(
                 item: item,
                 checked: _picked.contains(id),
+                readOnly: _sending,
                 syncState: BgeSyncStatusScope.stateOf(
                   context,
                   recordId: id,
@@ -577,75 +582,127 @@ class _ExcludeGamesPageState extends State<_ExcludeGamesPage> {
 /// the sync queue owns shows, an icon and words in the state's status
 /// colour (#47): an entry this device added that the server doesn't have
 /// yet waits, and its exclusion waits with it.
-class _ExcludeRow extends StatelessWidget {
+/// One game the user may pick, as a checkbox row.
+///
+/// While [readOnly] it is read-only, not disabled, as `BgeSwitchField` is:
+/// drawn enabled, still in the focus order, and its value still read, while
+/// nothing toggles it. [IgnorePointer] takes the pointer, the semantic tap
+/// and the focus action, which the row's node gives back; the keyboard's
+/// activation reaches the tile and does nothing.
+class _ExcludeRow extends StatefulWidget {
   const _ExcludeRow({
     required this.item,
     required this.checked,
+    required this.readOnly,
     required this.syncState,
     required this.onChanged,
   });
 
   final GameCollectionListItem item;
   final bool checked;
+  final bool readOnly;
   final BgeSyncState? syncState;
   final ValueChanged<bool> onChanged;
 
   @override
+  State<_ExcludeRow> createState() => _ExcludeRowState();
+}
+
+class _ExcludeRowState extends State<_ExcludeRow> {
+  // Owned here so the node can give back the focus action [IgnorePointer]
+  // takes while read-only.
+  final FocusNode _focusNode = FocusNode(debugLabel: '_ExcludeRow');
+
+  static void _ignore(bool? _) {}
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
+    final readOnly = widget.readOnly;
     final l10n = HouseholdLocalizations.of(context);
     final medium = switch (item.entry.medium) {
       GameMedium.physical => l10n.householdExcludeGamesMediumPhysical,
       GameMedium.digital => l10n.householdExcludeGamesMediumDigital,
     };
     final subtitle = item.subtitle;
-    final syncState = this.syncState;
+    final syncState = widget.syncState;
     final tokens = BgeTokens.of(context);
 
     return BgeOutlinedRow(
-      child: BgeRowFocusRing(
-        builder: (context, tile) => CheckboxListTile(
-          // No `focusColor` parameter here, so a mouse press's tint is not
-          // suppressed on this row.
-          focusNode: tile.focusNode,
-          onFocusChange: tile.onFocusChange,
-          titleAlignment: BgeThumbnail.titleAlignmentOf(context),
-          minTileHeight: BgeThumbnail.minTileHeightOf(context),
-          value: checked,
-          onChanged: (value) => onChanged(value ?? false),
-          // The row is outlined (#647), so the picture sits a step inside the
-          // border; the checkbox's own slack around its box insets it at the
-          // end.
-          contentPadding: EdgeInsetsDirectional.only(start: tokens.spaceSm),
-          horizontalTitleGap: tokens.spaceSm,
-          secondary: BgeThumbnail(url: item.thumbnail),
-          title: Text(
-            subtitle == null || subtitle.isEmpty
-                ? item.title
-                : l10n.householdExcludeGamesTitleWithSubtitle(
-                    item.title,
-                    subtitle,
-                  ),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                l10n.householdExcludeGamesWhere(item.platformName, medium),
-                semanticsLabel: l10n.householdExcludeGamesWhereSpoken(
-                  item.platformName,
-                  medium,
+      // One node: the tile's merges into this one, which adds what
+      // read-only changes.
+      child: MergeSemantics(
+        child: Semantics(
+          readOnly: readOnly,
+          // As `Focus` has it: withheld on iOS (flutter/flutter#150030).
+          onFocus: readOnly && defaultTargetPlatform != TargetPlatform.iOS
+              ? _focusNode.requestFocus
+              : null,
+          child: IgnorePointer(
+            ignoring: readOnly,
+            child: BgeRowFocusRing(
+              focusNode: _focusNode,
+              builder: (context, tile) => CheckboxListTile(
+                // No `focusColor` parameter here, so a mouse press's tint
+                // is not suppressed on this row.
+                focusNode: tile.focusNode,
+                onFocusChange: tile.onFocusChange,
+                titleAlignment: BgeThumbnail.titleAlignmentOf(context),
+                minTileHeight: BgeThumbnail.minTileHeightOf(context),
+                value: widget.checked,
+                // Set while read-only too, so the tile stays enabled and
+                // focusable; a toggle then changes nothing.
+                onChanged: readOnly
+                    ? _ignore
+                    : (value) => widget.onChanged(value ?? false),
+                // The row is outlined (#647), so the picture sits a step
+                // inside the border; the checkbox's own slack around its box
+                // insets it at the end.
+                contentPadding: EdgeInsetsDirectional.only(
+                  start: tokens.spaceSm,
+                ),
+                horizontalTitleGap: tokens.spaceSm,
+                secondary: BgeThumbnail(url: item.thumbnail),
+                title: Text(
+                  subtitle == null || subtitle.isEmpty
+                      ? item.title
+                      : l10n.householdExcludeGamesTitleWithSubtitle(
+                          item.title,
+                          subtitle,
+                        ),
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.householdExcludeGamesWhere(
+                        item.platformName,
+                        medium,
+                      ),
+                      semanticsLabel: l10n.householdExcludeGamesWhereSpoken(
+                        item.platformName,
+                        medium,
+                      ),
+                    ),
+                    if (syncState != null)
+                      BgeSyncBadge(
+                        state: syncState,
+                        label: switch (syncState) {
+                          BgeSyncState.waiting => l10n.householdListNotSynced,
+                          BgeSyncState.stuck => l10n.householdListCouldNotSync,
+                        },
+                      ),
+                  ],
                 ),
               ),
-              if (syncState != null)
-                BgeSyncBadge(
-                  state: syncState,
-                  label: switch (syncState) {
-                    BgeSyncState.waiting => l10n.householdListNotSynced,
-                    BgeSyncState.stuck => l10n.householdListCouldNotSync,
-                  },
-                ),
-            ],
+            ),
           ),
         ),
       ),

@@ -430,8 +430,9 @@ abstract class GameCollectionRepository {
   ///
   /// The user's excluded games of the entry move to the new id in the same
   /// transaction, with the exclusions and restores queued for it (#493), so
-  /// the household's game pool keeps showing them and their ops go out
-  /// under the id the server knows. Where the user has one under the new id
+  /// the user's excluded games still list them, kept out of the
+  /// household's game pool, and their ops go out under the id the server
+  /// knows. Where the user has one under the new id
   /// already, as a refresh stores the server's exclusion of an entry added
   /// on another device, that one is kept, with every op queued for the game
   /// over it, and the one under the old id goes.

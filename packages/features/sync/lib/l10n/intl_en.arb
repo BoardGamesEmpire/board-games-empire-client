@@ -154,6 +154,15 @@
   "@syncStuckExcludeGameUnknown": {
     "description": "A stuck change that makes one of the user's games an excluded game in a household, when the household isn't known on this device (#493)."
   },
+  "syncStuckExcludeGameNoHousehold": "Exclude {title} from a household's game pool",
+  "@syncStuckExcludeGameNoHousehold": {
+    "description": "A stuck change that makes one of the user's games an excluded game in a household, when the game's title is known on this device but the household isn't (#493). {title} is the game's title.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "syncStuckExclusionReason": "Change why {title} is excluded from the game pool of “{household}”",
   "@syncStuckExclusionReason": {
     "description": "A stuck change to the reason the user gave for an excluded game: one of their games kept out of a household's game pool (#493). The reason itself is never shown here. {title} is the game's title. {household} is the household's name.",
@@ -179,6 +188,15 @@
   "@syncStuckExclusionReasonUnknown": {
     "description": "A stuck change to the reason the user gave for an excluded game, when the household isn't known on this device (#493)."
   },
+  "syncStuckExclusionReasonNoHousehold": "Change why {title} is excluded from a household's game pool",
+  "@syncStuckExclusionReasonNoHousehold": {
+    "description": "A stuck change to the reason the user gave for an excluded game, when the game's title is known on this device but the household isn't (#493). The reason itself is never shown here. {title} is the game's title.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "syncStuckRestoreExcludedGame": "Put {title} back in the game pool of “{household}”",
   "@syncStuckRestoreExcludedGame": {
     "description": "A stuck change that puts an excluded game back in a household's game pool (#493). {title} is the game's title. {household} is the household's name.",
@@ -203,6 +221,15 @@
   "syncStuckRestoreExcludedGameUnknown": "Put a game back in a household's game pool",
   "@syncStuckRestoreExcludedGameUnknown": {
     "description": "A stuck change that puts an excluded game back in a household's game pool, when the household isn't known on this device (#493)."
+  },
+  "syncStuckRestoreExcludedGameNoHousehold": "Put {title} back in a household's game pool",
+  "@syncStuckRestoreExcludedGameNoHousehold": {
+    "description": "A stuck change that puts an excluded game back in a household's game pool, when the game's title is known on this device but the household isn't (#493). {title} is the game's title.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
   },
   "syncStuckUnreadable": "A change this version of the app can't read",
   "@syncStuckUnreadable": {

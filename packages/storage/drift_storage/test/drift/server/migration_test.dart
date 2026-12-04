@@ -2259,30 +2259,34 @@ void main() {
           ]);
       },
       validateItems: (newDb) async {
-        // Neither new column is given, so both read null.
-        expect(await newDb.select(newDb.householdMembers).get(), const [
-          v24.HouseholdMembersData(
-            id: 'hm_v23_off',
-            userId: 'user_v23_1',
-            householdId: 'hh_v23_1',
-            collectionSharing: 0,
-            roleName: 'HouseholdOwner',
-            username: 'ada',
-            displayName: 'Ada',
-            avatarUrl: 'https://img.example/ada.png',
-            createdAt: at,
-            updatedAt: at,
-          ),
-          v24.HouseholdMembersData(
-            id: 'hm_v23_on',
-            userId: 'user_v23_2',
-            householdId: 'hh_v23_1',
-            collectionSharing: 1,
-            roleName: 'HouseholdMember',
-            createdAt: at,
-            updatedAt: at,
-          ),
-        ]);
+        // Neither new column is given, so both read null. No order is asked
+        // of the read, so none is expected.
+        expect(
+          await newDb.select(newDb.householdMembers).get(),
+          unorderedEquals(const [
+            v24.HouseholdMembersData(
+              id: 'hm_v23_off',
+              userId: 'user_v23_1',
+              householdId: 'hh_v23_1',
+              collectionSharing: 0,
+              roleName: 'HouseholdOwner',
+              username: 'ada',
+              displayName: 'Ada',
+              avatarUrl: 'https://img.example/ada.png',
+              createdAt: at,
+              updatedAt: at,
+            ),
+            v24.HouseholdMembersData(
+              id: 'hm_v23_on',
+              userId: 'user_v23_2',
+              householdId: 'hh_v23_1',
+              collectionSharing: 1,
+              roleName: 'HouseholdMember',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ]),
+        );
         // With members cached, so a step that made up an excluded game for
         // either would show here.
         expect(await newDb.select(newDb.householdExcludedGames).get(), isEmpty);

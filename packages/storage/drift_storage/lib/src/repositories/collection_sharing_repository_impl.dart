@@ -630,7 +630,9 @@ class CollectionSharingRepositoryImpl
   /// and the later ops are applied over that.
   ///
   /// Otherwise the state goes back to what the server last said, with the
-  /// last earlier outstanding op applied over it.
+  /// ops still outstanding applied over it in queue order: for a game, the
+  /// earlier ones and any later ones, so the reason a later exclusion keeps
+  /// is the one an earlier change gave.
   Future<void> _undo(
     CollectionSharingOperation op,
     HouseholdMembersTableData member,
@@ -649,23 +651,18 @@ class CollectionSharingRepositoryImpl
         );
       case ExcludeGameOperation(:final collectionEntryId) ||
           RestoreExcludedGameOperation(:final collectionEntryId):
-        if (placed.later.isNotEmpty) {
-          // A discard leaves the server as it was, so the later ops' state
-          // already stands over it.
-          if (serverHoldsNone) {
-            await _rows.reflect(
-              member.id,
-              collectionEntryId,
-              ops: placed.later,
-              serverHoldsNone: true,
-            );
-          }
-          return;
-        }
+        final earlier = [for (final queued in placed.earlier) queued.op];
         await _rows.reflect(
           member.id,
           collectionEntryId,
-          ops: [for (final earlier in placed.earlier) earlier.op],
+          // A discard leaves the server as it was, so every op left stands
+          // over what it last said, in queue order: an exclusion that sends
+          // no reason keeps the reason of a change queued before the op
+          // discarded. An exclusion gone from the server leaves the later
+          // ops over none, as before.
+          ops: serverHoldsNone && placed.later.isNotEmpty
+              ? placed.later
+              : [...earlier, ...placed.later],
           serverHoldsNone: serverHoldsNone,
         );
     }

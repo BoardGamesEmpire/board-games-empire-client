@@ -1701,9 +1701,11 @@ void main() {
             collectionEntryId: 'gc-1',
           ),
         );
+        // Of a household with the entry's id, so a lookup that matched an
+        // op's lane rather than its entry would return it.
         await repo.enqueue(
           const SetCollectionSharingOperation(
-            householdId: 'h-1',
+            householdId: 'gc-1',
             collectionSharing: false,
           ),
         );
