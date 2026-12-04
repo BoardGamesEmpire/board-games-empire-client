@@ -138,6 +138,7 @@ class _GamePoolFilterSheetState extends State<GamePoolFilterSheet> {
                 for (final (:id, :label) in widget.owners)
                   FilterChip(
                     key: GamePoolFilterKeys.owner(id),
+                    chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
                     label: GameFilterChipLabel(label),
                     selected: filter.owners.contains(id),
                     onSelected: (on) =>
@@ -159,6 +160,7 @@ class _GamePoolFilterSheetState extends State<GamePoolFilterSheet> {
                 for (final (:id, :label) in widget.platforms)
                   FilterChip(
                     key: GamePoolFilterKeys.platform(id),
+                    chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
                     label: GameFilterChipLabel(label),
                     selected: filter.platforms.contains(id),
                     onSelected: (on) =>
