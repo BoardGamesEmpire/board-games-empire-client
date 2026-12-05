@@ -1455,6 +1455,21 @@ class _Walk {
       case _Kind.remove:
         entry!.gone = true;
         op.completed = true;
+        // The server lists no exclusion of a removed entry: each of its
+        // games is what the ops still queued for it leave over none.
+        for (final key in [
+          for (final key in rows.keys)
+            if (identical(key.$2, entry)) key,
+        ]) {
+          _reflect(key, [
+            for (final queued in ops)
+              if (!queued.completed &&
+                  queued.ofGame &&
+                  queued.household == key.$1 &&
+                  identical(queued.entry, entry))
+                queued,
+          ], serverHoldsNone: true);
+        }
       case _Kind.share:
         if (outcome.gone) {
           _settleGone(op);

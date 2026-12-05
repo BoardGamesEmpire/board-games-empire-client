@@ -277,6 +277,38 @@ final class ExcludedGamesDao {
           ))
           .go();
 
+  /// Sets each of the user's excluded games of the entry [collectionEntryId]
+  /// to what the server lists of it now that the entry is removed there and
+  /// gone from this device: nothing, as the server keeps the exclusion but
+  /// lists none of a removed entry. The ops still queued for each apply over
+  /// that ([reflect]): one waiting to be excluded stays until its answer
+  /// settles it, and a restore or no op at all deletes it.
+  ///
+  /// The ops are left queued. Sent, each is answered as gone and settled so
+  /// ([CollectionSharingRepository.settleGone]). If the entry comes back, the
+  /// server lists its exclusion again, and the next list stores it.
+  Future<void> settleEntryRemoved(String collectionEntryId) async {
+    final members = _db.householdMembersTable;
+    final excluded = _db.householdExcludedGamesTable;
+    final rows =
+        await (_db.select(excluded).join([
+              innerJoin(members, members.id.equalsExp(excluded.memberId)),
+            ])..where(
+              members.userId.equals(_userId) &
+                  excluded.collectionEntryId.equals(collectionEntryId),
+            ))
+            .get();
+    for (final row in rows) {
+      final game = row.readTable(excluded);
+      await reflect(
+        game.memberId,
+        collectionEntryId,
+        ops: await queuedFor(game.householdId, collectionEntryId),
+        serverHoldsNone: true,
+      );
+    }
+  }
+
   /// The households of the exclusions and restores among [ops].
   static Set<String> householdsOf(Iterable<SyncOperation> ops) => {
     for (final op in ops)

@@ -107,7 +107,10 @@ abstract interface class CollectionSharingRepository {
   /// The viewer's excluded games in [householdId], and again on each change.
   ///
   /// The games waiting to be excluded first, then the rest, each newest
-  /// excluded first; one being put back is left out.
+  /// excluded first; one being put back is left out. So, as the server's list
+  /// leaves it out, is one whose collection entry's removal has been
+  /// confirmed, unless an exclusion of it is still queued: that one stays
+  /// waiting until its answer, that the entry is gone, settles it.
   /// [ExcludedGame.platformName] comes from the cached collection entry, and
   /// is null when that isn't cached.
   ///

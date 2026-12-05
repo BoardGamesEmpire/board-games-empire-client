@@ -714,14 +714,106 @@ void main() {
       expect(await queued(), [
         exclusion(_kH1, _kServerId, sendsReason: true, reason: 'Sold it'),
       ]);
+      // The server lists no exclusion of a removed entry, so the game is no
+      // longer one it holds; the exclusion still queued keeps it waiting.
       expect(await excludedRows(), {
         (_kMe1, _kServerId): (
           ExcludedGameState.waitingToExclude,
           'Sold it',
-          _serverExcludedAt,
+          null,
         ),
       });
     });
+
+    /// The fixture entry confirmed, and excluded and settled in both of the
+    /// user's households, with another member's row under its id.
+    Future<void> seedExcludedEverywhere() async {
+      final entry = await seedConfirmed();
+      await exclude(_kH1, entry);
+      await settleExcluded(await newest(), _serverExcluded());
+      await exclude(_kH2, entry);
+      await settleExcluded(
+        await newest(),
+        _serverExcluded(householdId: _kH2),
+      );
+      await seedOthersRow(_kServerId);
+    }
+
+    test("a confirmed removal takes the entry's excluded games in every "
+        'household, as the server no longer lists them', () async {
+      await seedExcludedEverywhere();
+      tick();
+      await repo.removeFromCollection(_kServerId);
+
+      await acknowledge(
+        await newest(),
+        _server(deletedAt: clock.current).snapshot,
+      );
+
+      expect(await entryRow(_kServerId), isNull);
+      expect(await excludedRows(), {
+        (_kOther1, _kServerId): (ExcludedGameState.excluded, null, null),
+      });
+    });
+
+    test('a removal read from the server takes them too, and a restore '
+        'still queued deletes its game, while an exclusion still queued '
+        'keeps its game waiting', () async {
+      await seedExcludedEverywhere();
+      tick();
+      await sharing.restoreExcludedGame(_kH1, _kServerId);
+      await setReason(_kH2, _kServerId, 'Lent out');
+
+      await repo.mergeFromServer([
+        _server(deletedAt: clock.current).snapshot,
+      ], removalsSince: await repo.removalMark());
+
+      expect(await entryRow(_kServerId), isNull);
+      expect(await queued(), [
+        restore(_kH1, _kServerId),
+        exclusion(_kH2, _kServerId, sendsReason: true, reason: 'Lent out'),
+      ]);
+      expect(await excludedRows(), {
+        (_kMe2, _kServerId): (
+          ExcludedGameState.waitingToExclude,
+          'Lent out',
+          null,
+        ),
+        (_kOther1, _kServerId): (ExcludedGameState.excluded, null, null),
+      });
+    });
+
+    test(
+      'a confirmed removal with a re-add still queued keeps the excluded '
+      'games: the add brings the entry back, and the server kept them',
+      () async {
+        await seedExcludedEverywhere();
+        tick();
+        await repo.removeFromCollection(_kServerId);
+        final removal = await newest();
+        await add();
+
+        await acknowledge(
+          (await queue.getEntry(removal.id))!,
+          _server(deletedAt: clock.current).snapshot,
+        );
+
+        expect(await entryRow(_kServerId), isNotNull);
+        expect(await excludedRows(), {
+          (_kMe1, _kServerId): (
+            ExcludedGameState.excluded,
+            null,
+            _serverExcludedAt,
+          ),
+          (_kMe2, _kServerId): (
+            ExcludedGameState.excluded,
+            null,
+            _serverExcludedAt,
+          ),
+          (_kOther1, _kServerId): (ExcludedGameState.excluded, null, null),
+        });
+      },
+    );
 
     test('discarding a stuck removal leaves the exclusions queued around it '
         'where they are', () async {

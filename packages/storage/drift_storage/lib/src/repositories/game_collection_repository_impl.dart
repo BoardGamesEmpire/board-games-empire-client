@@ -2218,6 +2218,7 @@ class GameCollectionRepositoryImpl
         platformGameId: serverEntry.platformGameId,
         wireMedium: serverEntry.medium.toWire(),
       );
+      await _settleExclusionsIfGone(serverEntry.id);
     } else {
       await _storeLive(
         snapshot,
@@ -2372,7 +2373,10 @@ class GameCollectionRepositoryImpl
     if (!replayed.entry.isDeleted || held) {
       // With no row of the triplet left, the game may be cached no more: a
       // late answer, for an entry purged since. There is nothing to store.
-      if (spared == null && !await _isCached(removed.platformGameId)) return;
+      if (spared == null && !await _isCached(removed.platformGameId)) {
+        await _settleExclusionsIfGone(removed.id);
+        return;
+      }
       if (sparedElsewhere) {
         // Before the upsert: one live row holds the triplet. Its copies go
         // with it, and the replay's take their place under the server's id.
@@ -2395,6 +2399,17 @@ class GameCollectionRepositoryImpl
         _db.gameCollectionsTable,
       )..where((t) => t.id.equals(spared.id))).go();
     }
+    await _settleExclusionsIfGone(removed.id);
+  }
+
+  /// Settles the excluded games of the entry [collectionId] as the server
+  /// lists them once it is removed, when a confirmed removal has left no row
+  /// under that id (#493, [ExcludedGamesDao.settleEntryRemoved]). A row the
+  /// removal kept, for an add still queued, keeps them: that add's answer
+  /// brings the entry back, and with it the exclusion the server kept.
+  Future<void> _settleExclusionsIfGone(String collectionId) async {
+    if (await _anyRow(collectionId) != null) return;
+    await _excluded.settleEntryRemoved(collectionId);
   }
 
   /// Whether the platform game [platformGameId] is in the cache, for an entry
