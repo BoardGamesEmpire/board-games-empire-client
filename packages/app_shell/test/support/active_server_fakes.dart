@@ -264,6 +264,8 @@ ActiveServer buildActiveServer(
   HouseholdEventsSync? householdEventsSync,
   HouseholdGamePoolRepository? householdGamePoolRepository,
   HouseholdGamePoolSync? householdGamePoolSync,
+  CollectionSharingRepository? collectionSharingRepository,
+  ExcludedGamesSync? excludedGamesSync,
   UserSessionScope? userSessionScope,
   SessionIdentityGuard? sessionIdentityGuard,
   SessionRehydrator? sessionRehydrator,
@@ -358,6 +360,14 @@ ActiveServer buildActiveServer(
   }
   if (householdGamePoolSync != null) {
     container.registerSingleton<HouseholdGamePoolSync>(householdGamePoolSync);
+  }
+  if (collectionSharingRepository != null) {
+    container.registerSingleton<CollectionSharingRepository>(
+      collectionSharingRepository,
+    );
+  }
+  if (excludedGamesSync != null) {
+    container.registerSingleton<ExcludedGamesSync>(excludedGamesSync);
   }
   if (userSessionScope != null) {
     container.registerSingleton<UserSessionScope>(userSessionScope);

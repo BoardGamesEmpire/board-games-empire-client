@@ -27,7 +27,18 @@ abstract class HouseholdMember with _$HouseholdMember {
 
     /// When true, the member shares their collection into the household's game
     /// pool (collection sharing), except any game they have excluded.
+    ///
+    /// On the signed-in member's own row, a change they made on this device
+    /// shows here at once, while [collectionSharingWaiting] (#493).
     @Default(true) bool collectionSharing,
+
+    /// Whether [collectionSharing] is a change the signed-in member made on
+    /// this device that the server has yet to confirm (#493). Only their own
+    /// row is ever waiting. This device's state, so it is never read from
+    /// JSON or written to it.
+    @JsonKey(includeFromJson: false, includeToJson: false)
+    @Default(false)
+    bool collectionSharingWaiting,
 
     /// Membership role. Null when the server returns no role binding.
     /// Unrecognized server role names deserialize to [HouseholdRole.unknown].

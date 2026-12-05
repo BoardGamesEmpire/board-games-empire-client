@@ -63,6 +63,11 @@ import 'package:observability/observability.dart';
 /// an entry add. [CollectionOpOrder] has these rules, which an immediate send
 /// keeps too.
 ///
+/// An exclusion of a game from a household's game pool, and a restore of one,
+/// go out in their collection entry's order, and wait behind its add while
+/// the entry is local-only (#493). The collection sharing changes for one
+/// household go out in their own order, one at a time, as one entry's ops do.
+///
 /// An add's acknowledgement rewrites ops queued behind it. An entry add's
 /// moves the entry's other ops to the server's id, and either add's moves a
 /// removal of the copy it made to the id the server gave it. So after a
@@ -762,8 +767,9 @@ class _Snapshot {
   /// they can no longer be sent as it read them.
   ///
   /// An entry add's acknowledgement moves the entry's other ops to the
-  /// server's id, and settles the removals of the copy it made. A copy add's
-  /// moves the removals of its copy (#1134).
+  /// server's id, exclusions and restores of it included (#493), and settles
+  /// the removals of the copy it made. A copy add's moves the removals of its
+  /// copy (#1134). A collection sharing op rewrites nothing.
   bool rewrittenBehind(_Listed listed) => switch (listed.op) {
     AddToCollectionOperation() => (_sharing[listed.target] ?? 0) > 1,
     AddCopyOperation(:final copyId) => entries.any((other) {
@@ -777,6 +783,9 @@ class _Snapshot {
     RemoveCopyOperation() ||
     CreateHouseholdOperation() ||
     CreateEventOperation() ||
+    SetCollectionSharingOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() ||
     null => false,
   };
 
@@ -803,14 +812,24 @@ class _Snapshot {
   }
 
   /// The key one entry's ops share, so they go out in order.
+  ///
+  /// An exclusion or a restore of a game shares its collection entry's
+  /// (#493): it waits behind the entry's add, and an add's acknowledgement
+  /// moves it to the server's id, so the pass reads it again after one. A
+  /// household's collection sharing changes share one key, their record
+  /// ([SetCollectionSharingOperation.recordIdFor]), so the last one made is
+  /// the last one the server hears.
   static String _targetOf(SyncOperation op) => switch (op) {
     AddToCollectionOperation() ||
     UpdateCollectionOperation() ||
     RemoveFromCollectionOperation() ||
     AddCopyOperation() ||
-    RemoveCopyOperation() => 'collection:${op.collectionEntryId}',
+    RemoveCopyOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() => 'collection:${op.collectionEntryId}',
     CreateHouseholdOperation(:final localId) => 'household:$localId',
     CreateEventOperation(:final localId) => 'event:$localId',
+    SetCollectionSharingOperation(:final recordId) => recordId,
   };
 }
 

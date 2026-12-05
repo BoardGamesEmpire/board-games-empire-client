@@ -20,6 +20,7 @@ import 'generated/schema_v20.dart' as v20;
 import 'generated/schema_v21.dart' as v21;
 import 'generated/schema_v22.dart' as v22;
 import 'generated/schema_v23.dart' as v23;
+import 'generated/schema_v24.dart' as v24;
 import 'generated/schema_v3.dart' as v3;
 import 'generated/schema_v4.dart' as v4;
 import 'generated/schema_v5.dart' as v5;
@@ -2210,6 +2211,168 @@ void main() {
     expect(games.map((g) => g.householdId), ['hh_v22_2']);
     final owners = await db.select(db.householdGamePoolOwnersTable).get();
     expect(owners.map((o) => o.collectionEntryId), ['ce_hh_v22_2']);
+  });
+
+  // Data-integrity coverage for v23 → v24 (#493): the step adds two nullable
+  // columns to `household_members` and creates `household_excluded_games`.
+  // Every member comes through with both null, as no sharing change waits and
+  // no excluded games were read before the step, and the new table starts
+  // empty.
+  test('v23 to v24 adds the member columns null and household_excluded_games '
+      'empty', () async {
+    const at = '2024-01-15T10:30:00.000Z';
+
+    await verifier.testWithDataIntegrity(
+      oldVersion: 23,
+      newVersion: 24,
+      createOld: v23.DatabaseAtV23.new,
+      createNew: v24.DatabaseAtV24.new,
+      openTestedDatabase: ServerDatabase.new,
+      createItems: (batch, oldDb) {
+        batch
+          ..insert(
+            oldDb.households,
+            const v23.HouseholdsData(
+              id: 'hh_v23_1',
+              name: 'Game Night HQ',
+              isDirty: 0,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          )
+          ..insertAll(oldDb.householdMembers, const [
+            v23.HouseholdMembersData(
+              id: 'hm_v23_off',
+              userId: 'user_v23_1',
+              householdId: 'hh_v23_1',
+              collectionSharing: 0,
+              roleName: 'HouseholdOwner',
+              username: 'ada',
+              displayName: 'Ada',
+              avatarUrl: 'https://img.example/ada.png',
+              createdAt: at,
+              updatedAt: at,
+            ),
+            v23.HouseholdMembersData(
+              id: 'hm_v23_on',
+              userId: 'user_v23_2',
+              householdId: 'hh_v23_1',
+              collectionSharing: 1,
+              roleName: 'HouseholdMember',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ]);
+      },
+      validateItems: (newDb) async {
+        // Neither new column is given, so both read null. No order is asked
+        // of the read, so none is expected.
+        expect(
+          await newDb.select(newDb.householdMembers).get(),
+          unorderedEquals(const [
+            v24.HouseholdMembersData(
+              id: 'hm_v23_off',
+              userId: 'user_v23_1',
+              householdId: 'hh_v23_1',
+              collectionSharing: 0,
+              roleName: 'HouseholdOwner',
+              username: 'ada',
+              displayName: 'Ada',
+              avatarUrl: 'https://img.example/ada.png',
+              createdAt: at,
+              updatedAt: at,
+            ),
+            v24.HouseholdMembersData(
+              id: 'hm_v23_on',
+              userId: 'user_v23_2',
+              householdId: 'hh_v23_1',
+              collectionSharing: 1,
+              roleName: 'HouseholdMember',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ]),
+        );
+        // With members cached, so a step that made up an excluded game for
+        // either would show here.
+        expect(await newDb.select(newDb.householdExcludedGames).get(), isEmpty);
+      },
+    );
+  });
+
+  // The upgraded database as the app opens it: foreign keys are on after the
+  // step, so a member row cached before the table existed takes the excluded
+  // games stored for it since when it is deleted, and moves them when its id
+  // moves.
+  test('deleting a member deletes their excluded games, and moving its id '
+      'moves them, in a database upgraded from v23', () async {
+    final schema = await verifier.schemaAt(23);
+    const at = '2024-01-15T10:30:00.000Z';
+    final oldDb = v23.DatabaseAtV23(schema.newConnection());
+    await oldDb
+        .into(oldDb.households)
+        .insert(
+          const v23.HouseholdsData(
+            id: 'hh_v23_1',
+            name: 'Game Night HQ',
+            isDirty: 0,
+            isLocalOnly: 0,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        );
+    for (final (id, userId) in [
+      ('hm_v23_1', 'user_v23_1'),
+      ('hm_v23_2', 'user_v23_2'),
+    ]) {
+      await oldDb
+          .into(oldDb.householdMembers)
+          .insert(
+            v23.HouseholdMembersData(
+              id: id,
+              userId: userId,
+              householdId: 'hh_v23_1',
+              collectionSharing: 1,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          );
+    }
+    await oldDb.close();
+
+    final db = ServerDatabase(schema.newConnection());
+    addTearDown(db.close);
+    for (final (memberId, entryId) in [
+      ('hm_v23_1', 'ce_1'),
+      ('hm_v23_2', 'ce_2'),
+    ]) {
+      await db
+          .into(db.householdExcludedGamesTable)
+          .insert(
+            HouseholdExcludedGamesTableCompanion.insert(
+              memberId: memberId,
+              householdId: 'hh_v23_1',
+              collectionEntryId: entryId,
+              gameId: 'g_1',
+              title: 'Brass',
+              platformGameId: 'pg_1',
+              state: 'excluded',
+            ),
+          );
+    }
+
+    await (db.update(db.householdMembersTable)
+          ..where((t) => t.id.equals('hm_v23_2')))
+        .write(const HouseholdMembersTableCompanion(id: Value('hm_v23_2b')));
+    await (db.delete(
+      db.householdMembersTable,
+    )..where((t) => t.id.equals('hm_v23_1'))).go();
+
+    final left = await db.select(db.householdExcludedGamesTable).get();
+    expect(left.map((row) => (row.memberId, row.collectionEntryId)), [
+      ('hm_v23_2b', 'ce_2'),
+    ]);
   });
 
   // The upgraded database as the app opens it: foreign keys are off during

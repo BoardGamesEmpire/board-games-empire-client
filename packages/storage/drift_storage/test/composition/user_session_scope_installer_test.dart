@@ -233,6 +233,7 @@ void main() {
       EventRepository,
       ListLayoutRepository,
       HouseholdGamePoolRepository,
+      CollectionSharingRepository,
     });
     expect(container.registered.values, everyElement(isA<Disposable>()));
     expect(container.withCallback, isEmpty);
@@ -803,5 +804,116 @@ void main() {
           .first,
       isNull,
     );
+  });
+
+  // ── CollectionSharingRepository (#493) ───────────────────────────────
+
+  test('disposing the container closes a live excluded games stream, and a '
+      'stale reference throws (#493)', () async {
+    // The database outlives the scope, as the per-server one does, so only
+    // the repository's own dispose hook can close the stream.
+    final db = inMemoryServerDatabase();
+    addTearDown(db.close);
+    final container = _scopeContainer(
+      _FakeAuthRepository(AuthStateAuthenticated(session: _session())),
+      db: db,
+    );
+    await installer.install(container, _server(), _kUserId);
+    final sharing = container.get<CollectionSharingRepository>();
+
+    var done = false;
+    Object? streamError;
+    final sub = sharing
+        .watchExcludedGames('h-1')
+        .listen(
+          (_) {},
+          onError: (Object e) => streamError = e,
+          onDone: () => done = true,
+        );
+    addTearDown(sub.cancel);
+    await pumpEventQueue();
+    expect(done, isFalse);
+
+    await container.dispose();
+    await pumpEventQueue();
+
+    expect(done, isTrue, reason: 'the scope must close it');
+    expect(streamError, isNull, reason: 'close, not error');
+    await expectLater(
+      sharing.cacheExcludedGames('h-1', const [], settledSince: 0),
+      throwsStateError,
+    );
+  });
+
+  test('the registered collection sharing store is data-scoped to the '
+      'install user id, and queues on its own queue (#493)', () async {
+    final auth = _FakeAuthRepository(
+      AuthStateAuthenticated(session: _session()),
+    );
+    final db = inMemoryServerDatabase();
+    const userB = 'user-someone-else';
+    final (a: scopeA, b: scopeB) = await _siblingScopes(
+      auth,
+      db,
+      userA: _kUserId,
+      userB: userB,
+    );
+    final at = DateTime.utc(2026, 12, 3);
+    await db
+        .into(db.householdsTable)
+        .insert(
+          HouseholdsTableCompanion.insert(
+            id: 'h-1',
+            name: 'Smiths',
+            createdAt: at,
+            updatedAt: at,
+          ),
+        );
+    for (final (id, userId) in [('m-a', _kUserId), ('m-b', userB)]) {
+      await db
+          .into(db.householdMembersTable)
+          .insert(
+            HouseholdMembersTableCompanion.insert(
+              id: id,
+              userId: userId,
+              householdId: 'h-1',
+              createdAt: at,
+              updatedAt: at,
+            ),
+          );
+    }
+
+    // B is signed in by the time A's scope writes, as when a write lands
+    // before A's scope finishes popping. The write is still A's.
+    auth.authState = AuthStateAuthenticated(session: _session(userId: userB));
+    final sharingA = scopeA.get<CollectionSharingRepository>();
+    final mark = await sharingA.excludedGamesMark();
+    await sharingA.cacheExcludedGames('h-1', [
+      ExcludedGame(
+        householdId: 'h-1',
+        collectionEntryId: 'ce-1',
+        gameId: 'g-1',
+        title: 'Brass',
+        platformGameId: 'pg-1',
+        excludedAt: at,
+      ),
+    ], settledSince: mark);
+    final queued = await sharingA.setCollectionSharing('h-1', on: false);
+
+    expect(await sharingA.watchExcludedGames('h-1').first, hasLength(1));
+    expect(
+      await scopeB
+          .get<CollectionSharingRepository>()
+          .watchExcludedGames('h-1')
+          .first,
+      isNull,
+    );
+    expect(
+      (await scopeA.get<SyncQueueRepository>().getAllEntries()).map(
+        (e) => e.id,
+      ),
+      [queued.syncQueueId],
+    );
+    expect(await scopeB.get<SyncQueueRepository>().getAllEntries(), isEmpty);
   });
 }

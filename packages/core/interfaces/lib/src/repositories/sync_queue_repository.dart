@@ -69,17 +69,19 @@ abstract class SyncQueueRepository {
   /// another user. Every sender must claim before sending.
   ///
   /// A collection op (an add, an update or a removal, of an entry or of one
-  /// of its copies) is also refused while another op of this user for the
-  /// same collection entry holds a live claim: `inProgress` and claimed no
-  /// longer than [SyncQueueEntry.claimLease] ago, at any retry count. Two ops
-  /// of one entry sent together can reach the server out of order, so the
-  /// later one waits and stays pending (#677). A claim past its lease holds
-  /// nothing back, and household and event ops have no entry and are never
-  /// held. The check and the take run in one transaction, so it is atomic
-  /// wherever a transaction is: native, and web's three durable storage
-  /// modes (#430). It is not across tabs on `unsafeIndexedDb`, where each
-  /// tab works on its own copy of the database, read when it opened, and
-  /// writes it back over the others'. No tab sees another's claim, so no
+  /// of its copies, or an exclusion or a restore of its game, #493) is also
+  /// refused while another op of this user for the same collection entry
+  /// holds a live claim: `inProgress` and claimed no longer than
+  /// [SyncQueueEntry.claimLease] ago, at any retry count. Two ops of one
+  /// entry sent together can reach the server out of order, so the later one
+  /// waits and stays pending (#677). A collection sharing change waits the
+  /// same way on another for the same household. A claim past its lease
+  /// holds nothing back, and household and event creates have no entry and
+  /// are never held. The check and the take run in one transaction, so it is
+  /// atomic wherever a transaction is: native, and web's three durable
+  /// storage modes (#430). It is not across tabs on `unsafeIndexedDb`, where
+  /// each tab works on its own copy of the database, read when it opened,
+  /// and writes it back over the others'. No tab sees another's claim, so no
   /// lock can make it atomic, the drain's Web Lock included. Where the
   /// browser has Web Locks, a second tab can't open the database on that
   /// mode at all, and shows as in use (#686); without them, two tabs open
@@ -187,6 +189,10 @@ abstract class SyncQueueRepository {
   /// - [AddCopyOperation.collectionId] and
   ///   [RemoveCopyOperation.collectionId] (the entry of the copy). Neither
   ///   op's copy id changes: an add's is its idempotency key.
+  /// - [ExcludeGameOperation.collectionEntryId] and
+  ///   [RestoreExcludedGameOperation.collectionEntryId] (the entry excluded
+  ///   from a household's game pool, or put back, #493). An exclusion keeps
+  ///   its reason, and whether it sends one, as it was queued.
   ///
   /// Every other field of an op is kept as it was queued.
   ///
@@ -259,12 +265,15 @@ abstract class SyncQueueRepository {
   /// collection entry dirty, and to replay its later changes, while any
   /// remain.
   ///
-  /// The target is [AddToCollectionOperation.localId], or the `collectionId`
+  /// The target is [AddToCollectionOperation.localId], the `collectionId`
   /// of an [UpdateCollectionOperation], [RemoveFromCollectionOperation],
-  /// [AddCopyOperation] or [RemoveCopyOperation]. After a reassignment
-  /// [remapCollectionId] has moved every one of them to the new id, so one
-  /// id finds them all. Entries whose payload cannot be parsed are
-  /// skipped.
+  /// [AddCopyOperation] or [RemoveCopyOperation], or the `collectionEntryId`
+  /// of an [ExcludeGameOperation] or [RestoreExcludedGameOperation] (#493).
+  /// Those last two change nothing the entry holds, so a caller that wants
+  /// only the entry's own ops leaves them out (`changesEntry`). After a
+  /// reassignment [remapCollectionId] has moved every one of them to the new
+  /// id, so one id finds them all. Entries whose payload cannot be parsed
+  /// are skipped.
   ///
   /// [including] names one more entry to return in its place, whatever its
   /// status, as long as it targets [collectionId]. An acknowledgement
@@ -286,7 +295,10 @@ abstract class SyncQueueRepository {
   /// ops it replays against it, as the acknowledgement of that delivery
   /// placed them. [purgeCompleted] deletes completed entries, so one
   /// delivered before the last purge isn't found. The target is matched as
-  /// [getOutstandingOpsFor] matches it.
+  /// [getOutstandingOpsFor] matches it, but only an op that changes the
+  /// entry counts: an exclusion or a restore of it delivered later is passed
+  /// over (#493), since what the server last said of the entry is the
+  /// answer to the last op that changed it.
   Future<SyncQueueEntry?> lastDeliveredOpFor(String collectionId);
 
   /// Total count of outstanding sync work. Matches the same set

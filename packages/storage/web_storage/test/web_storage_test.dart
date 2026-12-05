@@ -334,7 +334,14 @@ void main() {
       final serverId = _uniqueServerId();
       final first = await open(serverId);
       await first.customSelect('SELECT 1').get();
-      // Back to v20: undo what the v21, v22 and v23 steps do.
+      // Back to v20: undo what the v21, v22, v23 and v24 steps do.
+      await first.customStatement('DROP TABLE household_excluded_games');
+      await first.customStatement(
+        'ALTER TABLE household_members DROP COLUMN excluded_games_read_at',
+      );
+      await first.customStatement(
+        'ALTER TABLE household_members DROP COLUMN pending_collection_sharing',
+      );
       await first.customStatement('DROP TABLE household_game_pool_owners');
       await first.customStatement('DROP TABLE household_game_pool_games');
       await first.customStatement('DROP TABLE household_game_pool_reads');
@@ -356,7 +363,7 @@ void main() {
         WebWasmExecutorFactory.databaseName(serverId),
       );
       expect(header?.userVersion, second.schemaVersion);
-      expect(second.schemaVersion, 23);
+      expect(second.schemaVersion, 24);
     });
   });
 
@@ -403,6 +410,13 @@ void main() {
             ),
           );
       // Back to v20, with an edition on the entry.
+      await first.customStatement('DROP TABLE household_excluded_games');
+      await first.customStatement(
+        'ALTER TABLE household_members DROP COLUMN excluded_games_read_at',
+      );
+      await first.customStatement(
+        'ALTER TABLE household_members DROP COLUMN pending_collection_sharing',
+      );
       await first.customStatement('DROP TABLE household_game_pool_owners');
       await first.customStatement('DROP TABLE household_game_pool_games');
       await first.customStatement('DROP TABLE household_game_pool_reads');

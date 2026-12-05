@@ -27,17 +27,21 @@ void main() {
   late int collectionRefreshes;
   late int householdRefreshes;
   late int eventRefreshes;
+  late List<String> excludedGamesRefreshes;
   late SyncQueueDrain drain;
 
-  SyncRecovery recovery() => SyncRecovery(
+  SyncRecovery recovery({bool withSharing = true}) => SyncRecovery(
     queue: h.queue,
     collection: h.collection,
     households: h.households,
     events: h.events,
+    sharing: withSharing ? h.sharing : null,
     drain: drain.drainAfterChange,
     refreshCollection: () async => collectionRefreshes++,
     refreshHouseholds: () async => householdRefreshes++,
     refreshEvents: () async => eventRefreshes++,
+    refreshExcludedGames: (householdId) async =>
+        excludedGamesRefreshes.add(householdId),
   );
 
   setUp(() async {
@@ -51,6 +55,7 @@ void main() {
     collectionRefreshes = 0;
     householdRefreshes = 0;
     eventRefreshes = 0;
+    excludedGamesRefreshes = [];
   });
 
   tearDown(() async {
@@ -68,12 +73,18 @@ void main() {
           throw const GameCollectionRemotePermanentException('rejected: 400');
     h.eventRemote.respond = (_) =>
         throw const EventCreateRefusedException('rejected: 403');
+    h.sharingRemote.refuse = (_) =>
+        throw const CollectionSharingPermanentException(
+          'rejected: 400',
+          statusCode: 400,
+        );
   }
 
   void acceptEverything() {
     h.householdRemote.respond = (_) => serverHousehold();
     h.collectionRemote.respond = (_) => serverSnapshot();
     h.eventRemote.respond = (_) => (snapshot: serverEvent(), deletedAt: null);
+    h.sharingRemote.refuse = null;
   }
 
   /// Sends [id] once while every send is refused, which parks it.
@@ -379,6 +390,109 @@ void main() {
       verify(() => collection.titleOf('gc-1')).called(1);
     });
 
+    group('collection sharing and excluded games (#493)', () {
+      setUp(() => h.joined());
+
+      test('names a sharing change by its household, and whether it turns '
+          'collection sharing on', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        await park(off.syncQueueId);
+        acceptEverything();
+        final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+        await park(on.syncQueueId);
+
+        expect(await recovery().watch().first, [
+          StuckSyncOp(
+            entryId: off.syncQueueId,
+            kind: StuckSyncOpKind.setCollectionSharing,
+            household: 'Household $kHouseholdId',
+            collectionSharing: false,
+          ),
+          StuckSyncOp(
+            entryId: on.syncQueueId,
+            kind: StuckSyncOpKind.setCollectionSharing,
+            household: 'Household $kHouseholdId',
+            collectionSharing: true,
+          ),
+        ]);
+      });
+
+      test('names an exclusion, a reason change and a restore by their game '
+          'and household, and never the reason', () async {
+        await h.confirmedEntry();
+        final exclusion = await h.queuedExclusion();
+        await park(exclusion.id);
+        final reason = await h.sharing.setExclusionReason(
+          kHouseholdId,
+          'gc-server',
+          'Lent to my sister',
+        );
+        await park(reason.syncQueueId);
+        final restore = await h.sharing.restoreExcludedGame(
+          kHouseholdId,
+          'gc-server',
+        );
+        await park(restore.syncQueueId);
+
+        final stuck = await recovery().watch().first;
+
+        expect(stuck, [
+          StuckSyncOp(
+            entryId: exclusion.id,
+            kind: StuckSyncOpKind.excludeGame,
+            subject: 'Brass',
+            household: 'Household $kHouseholdId',
+          ),
+          StuckSyncOp(
+            entryId: reason.syncQueueId,
+            kind: StuckSyncOpKind.excludeGame,
+            subject: 'Brass',
+            household: 'Household $kHouseholdId',
+            changesReason: true,
+          ),
+          StuckSyncOp(
+            entryId: restore.syncQueueId,
+            kind: StuckSyncOpKind.restoreExcludedGame,
+            subject: 'Brass',
+            household: 'Household $kHouseholdId',
+          ),
+        ]);
+        expect(stuck.map((op) => op.detail), everyElement(isNull));
+      });
+
+      test('names neither for a household this device no longer has, nor a '
+          'game it has no title for', () async {
+        final exclusion = await h.sharing.excludeGames(kHouseholdId, [
+          Harness.itemOf(
+            GameCollection(
+              id: 'gc-unknown',
+              userId: kUserId,
+              platformGameId: 'pg-unknown',
+              medium: GameMedium.physical,
+              createdAt: DateTime.utc(2026, 10),
+              updatedAt: DateTime.utc(2026, 10),
+            ),
+          ),
+        ]);
+        await park(exclusion.single.syncQueueId);
+        // The user is no longer a member, and the household leaves the cache.
+        await h.households.purgeHouseholdsAbsentFrom(
+          const {},
+          purgeable: await h.households.purgeableMemberships(),
+        );
+
+        expect(
+          (await recovery().watch().first).map(
+            (op) => (op.kind, op.subject, op.household),
+          ),
+          [(StuckSyncOpKind.excludeGame, null, null)],
+        );
+      });
+    });
+
     test('lists a payload that will not decode as unreadable', () async {
       final garbled = await garbledStuckEntry();
 
@@ -572,6 +686,116 @@ void main() {
       await recovery().discard(garbled);
 
       expect(await h.queue.getAllEntries(), hasLength(1));
+    });
+
+    group('collection sharing and excluded games (#493)', () {
+      setUp(() => h.joined());
+
+      Future<Map<String, ExcludedGameState>> excluded() async => {
+        for (final row
+            in await h.db.select(h.db.householdExcludedGamesTable).get())
+          row.collectionEntryId: ExcludedGameState.values.byName(row.state),
+      };
+
+      test('undoes a sharing change through the sharing repository, and '
+          'refreshes the households', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        await park(off.syncQueueId);
+
+        await recovery().discard(off.syncQueueId);
+
+        final me = (await h.households.getCurrentUserMember(kHouseholdId))!;
+        expect(
+          (me.collectionSharing, me.collectionSharingWaiting),
+          (
+            true,
+            false,
+          ),
+        );
+        expect(await h.queue.getAllEntries(), isEmpty);
+        expect(householdRefreshes, 1);
+        expect(excludedGamesRefreshes, isEmpty);
+        expect(collectionRefreshes, 0);
+      });
+
+      test("undoes an exclusion, and refreshes that household's excluded "
+          'games', () async {
+        await h.confirmedEntry();
+        final exclusion = await h.queuedExclusion();
+        await park(exclusion.id);
+
+        await recovery().discard(exclusion.id);
+
+        expect(await excluded(), isEmpty);
+        expect(await h.queue.getOutstandingEntries(), isEmpty);
+        expect(excludedGamesRefreshes, [kHouseholdId]);
+        expect(householdRefreshes, 0);
+        expect(collectionRefreshes, 0);
+      });
+
+      test('undoes a restore, and refreshes the excluded games', () async {
+        await h.confirmedEntry();
+        final exclusion = await h.queuedExclusion();
+        await h.sender.deliverEntry(await h.entry(exclusion.id));
+        final restore = await h.sharing.restoreExcludedGame(
+          kHouseholdId,
+          'gc-server',
+        );
+        await park(restore.syncQueueId);
+
+        await recovery().discard(restore.syncQueueId);
+
+        expect(await excluded(), {'gc-server': ExcludedGameState.excluded});
+        expect(excludedGamesRefreshes, [kHouseholdId]);
+      });
+
+      test("a stuck add discarded takes its entry's exclusion with it, and "
+          'leaves nothing stuck', () async {
+        final add = await h.queuedAdd();
+        await h.queuedExclusion();
+        await park(add.id);
+
+        await recovery().discard(add.id);
+
+        expect(await h.collection.getCollection(), isEmpty);
+        expect(await excluded(), isEmpty);
+        expect(await h.queue.getAllEntries(), isEmpty);
+        expect(await recovery().watch().first, isEmpty);
+      });
+
+      test('leaves one that is not stuck alone', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+
+        await recovery().discard(off.syncQueueId);
+
+        expect(await h.queue.getAllEntries(), hasLength(1));
+        expect(householdRefreshes, 0);
+      });
+
+      test(
+        'without a sharing repository, refuses and changes nothing',
+        () async {
+          final off = await h.sharing.setCollectionSharing(
+            kHouseholdId,
+            on: false,
+          );
+          await park(off.syncQueueId);
+
+          await expectLater(
+            recovery(withSharing: false).discard(off.syncQueueId),
+            throwsStateError,
+          );
+
+          expect(await h.queue.getAllEntries(), hasLength(1));
+          expect(householdRefreshes, 0);
+        },
+      );
     });
   });
 }

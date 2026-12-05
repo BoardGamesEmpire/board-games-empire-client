@@ -171,24 +171,25 @@ class SyncQueueRepositoryImpl
     // One transaction holds the whole decision. First, an op for a
     // collection entry is refused while another op of the same entry holds
     // a live claim: two ops of one entry sent together can land out of
-    // order (#677). Drift transactions on one connection serialise, so of
-    // two such claims racing, the second reads the first's stamp. Then
-    // comes one conditional UPDATE, so the take re-checks the claimable
-    // predicate itself: of two senders racing for the same op, the second
-    // finds it false and changes no row (#430). Both timestamps come from
-    // one clock read, so the lease is judged at the instant the new claim
-    // is stamped. The payload check is part of the UPDATE, so nothing can
-    // rewrite the op between the check and the take.
+    // order (#677). So is a household's collection sharing change while
+    // another of the same household's does (#493). Drift transactions on
+    // one connection serialise, so of two such claims racing, the second
+    // reads the first's stamp. Then comes one conditional UPDATE, so the
+    // take re-checks the claimable predicate itself: of two senders racing
+    // for the same op, the second finds it false and changes no row (#430).
+    // Both timestamps come from one clock read, so the lease is judged at
+    // the instant the new claim is stamped. The payload check is part of the
+    // UPDATE, so nothing can rewrite the op between the check and the take.
     final now = _localNowUtc();
     return _db.transaction(() async {
       final row =
           await (_db.select(_db.syncQueueTable)
                 ..where((t) => t.id.equals(id) & t.userId.equals(_userId)))
               .getSingleOrNull();
-      final target = row == null ? null : _targetOf(row.payload);
+      final lane = row == null ? null : _laneOf(row.payload);
       if (row != null &&
-          target != null &&
-          await _otherHoldsLiveClaim(id, target, now)) {
+          lane != null &&
+          await _otherHoldsLiveClaim(id, lane, now)) {
         return false;
       }
       final changed =
@@ -209,20 +210,20 @@ class SyncQueueRepositoryImpl
     });
   }
 
-  /// Whether a row other than [id] for [target] holds a live claim at
+  /// Whether a row other than [id] in [lane] holds a live claim at
   /// [now]: `inProgress`, stamped, and not older than
   /// [SyncQueueEntry.claimLease]. That is the inverse of
   /// [_claimablePredicate]'s expiry arm, and it holds at any retry count,
   /// because a sender still working an op that has used its retries still
   /// holds its entry.
   ///
-  /// The candidates are selected in SQL and matched to [target] in Dart,
-  /// since the target lives inside the serialized payload. The lease
+  /// The candidates are selected in SQL and matched to [lane] in Dart,
+  /// since the lane lives inside the serialized payload. The lease
   /// comparison goes through `JULIANDAY` for the reason [_claimablePredicate]
   /// gives.
   Future<bool> _otherHoldsLiveClaim(
     String id,
-    String target,
+    _Lane lane,
     DateTime now,
   ) async {
     final leaseCutoff = Variable<DateTime>(
@@ -240,7 +241,7 @@ class SyncQueueRepositoryImpl
                   ),
             ))
             .get();
-    return rows.any((r) => _targetOf(r.payload) == target);
+    return rows.any((r) => _laneOf(r.payload) == lane);
   }
 
   @override
@@ -497,7 +498,8 @@ class SyncQueueRepositoryImpl
   Future<SyncQueueEntry?> lastDeliveredOpFor(String collectionId) async {
     checkNotDisposed();
     // Newest delivery first, then the target matched in Dart, as the lookup
-    // above matches it. Completed entries stay only until the next purge.
+    // above matches it, among the ops that change the entry. Completed
+    // entries stay only until the next purge.
     final rows =
         await (_db.select(_db.syncQueueTable)
               ..where(
@@ -510,7 +512,7 @@ class SyncQueueRepositoryImpl
               ]))
             .get();
     for (final row in rows) {
-      if (_targets(row.payload, collectionId)) return _mapRow(row);
+      if (_changes(row.payload, collectionId)) return _mapRow(row);
     }
     return null;
   }
@@ -528,6 +530,37 @@ class SyncQueueRepositoryImpl
       return SyncOperation.deserialize(payload).collectionEntryId;
     } on Object catch (_) {
       return null;
+    }
+  }
+
+  /// The ops [payload]'s op goes out in order with, for [claim]: those of
+  /// its collection entry, or a household's collection sharing changes
+  /// (#493). Null for an op of neither, and for a payload that won't decode.
+  static _Lane? _laneOf(String payload) {
+    try {
+      final op = SyncOperation.deserialize(payload);
+      if (op case SetCollectionSharingOperation(:final householdId)) {
+        return (kind: 'collection-sharing', id: householdId);
+      }
+      final collectionId = op.collectionEntryId;
+      return collectionId == null
+          ? null
+          : (kind: 'collection', id: collectionId);
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether [payload] is an op that changes the collection entry
+  /// [collectionId] (`changesEntry`): not an exclusion of it or a restore,
+  /// which target it but change nothing it holds (#493). False for one that
+  /// won't decode.
+  static bool _changes(String payload, String collectionId) {
+    try {
+      final op = SyncOperation.deserialize(payload);
+      return op.collectionEntryId == collectionId && op.changesEntry;
+    } on Object catch (_) {
+      return false;
     }
   }
 
@@ -627,7 +660,8 @@ class SyncQueueRepositoryImpl
   }
 
   /// Returns [op] pointed at [newId], with every other field as it was
-  /// queued; null for an op that targets no collection entry.
+  /// queued; null for an op that targets no collection entry. An exclusion
+  /// and a restore are pointed there too (#493).
   ///
   /// The caller passes only ops [getOutstandingOpsFor] matched, so which
   /// ops target the entry is decided there, once. No wildcard: like the
@@ -668,6 +702,20 @@ class SyncQueueRepositoryImpl
         collectionId: newId,
         copyId: op.copyId,
       ),
+      // The entry's exclusions follow it, so each goes out under the id its
+      // add landed under (#493). Whether it sends a reason, and which, stays
+      // as the user made it.
+      ExcludeGameOperation() => ExcludeGameOperation(
+        householdId: op.householdId,
+        collectionEntryId: newId,
+        sendsReason: op.sendsReason,
+        reason: op.reason,
+      ),
+      RestoreExcludedGameOperation() => RestoreExcludedGameOperation(
+        householdId: op.householdId,
+        collectionEntryId: newId,
+      ),
+      SetCollectionSharingOperation() => null,
       CreateHouseholdOperation() => null,
       CreateEventOperation() => null,
     };
@@ -786,3 +834,6 @@ class SyncQueueRepositoryImpl
     ),
   };
 }
+
+/// The ops one op goes out in order with ([SyncQueueRepositoryImpl.claim]).
+typedef _Lane = ({String kind, String id});

@@ -18,6 +18,8 @@ export 'src/composition/user_session_scope_installer.dart';
 export 'src/databases/meta_database.dart';
 export 'src/databases/server_database.dart';
 
+export 'src/repositories/collection_sharing_repository_impl.dart'
+    show CollectionSharingRepositoryImpl;
 export 'src/repositories/device_preferences_repository_impl.dart';
 export 'src/repositories/event_repository_impl.dart';
 export 'src/repositories/game_collection_repository_impl.dart';

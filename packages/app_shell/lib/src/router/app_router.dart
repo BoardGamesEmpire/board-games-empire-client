@@ -123,6 +123,14 @@ abstract final class AppRoutes {
 
   static const _householdGamesSegment = 'games';
 
+  /// The page for picking games to exclude from one household's game pool
+  /// (#493), beneath its detail screen beside its game pool. Build a
+  /// concrete location with [householdExcludeGamesOf].
+  static const householdExcludeGames =
+      '$householdDetail/$_householdExcludeGamesSegment';
+
+  static const _householdExcludeGamesSegment = 'exclude-games';
+
   /// The query parameter that picks the filter the invites open on (#475),
   /// and the values that pick Awaiting approval and Declined. Any other
   /// value is Open.
@@ -163,6 +171,10 @@ abstract final class AppRoutes {
   /// The location of one household's game pool page.
   static String householdGamesOf(String householdId) =>
       '${householdDetailOf(householdId)}/$_householdGamesSegment';
+
+  /// The location of one household's Exclude games page.
+  static String householdExcludeGamesOf(String householdId) =>
+      '${householdDetailOf(householdId)}/$_householdExcludeGamesSegment';
 
   /// The invites sent to the current user (#455). Top-level: the inbox
   /// spans every household, so it belongs under none of them.
@@ -873,6 +885,21 @@ typedef HouseholdGamesScreenBuilder = Widget? Function(
   String householdId,
 );
 
+/// Builds one household's Exclude games page (#493) for the
+/// [AppRoutes.householdExcludeGames] route. Supplied by `BgeApp`; returns
+/// null when no active server is resolvable, or its container carries no
+/// user-session `CollectionSharingRepository`, `GameCollectionRepository` or
+/// `SyncOperationSender`, in which case the route falls back to
+/// [NotYetAvailableScreen].
+///
+/// Not gated on the viewer's membership. A deep link by someone outside the
+/// household reaches the page; excluding there fails and says so, and
+/// nothing is stored.
+typedef HouseholdExcludeGamesScreenBuilder = Widget? Function(
+  BuildContext context,
+  String householdId,
+);
+
 /// Builds the collection list (#44) for the [AppRoutes.collection] route.
 /// Supplied by `BgeApp`; returns null at navigation time when no active
 /// server is resolvable or its container carries no
@@ -1215,6 +1242,7 @@ GoRouter buildAppRouter({
   SendHouseholdInviteScreenBuilder? sendHouseholdInviteBuilder,
   EditHouseholdScreenBuilder? editHouseholdBuilder,
   HouseholdGamesScreenBuilder? householdGamesBuilder,
+  HouseholdExcludeGamesScreenBuilder? householdExcludeGamesBuilder,
   InviteInboxScreenBuilder? inviteInboxBuilder,
   ProfileScreenBuilder? profileBuilder,
   NotificationsScreenBuilder? notificationsBuilder,
@@ -1736,6 +1764,23 @@ GoRouter buildAppRouter({
                           return _materialPage(
                             state,
                             householdGamesBuilder?.call(context, id) ??
+                                const NotYetAvailableScreen(),
+                          );
+                        },
+                      ),
+                      // #493: the viewer's games to exclude from the
+                      // household's game pool, from Exclude games in its
+                      // Your sharing block.
+                      GoRoute(
+                        path: AppRoutes._householdExcludeGamesSegment,
+                        pageBuilder: (context, state) {
+                          final id =
+                              state.pathParameters[AppRoutes
+                                  .householdIdParam] ??
+                              '';
+                          return _materialPage(
+                            state,
+                            householdExcludeGamesBuilder?.call(context, id) ??
                                 const NotYetAvailableScreen(),
                           );
                         },

@@ -90,6 +90,9 @@ void main() {
     bool collectionRemote = true,
     bool events = true,
     bool eventRemote = true,
+    bool sharing = true,
+    bool sharingRemote = true,
+    bool gamePool = false,
   }) {
     if (queue) {
       container.registerSingleton<SyncQueueRepository>(
@@ -126,6 +129,20 @@ void main() {
     if (eventRemote) {
       container.registerSingleton<EventRemoteDataSource>(h.eventRemote);
     }
+    if (sharing) {
+      container.registerSingleton<CollectionSharingRepository>(
+        h.sharing,
+        dispose: harnessOwned,
+      );
+    }
+    if (sharingRemote) {
+      container.registerSingleton<CollectionSharingRemoteDataSource>(
+        h.sharingRemote,
+      );
+    }
+    if (gamePool) {
+      container.registerSingleton<GamePoolRefresher>(h.gamePool);
+    }
   }
 
   Future<void> installSender() =>
@@ -144,6 +161,68 @@ void main() {
 
       final sender = container.get<SyncOperationSender>();
       expect(await sender.deliver(queued.id, queued.op), isA<SyncDelivered>());
+    });
+
+    group('a collection sharing change (#493)', () {
+      Future<SyncDelivery> sendSharingChange() async {
+        await h.joined();
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        await installSender();
+        return container.get<SyncOperationSender>().deliverEntry(
+          await h.entry(off.syncQueueId),
+        );
+      }
+
+      test('is sent, and asks the game pool registered to refresh', () async {
+        register(gamePool: true);
+
+        expect(await sendSharingChange(), isA<SyncDelivered>());
+        await pumpEventQueue();
+
+        expect(h.sharingRemote.requests, hasLength(1));
+        expect(h.gamePool.asked, [kHouseholdId]);
+      });
+
+      test('is sent with no game pool registered', () async {
+        register();
+
+        expect(await sendSharingChange(), isA<SyncDelivered>());
+        expect(h.gamePool.asked, isEmpty);
+      });
+    });
+
+    test('a change held behind an earlier one is sent by a drain pass once '
+        'that one lands', () async {
+      register();
+      await h.joined();
+      await installSender();
+      await installDrain();
+      await pumpEventQueue();
+      final off = await h.sharing.setCollectionSharing(
+        kHouseholdId,
+        on: false,
+      );
+      final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+      final sender = container.get<SyncOperationSender>();
+
+      expect(
+        await sender.deliver(on.syncQueueId, on.operation),
+        isA<SyncNotClaimed>(),
+      );
+      expect(
+        await sender.deliver(off.syncQueueId, off.operation),
+        isA<SyncDelivered>(),
+      );
+      await pumpEventQueue();
+
+      expect((await h.entry(on.syncQueueId)).status, SyncStatus.completed);
+      expect(h.sharingRemote.requests.map((r) => r.collectionSharing), [
+        false,
+        true,
+      ]);
     });
 
     // #432: on web another tab can move the shared session cookie to another
@@ -248,6 +327,8 @@ void main() {
       ('the collection client', () => register(collectionRemote: false)),
       ('the event repository', () => register(events: false)),
       ('the event client', () => register(eventRemote: false)),
+      ('the collection sharing repository', () => register(sharing: false)),
+      ('the collection sharing client', () => register(sharingRemote: false)),
     ]) {
       test('registers nothing without $label, and does not throw', () async {
         registerAllBut();

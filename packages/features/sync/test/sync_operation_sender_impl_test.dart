@@ -125,6 +125,27 @@ _keptForReAdd(Harness h, {bool confirmed = false}) async {
 TypeMatcher<SyncFailed> failed(SyncFailure failure) =>
     isA<SyncFailed>().having((d) => d.failure, 'failure', failure);
 
+/// An error whose text holds [text], as a transport error's request data
+/// can (#493).
+class _Leaky {
+  const _Leaky(this.text);
+
+  final String text;
+
+  @override
+  String toString() => 'request data: {"reason": "$text"}';
+}
+
+/// Throws [error], which is an [Exception] or an [Error].
+Never _raise(Object error) => switch (error) {
+  final Exception exception => throw exception,
+  final Error thrown => throw thrown,
+  _ => throw ArgumentError.value(error, 'error', 'is no Exception or Error'),
+};
+
+/// The reason an exclusion fixture gives: the member's own note.
+const _privateReason = 'Lent to my sister until spring';
+
 /// The one delivery path both the inline create and the drain take (#121).
 ///
 /// Runs the real repositories over one in-memory database, so what a test
@@ -2172,16 +2193,7 @@ void main() {
 
     setUp(() {
       logger = _RecordingLogger();
-      h.sender = SyncOperationSenderImpl(
-        queue: h.queue,
-        households: h.households,
-        householdRemote: h.householdRemote,
-        collection: h.collection,
-        collectionRemote: h.collectionRemote,
-        events: h.events,
-        eventRemote: h.eventRemote,
-        logger: logger,
-      );
+      h.sender = h.openSender(logger: logger);
     });
 
     void expectNothingPrivate(Iterable<Object?> texts) {
@@ -2592,6 +2604,729 @@ void main() {
       expect(await h.events.getEvent(localId), isNull);
       expect(await h.events.getEvent('ev-server'), isNull);
       expect(h.events.reconciledEventId(localId), isNull);
+    });
+  });
+
+  group('collection sharing and excluded games (#493)', () {
+    setUp(() => h.joined());
+
+    Future<HouseholdMember> me() async =>
+        (await h.households.getCurrentUserMember(kHouseholdId))!;
+
+    /// The viewer's excluded game rows, by entry: their state and reason.
+    Future<Map<String, (ExcludedGameState, String?)>> excluded() async => {
+      for (final row
+          in await h.db.select(h.db.householdExcludedGamesTable).get())
+        row.collectionEntryId: (
+          ExcludedGameState.values.byName(row.state),
+          row.reason,
+        ),
+    };
+
+    /// Everything a sharing op can leave here: the viewer's collection
+    /// sharing at rest and whether it waits, and their excluded games.
+    Future<List<Object>> local() async {
+      final member = await me();
+      return [
+        member.collectionSharing,
+        member.collectionSharingWaiting,
+        await excluded(),
+      ];
+    }
+
+    Future<SyncDelivery> send(String id) async =>
+        h.sender.deliverEntry(await h.entry(id));
+
+    /// The fixture entry, confirmed, and its exclusion sent: the server
+    /// holds it excluded.
+    Future<void> excludedOnServer() async {
+      await h.confirmedEntry();
+      final exclusion = await h.queuedExclusion();
+      expect(await send(exclusion.id), isA<SyncDelivered>());
+    }
+
+    const exclusionPath = '$kHouseholdId/excluded-games/gc-server';
+
+    group('each op is sent, settled and completed', () {
+      test('a sharing change', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+
+        expect(await send(off.syncQueueId), isA<SyncDelivered>());
+
+        expect(
+          h.sharingRemote.requests.map(
+            (r) => (r.method, r.path, r.collectionSharing),
+          ),
+          [('PATCH', kHouseholdId, false)],
+        );
+        expect((await h.entry(off.syncQueueId)).status, SyncStatus.completed);
+        expect(await local(), [false, false, isEmpty]);
+      });
+
+      test('an exclusion, then a reason for it', () async {
+        await h.confirmedEntry();
+        final exclusion = await h.queuedExclusion();
+
+        expect(await send(exclusion.id), isA<SyncDelivered>());
+        expect(await excluded(), {
+          'gc-server': (ExcludedGameState.excluded, null),
+        });
+
+        final reason = await h.sharing.setExclusionReason(
+          kHouseholdId,
+          'gc-server',
+          '  $_privateReason ',
+        );
+        expect(await send(reason.syncQueueId), isA<SyncDelivered>());
+
+        expect(
+          h.sharingRemote.requests.map(
+            (r) => (r.method, r.path, r.sendsReason, r.reason),
+          ),
+          [
+            ('POST', exclusionPath, false, null),
+            ('POST', exclusionPath, true, _privateReason),
+          ],
+        );
+        expect(await excluded(), {
+          'gc-server': (ExcludedGameState.excluded, _privateReason),
+        });
+        expect(await h.queue.getOutstandingEntries(), isEmpty);
+      });
+
+      test('a restore', () async {
+        await excludedOnServer();
+        final restore = await h.sharing.restoreExcludedGame(
+          kHouseholdId,
+          'gc-server',
+        );
+
+        expect(await send(restore.syncQueueId), isA<SyncDelivered>());
+
+        expect(h.sharingRemote.requests.map((r) => (r.method, r.path)).last, (
+          'DELETE',
+          exclusionPath,
+        ));
+        expect(await excluded(), isEmpty);
+        expect(
+          (await h.entry(restore.syncQueueId)).status,
+          SyncStatus.completed,
+        );
+      });
+    });
+
+    group('a refusal', () {
+      // Each op kind, queued and ready to send.
+      final kinds = <(String, Future<String> Function())>[
+        (
+          'a sharing change',
+          () async => (await h.sharing.setCollectionSharing(
+            kHouseholdId,
+            on: false,
+          )).syncQueueId,
+        ),
+        (
+          'an exclusion',
+          () async {
+            await h.confirmedEntry();
+            return (await h.queuedExclusion()).id;
+          },
+        ),
+        (
+          'a restore',
+          () async {
+            await excludedOnServer();
+            return (await h.sharing.restoreExcludedGame(
+              kHouseholdId,
+              'gc-server',
+            )).syncQueueId;
+          },
+        ),
+      ];
+
+      // The server can no longer apply the op: each settles as done, and
+      // what it did here is dropped.
+      for (final (refusal, error) in <(String, Object)>[
+        (
+          'not a member',
+          const CollectionSharingNotMemberException(
+            'Request returned 404',
+            statusCode: 404,
+          ),
+        ),
+        (
+          'the entry gone',
+          const CollectionSharingEntryNotFoundException(
+            'Request returned 404',
+            statusCode: 404,
+          ),
+        ),
+        (
+          'the game not excluded',
+          const CollectionSharingNotExcludedException(
+            'Request returned 404',
+            statusCode: 404,
+          ),
+        ),
+      ]) {
+        for (final (kind, queue) in kinds) {
+          test('$refusal settles $kind, and drops what it did', () async {
+            final id = await queue();
+            // The game pool asked about the setup's own changes.
+            await pumpEventQueue();
+            final askedBefore = h.gamePool.asked.length;
+            h.sharingRemote.refuse = (_) => _raise(error);
+
+            expect(await send(id), isA<SyncDelivered>());
+
+            expect((await h.entry(id)).status, SyncStatus.completed);
+            expect(await local(), [true, false, isEmpty]);
+            await pumpEventQueue();
+            expect(h.gamePool.asked.skip(askedBefore), [kHouseholdId]);
+          });
+        }
+      }
+
+      for (final (refusal, error, outcome, status)
+          in <
+            (
+              String,
+              Object,
+              Matcher,
+              SyncStatus,
+            )
+          >[
+            (
+              'a 400',
+              const CollectionSharingPermanentException(
+                'Request returned 400',
+                statusCode: 400,
+              ),
+              isA<SyncParked>(),
+              SyncStatus.failed,
+            ),
+            (
+              'a 403',
+              const CollectionSharingPermanentException(
+                'Request returned 403',
+                statusCode: 403,
+              ),
+              isA<SyncParked>(),
+              SyncStatus.failed,
+            ),
+            (
+              'a 409',
+              const CollectionSharingPermanentException(
+                'Request returned 409',
+                statusCode: 409,
+              ),
+              isA<SyncParked>(),
+              SyncStatus.failed,
+            ),
+            (
+              'a reason too long to send',
+              ArgumentError(
+                'is longer than 1000 characters (the server refuses it with a '
+                    '400)',
+                'reason',
+              ),
+              isA<SyncParked>(),
+              SyncStatus.failed,
+            ),
+            (
+              'a 503',
+              const CollectionSharingTransientException(
+                'Request returned 503',
+                statusCode: 503,
+              ),
+              failed(SyncFailure.serverError),
+              SyncStatus.failed,
+            ),
+            (
+              'a 401',
+              const CollectionSharingTransientException(
+                'Request returned 401',
+                statusCode: 401,
+              ),
+              failed(SyncFailure.sessionRejected),
+              SyncStatus.pending,
+            ),
+            (
+              'no answer',
+              const CollectionSharingTransientException('connection refused'),
+              failed(SyncFailure.unreachable),
+              SyncStatus.pending,
+            ),
+            (
+              'a success that could not be read',
+              const CollectionSharingPermanentException(
+                'The answer could not be read',
+                statusCode: 200,
+              ),
+              failed(SyncFailure.localFault),
+              SyncStatus.failed,
+            ),
+          ]) {
+        for (final (kind, queue) in kinds) {
+          final counted = status == SyncStatus.pending
+              ? 'uncounted'
+              : 'recorded';
+          test('$refusal leaves $kind as it was, $counted', () async {
+            final id = await queue();
+            // The game pool asked about the setup's own changes.
+            await pumpEventQueue();
+            final before = await local();
+            final askedBefore = h.gamePool.asked.length;
+            h.sharingRemote.refuse = (_) => _raise(error);
+
+            expect(await send(id), outcome);
+
+            final entry = await h.entry(id);
+            expect(entry.status, status);
+            if (outcome is TypeMatcher<SyncParked>) {
+              expect(entry.isStuck, isTrue);
+            }
+            expect(await local(), before);
+            await pumpEventQueue();
+            expect(h.gamePool.asked.length, askedBefore);
+          });
+        }
+      }
+    });
+
+    test("an exclusion waits behind its entry's local add, then goes out "
+        'under the server id', () async {
+      final add = await h.queuedAdd();
+      final exclusion = await h.queuedExclusion();
+      expect(exclusion.op.collectionEntryId, add.op.localId);
+      final asQueued = await h.entry(exclusion.id);
+
+      expect(
+        await h.sender.deliver(exclusion.id, exclusion.op),
+        isA<SyncNotClaimed>(),
+      );
+      expect(h.sharingRemote.requests, isEmpty);
+
+      expect(await h.sender.deliver(add.id, add.op), isA<SyncDelivered>());
+      final moved = await h.entry(exclusion.id);
+      expect(
+        (moved.operation as ExcludeGameOperation).collectionEntryId,
+        'gc-server',
+      );
+      // The payload read before the add landed is never sent.
+      expect(await h.sender.deliverEntry(asQueued), isA<SyncNotClaimed>());
+      expect(h.sharingRemote.requests, isEmpty);
+
+      expect(
+        await h.sender.deliver(exclusion.id, exclusion.op),
+        isA<SyncDelivered>(),
+      );
+      expect(h.sharingRemote.requests.map((r) => r.path), [exclusionPath]);
+      expect(await excluded(), {
+        'gc-server': (ExcludedGameState.excluded, null),
+      });
+    });
+
+    group('two sharing changes', () {
+      test('go out in order', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+
+        expect(
+          await h.sender.deliver(on.syncQueueId, on.operation),
+          isA<SyncNotClaimed>(),
+        );
+        expect(h.sharingRemote.requests, isEmpty);
+
+        expect(
+          await h.sender.deliver(off.syncQueueId, off.operation),
+          isA<SyncDelivered>(),
+        );
+        expect(await local(), [true, true, isEmpty]);
+        expect(
+          await h.sender.deliver(on.syncQueueId, on.operation),
+          isA<SyncDelivered>(),
+        );
+
+        expect(h.sharingRemote.requests.map((r) => r.collectionSharing), [
+          false,
+          true,
+        ]);
+        expect(await local(), [true, false, isEmpty]);
+      });
+
+      test('a parked earlier change holds the later one no longer', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+        await h.queue.park(off.syncQueueId, error: 'refused');
+
+        expect(
+          await h.sender.deliver(on.syncQueueId, on.operation),
+          isA<SyncDelivered>(),
+        );
+        expect(h.sharingRemote.requests.map((r) => r.collectionSharing), [
+          true,
+        ]);
+      });
+
+      test('a held change asks for a drain pass once a delivery ends, '
+          'once', () async {
+        var asked = 0;
+        h.sender = h.openSender(onHeldOpMayGo: () => asked++);
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+
+        expect(
+          await h.sender.deliver(on.syncQueueId, on.operation),
+          isA<SyncNotClaimed>(),
+        );
+        expect(asked, 0, reason: 'nothing has been delivered');
+
+        expect(await send(off.syncQueueId), isA<SyncDelivered>());
+        expect(asked, 1);
+
+        expect(await send(on.syncQueueId), isA<SyncDelivered>());
+        expect(asked, 1, reason: 'nothing was held since');
+      });
+
+      test('a change held while the one it waits on ends asks for a drain '
+          'pass at once', () async {
+        var asked = 0;
+        final queue = h.openHoldingQueue();
+        h.sender = h.openSender(
+          onHeldOpMayGo: () => asked++,
+          queueOverride: queue,
+        );
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+        final answer = Completer<void>();
+        h.sharingRemote.until = answer.future;
+        final sending = send(off.syncQueueId);
+        await pumpEventQueue();
+
+        // The later change reads the earlier one as still to go, and the
+        // earlier one's delivery ends before the later is held.
+        final hold = Completer<void>();
+        queue.holdNextOutstandingRead = hold;
+        final holding = h.sender.deliver(on.syncQueueId, on.operation);
+        await queue.heldRead.future;
+        answer.complete();
+        expect(await sending, isA<SyncDelivered>());
+        expect(asked, 0, reason: 'nothing was held yet');
+        hold.complete();
+
+        expect(await holding, isA<SyncNotClaimed>());
+        expect(asked, 1);
+
+        // The delivery that ended may not have been the one it waits on, so
+        // the next one to end asks again.
+        expect(await send(on.syncQueueId), isA<SyncDelivered>());
+        expect(asked, 2);
+      });
+
+      test('a change whose claim is refused asks for a drain pass once a '
+          'delivery ends', () async {
+        var asked = 0;
+        h.sender = h.openSender(onHeldOpMayGo: () => asked++);
+        await h.joined(householdId: 'hh-2');
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        final other = await h.sharing.setCollectionSharing('hh-2', on: false);
+        // Another sender holds it.
+        expect(await h.queue.claim(off.syncQueueId), isTrue);
+
+        expect(
+          await h.sender.deliver(off.syncQueueId, off.operation),
+          isA<SyncNotClaimed>(),
+        );
+        expect(await send(other.syncQueueId), isA<SyncDelivered>());
+        expect(asked, 1);
+      });
+
+      test('a delivery with nothing held asks for no drain pass', () async {
+        var asked = 0;
+        h.sender = h.openSender(onHeldOpMayGo: () => asked++);
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+
+        expect(
+          await h.sender.deliver(off.syncQueueId, off.operation),
+          isA<SyncDelivered>(),
+        );
+        expect(asked, 0);
+      });
+
+      test(
+        'a drain pass that throws to be asked for fails no delivery',
+        () async {
+          h.sender = h.openSender(
+            onHeldOpMayGo: () => throw StateError('the session has ended'),
+          );
+          final off = await h.sharing.setCollectionSharing(
+            kHouseholdId,
+            on: false,
+          );
+          final on = await h.sharing.setCollectionSharing(
+            kHouseholdId,
+            on: true,
+          );
+          await h.sender.deliver(on.syncQueueId, on.operation);
+
+          expect(await send(off.syncQueueId), isA<SyncDelivered>());
+        },
+      );
+
+      test("another household's change holds nothing", () async {
+        await h.joined(householdId: 'hh-2');
+        await h.sharing.setCollectionSharing('hh-2', on: false);
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+
+        expect(
+          await h.sender.deliver(off.syncQueueId, off.operation),
+          isA<SyncDelivered>(),
+        );
+      });
+    });
+
+    group('the game pool', () {
+      test('is asked to refresh once, when the last change still to go '
+          'lands', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        await h.confirmedEntry();
+        final exclusion = await h.queuedExclusion();
+
+        expect(await send(off.syncQueueId), isA<SyncDelivered>());
+        await pumpEventQueue();
+        expect(h.gamePool.asked, isEmpty, reason: 'the exclusion is to go');
+
+        expect(await send(exclusion.id), isA<SyncDelivered>());
+        await pumpEventQueue();
+        expect(h.gamePool.asked, [kHouseholdId]);
+      });
+
+      test('is asked once when two changes in flight land together', () async {
+        // Of two lanes, so both can be in flight at once.
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        await h.confirmedEntry();
+        final exclusion = await h.queuedExclusion();
+        final answer = Completer<void>();
+        h.sharingRemote.until = answer.future;
+
+        final sends = [send(off.syncQueueId), send(exclusion.id)];
+        await pumpEventQueue();
+        expect(h.sharingRemote.requests, hasLength(2));
+        answer.complete();
+        expect(await Future.wait(sends), everyElement(isA<SyncDelivered>()));
+        await pumpEventQueue();
+
+        expect(h.gamePool.asked, [kHouseholdId]);
+      });
+
+      test('is not put off for a stuck change', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        final on = await h.sharing.setCollectionSharing(kHouseholdId, on: true);
+        await h.queue.park(on.syncQueueId, error: 'refused');
+
+        expect(await send(off.syncQueueId), isA<SyncDelivered>());
+        await pumpEventQueue();
+        expect(h.gamePool.asked, [kHouseholdId]);
+      });
+
+      test('put off, is read once the last change fails, and not while '
+          'another is still to go', () async {
+        final changes = [
+          for (final on in [false, true, false])
+            await h.sharing.setCollectionSharing(kHouseholdId, on: on),
+        ];
+        final [first, second, third] = [
+          for (final change in changes) change.syncQueueId,
+        ];
+
+        expect(await send(first), isA<SyncDelivered>());
+        h.sharingRemote.refuse = (_) => _raise(
+          const CollectionSharingTransientException(
+            'Request returned 503',
+            statusCode: 503,
+          ),
+        );
+        expect(await send(second), isA<SyncFailed>());
+        await pumpEventQueue();
+        expect(h.gamePool.asked, isEmpty, reason: 'the third is to go');
+
+        h.sharingRemote.refuse = null;
+        expect(await send(second), isA<SyncDelivered>());
+        h.sharingRemote.refuse = (_) => _raise(
+          const CollectionSharingTransientException(
+            'Request returned 503',
+            statusCode: 503,
+          ),
+        );
+        expect(await send(third), isA<SyncFailed>());
+        await pumpEventQueue();
+        expect(h.gamePool.asked, [kHouseholdId]);
+      });
+
+      test('is not read for a change that fails with none owed', () async {
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+        h.sharingRemote.refuse = (_) => _raise(
+          const CollectionSharingTransientException(
+            'Request returned 503',
+            statusCode: 503,
+          ),
+        );
+
+        expect(await send(off.syncQueueId), isA<SyncFailed>());
+        await pumpEventQueue();
+        expect(h.gamePool.asked, isEmpty);
+      });
+
+      test('is not waited for, and its failure fails nothing', () async {
+        final read = Completer<void>();
+        h.gamePool
+          ..until = read.future
+          ..failure = StateError('the game pool could not be read');
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+
+        expect(await send(off.syncQueueId), isA<SyncDelivered>());
+        expect(h.gamePool.asked, [kHouseholdId]);
+        expect((await h.entry(off.syncQueueId)).status, SyncStatus.completed);
+
+        // An escaped error would fail this test.
+        read.complete();
+        await pumpEventQueue();
+      });
+
+      test('a change lands without one', () async {
+        h.sender = h.openSender(withGamePool: false);
+        final off = await h.sharing.setCollectionSharing(
+          kHouseholdId,
+          on: false,
+        );
+
+        expect(await send(off.syncQueueId), isA<SyncDelivered>());
+        expect(h.gamePool.asked, isEmpty);
+      });
+    });
+
+    group('a reason is never logged', () {
+      late _RecordingLogger logger;
+
+      setUp(() async {
+        logger = _RecordingLogger();
+        h.sender = h.openSender(logger: logger);
+        await excludedOnServer();
+      });
+
+      void expectNoReason(Iterable<Object?> texts) {
+        final log = [
+          ...logger.lines,
+          for (final text in texts) '$text',
+        ].join('\n');
+        expect(log, isNot(contains('Lent to my sister')));
+      }
+
+      test('whatever becomes of a reason change', () async {
+        final kept = <Object?>[];
+        for (final failure in <Object>[
+          const CollectionSharingTransientException(
+            'Request returned 503',
+            statusCode: 503,
+            cause: _Leaky(_privateReason),
+          ),
+          const CollectionSharingTransientException(
+            'connection refused',
+            cause: _Leaky(_privateReason),
+          ),
+          const CollectionSharingPermanentException(
+            'Request returned 400',
+            statusCode: 400,
+            cause: _Leaky(_privateReason),
+          ),
+          ArgumentError(
+            'is longer than 1000 characters (the server refuses it with a '
+                '400)',
+            'reason',
+          ),
+          const CollectionSharingNotExcludedException(
+            'Request returned 404',
+            statusCode: 404,
+            cause: _Leaky(_privateReason),
+          ),
+        ]) {
+          final change = await h.sharing.setExclusionReason(
+            kHouseholdId,
+            'gc-server',
+            _privateReason,
+          );
+          h.sharingRemote.refuse = (_) => _raise(failure);
+          final delivery = await send(change.syncQueueId);
+          kept
+            ..add((await h.entry(change.syncQueueId)).lastError)
+            ..add(delivery);
+        }
+        expect(logger.warnings, isPositive);
+
+        expectNoReason(kept);
+      });
+
+      test('a payload that will not decode', () async {
+        final change = await h.sharing.setExclusionReason(
+          kHouseholdId,
+          'gc-server',
+          _privateReason,
+        );
+        // Cut short, so the decoder stops inside the reason.
+        await h.db.customStatement(
+          'UPDATE sync_queue SET payload = substr(payload, 1, '
+          "instr(payload, 'sister') + 5) WHERE id = ?",
+          [change.syncQueueId],
+        );
+
+        final delivery = await send(change.syncQueueId);
+
+        expect(delivery, failed(SyncFailure.invalidOp));
+        expectNoReason([
+          (delivery as SyncFailed).error,
+          (await h.entry(change.syncQueueId)).lastError,
+        ]);
+      });
     });
   });
 }

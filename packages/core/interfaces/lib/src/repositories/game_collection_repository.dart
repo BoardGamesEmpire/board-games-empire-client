@@ -428,6 +428,15 @@ abstract class GameCollectionRepository {
   /// server with an id the server doesn't know. The Drift implementation
   /// does this via `SyncQueueRepository.remapCollectionId`.
   ///
+  /// The user's excluded games of the entry move to the new id in the same
+  /// transaction, with the exclusions and restores queued for it (#493), so
+  /// the user's excluded games still list them, kept out of the
+  /// household's game pool, and their ops go out under the id the server
+  /// knows. Where the user has one under the new id
+  /// already, as a refresh stores the server's exclusion of an entry added
+  /// on another device, that one is kept, with every op queued for the game
+  /// over it, and the one under the old id goes.
+  ///
   /// ### The copy an add made
   ///
   /// [copyMove] is given with the acknowledgement of an add that made a copy
@@ -559,6 +568,11 @@ abstract class GameCollectionRepository {
   /// acknowledgement reads as reverted and synced, a queued removal
   /// brings the entry back, and an edit that later exhausts its retries
   /// is lost with nothing saying so.
+  ///
+  /// Only the ops that change the entry count, here and below. An exclusion
+  /// of the entry from a household's game pool, or putting it back, waits
+  /// in the entry's queue but changes nothing the entry holds (#493): it is
+  /// neither replayed nor keeps the row dirty.
   ///
   /// Only later ops are replayed because the answer already reflects the
   /// acknowledged op: replaying an older op still outstanding would put
@@ -763,13 +777,24 @@ abstract class GameCollectionRepository {
   /// the server's copy is read again the entry lists none of them, and
   /// counts one, since a live entry never counts none.
   ///
+  /// **The user's excluded games of the entry** (#493) wait in its queue but
+  /// are not its ops: what the row shows, and which ops go with a discard,
+  /// are read without the exclusions and restores queued for it. An entry
+  /// add that creates the entry and goes with the ops after it takes the
+  /// exclusions and restores queued after it too, which excluded an entry
+  /// only it made. Each excluded game is then left as the ops still queued
+  /// for it leave it over what the server last said of it, so an exclusion
+  /// queued before the add stands. An add that goes alone leaves them all.
+  ///
   /// **An entry the server has yet to see is held by the adds queued for
   /// it.** When a discard leaves one with no add queued (a copy add or an
   /// entry add that creates), the row is deleted: nothing queued would make
   /// the server own it. An edit or a removal still queued for it stays
-  /// queued, and settles without it. [removalMark] moves, so the next read is
-  /// a full one: the server may hold the entry all the same, added on
-  /// another device.
+  /// queued, and settles without it. Its excluded games go with it, with the
+  /// exclusions and restores still queued for it: there is nothing of it
+  /// left here to exclude. [removalMark] moves, so the next read is a full
+  /// one: the server may hold the entry all the same, added on another
+  /// device.
   ///
   /// The row is local-only afterwards if it was, unless an entry add
   /// discarded with it is what made it so and no entry add is left to create
@@ -806,10 +831,12 @@ abstract class GameCollectionRepository {
   ///
   /// A completed or unknown entry changes nothing, and so does a payload
   /// that won't decode, beyond deleting the entry. Returns whether the entry
-  /// was deleted. Throws [ArgumentError] for a household or event op, and
-  /// [StateError] while an op the discard would delete with it is being sent,
-  /// both before any write. That send's acknowledgement would bring back what
-  /// the discard undoes, so it waits for the send to settle.
+  /// was deleted. Throws [ArgumentError] for an op that changes no entry (a
+  /// household, event, collection sharing or excluded game op, which their
+  /// own repositories discard), and [StateError] while an op the discard
+  /// would delete with it, an exclusion or a restore included, is being
+  /// sent, both before any write. That send's acknowledgement would bring
+  /// back what the discard undoes, so it waits for the send to settle.
   Future<bool> discardQueuedOp(String syncQueueId);
 
   /// The title of the game the entry [collectionId] names, or null for an
