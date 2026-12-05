@@ -49,10 +49,13 @@ final class GameSearchLoading extends GameSearchState {
 /// cached on this device that match, and there is nothing from DataGateways.
 ///
 /// [dataGatewaysRefused] says the DataGateways were left out of this answer
-/// because the server refused them to this user, or because the session
-/// never asked (#795). [refusalMessage] is the server's own words for it,
-/// null when it gave none or the session never asked. An answer from the
-/// cache is neither.
+/// because the server refused them to this search, or because the session
+/// never asked: it is signed out, or was refused them before (#795). It is
+/// the answer's own: a refusal the session learns after the answer landed
+/// doesn't change it (#999). [refusalMessage] is the server's own words for
+/// it, null when it gave none or the session never asked. A refused answer
+/// has no [fromSources] or [mergedSources], so [resultCount] is the rows
+/// shown. An answer from the cache is neither.
 ///
 /// [streamed] says the answer came over the server's socket, one answer so
 /// far at a time, as each source answered (#473). [searching] says more

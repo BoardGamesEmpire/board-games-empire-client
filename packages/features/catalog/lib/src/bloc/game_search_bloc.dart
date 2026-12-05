@@ -133,6 +133,15 @@ import 'package:observability/observability.dart';
 /// forgotten whoever is waiting (#557). A stream followed for it would take
 /// the newer search's place as the one the next search stops.
 ///
+/// The refusal is each answer's own (#999). The grant decides what the next
+/// search asks, but an answer is refused only if its own search was: the
+/// retry after a 403, with the server's words from that 403, or a search the
+/// grant kept from asking, with the grant's. One that asked and answered is
+/// not, so a refusal learnt after it landed, by an older search's retry,
+/// doesn't take its DataGateway rows when it is shown again for a name or a
+/// game found gone. A refused answer shows none of the DataGateways' rows,
+/// whatever it holds, so its count is the rows shown.
+///
 /// ## When the server refuses
 ///
 /// A 403 on a search that left the DataGateways out says this user may not
@@ -218,9 +227,11 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   /// Each DataGateway's name, by id, as known now: see [_names].
   Map<String, String> get sourceNames => _names;
 
-  /// The last answer shown, the server's or this device's, kept so names
-  /// that arrive later, and games found gone, can be applied to it.
-  GameSearchResults? _shown;
+  /// The last answer shown, the server's or this device's, with its own
+  /// refusal of the DataGateways, kept so names that arrive later, and games
+  /// found gone, can be applied to it. Shown again, it is as refused as it
+  /// was, whatever the grant has learnt since (#999).
+  ({GameSearchResults results, _Refusal? refusal})? _shown;
 
   /// Games found gone since this screen opened, never shown again.
   final Set<String> _gone = {};
@@ -381,8 +392,9 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     if (current is GameSearchReady && shown != null) {
       emit(
         _ready(
-          shown,
+          shown.results,
           fromCache: current.fromCache,
+          refusal: shown.refusal,
           streamed: current.streamed,
           searching: current.searching,
           cutShort: current.cutShort,
@@ -432,6 +444,9 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
           query: query,
           filter: filter,
           includeExternal: asked,
+          // A search the grant kept from asking is refused in the grant's
+          // words. One that asked and answered was refused nothing.
+          refusal: asked ? null : (message: _grant.serverMessage),
         );
       } on GamesForbiddenException catch (refusal) {
         // Only a search that asked the DataGateways can learn they are what
@@ -453,6 +468,9 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
           query: query,
           filter: filter,
           includeExternal: false,
+          // The retry's answers carry the refusal they learnt, whatever the
+          // grant says when they are shown again (#999).
+          refusal: (message: refusal.apiMessage),
           // Remembered at the retry's first answer, before the sequence is
           // checked, so a search superseded while its retry ran over REST
           // still teaches the session what the server said: it is true of
@@ -479,16 +497,18 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   /// channel where there is one, and over REST, as one finished answer,
   /// where there isn't or the socket can't serve the search (#473).
   ///
-  /// [onAnswered] runs at the search's first answer that shows, whichever
-  /// way it came, before the sequence is checked. Throws what the search
-  /// failed with, except a socket that couldn't serve it, which REST takes
-  /// over from.
+  /// Each answer is shown with [refusal], the search's own refusal of the
+  /// DataGateways: null for one that asked them. [onAnswered] runs at the
+  /// search's first answer that shows, whichever way it came, before the
+  /// sequence is checked. Throws what the search failed with, except a
+  /// socket that couldn't serve it, which REST takes over from.
   Future<void> _follow(
     _Show emit, {
     required int search,
     required String query,
     required GameSearchFilter filter,
     required bool includeExternal,
+    _Refusal? refusal,
     void Function()? onAnswered,
   }) async {
     final stream = _stream;
@@ -497,6 +517,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         emit,
         search,
         stream.search(query, filter: filter, includeExternal: includeExternal),
+        refusal: refusal,
         onAnswered: onAnswered,
       );
       if (served || search != _sequence) return;
@@ -512,11 +533,12 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
       emit,
       GameSearchProgress(results: results, localDone: true, done: true),
       streamed: false,
+      refusal: refusal,
     );
   }
 
-  /// Follows [answers] until the stream ends, showing each as it comes, and
-  /// runs [onAnswered] at the first that [_show] shows.
+  /// Follows [answers] until the stream ends, showing each as it comes with
+  /// [refusal], and runs [onAnswered] at the first that [_show] shows.
   ///
   /// Returns false when the socket couldn't serve the search: the stream
   /// failed with [RealtimeUnavailableException] before an answer [_show]
@@ -529,6 +551,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     _Show emit,
     int search,
     Stream<GameSearchProgress> answers, {
+    _Refusal? refusal,
     void Function()? onAnswered,
   }) async {
     var shown = false;
@@ -537,7 +560,9 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         shown = true;
         onAnswered?.call();
       }
-      if (search == _sequence) _show(emit, progress, streamed: true);
+      if (search == _sequence) {
+        _show(emit, progress, streamed: true, refusal: refusal);
+      }
     });
     try {
       await running.ended;
@@ -553,7 +578,8 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   /// Shows [progress], the latest search's answer so far, from the first
   /// answer in which this server's own half has finished, or the search has:
   /// [GameSearchLoading] stays until then. [streamed] says it came over the
-  /// socket rather than whole, over REST.
+  /// socket rather than whole, over REST. [refusal] is the search's own
+  /// refusal of the DataGateways, kept with the answer in [_shown] (#999).
   ///
   /// So the DataGateways' rows wait for that half (#473). A DataGateway can
   /// report a game the server holds before the server's half lists it
@@ -563,14 +589,16 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     _Show emit,
     GameSearchProgress progress, {
     required bool streamed,
+    _Refusal? refusal,
   }) {
     if (!_shows(progress)) return;
     final GameSearchProgress(:results, :done, :cutShort) = progress;
-    _shown = results;
+    _shown = (results: results, refusal: refusal);
     emit(
       _ready(
         results,
         fromCache: false,
+        refusal: refusal,
         streamed: streamed,
         searching: !done,
         cutShort: cutShort,
@@ -654,7 +682,9 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
       final results = GameSearchResults(
         local: [for (final game in games) _hitOf(game)],
       );
-      _shown = results;
+      // The cache never asked the DataGateways, so it has no refusal to
+      // report: it stands for the server being out of reach (#795).
+      _shown = (results: results, refusal: null);
       emit(_ready(results, fromCache: true));
     } on Object catch (error, stackTrace) {
       if (search != _sequence) return;
@@ -711,9 +741,14 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     ];
   }
 
+  /// [results] as the screen shows them. [refusal] is the answer's own
+  /// refusal of the DataGateways, never the grant's (#999): a refused answer
+  /// shows none of their rows, whatever [results] holds, so its count is the
+  /// rows shown.
   GameSearchReady _ready(
     GameSearchResults results, {
     required bool fromCache,
+    _Refusal? refusal,
     bool streamed = false,
     bool searching = false,
     bool cutShort = false,
@@ -723,10 +758,14 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         if (hit.gameId != null) hit.gameId,
     };
 
+    // A refused answer's DataGateway rows aren't shown, so they aren't
+    // counted either.
+    final byDataGateway = refusal == null
+        ? results.byDataGateway
+        : const <String, List<GameSearchHit>>{};
     final fromSources = <GameSearchSourceHit>[];
     final mergedSources = <String, List<GameSearchSourceHit>>{};
-    for (final MapEntry(key: sourceId, value: hits)
-        in results.byDataGateway.entries) {
+    for (final MapEntry(key: sourceId, value: hits) in byDataGateway.entries) {
       for (final hit in _onceEach(hits).map(_asImported(sourceId))) {
         final gameId = hit.gameId;
         if (_gone.contains(gameId)) continue;
@@ -746,10 +785,8 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
       query: _query,
       filter: _filter,
       fromCache: fromCache,
-      // The cache never asked the DataGateways, so it has no refusal to
-      // report: it stands for the server being out of reach (#795).
-      dataGatewaysRefused: !fromCache && !_grant.mayAsk,
-      refusalMessage: fromCache ? null : _grant.serverMessage,
+      dataGatewaysRefused: refusal != null,
+      refusalMessage: refusal?.message,
       streamed: streamed,
       searching: searching,
       cutShort: cutShort,
@@ -808,6 +845,12 @@ final class _RunningSearch {
     return _subscription.cancel();
   }
 }
+
+/// An answer's own refusal of the DataGateways (#999): the server refused
+/// them to the search, or the session's grant kept it from asking. `message`
+/// is the server's words for it, null where it gave none or the session
+/// never asked. An answer that asked and was answered has none.
+typedef _Refusal = ({String? message});
 
 /// Shows one state of a search: [_Showing.show].
 typedef _Show = void Function(GameSearchState state);

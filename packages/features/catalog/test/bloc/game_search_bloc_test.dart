@@ -818,17 +818,16 @@ void main() {
         lateNames.complete({'dg_bgg': 'BoardGameGeek'});
         await settle();
       },
-      skip: 2,
-      expect: () => [
+      // A refused answer shows no DataGateway rows, so its count is the rows
+      // shown (#999), and a name has nothing to name.
+      verify: (bloc) => expect(
+        bloc.state,
         isA<GameSearchReady>()
             .having((s) => s.dataGatewaysRefused, 'refused', isTrue)
             .having((s) => s.refusalMessage, 'message', 'm')
-            .having(
-              (s) => s.fromSources.single.source.name,
-              'name',
-              'BoardGameGeek',
-            ),
-      ],
+            .having((s) => s.fromSources, 'fromSources', isEmpty)
+            .having((s) => s.resultCount, 'resultCount', 1),
+      ),
     );
 
     // No one waits for a search superseded before its 403 lands, but the
@@ -967,6 +966,204 @@ void main() {
       ],
       verify: (_) => expect(remote.calls, ['search(next -external)']),
     );
+  });
+
+  // Shown again, an answer reads its own refusal, not the session's grant:
+  // the grant can learn one after the answer landed (#999).
+  group('#999 each answer keeps its own refusal', () {
+    const refused = GamesForbiddenException('403', apiMessage: 'Not for you');
+    final azulOnServer = hit('g_azul', gameId: 'g_azul');
+    final azul = GameSearchResults(
+      local: [azulOnServer],
+      byDataGateway: {
+        'bgg': [hit('926')],
+      },
+    );
+
+    late FakeGameSearchChannel channel;
+    late DataGatewaySearchGrant grant;
+
+    /// Search A (`catan`) asks the DataGateways and its 403 is held while
+    /// search B (`azul`) answers with [azul]. Then A's 403 lands: superseded,
+    /// it retries over REST, and that answer refuses the grant. Over the
+    /// stream, the socket can't serve A, so its 403 comes over REST, and B's
+    /// answers stream in on either side of it.
+    Future<void> learnRefusalLate(
+      GameSearchBloc bloc, {
+      required bool streamed,
+    }) async {
+      final held = Completer<GameSearchResults>();
+      addTearDown(() {
+        if (!held.isCompleted) held.complete(const GameSearchResults());
+      });
+      remote.onSearch = (query, _, includeExternal) {
+        if (query != 'catan') return Future.value(azul);
+        return includeExternal
+            ? held.future
+            : Future.value(GameSearchResults(local: [hit('older')]));
+      };
+      channel.onListen = (search) {
+        if (search.described == 'catan') {
+          search.fail(const RealtimeUnavailableException('down'));
+        }
+      };
+      bloc.add(const GameSearchQueryChanged('catan'));
+      await settle();
+      bloc.add(const GameSearchQueryChanged('azul'));
+      await settle();
+      if (streamed) {
+        channel.searches.last.answer(azul, localDone: true);
+        await settle();
+      }
+      held.completeError(refused);
+      await settle();
+      if (streamed) {
+        channel.searches.last.answer(azul, localDone: true, done: true);
+        await settle();
+      }
+    }
+
+    /// A search asks the DataGateways and is refused, with the server's
+    /// words, and the retry without them answers one hit from this server.
+    /// The DataGateway row in that answer was not asked for, so it is not
+    /// shown.
+    Future<void> refuseAndRetry(
+      GameSearchBloc bloc, {
+      required bool streamed,
+    }) async {
+      final retried = GameSearchResults(
+        local: [hit('catan')],
+        byDataGateway: {
+          'bgg': [hit('926')],
+        },
+      );
+      remote.onSearch = (_, _, includeExternal) async =>
+          includeExternal ? throw refused : retried;
+      channel.onListen = (search) {
+        if (search.described == 'catan') search.fail(refused);
+      };
+      bloc.add(const GameSearchQueryChanged('catan'));
+      await settle();
+      if (streamed) {
+        channel.searches.last.answer(retried, localDone: true, done: true);
+        await settle();
+      }
+    }
+
+    for (final streamed in [false, true]) {
+      group(streamed ? 'over the stream' : 'over REST', () {
+        GameSearchBloc make() {
+          channel = FakeGameSearchChannel();
+          return build(
+            stream: streamed ? channel : null,
+            grant: grant = DataGatewaySearchGrant(),
+          );
+        }
+
+        /// Each scenario this group runs, ending in the answer shown again.
+        final scenarios = <String, Future<void> Function(GameSearchBloc)>{
+          'a name arrives after a late refusal': (bloc) async {
+            await learnRefusalLate(bloc, streamed: streamed);
+            bloc.add(const GameSearchSourceNamesLoaded({'bgg': 'BGG'}));
+            await settle();
+          },
+          'a game is found gone after a late refusal': (bloc) async {
+            await learnRefusalLate(bloc, streamed: streamed);
+            bloc.add(GameSearchGameGone(azulOnServer.gameId!));
+            await settle();
+          },
+          'a name arrives after a refusal': (bloc) async {
+            await refuseAndRetry(bloc, streamed: streamed);
+            bloc.add(const GameSearchSourceNamesLoaded({'bgg': 'BGG'}));
+            await settle();
+          },
+        };
+
+        blocTest<GameSearchBloc, GameSearchState>(
+          'an answer that asked keeps its DataGateway rows when a later '
+          'refusal is learnt and a name arrives',
+          build: make,
+          act: scenarios['a name arrives after a late refusal'],
+          verify: (bloc) {
+            expect(grant.mayAsk, isFalse, reason: 'the refusal was learnt');
+            expect(
+              bloc.state,
+              isA<GameSearchReady>()
+                  .having((s) => s.query, 'query', 'azul')
+                  .having((s) => s.dataGatewaysRefused, 'refused', isFalse)
+                  .having(
+                    (s) => s.fromSources.single.source.name,
+                    'name',
+                    'BGG',
+                  )
+                  .having((s) => s.resultCount, 'resultCount', 2),
+            );
+          },
+        );
+
+        blocTest<GameSearchBloc, GameSearchState>(
+          'an answer that asked keeps its DataGateway rows when a later '
+          'refusal is learnt and a game is found gone',
+          build: make,
+          act: scenarios['a game is found gone after a late refusal'],
+          verify: (bloc) {
+            expect(grant.mayAsk, isFalse, reason: 'the refusal was learnt');
+            expect(
+              bloc.state,
+              isA<GameSearchReady>()
+                  .having((s) => s.query, 'query', 'azul')
+                  .having((s) => s.dataGatewaysRefused, 'refused', isFalse)
+                  .having((s) => s.fromSources, 'fromSources', hasLength(1))
+                  .having((s) => s.onServer, 'onServer', isEmpty),
+            );
+          },
+        );
+
+        blocTest<GameSearchBloc, GameSearchState>(
+          'a refused answer stays refused, with its message, when shown again',
+          build: make,
+          act: scenarios['a name arrives after a refusal'],
+          verify: (bloc) => expect(
+            bloc.state,
+            isA<GameSearchReady>()
+                .having((s) => s.dataGatewaysRefused, 'refused', isTrue)
+                .having((s) => s.refusalMessage, 'message', 'Not for you')
+                .having(
+                  (s) => s.onServer.length + s.fromSources.length,
+                  'rows shown',
+                  1,
+                )
+                .having((s) => s.resultCount, 'resultCount', 1),
+          ),
+        );
+
+        test('the result count matches the rows shown', () async {
+          for (final MapEntry(key: name, value: run) in scenarios.entries) {
+            final bloc = make();
+            final readies = <GameSearchReady>[];
+            final heard = bloc.stream.listen((state) {
+              if (state is GameSearchReady) readies.add(state);
+            });
+            await run(bloc);
+            await bloc.close();
+            await heard.cancel();
+
+            expect(readies, isNotEmpty, reason: name);
+            for (final ready in readies) {
+              expect(
+                ready.resultCount,
+                ready.onServer.length + ready.fromSources.length,
+                reason: name,
+              );
+              if (ready.dataGatewaysRefused) {
+                expect(ready.fromSources, isEmpty, reason: name);
+                expect(ready.mergedSources, isEmpty, reason: name);
+              }
+            }
+          }
+        });
+      });
+    }
   });
 
   group('a refusal', () {
