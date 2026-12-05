@@ -293,6 +293,41 @@ void main() {
       });
     });
 
+    test('sends includeLocal, includeExternal and gatewayIds from the '
+        'sources', () {
+      // #634: both flags go every time, as before there was a choice.
+      channel.search('catan').listen(null);
+      channel
+          .search(
+            'catan',
+            sources: const GameSearchSources(gatewayIds: {'bgg'}),
+          )
+          .listen(null);
+      channel
+          .search('catan', sources: const GameSearchSources(dataGateways: true))
+          .listen(null);
+
+      const page = {
+        'correlationId': _id,
+        'query': 'catan',
+        'limit': GamesRemoteDataSource.searchPageSize,
+        'offset': 0,
+      };
+      expect(
+        [for (final frame in lease.sent) frame.data],
+        [
+          {...page, 'includeLocal': true, 'includeExternal': true},
+          {
+            ...page,
+            'includeLocal': false,
+            'includeExternal': true,
+            'gatewayIds': ['bgg'],
+          },
+          {...page, 'includeLocal': false, 'includeExternal': true},
+        ],
+      );
+    });
+
     test(
       'a correlation id is minted per search, as a UUID by default',
       () async {
@@ -1134,6 +1169,179 @@ void main() {
         async.flushMicrotasks();
       });
     });
+  });
+
+  // #634: the server sends nothing of `local` when it isn't asked, so its half
+  // counts as finished from the first answer.
+  group('with this server left out', () {
+    const skipsLocal = GameSearchSources(gatewayIds: {'bgg'});
+
+    test(
+      'with local skipped, the first DataGateway answer is localDone',
+      () async {
+        final heard = _Heard(channel.search('catan', sources: skipsLocal));
+
+        heardResult('bgg', [_gatewayGame()]);
+        heardResult('bgg', [_gatewayGame(externalId: '7', title: 'Catan')]);
+        await pumpEventQueue();
+
+        final seafarers = mapSearchHit(_gatewayGame());
+        final catan = mapSearchHit(
+          _gatewayGame(externalId: '7', title: 'Catan'),
+        );
+        expect(heard.answers, [
+          _answer(
+            GameSearchResults(
+              byDataGateway: {
+                'bgg': [seafarers],
+              },
+            ),
+            localDone: true,
+          ),
+          _answer(
+            GameSearchResults(
+              byDataGateway: {
+                'bgg': [seafarers, catan],
+              },
+            ),
+            localDone: true,
+          ),
+        ]);
+        expect(heard.done, isFalse);
+      },
+    );
+
+    test(
+      'fails RealtimeUnavailable before the first answer when local is '
+      'skipped',
+      () async {
+        // So REST takes the search over, having shown nothing.
+        final heard = _Heard(channel.search('catan', sources: skipsLocal));
+        // A frame of this search that changes no answer.
+        hear('search:source_done', {'source': 'bgg'});
+        await pumpEventQueue();
+
+        lease.drop();
+        await pumpEventQueue();
+
+        expect(heard.answers, isEmpty);
+        expect(heard.errors.single, isA<RealtimeUnavailableException>());
+        expect(heard.done, isTrue);
+      },
+    );
+
+    test(
+      "the session's connection closing before the first answer fails "
+      'RealtimeUnavailable when local is skipped',
+      () async {
+        // As a drop does, so REST takes the search over, having shown
+        // nothing.
+        final heard = _Heard(channel.search('catan', sources: skipsLocal));
+        hear('search:source_done', {'source': 'bgg'});
+        await pumpEventQueue();
+
+        await lease.end();
+        await pumpEventQueue();
+
+        expect(heard.answers, isEmpty);
+        expect(heard.errors.single, isA<RealtimeUnavailableException>());
+        expect(heard.done, isTrue);
+      },
+    );
+
+    test('cuts short after the first answer when local is skipped', () async {
+      final heard = _Heard(channel.search('catan', sources: skipsLocal));
+      heardResult('bgg', [_gatewayGame()]);
+      await pumpEventQueue();
+
+      lease.drop();
+      await pumpEventQueue();
+
+      final found = GameSearchResults(
+        byDataGateway: {
+          'bgg': [mapSearchHit(_gatewayGame())],
+        },
+      );
+      expect(heard.answers, [
+        _answer(found, localDone: true),
+        _answer(found, localDone: true, done: true, cutShort: true),
+      ]);
+      expect(heard.errors, isEmpty);
+      expect(heard.done, isTrue);
+      expect(lease.cancels, isEmpty);
+    });
+
+    test('search:done with no frames answers once, done', () async {
+      final heard = _Heard(channel.search('catan', sources: skipsLocal));
+
+      hear('search:done');
+      await pumpEventQueue();
+
+      expect(heard.answers, [
+        _answer(const GameSearchResults(), localDone: true, done: true),
+      ]);
+      expect(heard.errors, isEmpty);
+      expect(heard.done, isTrue);
+    });
+
+    test(
+      'no frame for the idle timeout fails before the first answer, and '
+      'cuts short after it',
+      () {
+        const timeout = GamesRemoteDataSourceImpl.searchReceiveTimeout;
+
+        fakeAsync((async) {
+          final quiet = _FakeLease();
+          final searches = GameSearchChannelImpl(
+            quiet,
+            newCorrelationId: _idsInTurn([_id, _otherId]),
+          );
+          final unanswered = _Heard(
+            searches.search('catan', sources: skipsLocal),
+          );
+          final answered = _Heard(searches.search('azul', sources: skipsLocal));
+          quiet.hear('search:result', {
+            'correlationId': _otherId,
+            'source': 'bgg',
+            'games': [_gatewayGame()],
+          });
+          async.elapse(timeout);
+
+          expect(unanswered.answers, isEmpty);
+          expect(
+            unanswered.errors.single,
+            isA<GamesRemoteTransientException>(),
+          );
+          expect(unanswered.done, isTrue);
+          expect(
+            answered.answers.last,
+            _answer(
+              GameSearchResults(
+                byDataGateway: {
+                  'bgg': [mapSearchHit(_gatewayGame())],
+                },
+              ),
+              localDone: true,
+              done: true,
+              cutShort: true,
+            ),
+          );
+          expect(answered.errors, isEmpty);
+          expect(answered.done, isTrue);
+          expect(
+            quiet.cancels,
+            unorderedEquals([
+              {'correlationId': _id},
+              {'correlationId': _otherId},
+            ]),
+          );
+          expect(async.pendingTimers, isEmpty);
+
+          unawaited(searches.close());
+          async.flushMicrotasks();
+        });
+      },
+    );
   });
 
   group('cancelling and closing', () {

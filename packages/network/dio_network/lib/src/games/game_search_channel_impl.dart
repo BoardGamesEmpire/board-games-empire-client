@@ -81,12 +81,14 @@ final class GameSearchStreamSourceImpl implements GameSearchStreamSource {
 /// ## One search
 ///
 /// A search sends `search:start` with a correlation id of its own. It asks
-/// this server's catalog always, and the DataGateways unless told not to.
-/// Its arguments are checked and named as REST's are, through the shared
-/// search wire, except that a filter's sets go as arrays. The server tags
-/// each of the search's frames with its id, so searches sharing the lease
-/// never hear each other's. Two frames end every search: `auth:error`, and
-/// the lease's [RealtimeLease.disconnectEvent].
+/// the sources its [GameSearchSources] chooses, which are this server's
+/// catalog and every DataGateway when it chooses none (#634). Its arguments
+/// are checked and named as REST's are, through the shared search wire,
+/// except that a filter's sets go as arrays, and `includeLocal` and
+/// `includeExternal` go every time, as before there was a choice. The
+/// server tags each of the search's frames with its id, so searches sharing
+/// the lease never hear each other's. Two frames end every search:
+/// `auth:error`, and the lease's [RealtimeLease.disconnectEvent].
 ///
 /// Each frame feeds the answer so far, a [GameSearchResults] whose fields
 /// mean what they mean over REST. Each game goes through [mapSearchHit],
@@ -120,6 +122,25 @@ final class GameSearchStreamSourceImpl implements GameSearchStreamSource {
 /// The stream answers again after every frame that changes the answer, and
 /// never mutates an answer it has given.
 ///
+/// ## This server left out
+///
+/// A search whose sources leave this server out hears nothing of `local`,
+/// not even its `search:source_done` (backend `63a98a6b1`,
+/// `apps/api/src/app/gateways/game/search.gateway.ts:184-192`). There is no
+/// half of this server's to wait for, so it counts as finished from the
+/// search's first answer, and every answer has
+/// [GameSearchProgress.localDone] (#634). That answer comes with the first
+/// frame that changes the answer, such as a DataGateway's games or failure,
+/// or with `search:done`. A DataGateway's `search:source_done` changes none.
+///
+/// So below, "before this server's half has finished" means, for such a
+/// search, before its first answer. A lease that can't connect, a namespace
+/// that drops or a session's connection that closes then fails it with
+/// [RealtimeUnavailableException], having answered nothing that REST
+/// wouldn't answer whole, so REST takes over. No frame for the idle timeout
+/// then fails it as [GamesRemoteTransientException], as for any search.
+/// Once it has answered, ending early ends it cut short, keeping what came.
+///
 /// ## How a search ends
 ///
 /// - **`search:done`** answers last. The server has finished the search, so
@@ -146,10 +167,13 @@ final class GameSearchStreamSourceImpl implements GameSearchStreamSource {
 /// - **A refusal** comes on `exception`, which echoes the refused frame's
 ///   correlation id, in the HTTP error envelope, so its status is read by
 ///   the rules REST reads one by. A 403 is [GamesForbiddenException], with
-///   the server's message as its `apiMessage`, so the caller can ask again
-///   without the DataGateways (#795). A 401, 407, 408 or 429, a 409 the
-///   server says to retry, or a 5xx is [GamesRemoteTransientException], and
-///   any other 4xx [GamesRemotePermanentException]. The server never
+///   the server's message as its `apiMessage`, so the caller of a search
+///   that asked this server too can ask again without the DataGateways
+///   (#795). One that left this server out is shown refused, with no retry,
+///   since that retry would ask this server (#634). A 401, 407, 408 or 429,
+///   a 409 the server says to retry, or a 5xx is
+///   [GamesRemoteTransientException], and any other 4xx
+///   [GamesRemotePermanentException]. The server never
 ///   registered a refused search, so nothing is cancelled.
 /// - **`auth:error`** fails every search as transient, with status 401, as
 ///   REST reads a 401. Each search it ends calls `onSessionRejected` first,
@@ -209,16 +233,24 @@ final class GameSearchChannelImpl implements GameSearchChannel {
     );
 
     final correlationId = _newCorrelationId();
-    return _Search(this, correlationId, {
-      'correlationId': correlationId,
-      'query': query,
-      'limit': limit,
-      'offset': offset,
-      // This server's half is always asked for: it is the fast one.
-      'includeLocal': true,
-      'includeExternal': sources.includesDataGateways,
-      ...searchFilterFields(filter),
-    }).answers;
+    return _Search(
+      this,
+      correlationId,
+      {
+        'correlationId': correlationId,
+        'query': query,
+        'limit': limit,
+        'offset': offset,
+        // Both go every time, as before there was a choice. The choice's own
+        // fields come after them: false for a source it leaves out, and the
+        // DataGateways it names (#634).
+        'includeLocal': true,
+        'includeExternal': true,
+        ...searchSourceFields(sources),
+        ...searchFilterFields(filter),
+      },
+      skipsLocal: !sources.includesServer,
+    ).answers;
   }
 
   @override
@@ -241,13 +273,17 @@ final class GameSearchChannelImpl implements GameSearchChannel {
 /// [_finish], by whichever comes first: its last answer, a failure, a
 /// cancel, or the channel closing.
 final class _Search {
-  _Search(this._channel, this._id, this._start);
+  _Search(this._channel, this._id, this._start, {required this._skipsLocal});
 
   final GameSearchChannelImpl _channel;
   final String _id;
 
   /// The `search:start` payload.
   final Map<String, Object?> _start;
+
+  /// Whether the search leaves this server out, so that nothing of `local`
+  /// comes (#634): see the class doc.
+  final bool _skipsLocal;
 
   late final StreamController<GameSearchProgress> _answers =
       StreamController<GameSearchProgress>(
@@ -267,6 +303,9 @@ final class _Search {
   bool _ended = false;
 
   GameSearchResults _results = const GameSearchResults();
+
+  /// Whether this server's half has finished, or, when the search leaves it
+  /// out, the search has answered.
   bool _localDone = false;
   bool _cutShort = false;
 
@@ -332,10 +371,7 @@ final class _Search {
     }
     _frames = _lease.frames.listen(
       _heard,
-      onDone: () => _lost(
-        "The session's socket closed before this server's half answered",
-        null,
-      ),
+      onDone: () => _lost("The session's socket closed", null),
     );
     _lease.emit(_Wire.start, _start);
     _started = true;
@@ -347,11 +383,7 @@ final class _Search {
     final (:event, :data) = frame;
     switch (event) {
       case RealtimeLease.disconnectEvent:
-        _lost(
-          "The games/search namespace dropped before this server's half "
-          'answered',
-          data,
-        );
+        _lost('The games/search namespace dropped', data);
         return;
       case _Wire.authError:
         _channel._onSessionRejected?.call();
@@ -504,6 +536,10 @@ final class _Search {
   }
 
   void _answer({bool done = false}) {
+    // A half never asked for counts as finished from the first answer, and
+    // not before, so a search that fails first can still go to REST whole
+    // (#634).
+    if (_skipsLocal) _localDone = true;
     _answers.add(
       GameSearchProgress(
         results: _results,
@@ -514,15 +550,19 @@ final class _Search {
     );
   }
 
-  /// The namespace went, or the session's connection closed under the lease.
-  /// The server has cancelled the search with it.
+  /// The namespace went, or the session's connection closed under the lease,
+  /// as [what] says. The server has cancelled the search with it.
   ///
-  /// Before this server's half has finished, the search is unavailable,
-  /// whatever the DataGateways sent: see the class doc.
-  void _lost(String why, Object? cause) {
+  /// Before this server's half has finished, or the first answer of a
+  /// search that leaves it out, the search is unavailable, whatever the
+  /// DataGateways sent: see the class doc.
+  void _lost(String what, Object? cause) {
     if (_ended) return;
     if (!_localDone) {
-      _fail(RealtimeUnavailableException(why, cause: cause));
+      final before = _skipsLocal
+          ? 'before the search first answered'
+          : "before this server's half answered";
+      _fail(RealtimeUnavailableException('$what $before', cause: cause));
       return;
     }
     _cutShort = true;
@@ -536,8 +576,9 @@ final class _Search {
   }
 
   /// No frame of the search came for the idle timeout. Before this server's
-  /// half has finished, that fails the search, as a REST search's timeout
-  /// does: see the class doc.
+  /// half has finished, or the first answer of a search that leaves it out,
+  /// that fails the search, as a REST search's timeout does: see the class
+  /// doc.
   void _idled() {
     if (_ended) return;
     if (!_localDone) {

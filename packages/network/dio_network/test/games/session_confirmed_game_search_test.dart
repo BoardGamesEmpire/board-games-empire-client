@@ -1005,6 +1005,33 @@ void main() {
       expect(sent(), ['search:start'], reason: 'a finished search needs none');
     });
 
+    test('passes the sources through to the inner channel', () async {
+      final heard = _Heard(
+        openOn(ScriptedSessionGuard([_confirmed])).search(
+          'catan',
+          sources: const GameSearchSources(gatewayIds: {'bgg'}),
+        ),
+      );
+      await pumpEventQueue();
+
+      expect(socket().sent.single.event, 'search:start');
+      expect(
+        socket().sent.single.data,
+        allOf(
+          containsPair('includeLocal', false),
+          containsPair('includeExternal', true),
+          containsPair('gatewayIds', ['bgg']),
+        ),
+      );
+
+      // This server left out, its half counts as finished from the first
+      // answer (#634), which is passed on as one.
+      hear('search:done');
+      await pumpEventQueue();
+
+      expect(heard.events, [_last, 'done']);
+    });
+
     test('a refused search sends nothing', () async {
       final heard = _Heard(
         openOn(ScriptedSessionGuard([_notThisUser])).search('catan'),
