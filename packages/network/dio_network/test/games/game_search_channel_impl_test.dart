@@ -245,7 +245,7 @@ void main() {
             platformTypes: {PlatformType.tabletop},
             playerCount: GameSearchRange(min: 2, max: 4),
           ),
-          includeExternal: false,
+          sources: GameSearchSources.serverOnly,
         );
 
         expect(lease.sent, isEmpty, reason: 'nothing is sent until listened');
@@ -268,6 +268,17 @@ void main() {
         expect(lease.readies, 0, reason: 'a connected lease is not waited on');
       },
     );
+
+    test('a blank DataGateway id is refused before anything is sent', () {
+      expect(
+        () => channel.search(
+          'catan',
+          sources: const GameSearchSources(gatewayIds: {''}),
+        ),
+        throwsArgumentError,
+      );
+      expect(lease.sent, isEmpty);
+    });
 
     test('a search asks for the first page, from every source', () {
       channel.search('catan').listen(null);

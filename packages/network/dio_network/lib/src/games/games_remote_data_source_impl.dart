@@ -131,9 +131,14 @@ class GamesRemoteDataSourceImpl implements GamesRemoteDataSource {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) async {
-    checkSearchArguments(limit: limit, offset: offset, filter: filter);
+    checkSearchArguments(
+      limit: limit,
+      offset: offset,
+      filter: filter,
+      sources: sources,
+    );
 
     const action = 'Game search';
     const failures = _GamesFailures();
@@ -145,15 +150,15 @@ class GamesRemoteDataSourceImpl implements GamesRemoteDataSource {
           'query': query,
           'limit': limit,
           'offset': offset,
-          // Sent only when false, so a server older than the parameter sees
-          // the request it always has (#795).
-          if (!includeExternal) 'includeExternal': 'false',
           // Comma-separated: the server's list transform reads that and the
           // repeated form alike, and this one does not depend on how the
-          // injected Dio formats a list.
-          for (final MapEntry(:key, :value) in searchFilterFields(
-            filter,
-          ).entries)
+          // injected Dio formats a list. The source fields are sent only
+          // when the choice narrows, so a server older than them sees the
+          // request it always has (#795, #634).
+          for (final MapEntry(:key, :value) in <MapEntry<String, Object>>[
+            ...searchSourceFields(sources).entries,
+            ...searchFilterFields(filter).entries,
+          ])
             key: switch (value) {
               List() => value.join(','),
               bool() => '$value',

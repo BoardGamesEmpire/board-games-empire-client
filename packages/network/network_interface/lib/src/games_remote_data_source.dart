@@ -203,16 +203,22 @@ abstract class GamesRemoteDataSource {
   /// isn't asked, and is named in
   /// [GameSearchResults.unfilterableDataGateways].
   ///
-  /// [includeExternal] false asks only this server's catalog and skips the
-  /// DataGateways; the default asks them too. Asking them takes a grant, and
-  /// an actor without it gets a [GamesForbiddenException], so a caller
-  /// refused retries with this off (#795).
+  /// [sources] chooses what is asked (#634): none chosen asks this server and
+  /// every DataGateway, and a choice asks only what it names. Asking the
+  /// DataGateways takes a grant, and an actor without it gets a
+  /// [GamesForbiddenException]. A caller refused a search that asked this
+  /// server too retries with [GameSearchSources.serverOnly] (#795). One
+  /// refused a search whose [sources] left this server out shows it refused
+  /// and does not retry: [GameSearchSources.serverOnly] would ask what the
+  /// choice left out (#634).
+  ///
+  /// A blank id in [GameSearchSources.gatewayIds] throws [ArgumentError].
   Future<GameSearchResults> search(
     String query, {
     int limit = searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   });
 
   /// The expansions of [target], as a [GameSearchResults] (#713): the

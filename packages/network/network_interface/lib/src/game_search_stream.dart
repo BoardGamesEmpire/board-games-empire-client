@@ -81,9 +81,9 @@ abstract interface class GameSearchStreamSource {
 /// server's own results stop waiting on the DataGateways. The screen closes
 /// the channel when it goes.
 abstract interface class GameSearchChannel {
-  /// Searches this server and, unless [includeExternal] is false, its
-  /// DataGateways, as [GamesRemoteDataSource.search] does over REST, and
-  /// streams each answer so far.
+  /// Searches the [sources] chosen, this server and its DataGateways when
+  /// none is, as [GamesRemoteDataSource.search] does over REST, and streams
+  /// each answer so far.
   ///
   /// The arguments are checked as REST checks them, so a search the server
   /// would refuse throws [ArgumentError] here, before anything is sent.
@@ -124,7 +124,7 @@ abstract interface class GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   });
 
   /// Releases the channel's lease, so the namespace disconnects when nothing

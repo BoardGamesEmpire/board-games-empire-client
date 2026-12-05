@@ -94,8 +94,8 @@ void checkPageLimit(int limit) {
 }
 
 /// Refuses a search the server would answer with a 400: a [limit] or
-/// [offset] out of range, a filter naming an unknown kind, or a range out of
-/// bounds or reversed.
+/// [offset] out of range, a filter naming an unknown kind, a range out of
+/// bounds or reversed, or a blank DataGateway id in [sources].
 ///
 /// Shared by the REST search and the `games/search` socket so both transports
 /// validate alike (#473).
@@ -103,6 +103,7 @@ void checkSearchArguments({
   required int limit,
   required int offset,
   required GameSearchFilter filter,
+  GameSearchSources sources = const GameSearchSources(),
 }) {
   checkPageLimit(limit);
   if (offset < 0 || offset > GamesRemoteDataSource.maxDepth) {
@@ -110,6 +111,16 @@ void checkSearchArguments({
       offset,
       'offset',
       'must be between 0 and ${GamesRemoteDataSource.maxDepth}',
+    );
+  }
+  if (sources.gatewayIds.any((id) => id.trim().isEmpty)) {
+    // The transports read a blank id differently: REST drops it, and a list
+    // of only blank ids then asks every DataGateway; the socket reads `''`
+    // as none and `' '` as an unknown DataGateway. Neither is the choice.
+    throw ArgumentError.value(
+      sources.gatewayIds,
+      'gatewayIds',
+      'cannot name a blank or whitespace-only DataGateway id',
     );
   }
   final GameSearchFilter(:contentTypes, :platformTypes) = filter;
@@ -193,4 +204,21 @@ Map<String, Object> _rangeFields(String prefix, GameSearchRange range) => {
     '${prefix}Max': ?range.max,
     if (range.includeUnknown) '${prefix}IncludeUnknown': true,
   },
+};
+
+/// [sources] as typed wire fields: none when nothing narrows, so a search
+/// with no choice sends what it always has (#634).
+///
+/// `includeLocal` is sent as false when this server is left out, and
+/// `includeExternal` as false when no DataGateway is asked, so a server older
+/// than the choice still reads a search that asks one source. The ids of
+/// DataGateways named are sorted, and sent only when they name some.
+///
+/// Shared by the REST search, which stringifies and comma-joins these into
+/// its query, and the `games/search` socket (#634).
+Map<String, Object> searchSourceFields(GameSearchSources sources) => {
+  if (!sources.includesServer) 'includeLocal': false,
+  if (!sources.includesDataGateways) 'includeExternal': false,
+  if (sources.namesDataGateways)
+    'gatewayIds': sources.gatewayIds.toList()..sort(),
 };

@@ -72,7 +72,7 @@ class _ScriptedSearch {
     int limit,
     int offset,
     GameSearchFilter filter,
-    bool includeExternal,
+    GameSearchSources sources,
   })
   arguments;
 
@@ -110,14 +110,14 @@ class _ScriptedChannel implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) {
     final search = _ScriptedSearch((
       query: query,
       limit: limit,
       offset: offset,
       filter: filter,
-      includeExternal: includeExternal,
+      sources: sources,
     ));
     searches.add(search);
     onSearch?.call(search);
@@ -145,7 +145,7 @@ class _DoneThenFailingChannel extends Fake implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) => _DoneThenFailingStream(_failure);
 }
 
@@ -441,7 +441,7 @@ void main() {
         limit: 10,
         offset: 20,
         filter: filter,
-        includeExternal: false,
+        sources: GameSearchSources.serverOnly,
       );
 
       expect(search().arguments, (
@@ -449,7 +449,7 @@ void main() {
         limit: 10,
         offset: 20,
         filter: filter,
-        includeExternal: false,
+        sources: GameSearchSources.serverOnly,
       ));
     });
   });

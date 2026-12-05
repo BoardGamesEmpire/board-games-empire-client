@@ -199,9 +199,14 @@ final class GameSearchChannelImpl implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) {
-    checkSearchArguments(limit: limit, offset: offset, filter: filter);
+    checkSearchArguments(
+      limit: limit,
+      offset: offset,
+      filter: filter,
+      sources: sources,
+    );
 
     final correlationId = _newCorrelationId();
     return _Search(this, correlationId, {
@@ -211,7 +216,7 @@ final class GameSearchChannelImpl implements GameSearchChannel {
       'offset': offset,
       // This server's half is always asked for: it is the fast one.
       'includeLocal': true,
-      'includeExternal': includeExternal,
+      'includeExternal': sources.includesDataGateways,
       ...searchFilterFields(filter),
     }).answers;
   }

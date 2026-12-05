@@ -58,7 +58,7 @@ class _Channel implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) {
     queries.add(query);
     return Stream.value(
@@ -227,7 +227,7 @@ class _GamesRemote implements GamesRemoteDataSource {
   /// Where every poll says the import's requested game stands.
   ImportJobStatus importStatus = ImportJobStatus.completed;
 
-  /// Each search's `includeExternal`, in the order they were asked.
+  /// Whether each search asked the DataGateways, in the order they were asked.
   final List<bool> searches = [];
 
   /// The platforms every detail read gives Catan.
@@ -272,9 +272,9 @@ class _GamesRemote implements GamesRemoteDataSource {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) async {
-    searches.add(includeExternal);
+    searches.add(sources.includesDataGateways);
     return _found;
   }
 

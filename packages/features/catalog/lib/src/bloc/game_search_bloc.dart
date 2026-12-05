@@ -443,7 +443,9 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
           search: search,
           query: query,
           filter: filter,
-          includeExternal: asked,
+          sources: asked
+              ? const GameSearchSources()
+              : GameSearchSources.serverOnly,
           // A search the grant kept from asking is refused in the grant's
           // words. One that asked and answered was refused nothing.
           refusal: asked ? null : (message: _grant.serverMessage),
@@ -458,7 +460,11 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
           // catalog (#557), and an answer remembers the DataGateways'
           // refusal. Over REST, so the newer search's stream stays the one
           // the next search stops.
-          await _remote.search(query, filter: filter, includeExternal: false);
+          await _remote.search(
+            query,
+            filter: filter,
+            sources: GameSearchSources.serverOnly,
+          );
           _grant.refuse(refusal.apiMessage);
           return;
         }
@@ -467,7 +473,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
           search: search,
           query: query,
           filter: filter,
-          includeExternal: false,
+          sources: GameSearchSources.serverOnly,
           // The retry's answers carry the refusal they learnt, whatever the
           // grant says when they are shown again (#999).
           refusal: (message: refusal.apiMessage),
@@ -507,7 +513,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     required int search,
     required String query,
     required GameSearchFilter filter,
-    required bool includeExternal,
+    required GameSearchSources sources,
     _Refusal? refusal,
     void Function()? onAnswered,
   }) async {
@@ -516,7 +522,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
       final served = await _listen(
         emit,
         search,
-        stream.search(query, filter: filter, includeExternal: includeExternal),
+        stream.search(query, filter: filter, sources: sources),
         refusal: refusal,
         onAnswered: onAnswered,
       );
@@ -525,7 +531,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     final results = await _remote.search(
       query,
       filter: filter,
-      includeExternal: includeExternal,
+      sources: sources,
     );
     onAnswered?.call();
     if (search != _sequence) return;

@@ -34,11 +34,11 @@ class FakeGameSearchChannel implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) {
     final search = FakeChannelSearch._(
       this,
-      describeSearch(query, filter, includeExternal: includeExternal),
+      describeSearch(query, filter, sources: sources),
     );
     calls.add('search(${search.described})');
     searches.add(search);
