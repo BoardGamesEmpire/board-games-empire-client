@@ -557,11 +557,18 @@ void main() {
       await f.update(comment: 'Two');
       final at = DateTime.utc(2026, 4);
       await f.hydrate(f.owning(['s1', 's2'], rating: 8, updatedAt: at));
-      final answer = f.owning(['s1', 's2'], rating: 8, updatedAt: at);
+      // Told apart from the read by its comment alone.
+      final answer = f.owning(
+        ['s1', 's2'],
+        rating: 8,
+        comment: 'Answered',
+        updatedAt: at,
+      );
 
       await f.ack(first, answer);
 
       expect(await recorded(), _copyOf(answer));
+      expect((await recorded())!.snapshot.entry.comment, 'Answered');
     });
   });
 
@@ -655,6 +662,35 @@ void main() {
       expect(await f.owned(), {'s9'});
       expect(await f.allCopyRows(), hasLength(1));
       expect((await recorded())!.snapshot, read);
+    });
+
+    test("another tab's read of the entry owned, older than the removal the "
+        'row recorded, leaves the row removed', () async {
+      // Another device removed the entry, and the edit's answer says so.
+      await f.seedConfirmed(['s1']);
+      final edit = await f.update(comment: 'Edited');
+      final add = await f.addCopy();
+      await f.removeCopy(f.copyIdOf(add));
+      final removed = f
+          .server(
+            deletedAt: DateTime.utc(2026, 3),
+            updatedAt: DateTime.utc(2026, 3),
+          )
+          .snapshot;
+      await f.ack(edit, removed);
+      await f.exhaust(add);
+      final held = await f.row();
+      expect(held.deletedAt, isNotNull);
+
+      // Asked before the removal, in a tab that didn't confirm it, so its
+      // count of removals doesn't skip the read.
+      final tabB = f.otherTab();
+      await tabB.mergeFromServer([
+        f.owning(['s1']),
+      ], removalsSince: await tabB.removalMark());
+
+      expect(await f.row(), held);
+      expect(await recorded(), _copyOf(removed));
     });
 
     test('one the server reports done already records it too', () async {
@@ -1424,6 +1460,8 @@ class _Walk {
   /// with no read after the discards.
   Future<void> _discardEverything() async {
     final held = _server.snapshot();
+    // A hydrate caches its page's summaries before it merges the entries.
+    await _recache();
     await f.repo.mergeFromServer([
       held,
     ], removalsSince: await f.repo.removalMark());
@@ -1762,13 +1800,20 @@ class _Walk {
       }
     }
     final (:remaining, :before) = _behind(id);
+    // A live answer for an entry whose last row a purge took, with its game,
+    // is stored nowhere: there is no game to store it under (#469).
+    final stored =
+        (await f.rows()).isNotEmpty ||
+        (await f.db.select(f.db.platformGamesTable).get()).isNotEmpty;
     _done.add(id);
     // A tombstone of a removal reported done is older than any answer.
     final recorded = _ownTombstone == null ? _expected : null;
     _ownTombstone = null;
     _clean = null;
     if (answer.entry.deletedAt == null) {
-      if (remaining.isEmpty) {
+      if (!stored) {
+        _expected = _base = null;
+      } else if (remaining.isEmpty) {
         _clean = answer;
         _expected = _base = null;
       } else {
@@ -1919,7 +1964,15 @@ class _Walk {
     );
     final rows = await f.rows();
     expect(rows.length, lessThanOrEqualTo(1), reason: reason);
-    if (rows.isEmpty) return;
+    if (rows.isEmpty) {
+      // A row stored clean as a live entry is only purged with its removal.
+      expect(
+        _clean,
+        isNull,
+        reason: 'no row, though one was stored clean ($after): $reason',
+      );
+      return;
+    }
     final row = rows.single;
     expect(row.isDirty, _clean == null, reason: 'dirty ($after): $reason');
     if (!row.isDirty) {

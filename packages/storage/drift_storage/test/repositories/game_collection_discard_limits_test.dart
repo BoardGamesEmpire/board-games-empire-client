@@ -65,8 +65,18 @@ void main() {
     expect((await f.row()).quantity, 2);
 
     // No server to ask: the discard goes back to what the row recorded.
+    final mark = await f.repo.removalMark();
     expect(await f.repo.discardQueuedOp(discarded.id), isTrue);
-    expect((await f.row()).quantity, 1);
+    final restored = await f.row();
+    expect(restored.quantity, 1);
+    // An undo with no copy recorded also ends on one copy, but stamped older
+    // than any copy, and asks for a read of everything.
+    expect(
+      (restored.isDirty, restored.updatedAt),
+      (false, DateTime.utc(2026, 2)),
+      reason: "the recorded copy's stamp",
+    );
+    expect(await f.repo.removalMark(), mark);
     final added = await f.addCopy();
 
     final row = await f.row();
