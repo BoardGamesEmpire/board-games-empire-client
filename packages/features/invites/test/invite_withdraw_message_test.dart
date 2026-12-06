@@ -18,7 +18,28 @@ void main() {
     test('a 409 or a 410 says it was already settled', () {
       expect(message(refused(409)), settled);
       expect(message(refused(409, code: 'INVITE_NOT_OUTSTANDING')), settled);
+      expect(
+        message(
+          refused(409, code: 'INVITE_NOT_OUTSTANDING', state: 'Accepted'),
+        ),
+        settled,
+      );
       expect(message(refused(410)), settled);
+    });
+
+    test('a 409 coded not outstanding with an Expired state says it '
+        'expired', () {
+      expect(
+        message(
+          refused(409, code: 'INVITE_NOT_OUTSTANDING', state: 'Expired'),
+        ),
+        'This invite has expired.',
+      );
+    });
+
+    test('an uncoded 409 with an Expired state is still settled: the state '
+        'is read only beside the code', () {
+      expect(message(refused(409, state: 'Expired')), settled);
     });
 
     test('a 404 says it is gone', () {
