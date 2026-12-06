@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/access.dart';
 import 'package:bge_test_support/domain.dart';
+import 'package:bge_test_support/session.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import 'package:game_collection/game_collection.dart';
 import 'package:game_filters/game_filters.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hydrated_bloc/hydrated_bloc.dart';
+import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
@@ -505,6 +507,7 @@ void main() {
     SyncOperationSender? sender,
     bool withGrant = true,
     GameSearchStreamSource? streamSource,
+    SessionLease? lease,
   }) => FakeActiveServerScope(
     buildActiveServer(
       FakeAuthRepository(initialSession: testAuthResponse()),
@@ -518,6 +521,7 @@ void main() {
       // A signed-in session registers its grant; a signed-out one has none.
       dataGatewaySearchGrant: withGrant ? DataGatewaySearchGrant() : null,
       gameSearchStreamSource: streamSource,
+      sessionLease: lease,
     ),
   );
 
@@ -530,6 +534,7 @@ void main() {
     SyncOperationSender? sender,
     bool withGrant = true,
     GameSearchStreamSource? streamSource,
+    SessionLease? lease,
   }) async {
     when(() => cubit.activeServerScope).thenReturn(
       activeServer(
@@ -540,6 +545,7 @@ void main() {
         sender: sender,
         withGrant: withGrant,
         streamSource: streamSource,
+        lease: lease,
       ),
     );
     whenListen(
@@ -812,6 +818,122 @@ void main() {
     await tester.pumpAndSettle();
 
     // Refused to the user who asked, not to this one.
+    expect(find.byKey(GameBrowseScreen.rowKey('g_catan')), findsOneWidget);
+  });
+
+  testWidgets('a quick look that answers 403 after its session ended leaves '
+      'the shelf alone (#734)', (tester) async {
+    final lease = FakeSessionLease();
+    await pumpHome(
+      tester,
+      lease: lease,
+      layouts: _MemoryLayouts()
+        ..stored[ListLayoutScreen.games] = ListLayout.thumbnails,
+    );
+    await openGames(tester);
+
+    final held = games.held = Completer();
+    await tester.tap(find.byKey(GameBrowseScreen.tileKey('g_catan')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(GameQuickLook), findsOneWidget);
+
+    // The session ends while the quick look is still open, and the read
+    // answers in the same turn.
+    lease.isLive = false;
+    held.completeError(const GamesForbiddenException('403'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(GameQuickLook), findsNothing);
+    // The shelf is in thumbnails, so its entry is the tile.
+    expect(find.byKey(GameBrowseScreen.tileKey('g_catan')), findsOneWidget);
+  });
+
+  testWidgets("a search's quick look that answers 403 after its session ended "
+      'leaves the list alone (#734)', (tester) async {
+    final lease = FakeSessionLease();
+    await pumpHome(tester, lease: lease);
+    await openGames(tester);
+    await searchFor(tester, 'catan');
+
+    final held = games.held = Completer();
+    await tester.tap(find.byKey(GameSearchScreen.serverRowKey('g_catan')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(GameQuickLook), findsOneWidget);
+
+    lease.isLive = false;
+    held.completeError(const GamesForbiddenException('403'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(GameBrowseScreen), findsOneWidget);
+    expect(find.byKey(GameBrowseScreen.rowKey('g_catan')), findsOneWidget);
+  });
+
+  testWidgets('a detail page that answers 403 after its session ended leaves '
+      'the list alone (#734)', (tester) async {
+    final lease = FakeSessionLease();
+    await pumpHome(tester, lease: lease);
+    await openGames(tester);
+
+    final held = games.held = Completer();
+    await tester.tap(find.byKey(GameBrowseScreen.rowKey('g_catan')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byKey(GameDetailScreen.loadingKey), findsOneWidget);
+
+    lease.isLive = false;
+    held.completeError(const GamesForbiddenException('403'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(GameBrowseScreen), findsOneWidget);
+    expect(find.byKey(GameBrowseScreen.rowKey('g_catan')), findsOneWidget);
+  });
+
+  testWidgets('a gone report from a live session still takes the game down '
+      '(#734)', (tester) async {
+    games.gone.add('g_catan');
+    await pumpHome(tester, lease: FakeSessionLease());
+    await openGames(tester);
+    await searchFor(tester, 'catan');
+
+    await tester.tap(find.byKey(GameSearchScreen.serverRowKey('g_catan')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(GameQuickLook.unavailableKey), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(GameBrowseScreen.rowKey('g_catan')), findsNothing);
+  });
+
+  testWidgets('a 404 after its session ended leaves the shelf alone too '
+      '(#734)', (tester) async {
+    final lease = FakeSessionLease();
+    await pumpHome(tester, lease: lease);
+    await openGames(tester);
+
+    final held = games.held = Completer();
+    await tester.tap(find.byKey(GameBrowseScreen.rowKey('g_catan')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byKey(GameDetailScreen.loadingKey), findsOneWidget);
+
+    lease.isLive = false;
+    held.completeError(const GameNotFoundException('404'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
     expect(find.byKey(GameBrowseScreen.rowKey('g_catan')), findsOneWidget);
   });
 

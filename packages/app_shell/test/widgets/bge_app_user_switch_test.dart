@@ -6,10 +6,13 @@ import 'package:auth/auth.dart';
 import 'package:bge_test_support/access.dart';
 import 'package:bge_test_support/domain.dart';
 import 'package:bge_test_support/widgets.dart';
-import 'package:di/di.dart' show DependencyContainerImpl;
+import 'package:di/di.dart'
+    show ContainerUserSessionScope, DependencyContainerImpl, UserScopeHost;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:game_catalog/game_catalog.dart';
+import 'package:go_router/go_router.dart';
 import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
@@ -20,6 +23,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/active_server_fakes.dart';
 import '../support/fake_platform_bootstrap.dart';
+import '../support/tiered_container.dart';
 
 /// Records the shell's calls in order, serialized like every real
 /// [UserSessionScope].
@@ -108,6 +112,49 @@ class _ImageProbe extends StatelessWidget {
     );
     return const SizedBox.shrink();
   }
+}
+
+/// The server's games: Catan, on every shelf that reads the newest. A game's
+/// read waits on [held] while a test holds it.
+class _Catalog implements GamesRemoteDataSource {
+  Completer<GameWithPlatformGames>? held;
+
+  static final _catan = Game(
+    id: 'g_catan',
+    title: 'Catan',
+    createdAt: DateTime.utc(2026),
+    updatedAt: DateTime.utc(2026),
+  );
+
+  @override
+  Future<PaginatedResult<Game>> fetchPage({
+    int page = 1,
+    int limit = GamesRemoteDataSource.maxPageSize,
+    GameSort sort = GameSort.title,
+  }) async => PaginatedResult(
+    items: [_catan],
+    meta: const PaginationMeta(
+      page: 1,
+      limit: 50,
+      total: 1,
+      totalPages: 1,
+      hasMore: false,
+    ),
+  );
+
+  @override
+  Future<List<GameSummary>> fetchRandom({
+    int size = GamesRemoteDataSource.defaultSampleSize,
+  }) async => const [];
+
+  @override
+  Future<GameWithPlatformGames> fetchGame(String id) =>
+      held?.future ??
+      Future.value((game: _catan, platformGames: <PlatformGame>[]));
+
+  @override
+  Object? noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not faked');
 }
 
 AuthResponse _sessionOf(String id, String username) => testAuthResponse()
@@ -530,6 +577,100 @@ void main() {
       'deactivate',
       'deactivate',
     ], reason: "the first user's and the second's, once each");
+  });
+
+  // #734: a quick look or a game's page stays up through its exit once the
+  // session has ended in place, and its read can answer then. Here the scope
+  // is a real one, whose lease ends with the switch, and the second user's
+  // home is up before the first user's screen has gone. A refusal is the
+  // first user's, and must not take the game off the second user's shelf.
+  group('a game refused as the session ends in place (#734)', () {
+    late _Catalog catalog;
+    late ContainerUserSessionScope scope;
+
+    final catanOnShelf = find.byKey(NewestGamesSection.coverKey('g_catan'));
+
+    Future<void> signedInOnUserScope(WidgetTester tester) async {
+      repo = FakeAuthRepository(initialSession: testAuthResponse());
+      catalog = _Catalog();
+      final server = buildActiveServer(repo, gamesRemoteDataSource: catalog);
+      final host = UserScopeHost(parent: () => server.container);
+      scope = ContainerUserSessionScope(
+        host: host,
+        installers: const [],
+        server: ScopedServer.fromIdentity(server.identity),
+      );
+      final active = ActiveServer(
+        serverId: server.serverId,
+        displayName: server.displayName,
+        identity: server.identity,
+        container: TieredContainer(server.container, host)
+          ..registerSingleton<UserSessionScope>(scope),
+      );
+      cubit = AppBootstrapCubit(
+        platformBootstrap: FakePlatformBootstrap(
+          activeServerScope: FakeActiveServerScope(active),
+        ),
+        hydratedStorageInitializer: noopHydrated,
+      );
+      addTearDown(cubit.close);
+
+      await tester.pumpWidget(BgeApp(bootstrapCubit: cubit));
+      await cubit.initialize();
+      await tester.pumpAndSettle();
+      expect(scope.activeUserId, 'u1');
+      expect(catanOnShelf, findsOneWidget);
+    }
+
+    /// Switches to the second user in place, and lets their home come up,
+    /// Catan on its shelf, while [leaving], opened by the first user, is
+    /// still on its way out.
+    Future<void> switchWhileLeaving(WidgetTester tester, Finder leaving) async {
+      switchToSecondUser();
+      await tester.pump();
+      await tester.pump();
+      expect(scope.activeUserId, 'u2');
+      expect(catanOnShelf, findsOneWidget);
+      expect(leaving, findsOneWidget);
+    }
+
+    testWidgets("a quick look's refusal during its exit leaves the game on "
+        "the next user's shelf", (tester) async {
+      await signedInOnUserScope(tester);
+      final held = catalog.held = Completer();
+      await tester.tap(catanOnShelf);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.byType(GameQuickLook), findsOneWidget);
+
+      await switchWhileLeaving(tester, find.byType(GameQuickLook));
+      held.completeError(const GamesForbiddenException('403'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GameQuickLook), findsNothing);
+      expect(catanOnShelf, findsOneWidget);
+    });
+
+    testWidgets("a game page's refusal during its exit leaves the game on "
+        "the next user's shelf", (tester) async {
+      await signedInOnUserScope(tester);
+      final held = catalog.held = Completer();
+      unawaited(
+        GoRouter.of(
+          tester.element(find.byType(HomeScreen)),
+        ).push<void>(AppRoutes.gameDetailOf('g_catan')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.byKey(GameDetailScreen.loadingKey), findsOneWidget);
+
+      await switchWhileLeaving(tester, find.byType(GameDetailScreen));
+      held.completeError(const GamesForbiddenException('403'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GameDetailScreen), findsNothing);
+      expect(catanOnShelf, findsOneWidget);
+    });
   });
 }
 

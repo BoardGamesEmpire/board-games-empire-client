@@ -29,6 +29,7 @@ import '../support/active_server_fakes.dart';
 import '../support/fake_platform_bootstrap.dart';
 import '../support/navigation.dart';
 import '../support/server_list_fakes.dart';
+import '../support/tiered_container.dart';
 
 /// The server the form finds at any address.
 final ServerIdentity _betaIdentity = testServerIdentity().copyWith(
@@ -120,41 +121,6 @@ class _ScriptedInstaller implements UserScopeInstaller {
   }
 }
 
-/// A server's container with a user tier over it, as native's context has:
-/// what a session registers resolves first, and goes when the session ends.
-class _TieredContainer implements DependencyContainer {
-  _TieredContainer(this._base, this._host);
-
-  final DependencyContainer _base;
-  final UserScopeHost _host;
-
-  @override
-  T get<T extends Object>() => _host.maybeGet<T>() ?? _base.get<T>();
-
-  @override
-  bool isRegistered<T extends Object>() =>
-      _host.scopeHasRegistration<T>() || _base.isRegistered<T>();
-
-  @override
-  void registerSingleton<T extends Object>(
-    T instance, {
-    FutureOr<void> Function(T instance)? dispose,
-  }) => _base.registerSingleton<T>(instance, dispose: dispose);
-
-  @override
-  void registerLazySingleton<T extends Object>(
-    T Function() factory, {
-    FutureOr<void> Function(T instance)? dispose,
-  }) => _base.registerLazySingleton<T>(factory, dispose: dispose);
-
-  @override
-  void registerFactory<T extends Object>(T Function() factory) =>
-      _base.registerFactory<T>(factory);
-
-  @override
-  Future<void> dispose() => _base.dispose();
-}
-
 /// A server whose collection lives in its user tier: there while its
 /// `session` is open, gone once it ends.
 typedef _TieredServer = ({
@@ -185,7 +151,7 @@ _TieredServer _tiered({
     installers: [_CollectionInstaller(collection), ...installers],
     server: ScopedServer.fromIdentity(identity),
   );
-  final container = _TieredContainer(base, host)
+  final container = TieredContainer(base, host)
     ..registerSingleton<AuthRepository>(auth)
     ..registerSingleton<UserSessionScope>(session);
   return (

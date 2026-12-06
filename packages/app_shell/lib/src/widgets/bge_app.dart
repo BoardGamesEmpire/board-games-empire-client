@@ -429,6 +429,10 @@ class _BgeAppState extends State<BgeApp> {
   /// every catalog list open: the one it was opened from, and a browse
   /// beneath a search. A list hears only what is found while it is open, so
   /// nothing carries over from one visit to the next.
+  ///
+  /// A report counts only for the session that read the game, see
+  /// [_goneReporter]: the stream outlives sessions, and a game one user may
+  /// not read must not come down from the next user's shelves (#734).
   final StreamController<String> _gamesFoundGone =
       StreamController<String>.broadcast();
 
@@ -2665,10 +2669,13 @@ class _BgeAppState extends State<BgeApp> {
   ///
   /// A game the quick look finds gone is told to [_gamesFoundGone], so it
   /// comes down from every list showing it, the shelf it was opened from
-  /// included. The quick look's title pushes the detail page through
-  /// [_openGame] (#798). The page arrives beneath the quick look, which sits
-  /// over the navigation shell (#414) and removes itself once the page has
-  /// arrived, so back from the page lands where the cover was tapped.
+  /// included. That holds only while the session the quick look was built
+  /// for is live: a read that answers after the session ended, the quick
+  /// look still open through its exit, tells no one (#734). The quick look's
+  /// title pushes the detail page through [_openGame] (#798). The page
+  /// arrives beneath the quick look, which sits over the navigation shell
+  /// (#414) and removes itself once the page has arrived, so back from the
+  /// page lands where the cover was tapped.
   ///
   /// Its platform chips say which the user owns through the detail page's
   /// watch ([_detailCollection]), so a session that can't write the
@@ -2679,13 +2686,14 @@ class _BgeAppState extends State<BgeApp> {
     final remote = container.get<GamesRemoteDataSource>();
     final cache = _gamesCache(container);
     final watchOwned = _detailCollection(container)?.watchOwned;
+    final onGone = _goneReporter(_sessionLease(container));
     return (context, seed) => unawaited(
       showGameQuickLook(
         context,
         seed: seed,
         remote: remote,
         cache: cache,
-        onGone: _reportGameGone,
+        onGone: onGone,
         onViewDetails: _openGame,
         watchOwned: watchOwned,
       ),
@@ -2693,11 +2701,18 @@ class _BgeAppState extends State<BgeApp> {
   }
 
   /// Tells the catalog lists open that a game is gone: see
-  /// [_gamesFoundGone]. A detail answering after the app is gone tells no
-  /// one.
-  void _reportGameGone(String gameId) {
-    if (!_gamesFoundGone.isClosed) _gamesFoundGone.add(gameId);
-  }
+  /// [_gamesFoundGone]. A read answering after the app is gone tells no one.
+  ///
+  /// It tells no one either once [session] has ended, though the screen that
+  /// read it is still up through its exit animation. Every late report is
+  /// dropped, a 404 included: that one is gone for everyone, but the screen
+  /// doesn't say why, and a deleted game staying on the next user's shelf
+  /// until their next read costs little (#734).
+  void Function(String gameId) _goneReporter(SessionLease session) => (gameId) {
+    if (session.isLive && !_gamesFoundGone.isClosed) {
+      _gamesFoundGone.add(gameId);
+    }
+  };
 
   /// The active server's container, where it holds the per-server
   /// [GamesRemoteDataSource]: the gate every #42 catalog route shares. Null
@@ -2774,7 +2789,7 @@ class _BgeAppState extends State<BgeApp> {
           : null,
       gone: _gamesFoundGone.stream,
       onOpen: _openGame,
-      onGone: _reportGameGone,
+      onGone: _goneReporter(_sessionLease(container)),
       access: _callerAccess(container),
       watchOwned: _detailCollection(container)?.watchOwned,
     );
@@ -2796,7 +2811,7 @@ class _BgeAppState extends State<BgeApp> {
       gameId: gameId,
       remote: container.get<GamesRemoteDataSource>(),
       cache: _gamesCache(container),
-      onGone: _reportGameGone,
+      onGone: _goneReporter(_sessionLease(container)),
       collection: _detailCollection(container),
     );
   }
