@@ -2728,6 +2728,27 @@ void main() {
         expect(filtersButtonLabel(tester), 'Filters (2)');
       });
 
+      testWidgets('Clear all with a filter and sources chosen searches once, '
+          'for both cleared', (tester) async {
+        await show(tester);
+        await search(tester, 'catan');
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceThisServer));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(GameSearchScreen.filterKey(ContentType.expansion)),
+        );
+        await tester.pumpAndSettle();
+        final searches = remote.calls.length;
+
+        await tester.tap(find.byKey(GameSearchScreen.clearAllKey));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+
+        expect(remote.calls.sublist(searches), ['search(catan)']);
+        expect(filtersButtonLabel(tester), 'Filters');
+      });
+
       testWidgets('a DataGateway chosen by name is a chip with its name', (
         tester,
       ) async {

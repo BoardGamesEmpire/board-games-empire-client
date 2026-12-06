@@ -42,6 +42,20 @@ final class GameSearchSourcesChanged extends GameSearchEvent {
   List<Object?> get props => [sources];
 }
 
+/// The filter and the sources changed together, as the filter sheet's
+/// Clear all changes them (#634): one search of both, where a
+/// [GameSearchFilterChanged] and a [GameSearchSourcesChanged] would each
+/// start one.
+final class GameSearchFilterAndSourcesChanged extends GameSearchEvent {
+  const GameSearchFilterAndSourcesChanged(this.filter, this.sources);
+
+  final GameSearchFilter filter;
+  final GameSearchSources sources;
+
+  @override
+  List<Object?> get props => [filter, sources];
+}
+
 /// The user asked for the current search again.
 final class GameSearchRetryRequested extends GameSearchEvent {
   const GameSearchRetryRequested();

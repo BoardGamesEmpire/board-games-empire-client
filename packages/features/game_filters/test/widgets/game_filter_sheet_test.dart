@@ -599,13 +599,15 @@ void main() {
 
     /// Opens the sheet with a Sources section on [initial], offering
     /// [dataGateways] by name. Returns the sources it sends, in order, and
-    /// the filters.
+    /// the filters. What Clear all sends as one goes to [clearedAll]; with
+    /// none passed, it fails the test.
     Future<({List<GameSearchSources> sources, List<CollectionFilter> filters})>
     openWithSources(
       WidgetTester tester, {
       GameSearchSources initial = const GameSearchSources(),
       List<({String id, String name})> dataGateways = const [],
       CollectionFilter filter = const CollectionFilter(),
+      List<CollectionFilter>? clearedAll,
     }) async {
       final sources = <GameSearchSources>[];
       final filters = await openFilterSheet(
@@ -615,6 +617,8 @@ void main() {
           initial: initial,
           dataGateways: dataGateways,
           onChanged: sources.add,
+          onClearAll:
+              clearedAll?.add ?? (_) => fail('Clear all sent both as one'),
         ),
       );
       return (sources: sources, filters: filters);
@@ -823,7 +827,10 @@ void main() {
       expect(sources.last, const GameSearchSources());
     });
 
-    testWidgets('Clear all clears the sources too', (tester) async {
+    // Sent apart, each would start a search of its own.
+    testWidgets('Clear all clears the sources too, sent with the filter as '
+        'one', (tester) async {
+      final clearedAll = <CollectionFilter>[];
       final (:sources, :filters) = await openWithSources(
         tester,
         initial: const GameSearchSources(thisServer: true, gatewayIds: {'a'}),
@@ -831,12 +838,14 @@ void main() {
         filter: const CollectionFilter(
           game: GameSearchFilter(platformTypes: {PlatformType.pc}),
         ),
+        clearedAll: clearedAll,
       );
 
       await tapInSheet(tester, find.byKey(GameFilterKeys.clearAll));
 
-      expect(sources.single, const GameSearchSources());
-      expect(filters.single, const CollectionFilter());
+      expect(clearedAll.single, const CollectionFilter());
+      expect(sources, isEmpty);
+      expect(filters, isEmpty);
       expect(selected(tester, GameFilterKeys.sourceThisServer), isFalse);
       expect(selected(tester, GameFilterKeys.sourceDataGateway('a')), isFalse);
       expect(
@@ -866,9 +875,11 @@ void main() {
     testWidgets('Clear all clears a range committed in the same turn', (
       tester,
     ) async {
+      final clearedAll = <CollectionFilter>[];
       final (:sources, :filters) = await openWithSources(
         tester,
         initial: GameSearchSources.serverOnly,
+        clearedAll: clearedAll,
       );
       // Built with only the sources chosen: what a tap reaches before the
       // sheet builds again.
@@ -891,8 +902,9 @@ void main() {
       clearAll();
       await tester.pumpAndSettle();
 
-      expect(filters.last, const CollectionFilter());
-      expect(sources.single, const GameSearchSources());
+      expect(clearedAll.single, const CollectionFilter());
+      expect(filters, hasLength(1), reason: 'only the commit went alone');
+      expect(sources, isEmpty);
     });
 
     for (final MapEntry(key: name, value: theme) in kAuditThemes.entries) {
@@ -914,6 +926,7 @@ void main() {
               (id: 'b', name: 'B'),
             ],
             onChanged: sources.add,
+            onClearAll: (_) {},
           ),
         );
 

@@ -247,6 +247,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     );
     on<GameSearchFilterChanged>(_onFilterChanged);
     on<GameSearchSourcesChanged>(_onSourcesChanged);
+    on<GameSearchFilterAndSourcesChanged>(_onFilterAndSourcesChanged);
     on<GameSearchRetryRequested>(_onRetryRequested);
     on<GameSearchDataGatewaysLoaded>(_onDataGatewaysLoaded);
     on<GameSearchGameGone>(_onGameGone);
@@ -417,6 +418,24 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   ) async {
     if (event.sources == _sources) return;
     final same = _asAsked(event.sources) == _asAsked(_sources);
+    _sources = event.sources;
+    if (same) {
+      _keepFilter(emit);
+      return;
+    }
+    await _search(emit);
+  }
+
+  /// The filter and the sources changed together (#634): one search of
+  /// both, where either narrows it differently, as each alone would start.
+  Future<void> _onFilterAndSourcesChanged(
+    GameSearchFilterAndSourcesChanged event,
+    Emitter<GameSearchState> emit,
+  ) async {
+    final same =
+        _asSearched(event.filter) == _asSearched(_filter) &&
+        _asAsked(event.sources) == _asAsked(_sources);
+    _filter = event.filter;
     _sources = event.sources;
     if (same) {
       _keepFilter(emit);

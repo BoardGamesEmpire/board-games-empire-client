@@ -1052,16 +1052,17 @@ void main() {
 
     /// A search asks the DataGateways and is refused, with the server's
     /// words, and the retry without them answers one hit from this server.
-    /// The DataGateway row in that answer was not asked for, so it is not
-    /// shown.
+    /// The DataGateway rows in that answer were not asked for, so they are
+    /// not shown: neither the one that would stand alone nor the one that
+    /// would merge with the hit on this server, sharing its game.
     Future<void> refuseAndRetry(
       GameSearchBloc bloc, {
       required bool streamed,
     }) async {
       final retried = GameSearchResults(
-        local: [hit('catan')],
+        local: [hit('catan', gameId: 'g_catan')],
         byDataGateway: {
-          'bgg': [hit('926')],
+          'bgg': [hit('926'), hit('13', gameId: 'g_catan')],
         },
       );
       remote.onSearch = (_, _, includeExternal) async =>
@@ -1088,6 +1089,8 @@ void main() {
         }
 
         /// Each scenario this group runs, ending in the answer shown again.
+        /// The first two's answers asked the DataGateways; the last's were
+        /// refused.
         final scenarios = <String, Future<void> Function(GameSearchBloc)>{
           'a name arrives after a late refusal': (bloc) async {
             await learnRefusalLate(bloc, streamed: streamed);
@@ -1164,10 +1167,15 @@ void main() {
           ),
         );
 
+        // Every answer is checked, the first as well as the one shown
+        // again, so a first answer wrongly taken as asked fails here even
+        // where being shown again would refuse it.
         test(
-          'a refused answer holds no DataGateway rows, shown or merged',
+          'a refused answer holds no DataGateway rows, shown or merged, from '
+          'its first showing on',
           () async {
             for (final MapEntry(key: name, value: run) in scenarios.entries) {
+              final refusedHere = name == 'a name arrives after a refusal';
               final bloc = make();
               final readies = <GameSearchReady>[];
               final heard = bloc.stream.listen((state) {
@@ -1179,10 +1187,11 @@ void main() {
 
               expect(readies, isNotEmpty, reason: name);
               for (final ready in readies) {
-                if (ready.dataGatewaysRefused) {
-                  expect(ready.fromSources, isEmpty, reason: name);
-                  expect(ready.mergedSources, isEmpty, reason: name);
-                }
+                expect(ready.dataGatewaysRefused, refusedHere, reason: name);
+                if (!refusedHere) continue;
+                expect(ready.refusalMessage, 'Not for you', reason: name);
+                expect(ready.fromSources, isEmpty, reason: name);
+                expect(ready.mergedSources, isEmpty, reason: name);
               }
             }
           },
@@ -3045,6 +3054,78 @@ void main() {
             ),
           ],
           verify: (_) => expectAsked(['search(catan -local)']),
+        );
+
+        // The filter sheet's Clear all: sent apart, the filter and the
+        // sources would each start a search.
+        blocTest<GameSearchBloc, GameSearchState>(
+          'the filter and the sources changed together search once, for '
+          'both',
+          setUp: () => answers(found),
+          build: make,
+          act: (bloc) async {
+            await choose(bloc, thisServer);
+            bloc.add(
+              const GameSearchFilterAndSourcesChanged(
+                GameSearchFilter(contentTypes: {ContentType.expansion}),
+                GameSearchSources(),
+              ),
+            );
+            await settle();
+          },
+          verify: (bloc) {
+            expectAsked([
+              'search(catan -external)',
+              'search(catan [expansion])',
+            ]);
+            expect(
+              bloc.state,
+              isA<GameSearchReady>()
+                  .having(
+                    (s) => s.sources,
+                    'sources',
+                    const GameSearchSources(),
+                  )
+                  .having(
+                    (s) => s.filter,
+                    'filter',
+                    const GameSearchFilter(
+                      contentTypes: {ContentType.expansion},
+                    ),
+                  ),
+            );
+          },
+        );
+
+        blocTest<GameSearchBloc, GameSearchState>(
+          'the filter and the sources changed together to ask the same keep '
+          'the answer shown',
+          setUp: () => answers(found),
+          build: make,
+          act: (bloc) async {
+            await choose(bloc, const GameSearchSources());
+            bloc.add(
+              const GameSearchFilterAndSourcesChanged(
+                keepUndated,
+                GameSearchSources(thisServer: true, dataGateways: true),
+              ),
+            );
+            await settle();
+          },
+          skip: 2,
+          expect: () => [
+            GameSearchReady(
+              query: 'catan',
+              filter: keepUndated,
+              onServer: onServer,
+              streamed: streamed,
+              sources: const GameSearchSources(
+                thisServer: true,
+                dataGateways: true,
+              ),
+            ),
+          ],
+          verify: (_) => expectAsked(['search(catan)']),
         );
       });
     }

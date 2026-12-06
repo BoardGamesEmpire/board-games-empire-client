@@ -633,6 +633,15 @@ class _GameSearchPageState extends State<_GameSearchPage> {
           if (bloc.isClosed) return;
           _sourcesChanged(bloc, sources);
         },
+        onClearAll: (filter) {
+          if (bloc.isClosed) return;
+          bloc.add(
+            GameSearchFilterAndSourcesChanged(
+              filter.game,
+              const GameSearchSources(),
+            ),
+          );
+        },
       ),
     );
   }
