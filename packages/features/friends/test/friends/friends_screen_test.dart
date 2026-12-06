@@ -593,7 +593,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      outcome("That changed meanwhile. Here's how it stands now."),
+      outcome('That changed meanwhile.'),
       findsOneWidget,
     );
     expect(writes(), ['withdraw(s_erin)']);

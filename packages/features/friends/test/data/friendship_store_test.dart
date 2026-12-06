@@ -258,6 +258,43 @@ void main() {
       expect(remote.calls, [_read, 'sendRequest(u_2)', _read]);
       expect(store.current, FriendshipSnapshot(rows: [sent]));
     });
+
+    test('a send that lands after the first read failed reads again', () async {
+      final sent = friendship('f_2', addressee: 'u_2');
+      reads([
+        transient(),
+        pageOf([sent]),
+      ]);
+      remote.onSendRequest = (_) async => sent;
+      await store.refresh();
+      expect(store.current, const FriendshipSnapshot(failed: true));
+
+      expect(await store.send('u_2'), const FriendActionDone());
+      await pumpEventQueue();
+
+      expect(remote.calls, [_read, 'sendRequest(u_2)', _read]);
+      expect(store.current, FriendshipSnapshot(rows: [sent]));
+      expect(store.between('u_2'), sent);
+    });
+
+    test('an overtaken read that fails is made again', () async {
+      await loaded([]);
+      final stale = Completer<PaginatedResult<Friendship>>();
+      final sent = friendship('f_2', addressee: 'u_2');
+      reads([
+        stale.future,
+        pageOf([sent]),
+      ]);
+      remote.onSendRequest = (_) async => sent;
+
+      final read = store.refresh();
+      await store.send('u_2');
+      stale.completeError(transient());
+      await read;
+
+      expect(remote.calls, [_read, 'sendRequest(u_2)', _read]);
+      expect(store.current, FriendshipSnapshot(rows: [sent]));
+    });
   });
 
   group('actions', () {
@@ -410,6 +447,36 @@ void main() {
       );
       await read;
       expect(remote.calls, [_read, 'sendRequest(u_2)', _read]);
+    });
+
+    test('a 400 while a read is out re-reads after the refusal even when '
+        'that read fails', () async {
+      await loaded([]);
+      final stale = Completer<PaginatedResult<Friendship>>();
+      final accepted = friendship(
+        'f_1',
+        requester: 'u_2',
+        addressee: me,
+        status: FriendshipStatus.accepted,
+      );
+      reads([
+        stale.future,
+        pageOf([accepted]),
+      ]);
+      remote.onSendRequest = (_) async => throw refused(400);
+
+      final read = store.refresh();
+      final result = store.send('u_2');
+      await pumpEventQueue();
+      stale.completeError(transient());
+
+      expect(
+        await result,
+        FriendActionRefused(FriendRefusal.changed, now: accepted),
+      );
+      await read;
+      expect(remote.calls, [_read, 'sendRequest(u_2)', _read]);
+      expect(store.current, FriendshipSnapshot(rows: [accepted]));
     });
 
     test('a 403 is notTaking, with no re-read', () async {

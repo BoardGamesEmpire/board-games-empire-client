@@ -274,9 +274,9 @@
       }
     }
   },
-  "friendsChanged": "That changed meanwhile. Here's how it stands now.",
+  "friendsChanged": "That changed meanwhile.",
   "@friendsChanged": {
-    "description": "Banner when the server refused an action because the friendship had changed since the screen last read it. The screen has read it again and shows it as it is now."
+    "description": "Banner when the server refused an action because the friendship had changed since the screen last read it. The screen reads the list again, but that read can fail and leave the old row showing, so the line must not say the list shows how things stand now."
   },
   "friendsRefusedNotTaking": "{name} isn't taking friend requests.",
   "@friendsRefusedNotTaking": {

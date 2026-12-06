@@ -299,7 +299,15 @@ class FriendshipStore {
 
     // The default limit is the server's ceiling, the fewest pages.
     for (var page = 1; ; page++) {
-      final answer = await _remote.fetchFriendships(page: page);
+      final PaginatedResult<Friendship> answer;
+      try {
+        answer = await _remote.fetchFriendships(page: page);
+      } on Object {
+        // An overtaken read is made again even when it failed: whoever
+        // waits on it is owed a read that started after the answer.
+        if (_disposed || _answers != since) return const _Overtaken();
+        rethrow;
+      }
       // After dispose too: the caller checks for that first.
       if (_disposed || _answers != since) return const _Overtaken();
 
@@ -429,10 +437,14 @@ class FriendshipStore {
     if (_disposed) return;
     _answers++;
 
-    // Before the first full read there is no list to put it in. The read out
-    // is overtaken and made again, and finds the row there.
+    // Before the first full read lands there is no list to put it in. A read
+    // out is overtaken and made again, and finds the row there; with none
+    // out, as after the first read failed, one is started.
     final rows = _current.rows;
-    if (rows == null) return;
+    if (rows == null) {
+      unawaited(refresh());
+      return;
+    }
 
     final other = row == null ? null : _otherIn(row);
     _emit(

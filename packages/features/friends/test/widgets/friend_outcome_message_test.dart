@@ -66,7 +66,7 @@ void main() {
   });
 
   group('changed', () {
-    const generic = "That changed meanwhile. Here's how it stands now.";
+    const generic = 'That changed meanwhile.';
 
     test('says where things stand now', () {
       expect(
@@ -187,7 +187,7 @@ void main() {
     ]) {
       expect(
         say(verb, const FriendActionRefused(FriendRefusal.gone)),
-        "That changed meanwhile. Here's how it stands now.",
+        'That changed meanwhile.',
         reason: '$verb',
       );
     }
