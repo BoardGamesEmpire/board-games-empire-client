@@ -21,12 +21,13 @@ import 'package:sync_queue/src/recovery/stuck_sync_op.dart';
 ///   earlier op for its entry, and sends what an add's acknowledgement
 ///   releases, which a send of the one op could not.
 /// - **Discard** deletes the op and undoes what it did locally, through the
-///   repository that owns its rows, then refreshes that cache from the
-///   server so the undone row shows the server's copy. A collection sharing
-///   change refreshes the households, whose member rows hold collection
-///   sharing, and an exclusion or a restore refreshes that household's
-///   excluded games (#493): a reason a discard took back is shown until the
-///   server's comes.
+///   repository that owns its rows, then starts a refresh of that cache. A
+///   collection row that recorded the server's copy is back to it, with any
+///   ops left replayed over it, before the refresh starts (#548). A
+///   collection sharing change refreshes the households, whose member rows
+///   hold collection sharing, and an exclusion or a restore refreshes that
+///   household's excluded games (#493): a reason a discard took back is shown
+///   until the server's comes.
 ///
 /// Built per screen from the session's container, so it never outlives the
 /// repositories it reads.
@@ -113,9 +114,14 @@ class SyncRecovery {
     try {
       op = entry.operation;
     } on Object {
-      // An event create a newer build queued still names its local event,
-      // and the events repository deletes the two together.
-      if (CreateEventOperation.localIdOf(entry.payload) != null) {
+      // A household or event create a newer build queued still names its
+      // local household or event, and that repository deletes the two
+      // together.
+      if (CreateHouseholdOperation.localIdOf(entry.payload) != null) {
+        if (await _households.discardQueuedOp(entryId)) {
+          _refresh(_refreshHouseholds, 'households');
+        }
+      } else if (CreateEventOperation.localIdOf(entry.payload) != null) {
         if (await _events.discardQueuedOp(entryId)) {
           _refresh(_refreshEvents, 'events');
         }

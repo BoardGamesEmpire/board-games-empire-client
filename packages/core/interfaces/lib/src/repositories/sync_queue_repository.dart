@@ -291,9 +291,11 @@ abstract class SyncQueueRepository {
   ///
   /// A completed entry's last attempt is the claim that delivered it, so
   /// the latest is the last delivery, with the later in queue order
-  /// winning a tie. `GameCollectionRepository.mergeFromServer` places the
-  /// ops it replays against it, as the acknowledgement of that delivery
-  /// placed them. [purgeCompleted] deletes completed entries, so one
+  /// winning a tie. `GameCollectionRepository` places against it the ops
+  /// still queued for an entry whose row recorded no copy of the server's
+  /// (#548), as the acknowledgement of that delivery placed them: the ones
+  /// queued before it were moved past. [purgeCompleted] deletes completed
+  /// entries, so one
   /// delivered before the last purge isn't found. The target is matched as
   /// [getOutstandingOpsFor] matches it, but only an op that changes the
   /// entry counts: an exclusion or a restore of it delivered later is passed

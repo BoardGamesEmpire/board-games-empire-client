@@ -692,8 +692,15 @@ void main() {
         answer.copyWith(clientRequestId: null),
       );
       expect(await copyRow('copy-2'), other);
-      // The server has the edit: nothing here is ahead of it.
-      expect(await row(), entry);
+      // The server has the edit: nothing here is ahead of it. The stamp moves
+      // on to the earliest the server can have given the edit, so a read
+      // made before it is older (#548).
+      expect(
+        await row(),
+        entry.copyWith(
+          updatedAt: entry.updatedAt.add(const Duration(milliseconds: 1)),
+        ),
+      );
       expect(await ops(), isEmpty);
     });
 

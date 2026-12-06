@@ -606,6 +606,47 @@ void main() {
       expect(collectionRefreshes, 1);
     });
 
+    test("an offline discard shows the server's value at once, with no "
+        'request (#548)', () async {
+      final add = await h.queuedAdd();
+      await h.collection.reconcileFromServer(
+        h.collectionRemote.entries['gc-server'] = serverSnapshot(rating: 4),
+        completedSyncQueueId: add.id,
+        copyMove: (localId: add.op.copyId!, serverId: 'copy-first'),
+      );
+      final edit = await h.queuedRating(9);
+      await park(edit.id);
+      // Offline: every request fails, the refresh after the discard too.
+      h.collectionRemote
+        ..respond = ((_) =>
+            throw const GameCollectionRemoteTransientException('offline'))
+        ..respondRead = (_) =>
+            throw const GameCollectionRemoteTransientException('offline');
+      final requests = [...h.collectionRemote.requests];
+      var refreshes = 0;
+      final offline = SyncRecovery(
+        queue: h.queue,
+        collection: h.collection,
+        households: h.households,
+        events: h.events,
+        drain: drain.drainAfterChange,
+        refreshCollection: () async {
+          refreshes++;
+          throw const GameCollectionRemoteTransientException('offline');
+        },
+      );
+
+      await offline.discard(edit.id);
+
+      final entry = await h.onlyEntry();
+      expect(entry.rating, 4, reason: "the server's, as before the edit");
+      expect(entry.isDirty, isFalse);
+      expect(await h.copiesOf(), ['copy-first']);
+      expect(await h.queue.getOutstandingEntries(), isEmpty);
+      expect(h.collectionRemote.requests, requests);
+      expect(refreshes, 1, reason: 'started, and failed, after the undo');
+    });
+
     test('undoes a household create and refreshes the households', () async {
       final create = await h.queuedCreate(name: 'Smiths');
       await park(create.id);
@@ -667,6 +708,34 @@ void main() {
       expect(await h.events.watchAttendingEvents().first, isEmpty);
       expect(await h.queue.getAllEntries(), isEmpty);
       expect(eventRefreshes, 1);
+    });
+
+    test('undoes a household create a newer build queued, and refreshes the '
+        'households', () async {
+      // As above, with a household: another tab, on a newer build, queued a
+      // create with a field this one can't read. Its local household would
+      // otherwise stay in the list for good.
+      final created = await h.households.create(name: 'Smiths');
+      await park(created.syncQueueId);
+      await h.db.customStatement(
+        'UPDATE sync_queue SET payload = ? WHERE id = ?',
+        [
+          jsonEncode({...created.operation.toJson(), 'name': 7}),
+          created.syncQueueId,
+        ],
+      );
+      expect(
+        (await recovery().watch().first).single.kind,
+        StuckSyncOpKind.unreadable,
+      );
+
+      await recovery().discard(created.syncQueueId);
+
+      expect(await h.households.getHouseholds(), isEmpty);
+      expect(await h.queue.getAllEntries(), isEmpty);
+      expect(householdRefreshes, 1);
+      expect(eventRefreshes, 0);
+      expect(collectionRefreshes, 0);
     });
 
     test('leaves an op that is not stuck alone', () async {

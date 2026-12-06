@@ -21,6 +21,7 @@ import 'generated/schema_v21.dart' as v21;
 import 'generated/schema_v22.dart' as v22;
 import 'generated/schema_v23.dart' as v23;
 import 'generated/schema_v24.dart' as v24;
+import 'generated/schema_v25.dart' as v25;
 import 'generated/schema_v3.dart' as v3;
 import 'generated/schema_v4.dart' as v4;
 import 'generated/schema_v5.dart' as v5;
@@ -2136,6 +2137,195 @@ void main() {
     );
   });
 
+  // Data-integrity coverage for v24 → v25 (#548): the step adds the nullable
+  // `game_collections.server_copy`. Every entry cached before it, dirty and
+  // tombstoned ones included, comes through as it was with its copies, and
+  // none holds a server copy: nothing earlier recorded one, so none is made up.
+  test('v24 to v25 keeps each collection entry and its copies, with no server '
+      'copy recorded', () async {
+    const at = '2024-01-15T10:30:00.000Z';
+    const later = '2024-02-15T10:30:00.000Z';
+
+    await verifier.testWithDataIntegrity(
+      oldVersion: 24,
+      newVersion: 25,
+      createOld: v24.DatabaseAtV24.new,
+      createNew: v25.DatabaseAtV25.new,
+      openTestedDatabase: ServerDatabase.new,
+      createItems: (batch, oldDb) {
+        batch
+          ..insert(oldDb.games, _v24Game)
+          ..insert(oldDb.platformGames, _v24PlatformGame)
+          ..insertAll(oldDb.gameCollections, const [
+            // Every column set, so one the step disturbed would show.
+            v24.GameCollectionsData(
+              id: 'gc_v24_dirty',
+              userId: 'user_v24_1',
+              platformGameId: 'pg_v24_1',
+              medium: 'Physical',
+              quantity: 2,
+              rating: 8,
+              playCount: 5,
+              playAgain: 1,
+              favorite: 0,
+              comment: 'Lent out',
+              lastPlayed: later,
+              lastUpdated: later,
+              isDirty: 1,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: later,
+            ),
+            // A tombstone awaiting its purge.
+            v24.GameCollectionsData(
+              id: 'gc_v24_removed',
+              userId: 'user_v24_1',
+              platformGameId: 'pg_v24_1',
+              medium: 'Physical',
+              quantity: 3,
+              isDirty: 1,
+              isLocalOnly: 0,
+              deletedAt: later,
+              createdAt: at,
+              updatedAt: later,
+            ),
+            // One the server has never seen, and one it holds unchanged.
+            v24.GameCollectionsData(
+              id: 'gc_v24_local',
+              userId: 'user_v24_2',
+              platformGameId: 'pg_v24_1',
+              medium: 'Digital',
+              quantity: 1,
+              isDirty: 0,
+              isLocalOnly: 1,
+              createdAt: at,
+              updatedAt: at,
+            ),
+            v24.GameCollectionsData(
+              id: 'gc_v24_clean',
+              userId: 'user_v24_2',
+              platformGameId: 'pg_v24_1',
+              medium: 'Physical',
+              quantity: 1,
+              isDirty: 0,
+              isLocalOnly: 0,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ])
+          ..insertAll(oldDb.collectionCopies, const [
+            v24.CollectionCopiesData(
+              id: 'copy_v24_1',
+              entryId: 'gc_v24_dirty',
+              condition: 'Good',
+              note: 'Sleeved',
+              isLocalOnly: 0,
+              createdAt: at,
+            ),
+            v24.CollectionCopiesData(
+              id: 'copy_v24_2',
+              entryId: 'gc_v24_dirty',
+              isLocalOnly: 1,
+            ),
+            v24.CollectionCopiesData(
+              id: 'copy_v24_3',
+              entryId: 'gc_v24_removed',
+              removedAt: later,
+              isLocalOnly: 0,
+            ),
+          ]);
+      },
+      validateItems: (newDb) async {
+        expect(await newDb.select(newDb.gameCollections).get(), const [
+          v25.GameCollectionsData(
+            id: 'gc_v24_dirty',
+            userId: 'user_v24_1',
+            platformGameId: 'pg_v24_1',
+            medium: 'Physical',
+            quantity: 2,
+            rating: 8,
+            playCount: 5,
+            playAgain: 1,
+            favorite: 0,
+            comment: 'Lent out',
+            lastPlayed: later,
+            lastUpdated: later,
+            isDirty: 1,
+            isLocalOnly: 0,
+            createdAt: at,
+            updatedAt: later,
+          ),
+          v25.GameCollectionsData(
+            id: 'gc_v24_removed',
+            userId: 'user_v24_1',
+            platformGameId: 'pg_v24_1',
+            medium: 'Physical',
+            quantity: 3,
+            isDirty: 1,
+            isLocalOnly: 0,
+            deletedAt: later,
+            createdAt: at,
+            updatedAt: later,
+          ),
+          v25.GameCollectionsData(
+            id: 'gc_v24_local',
+            userId: 'user_v24_2',
+            platformGameId: 'pg_v24_1',
+            medium: 'Digital',
+            quantity: 1,
+            isDirty: 0,
+            isLocalOnly: 1,
+            createdAt: at,
+            updatedAt: at,
+          ),
+          v25.GameCollectionsData(
+            id: 'gc_v24_clean',
+            userId: 'user_v24_2',
+            platformGameId: 'pg_v24_1',
+            medium: 'Physical',
+            quantity: 1,
+            isDirty: 0,
+            isLocalOnly: 0,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        ]);
+        expect(await newDb.select(newDb.collectionCopies).get(), const [
+          v25.CollectionCopiesData(
+            id: 'copy_v24_1',
+            entryId: 'gc_v24_dirty',
+            condition: 'Good',
+            note: 'Sleeved',
+            isLocalOnly: 0,
+            createdAt: at,
+          ),
+          v25.CollectionCopiesData(
+            id: 'copy_v24_2',
+            entryId: 'gc_v24_dirty',
+            isLocalOnly: 1,
+          ),
+          v25.CollectionCopiesData(
+            id: 'copy_v24_3',
+            entryId: 'gc_v24_removed',
+            removedAt: later,
+            isLocalOnly: 0,
+          ),
+        ]);
+        // The column is there, and every entry reads it as null.
+        final copies = await newDb
+            .customSelect('SELECT id, server_copy FROM game_collections')
+            .get();
+        expect(copies, hasLength(4));
+        expect(copies.map((row) => row.read<String?>('server_copy')), [
+          null,
+          null,
+          null,
+          null,
+        ]);
+      },
+    );
+  });
+
   // The upgraded database as the app opens it: foreign keys are on after the
   // step, so deleting a household cached before the tables existed has to
   // take every game pool stored for it since, owners included.
@@ -2450,6 +2640,38 @@ const _v20Game = v20.GamesData(
 const _v20PlatformGame = v20.PlatformGamesData(
   id: 'pg_v20_1',
   gameId: 'g_v20_1',
+  platformId: 'plat_tabletop',
+  platformName: 'Tabletop',
+  supportsSolo: 1,
+  supportsLocal: 1,
+  supportsOnline: 0,
+  hasAsyncPlay: 0,
+  hasRealtime: 0,
+  hasTutorial: 0,
+  createdAt: '2024-01-15T10:30:00.000Z',
+  updatedAt: '2024-01-15T10:30:00.000Z',
+);
+
+const _v24Game = v24.GamesData(
+  id: 'g_v24_1',
+  title: 'Brass: Birmingham',
+  contentType: 'BaseGame',
+  totalPlayCount: 0,
+  ownedByCount: 1,
+  categoriesJson: '[]',
+  mechanicsJson: '[]',
+  designersJson: '[]',
+  publishersJson: '[]',
+  tagsJson: '[]',
+  baseGamesJson: '[]',
+  reach: 'Public',
+  createdAt: '2024-01-15T10:30:00.000Z',
+  updatedAt: '2024-01-15T10:30:00.000Z',
+);
+
+const _v24PlatformGame = v24.PlatformGamesData(
+  id: 'pg_v24_1',
+  gameId: 'g_v24_1',
   platformId: 'plat_tabletop',
   platformName: 'Tabletop',
   supportsSolo: 1,

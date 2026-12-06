@@ -22,6 +22,7 @@ GameCollection _server({
   int? rating,
   String? comment,
   DateTime? deletedAt,
+  DateTime? updatedAt,
 }) => GameCollection(
   id: _kServerId,
   userId: _kUserId,
@@ -32,23 +33,26 @@ GameCollection _server({
   comment: comment,
   deletedAt: deletedAt,
   createdAt: DateTime.utc(2026),
-  updatedAt: DateTime.utc(2026, 2),
+  updatedAt: updatedAt ?? DateTime.utc(2026, 2),
 );
 
 /// Discarding a stuck op undoes what it did to the collection (#190).
 ///
 /// The real repository over the real queue on one database, so the undo and
-/// the queue delete are seen landing together, and a later hydrate's merge
-/// is seen bringing the server's copy back.
+/// the queue delete are seen landing together, and the row is seen going back
+/// to the copy of the server's entry it recorded, at once and with no read
+/// (#548).
 void main() {
   late ServerDatabase db;
+  late FixedClockService clock;
   late SyncQueueRepositoryImpl queue;
   late GameCollectionRepositoryImpl repo;
+  late CollectionFixture f;
 
   setUp(() async {
     db = inMemoryServerDatabase();
     // One fixed instant, so entries order by insertion.
-    final clock = FixedClockService(DateTime.utc(2026, 10, 17, 12));
+    clock = FixedClockService(DateTime.utc(2026, 10, 17, 12));
     queue = SyncQueueRepositoryImpl(db, clock, userId: _kUserId);
     repo = GameCollectionRepositoryImpl(
       db: db,
@@ -56,6 +60,7 @@ void main() {
       currentUserId: _kUserId,
       clock: clock,
     );
+    f = CollectionFixture.over(db, queue: queue, repo: repo);
     await seedPlatformGame(db, readableBy: _kUserId);
   });
 
@@ -90,10 +95,22 @@ void main() {
     return newest;
   }
 
+  /// Takes the server's copy off every row, as on a row that was dirty before
+  /// rows recorded one (#548). A discard then has only the row to go by.
+  Future<void> unrecorded() => db
+      .update(db.gameCollectionsTable)
+      .write(const GameCollectionsTableCompanion(serverCopy: Value(null)));
+
   /// An add as a version before copies queued one over a live entry, to raise
   /// its quantity, parked. No write queues one now, but one queued then is
   /// still discarded by these rules (#1134).
+  ///
+  /// The row is dirty, as that write left it. A clean one records no copy of
+  /// the server's with it: rows kept none then (#548).
   Future<SyncQueueEntry> parkedRaise() async {
+    await (db.update(db.gameCollectionsTable)
+          ..where((t) => t.id.equals(_kServerId)))
+        .write(const GameCollectionsTableCompanion(isDirty: Value(true)));
     final raise = await queue.enqueue(
       const AddToCollectionOperation(
         localId: _kServerId,
@@ -110,6 +127,11 @@ void main() {
     [serverCopy.snapshot],
     removalsSince: await repo.removalMark(),
   );
+
+  /// The ids of the copies stored for the fixture entry, marked or not.
+  Future<List<String>> copyIds() async => [
+    for (final copy in await f.copyRows()) copy.id,
+  ];
 
   group('an add for an entry the server has never seen', () {
     test('deletes the row, and every op held behind the add', () async {
@@ -136,32 +158,28 @@ void main() {
       expect(await db.select(db.gamesTable).get(), isEmpty);
     });
 
-    test(
-      'of a re-add over a removal still queued, puts the removal back',
-      () async {
-        await seedConfirmed();
-        await repo.removeFromCollection(_kServerId);
-        final [removeOp] = await queue.getOutstandingEntries();
-        for (var i = 0; i < SyncQueueEntry.maxRetries; i++) {
-          await queue.markFailed(removeOp.id, error: 'timeout $i');
-        }
-        await add();
-        final readdOp = await parkNewest();
+    test('of a re-add over a removal still queued, goes back to the '
+        "tombstone, with the server's copy under it", () async {
+      await seedConfirmed();
+      await repo.removeFromCollection(_kServerId);
+      final [removeOp] = await queue.getOutstandingEntries();
+      for (var i = 0; i < SyncQueueEntry.maxRetries; i++) {
+        await queue.markFailed(removeOp.id, error: 'timeout $i');
+      }
+      await add();
+      final readdOp = await parkNewest();
 
-        await repo.discardQueuedOp(readdOp.id);
+      await repo.discardQueuedOp(readdOp.id);
 
-        final row = (await rows()).single;
-        expect(row.id, _kServerId);
-        expect(
-          row.deletedAt,
-          isNotNull,
-          reason: 'removed, as before the re-add',
-        );
-        expect(row.isLocalOnly, isFalse, reason: 'the server knows this id');
-        expect(row.isDirty, isTrue, reason: 'the removal is still queued');
-        expect((await queue.getAllEntries()).map((e) => e.id), [removeOp.id]);
-      },
-    );
+      final row = (await rows()).single;
+      expect(row.id, _kServerId);
+      expect(row.deletedAt, isNotNull, reason: 'removed, as before the re-add');
+      expect(row.isLocalOnly, isFalse, reason: 'the server knows this id');
+      expect(row.isDirty, isTrue, reason: 'the removal is still queued');
+      expect(row.quantity, 1, reason: 'what the removal will take');
+      expect(await f.owned(), {'$_kServerId-copy-1'});
+      expect((await queue.getAllEntries()).map((e) => e.id), [removeOp.id]);
+    });
 
     test('of a re-add over a removal of an entry the server has never seen '
         'either, keeps the entry local-only', () async {
@@ -253,6 +271,27 @@ void main() {
       ]);
     });
 
+    test('of a re-add over a confirmed removal, with nothing else queued, '
+        'deletes the row and ends its record', () async {
+      await seedConfirmed();
+      await repo.removeFromCollection(_kServerId);
+      final removeOp = (await queue.getOutstandingEntries()).single;
+      await add();
+      final readdOp = await parkNewest();
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: removeOp.id);
+      expect((await rows()).single.deletedAt, isNull);
+      final mark = await repo.removalMark();
+
+      expect(await repo.discardQueuedOp(readdOp.id), isTrue);
+
+      expect(await rows(), isEmpty);
+      expect(await f.allCopyRows(), isEmpty);
+      expect(await platformGameRecords(db, _kUserId), isEmpty);
+      expect(await queue.getOutstandingEntries(), isEmpty);
+      // The row recorded the removal, so no read has to bring it.
+      expect(await repo.removalMark(), mark);
+    });
+
     test('keeps the entry once a later add has reached the server', () async {
       await add();
       final addOp = await parkNewest();
@@ -292,6 +331,55 @@ void main() {
       expect(row.deletedAt, isNull);
       expect(row.isLocalOnly, isTrue, reason: 'the first add is still queued');
       expect(row.isDirty, isTrue);
+      expect((await queue.getAllEntries()).map((e) => e.id), [addOp.id]);
+    });
+
+    test('that the server holds under another id leaves the '
+        "server's entry in its place", () async {
+      final added = await add(rating: 3);
+      final addOp = await parkNewest();
+      // Added on another device too: a read brings the server's entry, which
+      // the row waiting on its add keeps out.
+      await hydrate(_server(quantity: 2, rating: 8));
+      expect((await rows()).single.id, added.id);
+
+      expect(await repo.discardQueuedOp(addOp.id), isTrue);
+
+      final row = (await rows()).single;
+      expect(row.id, _kServerId);
+      expect(row.quantity, 2);
+      expect(row.rating, 8);
+      expect(row.isDirty, isFalse);
+      expect(row.isLocalOnly, isFalse);
+      expect(row.updatedAt.toUtc(), DateTime.utc(2026, 2));
+      expect(row.serverCopy, isNull);
+      expect(await copyIds(), ['$_kServerId-copy-1', '$_kServerId-copy-2']);
+      expect(await f.allCopyRows(), hasLength(2));
+      expect(repo.reconciledCollectionEntryId(added.id), _kServerId);
+      expect(await platformGameRecords(db, _kUserId), isNotEmpty);
+      expect(await queue.getAllEntries(), isEmpty);
+    });
+
+    test('that the server holds under another id, with an edit of it '
+        'discarded first, keeps the add and its entry', () async {
+      final added = await add();
+      final addOp = (await queue.getOutstandingEntries()).single;
+      await repo.updateCollectionEntry(id: added.id, rating: 7);
+      final editOp = await parkNewest();
+      await hydrate(_server(rating: 8));
+      final recorded = (await rows()).single.serverCopy;
+      expect(recorded, isNotNull);
+
+      expect(await repo.discardQueuedOp(editOp.id), isTrue);
+
+      final row = (await rows()).single;
+      expect(row.id, added.id, reason: 'its add is still to be sent');
+      expect(row.rating, isNull, reason: 'the discarded edit is undone');
+      expect(row.quantity, 1);
+      expect(row.deletedAt, isNull);
+      expect(row.isLocalOnly, isTrue);
+      expect(row.isDirty, isTrue);
+      expect(row.serverCopy, recorded);
       expect((await queue.getAllEntries()).map((e) => e.id), [addOp.id]);
     });
 
@@ -361,86 +449,92 @@ void main() {
       expect(await queue.getAllEntries(), isEmpty);
     });
 
-    test(
-      'drops the op, and the next hydrate brings back the server copy',
-      () async {
-        await seedConfirmed(quantity: 2);
-        await add();
-        final addOp = await parkNewest();
+    test("of a copy goes back to the server's copies and count", () async {
+      await seedConfirmed(quantity: 2);
+      await add();
+      final addOp = await parkNewest();
+      expect((await rows()).single.quantity, 3);
+      expect(await copyIds(), hasLength(3));
 
-        await repo.discardQueuedOp(addOp.id);
+      await repo.discardQueuedOp(addOp.id);
 
-        expect(await queue.getAllEntries(), isEmpty);
-        expect((await rows()).single.isDirty, isFalse);
+      final row = (await rows()).single;
+      expect(row.quantity, 2);
+      expect(row.isDirty, isFalse);
+      expect(row.updatedAt.toUtc(), DateTime.utc(2026, 2));
+      expect(await copyIds(), ['$_kServerId-copy-1', '$_kServerId-copy-2']);
+      expect(await queue.getAllEntries(), isEmpty);
+    });
 
-        await hydrate(_server(quantity: 2));
+    test('of a copy whose answer was lost, with the copy the server made for '
+        'it recorded under its key, leaves that one copy', () async {
+      await f.seedConfirmed(['s1']);
+      final addOp = await f.addCopy();
+      final edit = await f.park(await f.update(rating: 9));
+      // The add reached the server, and its answer was lost: a read lists
+      // the copy made for it, which carries the add's key.
+      final made = serverCopy('sA')
+          .copyWith(clientRequestId: f.copyIdOf(addOp));
+      await f.hydrate(f.server().withCopies([serverCopy('s1'), made]));
+      expect(await f.owned(), {'s1', f.copyIdOf(addOp)});
 
-        expect((await rows()).single.quantity, 2);
-      },
-    );
+      // Another change discarded: the add still queued counts its copy once.
+      expect(await repo.discardQueuedOp(edit.id), isTrue);
+
+      var row = await f.row();
+      expect(row.quantity, 2);
+      expect(row.rating, isNull);
+      expect(row.isDirty, isTrue);
+      expect(await f.owned(), {'s1', 'sA'});
+
+      // And the add itself, discarded, leaves the copy the server holds.
+      await f.park(addOp);
+      expect(await repo.discardQueuedOp(addOp.id), isTrue);
+
+      row = await f.row();
+      expect(row.quantity, 2);
+      expect(row.isDirty, isFalse);
+      expect(await f.owned(), {'s1', 'sA'});
+      expect(await f.allCopyRows(), hasLength(2));
+    });
   });
 
   group('an update', () {
-    test('with nothing else queued, leaves the row clean for the next '
-        'hydrate to restore', () async {
+    test("with nothing else queued, puts the server's values back, clean, "
+        "with the server's stamp", () async {
       await seedConfirmed(rating: 5);
-      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      await repo.updateCollectionEntry(
+        id: _kServerId,
+        rating: 9,
+        comment: 'Mine',
+      );
       final updateOp = await parkNewest();
 
       await repo.discardQueuedOp(updateOp.id);
 
       final row = (await rows()).single;
+      expect(row.rating, 5);
+      expect(row.comment, isNull);
       expect(row.isDirty, isFalse);
       expect(row.isLocalOnly, isFalse);
+      expect(row.updatedAt.toUtc(), DateTime.utc(2026, 2));
+      expect(row.serverCopy, isNull);
       expect(await queue.getAllEntries(), isEmpty);
-
-      await hydrate(_server(rating: 5));
-
-      expect((await rows()).single.rating, 5);
     });
 
-    test('with nothing else queued, waits for a hydrate that asked after '
-        'the discard', () async {
-      await seedConfirmed();
-      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
-      final commentOp = (await queue.getPendingEntries()).single;
-      // A hydrate asks for its page before that update is acknowledged.
-      final askedBefore = await repo.removalMark();
-      await repo.reconcileFromServer(
-        _server(comment: 'Two').snapshot,
-        completedSyncQueueId: commentOp.id,
-      );
-      await repo.updateCollectionEntry(id: _kServerId, rating: 7);
-      final ratingOp = await parkNewest();
-
-      await repo.discardQueuedOp(ratingOp.id);
-      await repo.mergeFromServer([
-        _server().snapshot,
-      ], removalsSince: askedBefore);
-
-      expect(
-        (await rows()).single.comment,
-        'Two',
-        reason: 'the acknowledged copy, not the page',
-      );
-
-      await hydrate(_server(comment: 'Two'));
-
-      final row = (await rows()).single;
-      expect(row.comment, 'Two');
-      expect(row.rating, isNull, reason: 'the discarded update is undone');
-      expect(row.isDirty, isFalse);
-    });
-
-    test('with a later op still queued, keeps the row dirty', () async {
-      await seedConfirmed();
+    test('with a later op queued, puts back its own field and keeps that '
+        "op's", () async {
+      await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 9);
       final updateOp = await parkNewest();
       await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
 
       await repo.discardQueuedOp(updateOp.id);
 
-      expect((await rows()).single.isDirty, isTrue);
+      final row = (await rows()).single;
+      expect(row.rating, 5, reason: "the server's, as before the edit");
+      expect(row.comment, 'Three', reason: 'the op still queued');
+      expect(row.isDirty, isTrue);
       final remaining = await queue.getAllEntries();
       expect(remaining, hasLength(1));
       expect(
@@ -449,8 +543,8 @@ void main() {
       );
     });
 
-    test('with another op still queued, has the next hydrate put back the '
-        "server's values, with that op's over them", () async {
+    test('with an earlier op queued, puts back its own field and keeps that '
+        "op's", () async {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       final ratingOp = await parkNewest();
@@ -458,17 +552,45 @@ void main() {
       final commentOp = await parkNewest();
 
       await repo.discardQueuedOp(commentOp.id);
-      await hydrate(_server(rating: 5));
 
       final row = (await rows()).single;
-      expect(
-        row.comment,
-        isNull,
-        reason: "the server's, as before the discard",
-      );
+      expect(row.comment, isNull, reason: "the server's, as before the edit");
       expect(row.rating, 7, reason: 'the op still queued');
       expect(row.isDirty, isTrue);
       expect((await queue.getAllEntries()).map((e) => e.id), [ratingOp.id]);
+    });
+
+    test('that a later queued update replaced changes nothing the row '
+        'shows', () async {
+      await seedConfirmed(rating: 5);
+      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      final replaced = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, rating: 7);
+      final before = await rows();
+      clock.current = clock.current.add(const Duration(hours: 1));
+
+      expect(await repo.discardQueuedOp(replaced.id), isTrue);
+
+      expect(await rows(), before);
+      expect(before.single.rating, 7);
+    });
+
+    test('leaves a field that was empty, empty again', () async {
+      await seedConfirmed();
+      await repo.updateCollectionEntry(
+        id: _kServerId,
+        rating: 6,
+        comment: 'Mine',
+      );
+      final updateOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, favorite: true);
+
+      await repo.discardQueuedOp(updateOp.id);
+
+      final row = (await rows()).single;
+      expect(row.rating, isNull);
+      expect(row.comment, isNull);
+      expect(row.favorite, isTrue, reason: 'the op still queued');
     });
 
     test('with another op still queued, leaves the row alone once that op '
@@ -493,45 +615,11 @@ void main() {
       expect(row.favorite, isTrue);
     });
 
-    test('with another op still queued, waits for a hydrate that asked '
-        'after the discard', () async {
-      await seedConfirmed();
-      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
-      final commentOp = (await queue.getPendingEntries()).single;
-      // A hydrate asks for its page before that update is acknowledged.
-      final askedBefore = await repo.removalMark();
-      await repo.reconcileFromServer(
-        _server(comment: 'Two').snapshot,
-        completedSyncQueueId: commentOp.id,
-      );
-      await repo.updateCollectionEntry(id: _kServerId, rating: 7);
-      await parkNewest();
-      await repo.updateCollectionEntry(id: _kServerId, favorite: true);
-      final favoriteOp = await parkNewest();
-
-      await repo.discardQueuedOp(favoriteOp.id);
-      await repo.mergeFromServer([
-        _server().snapshot,
-      ], removalsSince: askedBefore);
-
-      var row = (await rows()).single;
-      expect(row.comment, 'Two', reason: 'the acknowledged copy, not the page');
-      expect(row.rating, 7);
-
-      await hydrate(_server(comment: 'Two'));
-
-      row = (await rows()).single;
-      expect(row.comment, 'Two');
-      expect(row.rating, 7, reason: 'the op still queued');
-      expect(row.favorite, isNull, reason: 'the discarded update is undone');
-      expect(row.isDirty, isTrue);
-    });
-
-    test('with another op still queued, waits past a removal the server '
-        'reports for a live copy', () async {
+    test('with another op still queued, keeps its values through a removal '
+        'the server reports and a live copy after it', () async {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
-      await parkNewest();
+      final ratingOp = await parkNewest();
       await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
       final commentOp = await parkNewest();
 
@@ -540,11 +628,19 @@ void main() {
       await hydrate(_server(rating: 5, deletedAt: DateTime.utc(2026, 3)));
       await hydrate(_server(rating: 5));
 
-      final row = (await rows()).single;
+      var row = (await rows()).single;
       expect(row.comment, isNull, reason: 'the discarded update is undone');
       expect(row.rating, 7, reason: 'the op still queued');
       expect(row.deletedAt, isNull);
       expect(row.isDirty, isTrue);
+
+      // The last copy read is the one a discard goes back to.
+      await repo.discardQueuedOp(ratingOp.id);
+
+      row = (await rows()).single;
+      expect(row.rating, 5);
+      expect(row.deletedAt, isNull);
+      expect(row.isDirty, isFalse);
     });
 
     test('with another op still queued, keeps a copy acknowledged while the '
@@ -609,7 +705,8 @@ void main() {
     });
 
     test('with another op still queued, leaves out a stuck edit that one '
-        'acknowledged since replaced', () async {
+        'acknowledged since replaced, though the queue has pruned what was '
+        'delivered', () async {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 9);
       final stuckRating = await parkNewest();
@@ -619,11 +716,11 @@ void main() {
         _server(rating: 7).snapshot,
         completedSyncQueueId: laterRating.id,
       );
+      expect(await queue.purgeCompleted(), 1);
       await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
       final commentOp = await parkNewest();
 
       await repo.discardQueuedOp(commentOp.id);
-      await hydrate(_server(rating: 7));
 
       final row = (await rows()).single;
       expect(row.rating, 7, reason: 'as the acknowledgement left it');
@@ -633,26 +730,190 @@ void main() {
         stuckRating.id,
       ]);
     });
+
+    test('of an entry removed on another device removes the entry and ends '
+        'its record', () async {
+      await seedConfirmed(rating: 5);
+      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      final updateOp = await parkNewest();
+      // The row waiting on its edit keeps the server's removal out.
+      await hydrate(_server(deletedAt: DateTime.utc(2026, 3)));
+      expect(await repo.getCollection(), hasLength(1));
+      final mark = await repo.removalMark();
+
+      expect(await repo.discardQueuedOp(updateOp.id), isTrue);
+
+      expect(await rows(), isEmpty, reason: 'no entry the server has removed');
+      expect(await f.allCopyRows(), isEmpty);
+      expect(await platformGameRecords(db, _kUserId), isEmpty);
+      expect(await gameRecords(db, _kUserId), isEmpty);
+      expect(await db.select(db.platformGamesTable).get(), isEmpty);
+      expect(await queue.getAllEntries(), isEmpty);
+      expect(await repo.removalMark(), mark, reason: 'the read said so');
+    });
+
+    test('of an entry removed on another device, with another edit still '
+        'queued, takes the entry out of the collection', () async {
+      await seedConfirmed(rating: 5);
+      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      final ratingOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
+      final commentOp = await parkNewest();
+      await hydrate(_server(deletedAt: DateTime.utc(2026, 3)));
+
+      expect(await repo.discardQueuedOp(ratingOp.id), isTrue);
+
+      expect(await repo.getCollection(), isEmpty);
+      expect((await queue.getAllEntries()).map((e) => e.id), [commentOp.id]);
+
+      // And the last change discarded leaves no row behind.
+      expect(await repo.discardQueuedOp(commentOp.id), isTrue);
+
+      expect(await rows(), isEmpty);
+      expect(await platformGameRecords(db, _kUserId), isEmpty);
+    });
+
+    test('of an unsynced add, one of two, keeps the other', () async {
+      final added = await add(rating: 3);
+      final addOp = (await queue.getOutstandingEntries()).single;
+      await repo.updateCollectionEntry(id: added.id, rating: 7);
+      final ratingOp = await parkNewest();
+      await repo.updateCollectionEntry(id: added.id, comment: 'Kept');
+      final commentOp = (await queue.getOutstandingEntries()).last;
+
+      expect(await repo.discardQueuedOp(ratingOp.id), isTrue);
+
+      final row = (await rows()).single;
+      expect(row.id, added.id);
+      expect(row.rating, 3, reason: 'as the add set it');
+      expect(row.comment, 'Kept');
+      expect(row.quantity, 1);
+      expect(row.isLocalOnly, isTrue);
+      expect(row.isDirty, isTrue);
+      expect(await f.owned(added.id), {f.copyIdOf(addOp)});
+      expect((await queue.getAllEntries()).map((e) => e.id), [
+        addOp.id,
+        commentOp.id,
+      ]);
+    });
+  });
+
+  group('a read around the discard', () {
+    /// An edit acknowledged with a copy stamped [DateTime.utc(2026, 3)],
+    /// another stuck after it, and the stuck one discarded.
+    Future<void> discardAfterAnAcknowledgement() async {
+      await seedConfirmed();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
+      final commentOp = (await queue.getPendingEntries()).single;
+      await repo.updateCollectionEntry(id: _kServerId, rating: 7);
+      final ratingOp = await parkNewest();
+      await repo.reconcileFromServer(
+        _server(comment: 'Two', updatedAt: DateTime.utc(2026, 3)).snapshot,
+        completedSyncQueueId: commentOp.id,
+      );
+      expect((await rows()).single.rating, 7);
+
+      await repo.discardQueuedOp(ratingOp.id);
+    }
+
+    test("a page read before the discard doesn't overwrite the restored "
+        'row', () async {
+      // A hydrate asks for its page before the comment is acknowledged.
+      final askedBefore = await repo.removalMark();
+      await discardAfterAnAcknowledgement();
+
+      await repo.mergeFromServer([
+        _server().snapshot,
+      ], removalsSince: askedBefore);
+
+      final row = (await rows()).single;
+      expect(row.comment, 'Two', reason: 'the acknowledged copy, not the page');
+      expect(row.rating, isNull, reason: 'the discarded update is undone');
+      expect(row.isDirty, isFalse);
+      expect(row.updatedAt.toUtc(), DateTime.utc(2026, 3));
+    });
+
+    test('a newer one does', () async {
+      await discardAfterAnAcknowledgement();
+
+      // Changed on another device since.
+      await hydrate(
+        _server(comment: 'Four', rating: 2, updatedAt: DateTime.utc(2026, 4)),
+      );
+
+      final row = (await rows()).single;
+      expect(row.comment, 'Four');
+      expect(row.rating, 2);
+      expect(row.isDirty, isFalse);
+    });
+
+    test('a page read before it leaves the copy a row still waiting on an '
+        'op goes back to', () async {
+      await seedConfirmed();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Two');
+      final commentOp = (await queue.getPendingEntries()).single;
+      // A hydrate asks for its page before that update is acknowledged.
+      final askedBefore = await repo.removalMark();
+      await repo.reconcileFromServer(
+        _server(comment: 'Two', updatedAt: DateTime.utc(2026, 3)).snapshot,
+        completedSyncQueueId: commentOp.id,
+      );
+      await repo.updateCollectionEntry(id: _kServerId, rating: 7);
+      final ratingOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, favorite: true);
+      final favoriteOp = await parkNewest();
+
+      await repo.discardQueuedOp(favoriteOp.id);
+      await repo.mergeFromServer([
+        _server().snapshot,
+      ], removalsSince: askedBefore);
+
+      var row = (await rows()).single;
+      expect(row.comment, 'Two', reason: 'the acknowledged copy, not the page');
+      expect(row.rating, 7, reason: 'the op still queued');
+      expect(row.favorite, isNull, reason: 'the discarded update is undone');
+      expect(row.isDirty, isTrue);
+
+      await repo.discardQueuedOp(ratingOp.id);
+
+      row = (await rows()).single;
+      expect(row.comment, 'Two');
+      expect(row.rating, isNull);
+      expect(row.isDirty, isFalse);
+    });
   });
 
   group('a removal', () {
-    test('brings the entry back, and the next hydrate restores it', () async {
-      await seedConfirmed(quantity: 4);
+    test('brings back the entry as it was, play history and copies '
+        'included', () async {
+      final played = DateTime.utc(2026, 1, 15);
+      final entry = f
+          .server(rating: 8, comment: 'A favourite')
+          .copyWith(
+            playCount: 4,
+            lastPlayed: played,
+            favorite: true,
+            playAgain: true,
+          );
+      final copies = [serverCopy('s1', note: 'Signed'), serverCopy('s2')];
+      await f.hydrate(entry.withCopies(copies));
+      final before = await rows();
+      final copiesBefore = await f.allCopyRows();
       await repo.removeFromCollection(_kServerId);
       final removeOp = await parkNewest();
+      expect(await repo.getCollection(), isEmpty);
 
       await repo.discardQueuedOp(removeOp.id);
 
+      expect(await rows(), before);
+      expect(await f.allCopyRows(), copiesBefore);
       final row = (await rows()).single;
-      expect(row.deletedAt, isNull);
+      expect(row.playCount, 4);
+      expect(row.lastPlayed?.toUtc(), played);
+      expect(row.quantity, 2);
       expect(row.isDirty, isFalse);
       expect(await queue.getAllEntries(), isEmpty);
       expect(await repo.getCollection(), hasLength(1));
-
-      // Changed on another device meanwhile.
-      await hydrate(_server(quantity: 5));
-
-      expect((await rows()).single.quantity, 5);
     });
 
     test('takes a later re-add and removal with it, and brings the entry '
@@ -693,8 +954,8 @@ void main() {
       expect(await queue.getAllEntries(), isEmpty);
     });
 
-    test('after an update still queued, has the next hydrate put back the '
-        "server's values under that update's", () async {
+    test("after an update still queued, puts back the server's values "
+        "under that update's", () async {
       await seedConfirmed(rating: 5);
       await repo.updateCollectionEntry(id: _kServerId, rating: 7);
       final ratingOp = await parkNewest();
@@ -703,13 +964,14 @@ void main() {
       await add();
 
       await repo.discardQueuedOp(removeOp.id);
-      await hydrate(_server(rating: 5));
 
       final row = (await rows()).single;
       expect(row.deletedAt, isNull);
       expect(row.quantity, 1, reason: 'the re-add went with the removal');
       expect(row.rating, 7);
       expect(row.isDirty, isTrue);
+      expect(row.isLocalOnly, isFalse);
+      expect(await copyIds(), ['$_kServerId-copy-1']);
       expect((await queue.getAllEntries()).map((e) => e.id), [ratingOp.id]);
     });
 
@@ -727,6 +989,323 @@ void main() {
 
       expect(await rows(), before);
       expect(await queue.getAllEntries(), hasLength(2));
+    });
+  });
+
+  group('a removal of a copy', () {
+    test("puts the server's copy back, unmarked", () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final copiesBefore = await f.allCopyRows();
+      final removal = await f.park(await f.removeCopy('s1'));
+      expect(await f.beingRemoved(), {'s1'});
+
+      expect(await repo.discardQueuedOp(removal.id), isTrue);
+
+      expect(await f.allCopyRows(), copiesBefore);
+      final row = await f.row();
+      expect(row.quantity, 2);
+      expect(row.isDirty, isFalse);
+      expect(row.updatedAt.toUtc(), DateTime.utc(2026, 2));
+    });
+
+    test('still queued keeps its mark as it was set, when an edit queued '
+        'after it is discarded', () async {
+      await f.seedConfirmed(['s1', 's2']);
+      await f.removeCopy('s1');
+      final edit = await f.park(await f.update(rating: 9));
+      final copiesBefore = await f.allCopyRows();
+      clock.current = clock.current.add(const Duration(hours: 1));
+
+      expect(await repo.discardQueuedOp(edit.id), isTrue);
+
+      expect(await f.allCopyRows(), copiesBefore);
+      expect(await f.beingRemoved(), {'s1'});
+      final row = await f.row();
+      expect(row.rating, isNull);
+      expect(row.quantity, 1);
+      expect(row.isDirty, isTrue);
+    });
+  });
+
+  group('a copy the server confirmed an edit of (#1134)', () {
+    final edited = serverCopy('s1', note: 'Signed by the designer');
+
+    test('keeps the edit when a change queued for its entry is '
+        'discarded', () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final edit = await f.park(await f.update(rating: 9));
+      await repo.writeOwnedCopy(_kServerId, edited);
+
+      expect(await repo.discardQueuedOp(edit.id), isTrue);
+
+      final row = await f.row();
+      expect(row.rating, isNull);
+      expect(row.isDirty, isFalse);
+      final copies = await f.copyRows();
+      expect(copies.map((copy) => copy.id), ['s1', 's2']);
+      expect(copies.first.note, 'Signed by the designer');
+    });
+
+    test('keeps it too when another change stays queued', () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final edit = await f.park(await f.update(rating: 9));
+      await f.removeCopy('s2');
+      await repo.writeOwnedCopy(_kServerId, edited);
+
+      expect(await repo.discardQueuedOp(edit.id), isTrue);
+
+      final row = await f.row();
+      expect(row.rating, isNull);
+      expect(row.isDirty, isTrue);
+      expect(await f.beingRemoved(), {'s2'});
+      expect((await f.copyRows()).first.note, 'Signed by the designer');
+    });
+  });
+
+  group('an op a clean row does not show', () {
+    /// An edit left stuck by a removal the server confirmed, which purged the
+    /// row, under the entry a read stored clean since: added again on another
+    /// device.
+    Future<SyncQueueEntry> stuckUnderACleanRow() async {
+      await f.seedConfirmed(['s1']);
+      final stuck = await f.park(await f.update(rating: 4));
+      final removal = await f.removeEntry();
+      // Nothing queued acquires the entry, so the confirmed removal purges
+      // it, and leaves the stuck edit behind.
+      await f.ack(removal, f.removed());
+      expect(await f.rows(), isEmpty);
+      await seedPlatformGame(db, readableBy: _kUserId);
+      await f.hydrate(
+        f.owning(['s7'], rating: 2, updatedAt: DateTime.utc(2026, 9)),
+      );
+      expect((await f.row()).isDirty, isFalse);
+      return stuck;
+    }
+
+    test('leaves the row exactly as it is, and moves no mark', () async {
+      final stuck = await stuckUnderACleanRow();
+      final before = await f.rows();
+      final copiesBefore = await f.allCopyRows();
+      final mark = await repo.removalMark();
+      clock.current = clock.current.add(const Duration(hours: 1));
+
+      expect(await repo.discardQueuedOp(stuck.id), isTrue);
+
+      expect(await f.rows(), before);
+      expect(await f.allCopyRows(), copiesBefore);
+      expect(await repo.removalMark(), mark);
+      expect(await f.outstandingIds(), isEmpty);
+    });
+
+    test('goes alone once the first change to the row has put it behind the '
+        'copy, and leaves the row exactly as it is', () async {
+      final stuck = await stuckUnderACleanRow();
+      final later = await f.update(comment: 'New');
+      final before = await f.rows();
+      final copiesBefore = await f.allCopyRows();
+      clock.current = clock.current.add(const Duration(hours: 1));
+
+      expect(await repo.discardQueuedOp(stuck.id), isTrue);
+
+      expect(await f.rows(), before);
+      expect(await f.allCopyRows(), copiesBefore);
+      expect(before.single.rating, 2, reason: 'the stuck edit never showed');
+      expect(await f.outstandingIds(), [later.id]);
+    });
+  });
+
+  group('a removal this device confirmed, under an add still queued', () {
+    test('goes back to the entry a later read found owned again, when the '
+        'add is discarded', () async {
+      await f.seedConfirmed(['s1']);
+      final add = await f.addCopy();
+      final removal = await f.removeEntry();
+      await repo.confirmRemoved(_kServerId, completedSyncQueueId: removal.id);
+      expect((await f.row()).deletedAt, isNotNull);
+      expect((await f.row()).isLocalOnly, isTrue);
+      // Added again on another device, at a time this device's clock puts
+      // before the removal. The add still going out keeps the read out.
+      await f.hydrate(f.owning(['s7'], updatedAt: DateTime.utc(2026, 9)));
+      expect((await f.row()).deletedAt, isNotNull);
+      await f.park(add);
+
+      expect(await repo.discardQueuedOp(add.id), isTrue);
+
+      final row = await f.row();
+      expect(row.deletedAt, isNull);
+      expect(row.isDirty, isFalse);
+      expect(row.isLocalOnly, isFalse);
+      expect(await f.owned(), {'s7'});
+    });
+  });
+
+  group("a row that recorded no copy of the server's (#548)", () {
+    test('is left clean and older than any copy, for the next full read to '
+        'write over', () async {
+      await seedConfirmed(rating: 5);
+      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      final updateOp = await parkNewest();
+      await unrecorded();
+      final mark = await repo.removalMark();
+
+      expect(await repo.discardQueuedOp(updateOp.id), isTrue);
+
+      var row = (await rows()).single;
+      expect(row.rating, 9, reason: 'nothing stored says what it was');
+      expect(row.isDirty, isFalse);
+      expect(row.isLocalOnly, isFalse);
+      expect(row.updatedAt.toUtc(), DateTime.utc(1970));
+      expect(row.serverCopy, isNull);
+      expect(
+        await repo.removalMark(),
+        greaterThan(mark),
+        reason: 'so the next read is a full one',
+      );
+      expect(await queue.getAllEntries(), isEmpty);
+
+      await hydrate(_server(rating: 5));
+
+      row = (await rows()).single;
+      expect(row.rating, 5);
+      expect(row.updatedAt.toUtc(), DateTime.utc(2026, 2));
+    });
+
+    test('keeps its values while another op is queued for it, and moves no '
+        'mark', () async {
+      await seedConfirmed(rating: 5);
+      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      final ratingOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
+      final commentOp = (await queue.getOutstandingEntries()).last;
+      await unrecorded();
+      final mark = await repo.removalMark();
+      final before = await rows();
+
+      expect(await repo.discardQueuedOp(ratingOp.id), isTrue);
+
+      expect(await rows(), before);
+      expect(before.single.rating, 9);
+      expect(await repo.removalMark(), mark);
+      expect((await queue.getAllEntries()).map((e) => e.id), [commentOp.id]);
+
+      // A read is recorded on it, as on any row waiting on an op, and the
+      // last change discarded goes back to that.
+      await hydrate(_server(rating: 5));
+      await queue.park(commentOp.id, error: 'rejected: 400');
+      expect(await repo.discardQueuedOp(commentOp.id), isTrue);
+
+      final row = (await rows()).single;
+      expect(row.rating, 5);
+      expect(row.comment, isNull);
+      expect(row.isDirty, isFalse);
+      expect(await repo.removalMark(), mark);
+    });
+
+    test("with a copy that won't decode falls back the same way, and "
+        'neither the discard nor a merge throws', () async {
+      await seedConfirmed(rating: 5);
+      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      final ratingOp = await parkNewest();
+      await repo.updateCollectionEntry(id: _kServerId, comment: 'Three');
+      final commentOp = await parkNewest();
+      // As a newer build might leave it.
+      const unreadable = '{"entry": {"medium": "Hologram"}, "copies": 7}';
+      await db
+          .update(db.gameCollectionsTable)
+          .write(
+            const GameCollectionsTableCompanion(serverCopy: Value(unreadable)),
+          );
+
+      await hydrate(_server(rating: 5));
+
+      expect((await rows()).single.serverCopy, unreadable);
+
+      expect(await repo.discardQueuedOp(ratingOp.id), isTrue);
+
+      var row = (await rows()).single;
+      expect(row.rating, 9, reason: 'nothing readable says what it was');
+      expect(row.comment, 'Three');
+      expect(row.isDirty, isTrue);
+      expect(row.serverCopy, unreadable);
+
+      final mark = await repo.removalMark();
+      expect(await repo.discardQueuedOp(commentOp.id), isTrue);
+
+      row = (await rows()).single;
+      expect(row.isDirty, isFalse);
+      expect(row.updatedAt.toUtc(), DateTime.utc(1970));
+      expect(row.serverCopy, isNull);
+      expect(await repo.removalMark(), greaterThan(mark));
+
+      await hydrate(_server(rating: 5));
+
+      expect((await rows()).single.rating, 5);
+    });
+
+    // A re-add keeps the play history and the opinions of the tombstone it
+    // brings back. With no copy recorded under the row's id, a discard
+    // replays the ops still queued over the row's own values that none of
+    // them sets.
+    test('keeps what a re-add kept from its tombstone when a copy added '
+        'since is discarded', () async {
+      await f.seedConfirmed(['s1'], rating: 5);
+      await db
+          .update(db.gameCollectionsTable)
+          .write(
+            GameCollectionsTableCompanion(
+              comment: const Value('Kept'),
+              playCount: const Value(12),
+              favorite: const Value(true),
+              playAgain: const Value(false),
+              lastPlayed: Value(DateTime.utc(2026, 3)),
+            ),
+          );
+      await f.park(await f.removeEntry());
+      await unrecorded();
+      await f.add();
+      final copyAdd = await f.park(await f.addCopy());
+
+      expect(await repo.discardQueuedOp(copyAdd.id), isTrue);
+
+      final row = await f.row();
+      expect((row.deletedAt, row.isLocalOnly, row.quantity), (null, true, 1));
+      expect(
+        (
+          row.rating,
+          row.comment,
+          row.playCount,
+          row.favorite,
+          row.playAgain,
+          row.lastPlayed?.toUtc(),
+        ),
+        (5, 'Kept', 12, true, false, DateTime.utc(2026, 3)),
+      );
+    });
+
+    test('a read recorded on it leaves out the ops the op delivered last '
+        'moved past', () async {
+      await f.seedConfirmed(['s1', 's2']);
+      final stuck = await f.park(await f.removeCopy('s1'));
+      final edit = await f.update(rating: 5);
+      // The stuck removal never reached the server, and the answer moved
+      // past it.
+      await f.ack(edit, f.owning(['s1', 's2'], rating: 5));
+      await unrecorded();
+      final later = await f.park(await f.update(comment: 'Later'));
+      final read = f.owning(
+        ['s1', 's2'],
+        rating: 5,
+        updatedAt: DateTime.utc(2026, 4),
+      );
+      await f.hydrate(read);
+
+      expect(await repo.discardQueuedOp(later.id), isTrue);
+
+      expect(await f.owned(), {'s1', 's2'}, reason: 'the removal never showed');
+      expect(await f.beingRemoved(), isEmpty);
+      final row = await f.row();
+      expect((row.rating, row.comment, row.isDirty), (5, null, true));
+      expect(await f.outstandingIds(), [stuck.id]);
     });
   });
 
@@ -754,11 +1333,10 @@ void main() {
     });
   });
 
-  // A discard through another tab leaves the row for a merge to rebuild, as
-  // one through this tab does, but moves only that tab's mark. A hydrate
-  // here reads the mark to choose between a delta and a full drain, and the
-  // server's copy did not change, so only a full drain rebuilds the row.
-  group("another tab's discard", () {
+  // Another instance over this database, such as another browser tab, writes
+  // the row back from the copy it recorded. Nothing is left for a read here
+  // to restore, so no mark moves, here or there.
+  group("another instance's discard", () {
     late GameCollectionRepositoryImpl otherTab;
 
     setUp(() {
@@ -770,15 +1348,49 @@ void main() {
       );
     });
 
+    test('is seen at once, and moves no mark here', () async {
+      await seedConfirmed(rating: 5);
+      final before = await repo.removalMark();
+      final beforeThere = await otherTab.removalMark();
+      await otherTab.updateCollectionEntry(id: _kServerId, rating: 9);
+      final updateOp = await parkNewest();
+      expect((await repo.getCollection()).single.rating, 9);
+
+      expect(await otherTab.discardQueuedOp(updateOp.id), isTrue);
+
+      final entry = (await repo.getCollection()).single;
+      expect(entry.rating, 5);
+      expect(entry.isDirty, isFalse);
+      expect(await repo.removalMark(), before);
+      expect(await otherTab.removalMark(), beforeThere);
+    });
+
+    test('of a change made here goes back to the copy this one '
+        'recorded', () async {
+      await seedConfirmed(rating: 5);
+      await repo.updateCollectionEntry(id: _kServerId, rating: 9);
+      final updateOp = await parkNewest();
+
+      expect(await otherTab.discardQueuedOp(updateOp.id), isTrue);
+
+      expect((await rows()).single.rating, 5);
+      expect((await rows()).single.isDirty, isFalse);
+    });
+
     /// Has [otherTab] edit the entry, the server refuse it, and the user
-    /// discard it there.
+    /// discard it there, on a row that recorded no copy of the server's.
     Future<void> discardThere() async {
       await otherTab.updateCollectionEntry(id: _kServerId, rating: 9);
       final updateOp = await parkNewest();
+      await unrecorded();
       expect(await otherTab.discardQueuedOp(updateOp.id), isTrue);
+      expect((await rows()).single.updatedAt.toUtc(), DateTime.utc(1970));
     }
 
-    test('moves the removal mark once, at its next read', () async {
+    // That tab may close before its own next read, which would be of
+    // everything.
+    test('that had no copy to go by moves the mark here once, at its next '
+        'read', () async {
       await seedConfirmed(rating: 5);
       final before = await repo.removalMark();
 
@@ -790,16 +1402,17 @@ void main() {
       expect(second, first);
     });
 
-    test('moves it again after a merge here rebuilt the row', () async {
+    test('that had no copy to go by moves it again after a merge here wrote '
+        'the row', () async {
       await seedConfirmed(rating: 5);
       await discardThere();
       await hydrate(_server(rating: 5));
       expect((await rows()).single.rating, 5);
-      final rebuilt = await repo.removalMark();
+      final rewritten = await repo.removalMark();
 
       await discardThere();
 
-      expect(await repo.removalMark(), greaterThan(rebuilt));
+      expect(await repo.removalMark(), greaterThan(rewritten));
     });
   });
 
@@ -846,10 +1459,6 @@ void main() {
   });
 
   group('copies (#1134)', () {
-    late CollectionFixture f;
-
-    setUp(() => f = CollectionFixture.over(db, queue: queue, repo: repo));
-
     Future<Set<String>> watched() async => {
       for (final copy in await repo.watchCopies(_kServerId).first) copy.id,
     };
@@ -1191,23 +1800,36 @@ void main() {
         expect(await repo.getCollection(), hasLength(1));
       });
 
-      test('leaves a re-add made since, the copies that made and what was '
-          'done to it', () async {
+      test('leaves a re-add made since and what was done to it, on the entry '
+          'the server still holds', () async {
         await f.seedConfirmed(['s1']);
         final removal = await f.park(await f.removeCopy('s1'));
         await f.add(quantity: 2);
         await f.update(rating: 3);
-        final readd = await f.outstandingIds();
-        final rows = await f.rows();
-        final copies = await f.allCopyRows();
+        final readd = await queue.getOutstandingEntries();
         expect(readd, hasLength(4));
-        expect(copies, hasLength(2));
+        final [_, entryAdd, copyAdd, _] = readd;
+        expect(await f.owned(), {f.copyIdOf(entryAdd), f.copyIdOf(copyAdd)});
 
         expect(await repo.discardQueuedOp(removal.id), isTrue);
 
-        expect(await f.outstandingIds(), readd.skip(1));
-        expect(await f.rows(), rows);
-        expect(await f.allCopyRows(), copies);
+        expect(await f.outstandingIds(), readd.skip(1).map((op) => op.id));
+        // The removal never reached the server, which still holds s1, and
+        // an entry add makes no copy on an entry it finds owned.
+        var row = await f.row();
+        expect(row.deletedAt, isNull);
+        expect(row.isLocalOnly, isFalse);
+        expect(row.quantity, 2);
+        expect(row.rating, 3);
+        expect(await f.owned(), {'s1', f.copyIdOf(copyAdd)});
+
+        // Which is what that add's answer says in its turn.
+        await f.ackAdd(entryAdd, f.owning(['s1']), made: null);
+
+        row = await f.row();
+        expect(row.quantity, 2);
+        expect(row.rating, 3);
+        expect(await f.owned(), {'s1', f.copyIdOf(copyAdd)});
       });
 
       test('goes while a later op for the entry is being sent, which it '
@@ -1217,14 +1839,17 @@ void main() {
         await f.add();
         final readd = (await queue.getOutstandingEntries()).last;
         expect(await queue.claim(readd.id), isTrue);
-        final rows = await f.rows();
-        final copies = await f.allCopyRows();
 
         expect(await repo.discardQueuedOp(removal.id), isTrue);
 
-        expect(await f.rows(), rows);
-        expect(await f.allCopyRows(), copies);
         expect(await f.outstandingIds(), [readd.id]);
+        final row = await f.row();
+        expect(row.deletedAt, isNull);
+        expect(row.quantity, 1);
+        expect(row.isDirty, isTrue);
+        // The server still holds s1, and the re-add makes no copy there.
+        expect(row.isLocalOnly, isFalse);
+        expect(await f.owned(), {'s1'});
       });
     });
 
@@ -1240,8 +1865,8 @@ void main() {
         expect(await watched(), {'s1', 's2'});
       });
 
-      test('brings back an entry that counts a copy, whatever the ops '
-          'deleted with it had left of its count', () async {
+      test('brings the copies back with the entry, whatever the ops deleted '
+          'with it had left of its count', () async {
         await f.seedConfirmed(['s1', 's2']);
         final removal = await f.park(await f.removeEntry());
         await f.add();
@@ -1254,15 +1879,11 @@ void main() {
 
         final row = await f.row();
         expect(row.deletedAt, isNull);
-        expect(row.quantity, 1, reason: 'never a live entry of none');
-        expect(await f.allCopyRows(), isEmpty);
-        expect(await queue.getAllEntries(), isEmpty);
-
-        // The next read brings back the copies the re-add had replaced.
-        await f.hydrate(f.owning(['s1', 's2']));
-
-        expect((await f.row()).quantity, 2);
+        expect(row.quantity, 2);
+        expect(row.isDirty, isFalse);
         expect(await f.owned(), {'s1', 's2'});
+        expect(await f.allCopyRows(), hasLength(2));
+        expect(await queue.getAllEntries(), isEmpty);
       });
 
       test('leaves a copy marked whose own removal is still queued', () async {
@@ -1307,11 +1928,13 @@ void main() {
 
         final row = await f.row();
         expect(row.deletedAt, isNotNull);
-        expect(row.quantity, 0, reason: 'none of the copies it had made');
+        expect(row.quantity, 1, reason: 'the copy the removal will take');
         expect(row.isLocalOnly, isFalse);
         expect(row.isDirty, isTrue);
-        expect(await f.owned(), isEmpty);
-        expect(await f.allCopyRows(), isEmpty);
+        // Kept under the tombstone, for a discard of the removal.
+        expect(await f.owned(), {'s1'});
+        expect(await f.allCopyRows(), hasLength(1));
+        expect(await watched(), isEmpty);
         expect(await f.outstandingIds(), [removal.id]);
       });
 
@@ -1441,38 +2064,42 @@ void main() {
           await f.park(stuck);
         });
 
-        test('goes alone, and the add lands on the entry with the copy the '
-            'removal no longer takes', () async {
+        test('goes alone, and the entry has the copy the removal no longer '
+            "takes, with the add's", () async {
           expect(await repo.discardQueuedOp(stuck.id), isTrue);
 
           expect(await f.outstandingIds(), [add.id]);
-          expect((await f.row()).deletedAt, isNull);
-          expect(await f.owned(), {f.copyIdOf(add)});
+          var row = await f.row();
+          expect(row.deletedAt, isNull);
+          expect(row.quantity, 2);
+          expect(row.isLocalOnly, isFalse, reason: 'the server holds s1');
+          expect(await f.owned(), {'s1', f.copyIdOf(add)});
 
           await f.ackAdd(add, f.owning(['s1', 'sA'], rating: 5), made: 'sA');
 
-          final row = await f.row();
+          row = await f.row();
           expect(row.quantity, 2);
           expect(row.isDirty, isFalse);
           expect(row.isLocalOnly, isFalse);
           expect(await f.owned(), {'s1', 'sA'});
         });
 
-        test('and the add discarded after it deletes the row and moves the '
-            'removal mark, so a full read brings the entry back', () async {
+        test('and the add discarded after it leaves the entry as the server '
+            'has it, and moves no mark', () async {
           await repo.discardQueuedOp(stuck.id);
           await f.park(add);
           final mark = await repo.removalMark();
 
           expect(await repo.discardQueuedOp(add.id), isTrue);
 
-          expect(await f.rows(), isEmpty);
-          expect(await repo.removalMark(), greaterThan(mark));
-
-          await seedPlatformGame(db, readableBy: _kUserId);
-          await f.hydrate(f.owning(['s1'], rating: 5));
-
+          final row = await f.row();
+          expect(row.deletedAt, isNull);
+          expect(row.quantity, 1);
+          expect(row.rating, 5);
+          expect(row.isDirty, isFalse);
+          expect(row.isLocalOnly, isFalse);
           expect(await f.owned(), {'s1'});
+          expect(await repo.removalMark(), mark);
         });
       });
 
@@ -1520,6 +2147,7 @@ void main() {
         expect(row.quantity, 0);
         expect(row.isLocalOnly, isFalse);
         expect(row.isDirty, isTrue);
+        expect(await f.beingRemoved(), {'s1'});
         expect(await f.outstandingIds(), [removal.id]);
 
         await f.park(removal);
@@ -1530,15 +2158,12 @@ void main() {
         expect(row.deletedAt, isNull, reason: 'nothing removes it any more');
         expect(row.quantity, 1);
         expect(row.isDirty, isFalse);
+        expect(await f.owned(), {'s1'});
         expect(
           await repo.removalMark(),
-          greaterThan(mark),
-          reason: 'so the next read is a full one, and brings its copies',
+          mark,
+          reason: 'its copy is back already, so no read is asked for',
         );
-
-        await f.hydrate(f.owning(['s1'], rating: 5));
-
-        expect(await f.owned(), {'s1'});
       });
 
       test('an entry add the server made nothing of goes alone: the copies '
@@ -1686,32 +2311,37 @@ void main() {
         expect(await queue.getOutstandingEntries(), isEmpty);
       });
 
-      test('a copy removal whose copy is no longer stored leaves the entry '
-          'removed while another removal is queued, and the last one '
-          'discarded brings it back', () async {
+      test('copy removals under a discarded re-add get their copies back, '
+          'marked, and each one discarded gives its copy back', () async {
         await f.seedConfirmed(['s1', 's2']);
         final first = await f.removeCopy('s1');
         final second = await f.removeCopy('s2');
         await f.add();
         final readd = await f.park(await entryAdd());
-        // Back to the removals' tombstone, without the copies the re-add
-        // had replaced.
+        // Back to the removals' tombstone, with the copies the re-add had
+        // replaced.
         await repo.discardQueuedOp(readd.id);
         expect((await f.row()).deletedAt, isNotNull);
-        expect(await f.allCopyRows(), isEmpty);
+        expect(await f.beingRemoved(), {'s1', 's2'});
         await f.park(first);
         await f.park(second);
 
         expect(await repo.discardQueuedOp(first.id), isTrue);
 
-        expect((await f.row()).deletedAt, isNotNull, reason: 's2 is removed');
+        var row = await f.row();
+        expect(row.deletedAt, isNull, reason: 's1 is owned again');
+        expect(row.quantity, 1);
+        expect(await f.owned(), {'s1'});
+        expect(await f.beingRemoved(), {'s2'});
         expect(await f.outstandingIds(), [second.id]);
 
         expect(await repo.discardQueuedOp(second.id), isTrue);
 
-        final row = await f.row();
+        row = await f.row();
         expect(row.deletedAt, isNull);
-        expect(row.quantity, 1);
+        expect(row.quantity, 2);
+        expect(row.isDirty, isFalse);
+        expect(await f.owned(), {'s1', 's2'});
       });
 
       test('an add an earlier version queued to raise a quantity takes a '
@@ -1885,9 +2515,8 @@ void main() {
         expect(await f.outstandingIds(), [stuck.id]);
       });
 
-      test('a copy removal whose copy is no longer stored brings the entry '
-          'back though a removal the row does not show is still '
-          'queued', () async {
+      test('a copy removal under a discarded re-add brings the entry back '
+          'though a removal the row does not show is still queued', () async {
         await f.seedConfirmed(['s1', 's2']);
         final stuck = await f.park(await f.removeCopy('s1'));
         final edit = await f.update(rating: 5);
@@ -1900,13 +2529,15 @@ void main() {
         expect(await repo.discardQueuedOp(readd.id), isTrue);
         expect((await f.row()).deletedAt, isNotNull);
         expect((await f.row()).isLocalOnly, isFalse);
-        expect(await f.copyRows(), isEmpty);
+        expect(await f.beingRemoved(), {'s2'});
+        expect(await f.owned(), isEmpty);
 
         expect(await repo.discardQueuedOp(last.id), isTrue);
 
         final row = await f.row();
         expect(row.deletedAt, isNull, reason: 'nothing it shows removes it');
         expect(row.quantity, 1);
+        expect(await watched(), {'s2'});
         expect(await f.outstandingIds(), [stuck.id]);
 
         // And the moot removal goes without a trace.
@@ -1914,7 +2545,7 @@ void main() {
 
         expect((await f.row()).deletedAt, isNull);
         expect((await f.row()).quantity, 1);
-        await f.hydrate(f.owning(['s2'], rating: 5));
+        expect((await f.row()).isDirty, isFalse);
         expect(await watched(), {'s2'});
       });
 
@@ -2175,7 +2806,7 @@ void main() {
 
       test('an entry removal that the answer to an older op shows again, '
           'with an edit made since queued right after it, goes alone: the '
-          'edit stays, and the next read brings the entry back', () async {
+          'edit stays, and the entry is back at once', () async {
         // A device clock that moves, so the older op is known as the one
         // delivered last.
         final f = await CollectionFixture.open();
@@ -2200,12 +2831,8 @@ void main() {
         expect(await f.repo.discardQueuedOp(removal.id), isTrue);
 
         expect(await f.outstandingIds(), [wanted.id]);
-        // Nothing stored says what the entry is without the removal. The
-        // read after the discard rebuilds it.
-        expect((await f.row()).deletedAt, isNotNull);
-
-        await f.hydrate(f.owning(['s1'], rating: 4));
-
+        // The copy that answer recorded says what the entry is without the
+        // removal.
         final row = await f.row();
         expect(row.deletedAt, isNull);
         expect(row.rating, 9);
@@ -2320,15 +2947,13 @@ void main() {
         final row = await f.row();
         expect(row.deletedAt, isNull);
         expect(row.quantity, 1);
-        expect(await f.allCopyRows(), isEmpty);
-
-        await f.hydrate(f.owning(['s1']));
-
+        expect(row.isDirty, isFalse);
         expect(await f.owned(), {'s1'});
+        expect(await f.allCopyRows(), hasLength(1));
       });
 
-      test('a re-add of five goes back to a removal counting none of its '
-          'copies, and that removal to an entry counting one', () async {
+      test('a re-add of five goes back to a removal counting the copies the '
+          'server holds, and that removal to the entry as it was', () async {
         await f.seedConfirmed(['s1', 's2']);
         final removal = await f.park(await f.removeEntry());
         await f.add(quantity: 5);
@@ -2338,18 +2963,17 @@ void main() {
 
         var row = await f.row();
         expect(row.deletedAt, isNotNull);
-        expect(row.quantity, 0);
-        expect(await f.allCopyRows(), isEmpty);
+        expect(row.quantity, 2, reason: 'what the removal will take');
+        expect(await f.owned(), {'s1', 's2'});
+        expect(await f.allCopyRows(), hasLength(2));
 
         expect(await repo.discardQueuedOp(removal.id), isTrue);
 
         row = await f.row();
         expect(row.deletedAt, isNull);
-        expect(row.quantity, 1, reason: 'a live entry never counts none');
-
-        await f.hydrate(f.owning(['s1', 's2']));
-
-        expect((await f.row()).quantity, 2);
+        expect(row.quantity, 2);
+        expect(row.isDirty, isFalse);
+        expect(await f.owned(), {'s1', 's2'});
       });
 
       test('an entry cached before copies were keeps the copies it counts '
@@ -2377,6 +3001,358 @@ void main() {
         expect((await f.row()).quantity, 3);
         expect(await queue.getOutstandingEntries(), isEmpty);
         expect(await f.allCopyRows(), isEmpty);
+      });
+    });
+
+    // What a discard leaves of a row that recorded no copy of the server's:
+    // one that was dirty before rows kept any (#548). It has only the row and
+    // the queue to go by, so it moves the quantity by one for each copy it
+    // deletes or brings back, and a live entry whose copies a re-add had
+    // replaced counts one and lists none until the next read. Each of these
+    // is the test of the same name above, as it read before rows recorded a
+    // copy, with the copy taken off the row first.
+    group('on a row that recorded no copy', () {
+      Future<SyncQueueEntry> entryAdd() async =>
+          (await queue.getOutstandingEntries()).firstWhere(
+            (queued) => queued.operation is AddToCollectionOperation,
+          );
+
+      test('leaves a re-add made since, the copies that made and what was '
+          'done to it', () async {
+        await f.seedConfirmed(['s1']);
+        final removal = await f.park(await f.removeCopy('s1'));
+        await f.add(quantity: 2);
+        await f.update(rating: 3);
+        final readd = await f.outstandingIds();
+        await unrecorded();
+        final rows = await f.rows();
+        final copies = await f.allCopyRows();
+        expect(readd, hasLength(4));
+        expect(copies, hasLength(2));
+
+        expect(await repo.discardQueuedOp(removal.id), isTrue);
+
+        expect(await f.outstandingIds(), readd.skip(1));
+        expect(await f.rows(), rows);
+        expect(await f.allCopyRows(), copies);
+      });
+
+      test('goes while a later op for the entry is being sent, which it '
+          'leaves', () async {
+        await f.seedConfirmed(['s1']);
+        final removal = await f.park(await f.removeCopy('s1'));
+        await f.add();
+        final readd = (await queue.getOutstandingEntries()).last;
+        expect(await queue.claim(readd.id), isTrue);
+        await unrecorded();
+        final rows = await f.rows();
+        final copies = await f.allCopyRows();
+
+        expect(await repo.discardQueuedOp(removal.id), isTrue);
+
+        expect(await f.rows(), rows);
+        expect(await f.allCopyRows(), copies);
+        expect(await f.outstandingIds(), [readd.id]);
+      });
+
+      test('brings back an entry that counts a copy, whatever the ops '
+          'deleted with it had left of its count', () async {
+        await f.seedConfirmed(['s1', 's2']);
+        final removal = await f.park(await f.removeEntry());
+        await f.add();
+        final readd = (await queue.getOutstandingEntries()).last;
+        // The re-add's only copy is removed again: an entry of none.
+        await f.removeCopy(f.copyIdOf(readd));
+        expect((await f.row()).quantity, 0);
+
+        await unrecorded();
+        await repo.discardQueuedOp(removal.id);
+
+        final row = await f.row();
+        expect(row.deletedAt, isNull);
+        expect(row.quantity, 1, reason: 'never a live entry of none');
+        expect(await f.allCopyRows(), isEmpty);
+        expect(await queue.getAllEntries(), isEmpty);
+
+        // The next read brings back the copies the re-add had replaced.
+        await f.hydrate(f.owning(['s1', 's2']));
+
+        expect((await f.row()).quantity, 2);
+        expect(await f.owned(), {'s1', 's2'});
+      });
+
+      test('of a re-add over a removal still queued goes back to that '
+          'removal, without the copies it made', () async {
+        await f.seedConfirmed(['s1']);
+        final removal = await f.removeEntry();
+        await f.add(quantity: 2);
+        final readd = (await queue.getOutstandingEntries())[1];
+        await f.park(readd);
+
+        await unrecorded();
+        await repo.discardQueuedOp(readd.id);
+
+        final row = await f.row();
+        expect(row.deletedAt, isNotNull);
+        expect(row.quantity, 0, reason: 'none of the copies it had made');
+        expect(row.isLocalOnly, isFalse);
+        expect(row.isDirty, isTrue);
+        expect(await f.owned(), isEmpty);
+        expect(await f.allCopyRows(), isEmpty);
+        expect(await f.outstandingIds(), [removal.id]);
+      });
+
+      test('a re-add over a copy removal that emptied the entry only in a '
+          'replay goes back to that removal, and discarding that brings '
+          'the entry back', () async {
+        await f.seedConfirmed(['s1', 's2']);
+        final edit = await f.update(rating: 5);
+        final removal = await f.removeCopy('s1');
+        expect((await f.row()).deletedAt, isNull, reason: 's2 is left here');
+        // s2 was removed on another device: the replay removes the entry.
+        await f.ack(edit, f.owning(['s1'], rating: 5));
+        expect((await f.row()).deletedAt, isNotNull);
+        await f.add();
+        final readd = await f.park(await entryAdd());
+
+        await unrecorded();
+        expect(await repo.discardQueuedOp(readd.id), isTrue);
+
+        var row = await f.row();
+        expect(row.deletedAt, isNotNull, reason: 'the removal is queued');
+        expect(row.quantity, 0);
+        expect(row.isLocalOnly, isFalse);
+        expect(row.isDirty, isTrue);
+        expect(await f.outstandingIds(), [removal.id]);
+
+        await f.park(removal);
+        final mark = await repo.removalMark();
+        expect(await repo.discardQueuedOp(removal.id), isTrue);
+
+        row = await f.row();
+        expect(row.deletedAt, isNull, reason: 'nothing removes it any more');
+        expect(row.quantity, 1);
+        expect(row.isDirty, isFalse);
+        expect(
+          await repo.removalMark(),
+          greaterThan(mark),
+          reason: 'so the next read is a full one, and brings its copies',
+        );
+
+        await f.hydrate(f.owning(['s1'], rating: 5));
+
+        expect(await f.owned(), {'s1'});
+      });
+
+      test('a copy removal whose copy is no longer stored leaves the entry '
+          'removed while another removal is queued, and the last one '
+          'discarded brings it back', () async {
+        await f.seedConfirmed(['s1', 's2']);
+        final first = await f.removeCopy('s1');
+        final second = await f.removeCopy('s2');
+        await f.add();
+        final readd = await f.park(await entryAdd());
+        // Back to the removals' tombstone, without the copies the re-add
+        // had replaced.
+        await unrecorded();
+        await repo.discardQueuedOp(readd.id);
+        expect((await f.row()).deletedAt, isNotNull);
+        expect(await f.allCopyRows(), isEmpty);
+        await f.park(first);
+        await f.park(second);
+
+        expect(await repo.discardQueuedOp(first.id), isTrue);
+
+        expect((await f.row()).deletedAt, isNotNull, reason: 's2 is removed');
+        expect(await f.outstandingIds(), [second.id]);
+
+        expect(await repo.discardQueuedOp(second.id), isTrue);
+
+        final row = await f.row();
+        expect(row.deletedAt, isNull);
+        expect(row.quantity, 1);
+      });
+
+      test('a copy removal whose copy is no longer stored brings the entry '
+          'back though a removal the row does not show is still '
+          'queued', () async {
+        await f.seedConfirmed(['s1', 's2']);
+        final stuck = await f.park(await f.removeCopy('s1'));
+        final edit = await f.update(rating: 5);
+        // s1 was removed on another device too: the stuck removal is moot.
+        await f.ack(edit, f.owning(['s2'], rating: 5));
+        final last = await f.park(await f.removeCopy('s2'));
+        await f.add();
+        final readd = await f.park(await entryAdd());
+        // The re-add goes back to the tombstone the last removal left.
+        await unrecorded();
+        expect(await repo.discardQueuedOp(readd.id), isTrue);
+        expect((await f.row()).deletedAt, isNotNull);
+        expect((await f.row()).isLocalOnly, isFalse);
+        expect(await f.copyRows(), isEmpty);
+
+        expect(await repo.discardQueuedOp(last.id), isTrue);
+
+        final row = await f.row();
+        expect(row.deletedAt, isNull, reason: 'nothing it shows removes it');
+        expect(row.quantity, 1);
+        expect(await f.outstandingIds(), [stuck.id]);
+
+        // And the moot removal goes without a trace.
+        expect(await repo.discardQueuedOp(stuck.id), isTrue);
+
+        expect((await f.row()).deletedAt, isNull);
+        expect((await f.row()).quantity, 1);
+        await f.hydrate(f.owning(['s2'], rating: 5));
+        expect(await watched(), {'s2'});
+      });
+
+      test('an entry removal under a re-add of three brings back an entry of '
+          'one, not of three', () async {
+        await f.seedConfirmed(['s1']);
+        final stuck = await f.park(await f.removeEntry());
+        await f.add(quantity: 3);
+
+        await unrecorded();
+        expect(await repo.discardQueuedOp(stuck.id), isTrue);
+
+        final row = await f.row();
+        expect(row.deletedAt, isNull);
+        expect(row.quantity, 1);
+        expect(await f.allCopyRows(), isEmpty);
+
+        await f.hydrate(f.owning(['s1']));
+
+        expect(await f.owned(), {'s1'});
+      });
+
+      test('a re-add of five goes back to a removal counting none of its '
+          'copies, and that removal to an entry counting one', () async {
+        await f.seedConfirmed(['s1', 's2']);
+        final removal = await f.park(await f.removeEntry());
+        await f.add(quantity: 5);
+        final readd = await f.park(await entryAdd());
+
+        await unrecorded();
+        expect(await repo.discardQueuedOp(readd.id), isTrue);
+
+        var row = await f.row();
+        expect(row.deletedAt, isNotNull);
+        expect(row.quantity, 0);
+        expect(await f.allCopyRows(), isEmpty);
+
+        expect(await repo.discardQueuedOp(removal.id), isTrue);
+
+        row = await f.row();
+        expect(row.deletedAt, isNull);
+        expect(row.quantity, 1, reason: 'a live entry never counts none');
+
+        await f.hydrate(f.owning(['s1', 's2']));
+
+        expect((await f.row()).quantity, 2);
+      });
+
+      group('a removal that emptied the entry in a replay, under a copy '
+          'add that acquired it again', () {
+        late SyncQueueEntry stuck;
+        late SyncQueueEntry add;
+
+        setUp(() async {
+          await f.seedConfirmed(['s1', 's2']);
+          final edit = await f.update(rating: 5);
+          stuck = await f.removeCopy('s1');
+          add = await f.addCopy();
+          // s2 was removed on another device: the replay removes the entry
+          // with s1, and the add brings it back with its own copy alone.
+          await f.ack(edit, f.owning(['s1'], rating: 5));
+          expect((await f.row()).isLocalOnly, isTrue);
+          expect(await f.owned(), {f.copyIdOf(add)});
+          await f.park(stuck);
+          await unrecorded();
+        });
+
+        test('goes alone, and the add lands on the entry with the copy the '
+            'removal no longer takes', () async {
+          expect(await repo.discardQueuedOp(stuck.id), isTrue);
+
+          expect(await f.outstandingIds(), [add.id]);
+          expect((await f.row()).deletedAt, isNull);
+          expect(await f.owned(), {f.copyIdOf(add)});
+
+          await f.ackAdd(add, f.owning(['s1', 'sA'], rating: 5), made: 'sA');
+
+          final row = await f.row();
+          expect(row.quantity, 2);
+          expect(row.isDirty, isFalse);
+          expect(row.isLocalOnly, isFalse);
+          expect(await f.owned(), {'s1', 'sA'});
+        });
+
+        test('and the add discarded after it deletes the row and moves the '
+            'removal mark, so a full read brings the entry back', () async {
+          await repo.discardQueuedOp(stuck.id);
+          await f.park(add);
+          final mark = await repo.removalMark();
+
+          expect(await repo.discardQueuedOp(add.id), isTrue);
+
+          expect(await f.rows(), isEmpty);
+          expect(await repo.removalMark(), greaterThan(mark));
+
+          await seedPlatformGame(db, readableBy: _kUserId);
+          await f.hydrate(f.owning(['s1'], rating: 5));
+
+          expect(await f.owned(), {'s1'});
+        });
+      });
+
+      test('an entry removal that the answer to an older op shows again, '
+          'with an edit made since queued right after it, goes alone: the '
+          'edit stays, and its answer brings the entry back', () async {
+        // A device clock that moves, so the older op is known as the one
+        // delivered last.
+        final f = await CollectionFixture.open();
+        await f.seedConfirmed(['s1']);
+        final older = await f.park(await f.update(rating: 4));
+        final removal = await f.park(await f.removeEntry());
+        await f.add();
+        final readd = (await f.queue.getOutstandingEntries()).last;
+        expect(await f.queue.claim(readd.id), isTrue);
+        // The removal never landed. The re-add's answer moves past it.
+        await f.ackAdd(readd, f.owning(['s1']), made: 's1');
+        expect((await f.row()).deletedAt, isNull);
+        final wanted = await f.update(rating: 9);
+        // The older edit is retried and answered. Every op queued after it
+        // is replayed over its answer, the refused removal among them.
+        await f.queue.retry(older.id);
+        expect(await f.queue.claim(older.id), isTrue);
+        await f.ack(older, f.owning(['s1'], rating: 4));
+        expect((await f.row()).deletedAt, isNotNull);
+        expect(await f.outstandingIds(), [removal.id, wanted.id]);
+
+        await f.db
+            .update(f.db.gameCollectionsTable)
+            .write(
+              const GameCollectionsTableCompanion(serverCopy: Value(null)),
+            );
+        expect(await f.repo.discardQueuedOp(removal.id), isTrue);
+
+        expect(await f.outstandingIds(), [wanted.id]);
+        // Nothing stored says what the entry is without the removal, and a
+        // read leaves a row waiting on an op alone.
+        expect((await f.row()).deletedAt, isNotNull);
+        await f.hydrate(f.owning(['s1'], rating: 4));
+        expect((await f.row()).deletedAt, isNotNull);
+
+        expect(await f.queue.claim(wanted.id), isTrue);
+        await f.ack(wanted, f.owning(['s1'], rating: 9));
+
+        final row = await f.row();
+        expect(row.deletedAt, isNull);
+        expect(row.rating, 9);
+        expect(row.isDirty, isFalse);
+        expect(await f.owned(), {'s1'});
+        expect(await f.repo.getCollection(), hasLength(1));
       });
     });
   });

@@ -86,6 +86,48 @@ void main() {
       expect(typed.localId, equals('hh_local_1'));
       expect(typed.name, equals('Game Night HQ'));
     });
+
+    test("localIdOf reads the id out of a create this build can't "
+        'decode', () {
+      const op = CreateHouseholdOperation(
+        localId: 'hh_local_1',
+        name: 'Game Night HQ',
+      );
+      // A later field a newer build wrote as something this one can't read.
+      final newer = jsonEncode({...op.toJson(), 'name': 7});
+      expect(() => SyncOperation.deserialize(newer), throwsA(isA<TypeError>()));
+
+      expect(CreateHouseholdOperation.localIdOf(newer), 'hh_local_1');
+      expect(CreateHouseholdOperation.localIdOf(op.serialized), 'hh_local_1');
+    });
+
+    test('localIdOf answers null for anything but a household create with an '
+        'id', () {
+      final notCreates = {
+        'not JSON': '{not json',
+        'not an object': '[]',
+        'an event create': jsonEncode({
+          'type': CreateEventOperation.type,
+          'local_id': 'ev_local_1',
+        }),
+        'a collection op': const RemoveFromCollectionOperation(
+          collectionId: 'col_1',
+        ).serialized,
+        'no local_id': jsonEncode({'type': CreateHouseholdOperation.type}),
+        'a local_id that is not a string': jsonEncode({
+          'type': CreateHouseholdOperation.type,
+          'local_id': 7,
+        }),
+      };
+
+      for (final MapEntry(key: reason, value: payload) in notCreates.entries) {
+        expect(
+          CreateHouseholdOperation.localIdOf(payload),
+          isNull,
+          reason: reason,
+        );
+      }
+    });
   });
 
   group('CreateEventOperation', () {

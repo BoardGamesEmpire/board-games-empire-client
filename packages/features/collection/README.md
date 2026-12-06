@@ -22,7 +22,8 @@ a fresh device the entry alone cannot be stored.
 
 `mergeFromServer` leaves any dirty or local-only entry alone, tombstones
 included, so a hydrate never overwrites a change the sync queue has yet to
-send.
+send. It only records the server's copy on it, for a discard to go back to
+(#548).
 
 The class docs carry the rest: the drain and its one catch-up pass, why the
 catch-up is dated from the server's clock, and why nothing here may throw.

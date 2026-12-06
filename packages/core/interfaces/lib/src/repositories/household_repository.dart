@@ -265,9 +265,11 @@ abstract class HouseholdRepository {
   /// [Household.isLocalOnly] is deleted. If the server did make it, a lost
   /// answer being how the retries ran out, the next hydrate brings it back.
   ///
-  /// A completed or unknown entry changes nothing. Returns whether the entry
-  /// was deleted. Throws [ArgumentError] for a collection or event op, before
-  /// any write.
+  /// A completed or unknown entry changes nothing. A payload that won't
+  /// decode is deleted, with the local household it names where it is a
+  /// household create ([CreateHouseholdOperation.localIdOf]), as one a newer
+  /// build queued may be. Returns whether the entry was deleted. Throws
+  /// [ArgumentError] for a collection or event op, before any write.
   Future<bool> discardQueuedOp(String syncQueueId);
 
   /// Upserts a [Household] from a server response. User-agnostic by
