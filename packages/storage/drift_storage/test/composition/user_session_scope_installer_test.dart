@@ -756,22 +756,23 @@ void main() {
     )..registerSingleton<GameImageDatabase>(images, dispose: (d) => d.close());
     addTearDown(serverScope.dispose);
     // The user-session scope as production opens it: a child whose lookups
-    // fall through to the server scope.
-    final host = UserScopeHost(parent: () => serverScope);
-    addTearDown(host.close);
+    // fall through to the server scope. Two of them, one per user, over the
+    // one database, both installed while _kUserId is the one signed in.
+    Future<GameImageCache?> openFor(String userId) async {
+      final host = UserScopeHost(parent: () => serverScope);
+      addTearDown(host.close);
+      await host.open((view) => installer.install(view, _server(), userId));
+      return host.maybeGet<GameImageCache>();
+    }
 
-    await host.open((view) => installer.install(view, _server(), _kUserId));
-
-    final cache = host.maybeGet<GameImageCache>();
+    final cache = await openFor(_kUserId);
+    final other = await openFor('user-someone-else');
     expect(cache, isA<GameImageCacheImpl>());
-    // Read for the install user only.
+    // Read for the install user only, whoever is signed in.
     const url = 'https://img.example/a.png';
     await cache!.write(url, Uint8List.fromList([1, 2, 3]));
     expect(await cache.read(url), isNotNull);
-    expect(
-      await GameImageCacheImpl(images, userId: 'user-someone-else').read(url),
-      isNull,
-    );
+    expect(await other!.read(url), isNull);
   });
 
   test('registers none without one (the web shape)', () async {

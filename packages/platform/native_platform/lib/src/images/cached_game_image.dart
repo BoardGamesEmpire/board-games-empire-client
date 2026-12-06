@@ -54,15 +54,21 @@ final class CachedGameImageKey {
 ///    [GameImageCache.maxStoredBytes]: that one draws and is fetched again
 ///    next time.
 ///
+/// Bytes decode when their first frame does. The engine makes a codec from
+/// a header alone, so an image whose header reads and whose pixels don't
+/// would otherwise be stored, and then fail every load from the device
+/// without the fetch that would replace it. The frame decoded to check this
+/// is the one drawn.
+///
 /// ## The background check
 ///
 /// Sends the stored validators, and stores what the host answers:
 ///
 /// - **A 304** records the check, with the validators that answer carried.
 /// - **A 200 within the cap** replaces the stored image, once its body has
-///   decoded. The replacement draws the next time the image loads from the
-///   device; whatever is already decoded in memory stays on screen until
-///   then.
+///   decoded at the size this load decodes at. The replacement draws the
+///   next time the image loads from the device; whatever is already
+///   decoded in memory stays on screen until then.
 /// - **A 200 over the cap** is dropped, and the check is recorded with none
 ///   of that answer's validators. The stored image keeps drawing until its
 ///   next check comes due, and that check sends its own validators again.
@@ -163,7 +169,7 @@ final class CachedGameImage extends ImageProvider<CachedGameImageKey> {
         final codec = await _decodeStored(stored.bytes, decode);
         if (codec != null) {
           if (stored.isDueAt(now()) && _online()) {
-            unawaited(_recheck(stored));
+            unawaited(_recheck(stored, decode));
           }
           return codec;
         }
@@ -207,7 +213,7 @@ final class CachedGameImage extends ImageProvider<CachedGameImageKey> {
     ImageDecoderCallback decode,
   ) async {
     try {
-      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+      return await _decodeFirstFrame(bytes, decode);
     } on Object catch (error, stackTrace) {
       _report(error, stackTrace);
       return null;
@@ -226,7 +232,7 @@ final class CachedGameImage extends ImageProvider<CachedGameImageKey> {
     // Decoded before it is stored: a 200 that isn't an image, such as a
     // captive portal's page, would otherwise fail this cover offline for as
     // long as it stayed stored.
-    final codec = await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    final codec = await _decodeFirstFrame(bytes, decode);
     if (bytes.length <= GameImageCache.maxStoredBytes) {
       try {
         await _store(bytes, response);
@@ -243,10 +249,14 @@ final class CachedGameImage extends ImageProvider<CachedGameImageKey> {
   );
 
   /// Asks the host whether [stored] changed, and stores its answer, unless
-  /// a check of [url] in [cache] is already running.
+  /// a check of [url] in [cache] is already running. A new body is checked
+  /// with [decode].
   ///
   /// Runs unawaited, so it never throws.
-  Future<void> _recheck(StoredGameImage stored) async {
+  Future<void> _recheck(
+    StoredGameImage stored,
+    ImageDecoderCallback decode,
+  ) async {
     final checking = _checking[cache] ??= <String>{};
     if (!checking.add(url)) return;
     try {
@@ -259,7 +269,7 @@ final class CachedGameImage extends ImageProvider<CachedGameImageKey> {
         );
         final body = response.bytes;
         if (body != null && body.length <= GameImageCache.maxStoredBytes) {
-          await _checkDecodes(body);
+          (await _decodeFirstFrame(body, decode)).dispose();
         }
       } on Object catch (error, stackTrace) {
         // A failed check, recorded so that the next is a check interval
@@ -305,15 +315,21 @@ final class CachedGameImage extends ImageProvider<CachedGameImageKey> {
         maxAge: response.maxAge,
       );
 
-  /// Throws unless the engine reads [bytes] as an image.
-  static Future<void> _checkDecodes(Uint8List bytes) async {
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  /// A codec for [bytes] whose first frame has decoded, through [decode].
+  /// Throws when it doesn't.
+  static Future<ui.Codec> _decodeFirstFrame(
+    Uint8List bytes,
+    ImageDecoderCallback decode,
+  ) async {
+    final codec = await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    final ui.FrameInfo first;
     try {
-      final descriptor = await ui.ImageDescriptor.encoded(buffer);
-      descriptor.dispose();
-    } finally {
-      buffer.dispose();
+      first = await codec.getNextFrame();
+    } on Object {
+      codec.dispose();
+      rethrow;
     }
+    return _FirstFrameDecoded(codec, first);
   }
 
   void _report(Object error, StackTrace stackTrace) {
@@ -337,3 +353,36 @@ final class CachedGameImage extends ImageProvider<CachedGameImageKey> {
 }
 
 DateTime _utcNow() => DateTime.now().toUtc();
+
+/// [_codec], whose first frame was decoded to check it: that frame is the
+/// first [getNextFrame] answers, and the rest come from [_codec].
+final class _FirstFrameDecoded implements ui.Codec {
+  _FirstFrameDecoded(this._codec, this._first);
+
+  final ui.Codec _codec;
+
+  /// The first frame, until it is handed out.
+  ui.FrameInfo? _first;
+
+  @override
+  int get frameCount => _codec.frameCount;
+
+  @override
+  int get repetitionCount => _codec.repetitionCount;
+
+  @override
+  Future<ui.FrameInfo> getNextFrame() {
+    final first = _first;
+    if (first == null) return _codec.getNextFrame();
+    _first = null;
+    return Future.value(first);
+  }
+
+  @override
+  void dispose() {
+    // A frame never handed out has no other owner to dispose its image.
+    _first?.image.dispose();
+    _first = null;
+    _codec.dispose();
+  }
+}

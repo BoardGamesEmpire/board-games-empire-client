@@ -61,8 +61,11 @@ import 'package:storage_interface/storage_interface.dart';
 /// ## Eviction on open
 ///
 /// Images unused for [GameImageCacheImpl.unusedFor] are evicted each time
-/// the database opens, before it is registered: at most [maxEvictedOnOpen]
-/// of them, the least recently used first, and the rest at later opens.
+/// the database opens, before it is registered: the least recently used
+/// first, until the bytes evicted reach [maxEvictedOnOpen], and the rest at
+/// later opens. That last image can
+/// carry the total past the budget by less than
+/// `GameImageCache.maxStoredBytes`.
 ///
 /// Bounded because activation waits for it, and the app's first screen
 /// waits for activation. On a desktop, evicting a full cache's 256 MiB at
@@ -97,7 +100,8 @@ class GameImageCacheScopeInstaller implements ServerScopeInstaller {
   final void Function(Object error, StackTrace stackTrace)? _onReplaced;
   final void Function(Object error, StackTrace stackTrace)? _onUnavailable;
 
-  /// The most bytes of images one open evicts.
+  /// The bytes of images one open evicts before it stops; the last image it
+  /// evicts can take it past this (see "Eviction on open").
   static const int maxEvictedOnOpen = 4 * 1024 * 1024;
 
   /// The cache's path beneath the factory's base directory, by the server's
@@ -152,9 +156,9 @@ class GameImageCacheScopeInstaller implements ServerScopeInstaller {
   }
 
   /// Constructs the database over the encrypted executor, forces the open,
-  /// and evicts images unused for [GameImageCacheImpl.unusedFor], up to
-  /// [maxEvictedOnOpen]. On any failure the database is closed before the
-  /// error leaves.
+  /// and evicts images unused for [GameImageCacheImpl.unusedFor] until
+  /// the bytes evicted reach [maxEvictedOnOpen]. On any failure the
+  /// database is closed before the error leaves.
   Future<GameImageDatabase> _openAndEvict(ServerConfig config) async {
     final db = GameImageDatabase(
       _factory.serverExecutor(

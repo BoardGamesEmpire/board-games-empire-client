@@ -20,7 +20,9 @@ share this bootstrap for the alpha scope.
 - **`buildNativeServerContextFactory`** — wires each server context with the
   storage installer (encrypted DB open + one-shot key recovery), then the
   game image cache installer (the server's encrypted cache of game images,
-  #449, which never fails the activation), then the network installer.
+  #449: a cache that can't open doesn't fail the activation, but a build
+  without cipher support does, as it already has in the storage installer),
+  then the network installer.
 - **Reset** — the user-confirmed destructive recovery: deletes the meta
   encryption key *before* the database file (and its `-wal`/`-shm`/`-journal`
   companions), matching the storage layer's recovery ordering. Never invoked
