@@ -10,6 +10,7 @@ import 'package:dio_network/dio_network.dart';
 import 'package:drift_storage/drift_storage.dart';
 import 'package:events/events.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:friends/friends.dart';
 import 'package:game_catalog/game_catalog.dart';
 import 'package:game_collection/game_collection.dart';
 import 'package:household/household.dart';
@@ -28,7 +29,7 @@ void main() {
       // Order is structural: the re-hydrate registry has to exist before any
       // hydrating installer can register itself with it (#302), and each
       // hydrate installer resolves a repository the tier above it registers.
-      expect(installers, hasLength(12));
+      expect(installers, hasLength(13));
       expect(installers[0], isA<SessionRehydratorInstaller>());
       expect(installers[1], isA<SessionRemotesInstaller>());
       expect(installers[2], isA<RealtimeInstaller>());
@@ -38,9 +39,10 @@ void main() {
       expect(installers[6], isA<EventHydrateInstaller>());
       expect(installers[7], isA<CallerAccessInstaller>());
       expect(installers[8], isA<DataGatewaySearchGrantInstaller>());
-      expect(installers[9], isA<SyncSenderInstaller>());
-      expect(installers[10], isA<SyncQueueDrainInstaller>());
-      expect(installers[11], isA<PersistentStorageRequestInstaller>());
+      expect(installers[9], isA<FriendshipStoreInstaller>());
+      expect(installers[10], isA<SyncSenderInstaller>());
+      expect(installers[11], isA<SyncQueueDrainInstaller>());
+      expect(installers[12], isA<PersistentStorageRequestInstaller>());
     });
 
     test('runs SessionRemotesInstaller before every installer that resolves a '
@@ -64,6 +66,7 @@ void main() {
         installers.indexWhere((i) => i is GameCollectionHydrateInstaller),
         installers.indexWhere((i) => i is EventHydrateInstaller),
         installers.indexWhere((i) => i is CallerAccessInstaller),
+        installers.indexWhere((i) => i is FriendshipStoreInstaller),
         installers.indexWhere((i) => i is SyncSenderInstaller),
       ]) {
         expect(resolver, greaterThan(remotes));
@@ -91,6 +94,19 @@ void main() {
         buildWebUserScopeInstallers(requestPersistentStorage: () async {})
             .whereType<DataGatewaySearchGrantInstaller>(),
         hasLength(1),
+      );
+    });
+
+    test('has one FriendshipStoreInstaller, after the session remotes it '
+        'resolves (#1213)', () {
+      final installers = buildWebUserScopeInstallers(
+        requestPersistentStorage: () async {},
+      );
+
+      expect(installers.whereType<FriendshipStoreInstaller>(), hasLength(1));
+      expect(
+        installers.indexWhere((i) => i is FriendshipStoreInstaller),
+        greaterThan(installers.indexWhere((i) => i is SessionRemotesInstaller)),
       );
     });
 
