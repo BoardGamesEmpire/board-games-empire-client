@@ -837,13 +837,19 @@ abstract class GameCollectionRepository {
   /// can't be read, as one a later version wrote might be, counts as none.
   /// Nothing stored then says what the entry was:
   ///
-  /// - **Every op still queued counts as shown**, a moved-past one included.
-  ///   The entry removal's rule above reads no history, so it mostly holds
-  ///   all the same: a moved-past removal goes alone when the entry was
-  ///   edited, added to or removed again since. Two shapes are left in which
-  ///   a moved-past op takes the ops after it: an entry removal with an entry
-  ///   add still queued right after it (the game added again after the server
-  ///   confirmed a later removal), and a moved-past entry add.
+  /// - **The ops are placed by the queue's history**: the ones queued before
+  ///   the op delivered last for the entry were moved past by its
+  ///   acknowledgement, and don't count as shown
+  ///   (`SyncQueueRepository.lastDeliveredOpFor`). Every other op still
+  ///   queued does.
+  /// - **With no op delivered, or its record purged, every op still queued
+  ///   counts as shown**, a moved-past one included. The entry removal's rule
+  ///   above reads no history, so it mostly holds all the same: a moved-past
+  ///   removal goes alone when the entry was edited, added to or removed
+  ///   again since. Two shapes are left in which a moved-past op takes the
+  ///   ops after it: an entry removal with an entry add still queued right
+  ///   after it (the game added again after the server confirmed a later
+  ///   removal), and a moved-past entry add.
   /// - **The op is undone on the row as it stands.** A copy it added goes,
   ///   and a mark or a tombstone it set is lifted, with the count to match.
   ///   The values an update set stay. Copies a re-add replaced are not

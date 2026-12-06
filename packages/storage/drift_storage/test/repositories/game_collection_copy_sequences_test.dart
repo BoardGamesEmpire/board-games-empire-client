@@ -1029,6 +1029,11 @@ class _Device {
   /// happened and not against the lookup it uses itself.
   final Set<String> _movedPast = {};
 
+  /// The ops of [_movedPast] that the answer being stored last took out of
+  /// it ([_noteMovedPast]): what the row's record superseded before. An
+  /// answer kept behind a later copy recorded leaves them superseded.
+  Set<String> _supersededBeforeAnswer = const {};
+
   /// The removal mark the last read merged here was asked with, and the
   /// newest change it brought: what the next read goes by.
   int? _lastMark;
@@ -1204,6 +1209,10 @@ class _Device {
   /// An op the queue no longer holds (pruned since its first answer, or
   /// discarded) has no place in it: its answer is stored with every op of
   /// the entry over it.
+  ///
+  /// What the entry had moved past before is kept aside, for an answer the
+  /// row keeps a later copy over ([_heardAnswer]): that copy still
+  /// supersedes them.
   Future<void> _noteMovedPast(String id) async {
     await _noteEntries();
     final medium = _entryOf[id];
@@ -1212,6 +1221,10 @@ class _Device {
       for (final queued in await f.queue.getAllEntries())
         if (_entryOf[queued.id] == medium) queued,
     ];
+    _supersededBeforeAnswer = {
+      for (final queued in ofEntry)
+        if (_movedPast.contains(queued.id)) queued.id,
+    };
     _movedPast.removeAll(ofEntry.map((queued) => queued.id));
     final at = ofEntry.indexWhere((queued) => queued.id == id);
     if (at < 0) return;
@@ -1567,6 +1580,9 @@ class _Device {
     switch (await _keepsLaterRecord(answer, opId)) {
       case true:
         _tally.count('an answer kept behind a later copy recorded');
+        // The row keeps the copy it recorded, and what that superseded with
+        // what this answer moved past ([_recordingOver]).
+        _movedPast.addAll(_supersededBeforeAnswer);
         _noteSent(answer);
       case null:
         _noteSent(answer);

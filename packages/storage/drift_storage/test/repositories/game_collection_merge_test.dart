@@ -7,6 +7,7 @@ import 'package:drift/drift.dart'
         Value;
 import 'package:drift/native.dart' show NativeDatabase;
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/collection_server_copy.dart';
 import 'package:drift_storage/src/repositories/game_collection_repository_impl.dart';
 import 'package:drift_storage/src/tables/game_access_table.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -546,7 +547,9 @@ void main() {
       );
 
       final after = await f.row();
-      expect(after.serverCopy, isNot(before.serverCopy));
+      final copy = CollectionServerCopy.decode(after.serverCopy)!.snapshot;
+      expect(copy.entry.rating, 9);
+      expect({for (final listed in copy.copies) listed.id}, {'s1', 's3'});
       expect(after.copyWith(serverCopy: Value(before.serverCopy)), before);
       expect(await f.allCopyRows(), copies);
       expect(statements.writes, isEmpty);

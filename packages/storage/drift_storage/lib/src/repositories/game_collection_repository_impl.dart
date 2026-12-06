@@ -2312,10 +2312,11 @@ class GameCollectionRepositoryImpl
   /// The server confirmed the entry removed, and [_settleRemoved] kept the
   /// row, local-only, for an add still queued. A read that finds the entry
   /// live was made after that (a read made before is skipped as one for a
-  /// removal confirmed since), so the entry was acquired again, on another
-  /// device or by one of this one's adds. Left alone, the row would hide a
-  /// game the user owns until that add is retried or discarded. Only when it
-  /// is the triplet's one row.
+  /// removal confirmed since, or, when another tab confirmed it, as one older
+  /// than the copy the row recorded), so the entry was acquired again, on
+  /// another device or by one of this one's adds. Left alone, the row would
+  /// hide a game the user owns until that add is retried or discarded. Only
+  /// when it is the triplet's one row.
   ///
   /// While an add for it is still to be sent ([_anAddGoesOut]), the row is
   /// left to it, as any local-only row is: that add's answer is newer than
@@ -2352,6 +2353,15 @@ class GameCollectionRepositoryImpl
               row.isLocalOnly,
         );
     if (!keptForAnAdd) return false;
+    // A read older than the copy the row recorded was made before it: before
+    // a removal another tab confirmed, which its own count doesn't skip. The
+    // caller then drops it as stale ([_recordServerCopy]).
+    final recorded = CollectionServerCopy.decode(rows.single.serverCopy);
+    if (recorded != null &&
+        recorded.snapshot.entry.id == serverEntry.id &&
+        recorded.snapshot.entry.updatedAt.isAfter(serverEntry.updatedAt)) {
+      return false;
+    }
     if (await _anAddGoesOut(serverEntry.id)) {
       _leftToAdd.add(serverEntry.id);
       return false;

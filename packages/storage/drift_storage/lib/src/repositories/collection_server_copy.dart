@@ -54,8 +54,8 @@ class CollectionServerCopy {
   /// Never throws: a value a newer build wrote, such as an entry with a
   /// medium this build doesn't know, reads as none, as does a corrupt one.
   /// The caller then falls back as for a row with no copy recorded. A copy
-  /// whose condition this build doesn't know still decodes, with no
-  /// condition, as the model reads one anywhere.
+  /// whose condition, removal reason or date this build can't read still
+  /// decodes, without that value, as the model reads one anywhere.
   ///
   /// Every value is built inside the `try`, casts included, so an error
   /// thrown by the generated code is caught here too, `Error`s included.
