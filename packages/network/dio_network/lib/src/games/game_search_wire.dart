@@ -210,8 +210,7 @@ Map<String, Object> _rangeFields(String prefix, GameSearchRange range) => {
 /// with no choice sends what it always has (#634).
 ///
 /// `includeLocal` is sent as false when this server is left out, and
-/// `includeExternal` as false when no DataGateway is asked, so a server older
-/// than the choice still reads a search that asks one source. The ids of
+/// `includeExternal` as false when no DataGateway is asked. The ids of
 /// DataGateways named are sorted, and sent only when they name some.
 ///
 /// Shared by the REST search, which stringifies and comma-joins these into
