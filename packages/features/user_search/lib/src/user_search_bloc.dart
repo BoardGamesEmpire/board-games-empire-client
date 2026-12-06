@@ -53,7 +53,7 @@ class UserSearchBloc extends Bloc<UserSearchEvent, UserSearchState> {
 
     try {
       final page = await _remote.searchUsers(query);
-      emit(UserSearchResults(page.items));
+      emit(UserSearchResults(page.items, total: page.meta.total));
     } on Object catch (error, stackTrace) {
       _logger.warn('User search failed', error: error, stackTrace: stackTrace);
       emit(const UserSearchFailed());
