@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:data_gateway/src/access/data_gateway_names.dart';
+import 'package:data_gateway/src/access/data_gateway_directory.dart';
 import 'package:data_gateway/src/access/read_allowed_since.dart';
 import 'package:data_gateway/src/bloc/data_gateway_list_event.dart';
 import 'package:data_gateway/src/bloc/data_gateway_list_state.dart';

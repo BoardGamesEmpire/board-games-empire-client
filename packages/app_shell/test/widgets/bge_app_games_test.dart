@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_catalog/game_catalog.dart';
 import 'package:game_collection/game_collection.dart';
+import 'package:game_filters/game_filters.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hydrated_bloc/hydrated_bloc.dart';
 import 'package:interfaces/repositories.dart';
@@ -426,6 +427,7 @@ const _oneDataGateway = PaginatedResult<DataGateway>(
       connectionPort: 50051,
       enabled: true,
       authType: DataGatewayAuthType.none,
+      capabilities: [DataGatewayCapabilities.search],
     ),
   ],
   meta: PaginationMeta(
@@ -830,6 +832,46 @@ void main() {
     await searchFor(tester, 'catan');
 
     expect(find.textContaining('BoardGameGeek'), findsOneWidget);
+  });
+
+  Future<void> openFilters(WidgetTester tester) async {
+    await tester.tap(find.byKey(GameFilterKeys.button));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a user who may read DataGateways gets named sources in the '
+      'sheet (#634)', (tester) async {
+    access.current = _mayRead;
+    await pumpHome(tester);
+    await openGames(tester);
+    await tester.tap(find.byKey(GameBrowseScreen.searchKey));
+    await tester.pumpAndSettle();
+    await openFilters(tester);
+
+    expect(find.byKey(GameFilterKeys.sourceThisServer), findsOneWidget);
+    expect(
+      find.byKey(GameFilterKeys.sourceDataGateway('dg_bgg')),
+      findsOneWidget,
+    );
+    expect(find.byKey(GameFilterKeys.sourceDataGateways), findsNothing);
+  });
+
+  testWidgets('an ordinary user gets This server and DataGateways (#634)', (
+    tester,
+  ) async {
+    await pumpHome(tester);
+    await openGames(tester);
+    await tester.tap(find.byKey(GameBrowseScreen.searchKey));
+    await tester.pumpAndSettle();
+    await openFilters(tester);
+
+    expect(find.byKey(GameFilterKeys.sourceThisServer), findsOneWidget);
+    expect(find.byKey(GameFilterKeys.sourceDataGateways), findsOneWidget);
+    expect(
+      find.byKey(GameFilterKeys.sourceDataGateway('dg_bgg')),
+      findsNothing,
+    );
+    expect(dataGateways.reads, 0);
   });
 
   testWidgets("the search reads the session's grant (#795)", (tester) async {

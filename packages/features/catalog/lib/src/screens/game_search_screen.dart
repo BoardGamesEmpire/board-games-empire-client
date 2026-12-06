@@ -97,7 +97,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// semantics tree before it could be heard (see [_SearchFooter]). No
 /// still-searching row follows it, in the list or the footer, as no
 /// DataGateway is being searched (#473). A refused search that streams says
-/// its end from the footer too, above the note.
+/// its end from the footer too, above the note. One whose sources left out
+/// this server asked nothing at all, so the note stands alone: no count and
+/// no "no games match", which would say a search ran (#634).
 ///
 /// ## Filters
 ///
@@ -108,6 +110,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// options: the screen holds the search's filter in its bloc, wraps it in a
 /// [CollectionFilter] for them, and searches with the
 /// [CollectionFilter.game] of what they hand back.
+///
+/// The sheet also has a Sources section, and each source chosen shows as a
+/// chip beside the filters and counts on the button (#634): This server, the
+/// DataGateways, or each DataGateway by name where [dataGateways] reads
+/// them. A choice searches again over just what is chosen, and none chosen
+/// asks every source.
 ///
 /// ## Picking several games to import
 ///
@@ -152,7 +160,7 @@ class GameSearchScreen extends StatelessWidget {
     required this.remote,
     this.streamSource,
     this.cache,
-    this.sourceNames,
+    this.dataGateways,
     this.gone,
     this.onOpen,
     this.onGone,
@@ -289,9 +297,11 @@ class GameSearchScreen extends StatelessWidget {
   /// reached. Null where there is none.
   final GameRepository? cache;
 
-  /// Reads each DataGateway's name, by id. Null where the user may not read
-  /// DataGateways; every DataGateway result then goes unnamed.
-  final Future<Map<String, String>> Function()? sourceNames;
+  /// Reads the DataGateways: each one's name, by id, and which of them a
+  /// search may ask by name (#634). Null where the user may not read
+  /// DataGateways; every DataGateway result then goes unnamed, and the
+  /// Sources section offers the DataGateways as one choice.
+  final Future<DataGatewayDirectory> Function()? dataGateways;
 
   /// Each game found gone, wherever it was opened, as it is found: it is
   /// taken down from the results. Null hears of none.
@@ -335,7 +345,7 @@ class GameSearchScreen extends StatelessWidget {
           remote: remote,
           cache: cache,
           stream: _openChannel(),
-          dataGateways: _dataGateways(),
+          dataGateways: dataGateways,
           gone: gone,
           grant: grant,
         ),
@@ -389,14 +399,6 @@ class GameSearchScreen extends StatelessWidget {
     } on StateError {
       return null;
     }
-  }
-
-  /// [sourceNames] as the bloc reads the DataGateways: their names, with
-  /// none to search by name (#634).
-  Future<DataGatewayDirectory> Function()? _dataGateways() {
-    final names = sourceNames;
-    if (names == null) return null;
-    return () async => (names: await names(), searchable: const <String>[]);
   }
 }
 
@@ -601,7 +603,14 @@ class _GameSearchPageState extends State<_GameSearchPage> {
   static void _filterChanged(GameSearchBloc bloc, CollectionFilter filter) =>
       bloc.add(GameSearchFilterChanged(filter.game));
 
-  /// Opens the filter sheet on the filter as the bloc holds it.
+  /// Searches the sources the sheet or a chip hands back (#634).
+  static void _sourcesChanged(GameSearchBloc bloc, GameSearchSources sources) =>
+      bloc.add(GameSearchSourcesChanged(sources));
+
+  /// Opens the filter sheet on the filter and sources as the bloc holds
+  /// them. The DataGateways it offers by name are those the bloc has read by
+  /// now, so a sheet opened before that read lands offers them as one choice
+  /// (#634).
   static Future<void> _openFilters(BuildContext context) {
     // The sheet's route sits above the screen's provider, so the bloc is
     // held here. A field closing with the sheet commits too, after the
@@ -614,6 +623,17 @@ class _GameSearchPageState extends State<_GameSearchPage> {
         if (bloc.isClosed) return;
         _filterChanged(bloc, filter);
       },
+      sources: GameFilterSources(
+        initial: bloc.state.sources,
+        dataGateways: [
+          for (final source in bloc.searchableSources)
+            (id: source.id, name: source.name ?? source.id),
+        ],
+        onChanged: (sources) {
+          if (bloc.isClosed) return;
+          _sourcesChanged(bloc, sources);
+        },
+      ),
     );
   }
 
@@ -743,6 +763,7 @@ class _GameSearchPageState extends State<_GameSearchPage> {
                               focusNode: _filtersFocus,
                               count: gameFiltersInUseCount(
                                 CollectionFilter(game: state.filter),
+                                sources: state.sources,
                               ),
                               onPressed: () => _openFilters(context),
                             ),
@@ -774,6 +795,10 @@ class _GameSearchPageState extends State<_GameSearchPage> {
               filter: CollectionFilter(game: state.filter),
               onChanged: (filter) =>
                   _filterChanged(context.read<GameSearchBloc>(), filter),
+              sources: state.sources,
+              sourceNames: context.read<GameSearchBloc>().sourceNames,
+              onSourcesChanged: (sources) =>
+                  _sourcesChanged(context.read<GameSearchBloc>(), sources),
               onEmptied: _filtersFocus.requestFocus,
             ),
           ),
@@ -838,12 +863,17 @@ class _GameSearchPageState extends State<_GameSearchPage> {
           ),
         ),
       ],
-      GameSearchFailed() => [
+      final GameSearchFailed failed => [
         BgeStateSliver(
           child: CatalogErrorState(
             key: GameSearchScreen.errorKey,
             title: l10n.catalogSearchFailedTitle,
-            body: l10n.catalogSearchFailedBody,
+            // A failed search falls back to this device's copy of this
+            // server's games. One that left them out had none to fall back
+            // to, whatever it failed with, so it says how to get it (#634).
+            body: failed.sources.includesServer
+                ? l10n.catalogSearchFailedBody
+                : l10n.catalogSearchFailedBodyServerLeftOut,
             onRetry: retry,
           ),
         ),
@@ -895,7 +925,12 @@ class _GameSearchPageState extends State<_GameSearchPage> {
         // arriving the count would only change, and until a row has arrived
         // it waits, as "No results" would say the opposite of what is
         // happening.
-        if (!ready.searching || ready.resultCount > 0)
+        //
+        // Nor for a refused search that left out this server: it asked no
+        // source, so no count or "no games match" is true of it. Its
+        // refusal, below and in the footer, says why (#634).
+        if (!_searchedNothing(ready) &&
+            (!ready.searching || ready.resultCount > 0))
           SliverToBoxAdapter(
             child: Semantics(
               liveRegion: !ready.streamed,
@@ -908,7 +943,9 @@ class _GameSearchPageState extends State<_GameSearchPage> {
           ),
         // Nothing found yet is not an answer while the data sources are
         // still searching (#473).
-        if (ready.resultCount == 0 && !ready.searching)
+        if (ready.resultCount == 0 &&
+            !ready.searching &&
+            !_searchedNothing(ready))
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.only(top: tokens.spaceMd),
@@ -1017,6 +1054,13 @@ class _GameSearchPageState extends State<_GameSearchPage> {
       ],
     };
   }
+
+  /// Whether [ready] is a refused search that left out this server (#634):
+  /// it asked no source at all, so it found nothing because nothing was
+  /// searched. Its sources are still the user's, shown as chips and changed
+  /// from Filters: it is never widened to this server.
+  static bool _searchedNothing(GameSearchReady ready) =>
+      ready.dataGatewaysRefused && !ready.sources.includesServer;
 
   /// A game this server holds, which opens its quick look.
   ///
