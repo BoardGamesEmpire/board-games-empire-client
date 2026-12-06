@@ -466,7 +466,9 @@ class _BgeAppState extends State<BgeApp> {
   DeepLinkConsumer? _deepLinkConsumer;
 
   /// The server [_AuthScope]'s mounted bloc is signed in on, or null (#985).
-  /// [_deepLinkConsumer] reads it after a server switch.
+  /// [_deepLinkConsumer] reads it after a server switch. Null from a switch
+  /// away until that server's session is open again (#1021), so a link
+  /// switching back waits for the session its page reads.
   ///
   /// A plain field: nothing rebuilds on it, and it must not, because the
   /// scope clears it from the bloc provider's `create`, which runs during
@@ -4628,8 +4630,10 @@ class _AuthScope extends StatefulWidget {
 
   /// Told the server the mounted bloc is signed in on, just before
   /// [onAuthenticated], and null when that bloc is replaced, signs out, or
-  /// goes with no server left active (#985). Called during build, so the
-  /// receiver must not rebuild on it.
+  /// goes with no server left active (#985). Null too when a switch leaves
+  /// its server, which ends the session there, until a way back opens it
+  /// again (#1021). Called during build, and on the active-server stream's
+  /// event, so the receiver must not rebuild on it.
   final ValueChanged<String?> onSignedInServer;
 
   /// Device-global connectivity from the root container (#98); null on
@@ -4705,9 +4709,41 @@ class _AuthScopeState extends State<_AuthScope> {
   /// Two switches can land before a frame builds: away, and back. The
   /// provider is keyed by server and builds once, for the server it started
   /// on, so that server's bloc stays and no sign-in outcome is coming to
-  /// take home off the splash. Home's session is put back instead. Cleared
-  /// once another bloc is created, after which every outcome is a new one.
+  /// take home off the splash. Nor is the session still open: the switch
+  /// away backgrounded its server, which ends the user session there, and
+  /// making the server active again doesn't open it (#1021). So the way
+  /// back opens it again, as a sign-in does, and home comes back once it
+  /// is live ([_onActiveServer]).
+  ///
+  /// Kept while it opens, and cleared once it is live
+  /// ([_handleAuthenticated]). A switch away again before then ends what
+  /// the opening opens, and home, still behind the splash, has no session
+  /// of its own to leave, so this is what the next way back opens. An
+  /// opening that fails signs the bloc out, so the record it leaves opens
+  /// nothing ([_reopenLeftSession]). Cleared too once another bloc is
+  /// created, or none is mounted, after which every outcome is a new one.
+  ///
+  /// Not only home's session: one the listener is still opening when the
+  /// switch lands ends with it too ([_sessionOnMountedServer]).
   _HomeSession? _leftSession;
+
+  /// Whether [_leftSession] is being opened again, so the stream's repeat of
+  /// the way back starts no second opening (#1021). Ended by a switch away,
+  /// which ends that opening with its server, or by the opening landing to
+  /// a session that switch ended ([_recordEndedOpening]), and cleared with
+  /// [_leftSession].
+  bool _reopening = false;
+
+  /// The bloc the keyed provider created last, while it is mounted (#1021).
+  ///
+  /// What [_leftSession] is opened again under. The listener reads its bloc
+  /// from its own context, below the provider, but the way back is seen on
+  /// the active-server stream, up here, with no context that reaches it.
+  /// Null while no server is active and no bloc is mounted.
+  AuthBloc? _mountedBloc;
+
+  /// The server [_mountedBloc] signs in on.
+  String? _mountedServerId;
 
   StreamSubscription<ActiveServer?>? _activeSubscription;
 
@@ -4751,30 +4787,171 @@ class _AuthScopeState extends State<_AuthScope> {
   /// with no session to read. [_handleAuthenticated] brings home back, for
   /// the new session.
   ///
+  /// Back on the server it left before a frame built, the bloc there is
+  /// still the one mounted, and no sign-in outcome is coming. Its session is
+  /// opened again instead, not put back: the switch away ended it (#1021,
+  /// [_leftSession]).
+  ///
+  /// The stream re-reads the active server as it delivers, so a round trip
+  /// whose two switches both commit before the first delivery arrives as
+  /// this server twice, with no other in between. Home's session is checked
+  /// against its scope then, and opened again if the round trip ended it.
+  ///
   /// Runs on the stream's event, never during build: home rebuilds on the
   /// notifier.
   void _onActiveServer(ActiveServer? active) {
     // With no server active at all, home stays as it was.
     if (active == null) return;
-    final session = widget.homeSession.value;
     final left = _leftSession;
-    if (left != null && left.serverId == active.serverId) {
-      // Back before a frame built: see [_leftSession].
-      _leftSession = null;
-      widget.homeSession.value = left;
+    if (left != null) {
+      if (left.serverId != active.serverId) {
+        // Away again: the opening ends with its server, so the next way
+        // back opens it again.
+        _reopening = false;
+      } else if (!_reopening) {
+        _reopenLeftSession(active, left);
+      }
       return;
     }
-    // No session to leave, or still on its server. The stream replays the
-    // active server to each listener, and may repeat it.
-    if (session.serverId == null || session.serverId == active.serverId) {
-      return;
-    }
+    final session = _sessionOnMountedServer();
+    // No session to leave.
+    if (session == null) return;
+    final returned = session.serverId == active.serverId;
+    // Still on its server: the stream replays the active server to each
+    // listener, and may repeat it. Unless a round trip ended it unseen.
+    if (returned && !_homeSessionEnded(active)) return;
     _leftSession = session;
+    // That session is over, so no server has one a link can land on until
+    // it is open again (#1021). Otherwise a link that switches back lands
+    // at once, and its page builds before the session it reads.
+    widget.onSignedInServer(null);
     widget.homeSession.value = (serverId: null, userId: null, switching: true);
     // A pop-up over home reads through the session that just ended, and
     // home's page stays, so nothing else takes it down: a deep link's
     // switch navigates nowhere until it lands.
     _closePopUps(context);
+    if (returned) _reopenLeftSession(active, session);
+  }
+
+  /// The session a switch away from the mounted bloc's server ends (#1021):
+  /// home's once it is live, or else the one the listener is still opening
+  /// there, as a sign-in or an in-place user switch does. Backgrounding the
+  /// server ends that opening too, and the listener sees no new outcome to
+  /// open it again, so the way back must.
+  ///
+  /// Home's while it has a server and no user, as an in-place switch leaves
+  /// it, if nothing is opening there. Null with neither.
+  _HomeSession? _sessionOnMountedServer() {
+    final home = widget.homeSession.value;
+    if (home.userId != null) return home;
+    final opening = _openSession;
+    final bloc = _mountedBloc;
+    if (opening != null &&
+        bloc != null &&
+        opening.serverId == _mountedServerId &&
+        _stillAuthenticatedAs(bloc, opening.userId)) {
+      return (
+        serverId: opening.serverId,
+        userId: opening.userId,
+        switching: false,
+      );
+    }
+    return home.serverId == null ? null : home;
+  }
+
+  /// Whether home's live session on [active] has ended under it while its
+  /// bloc still reports that user, as backgrounding the server ends it.
+  /// Only a switch away does that with no transition for the listener.
+  bool _homeSessionEnded(ActiveServer active) {
+    final userId = widget.homeSession.value.userId;
+    final bloc = _mountedBloc;
+    if (userId == null || bloc == null) return false;
+    if (!_hasUserSessionScope(active)) return false;
+    if (!_stillAuthenticatedAs(bloc, userId)) return false;
+    try {
+      return active.container.get<UserSessionScope>().activeUserId != userId;
+    } on Object catch (error, stackTrace) {
+      // A scope that won't resolve fails the opening too; leave home to
+      // what already governs it.
+      _log.warn(
+        "The user-session scope didn't resolve; home keeps its session",
+        error: error,
+        stackTrace: stackTrace,
+        context: {'serverId': active.serverId},
+      );
+      return false;
+    }
+  }
+
+  /// Opens [left]'s user session again on [active], the server a switch
+  /// left and came straight back to before a frame built (#1021).
+  ///
+  /// Through [_handleAuthenticated], the way a sign-in opens one, so it
+  /// lands the way one does. Home stays behind the splash until the
+  /// session is live, and is rebuilt for it then. An activation that fails
+  /// ends the session, and the sign-in screen shows. The epoch is bumped
+  /// first, so a handler still in flight from before the switch is a
+  /// superseded one.
+  ///
+  /// One opening at a time ([_reopening]): the stream's repeat of the way
+  /// back starts no other. A switch away ends it, and the next way back
+  /// starts another.
+  ///
+  /// Only while the mounted bloc still reports [left]'s user. Otherwise
+  /// auth moved while the app was away: a sign-out, a session the server
+  /// ended, another user's session. The bloc's transition is the
+  /// listener's, and the listener owns what follows. A session opened here
+  /// would be one for a user auth no longer reports, left open under the
+  /// sign-in screen.
+  void _reopenLeftSession(ActiveServer active, _HomeSession left) {
+    final userId = left.userId;
+    final bloc = _mountedBloc;
+    if (userId == null || bloc == null) return;
+    if (!_stillAuthenticatedAs(bloc, userId)) return;
+    _reopening = true;
+    final epoch = ++_authEpoch;
+    unawaited(_handleAuthenticated(active, bloc, userId, epoch));
+  }
+
+  /// Records an opening that a switch away from [active] ended as a left
+  /// session, once the opening lands to find its session gone (#1021).
+  ///
+  /// Backgrounding a server waits for the opening there, then ends the
+  /// session it opened, and only then does the switch land. So the opening
+  /// lands first, while its server still reads as active. The stream can
+  /// deliver the round trip that follows as this server alone, which
+  /// [_onActiveServer] would otherwise take for a repeat: of a reopen still
+  /// going, or of home's server while a sign-in or an in-place user switch
+  /// opens there. Home would then wait behind the splash for good.
+  ///
+  /// Recorded as [_onActiveServer] records a session a switch ends, so the
+  /// way back opens it again, whichever way it is delivered. Not opened
+  /// here: its server is still being left.
+  ///
+  /// Only while this opening is still the newest, under the bloc still
+  /// mounted and still signed in as [userId], and only if the scope was
+  /// torn down rather than taken by another user. A sign-out, another
+  /// user's session or a new server is the listener's to act on.
+  void _recordEndedOpening(
+    ActiveServer active,
+    AuthBloc authBloc,
+    String userId,
+    int epoch,
+    UserSessionScope? sessionScope,
+  ) {
+    if (!mounted || _authEpoch != epoch) return;
+    if (!identical(authBloc, _mountedBloc)) return;
+    if (_mountedServerId != active.serverId) return;
+    if (!_stillAuthenticatedAs(authBloc, userId)) return;
+    if (sessionScope == null || sessionScope.activeUserId != null) return;
+    _leftSession = (
+      serverId: active.serverId,
+      userId: userId,
+      switching: false,
+    );
+    _reopening = false;
+    widget.onSignedInServer(null);
+    widget.homeSession.value = (serverId: null, userId: null, switching: true);
   }
 
   @override
@@ -4791,6 +4968,13 @@ class _AuthScopeState extends State<_AuthScope> {
           // The last active server went and none replaced it: no bloc is
           // mounted to be signed in, and the one that was is gone (#985).
           widget.onSignedInServer(null);
+          // Nor can a session a switch ended be opened again under it
+          // (#1021). Its close is still settling, so it would go on
+          // answering as signed in (see [_serverStillActive]).
+          _mountedBloc = null;
+          _mountedServerId = null;
+          _leftSession = null;
+          _reopening = false;
           return widget.child;
         }
 
@@ -4812,7 +4996,9 @@ class _AuthScopeState extends State<_AuthScope> {
             // And whatever session a switch ended can't come back under
             // it (#134).
             _leftSession = null;
-            return AuthBloc(
+            _reopening = false;
+            _mountedServerId = active.serverId;
+            return _mountedBloc = AuthBloc(
               // Required, so unguarded: every active server has one, and
               // both compositions register it unconditionally (native
               // through its network scope installer, web in
@@ -5127,6 +5313,7 @@ class _AuthScopeState extends State<_AuthScope> {
           'authBlocClosed': authBloc.isClosed,
         },
       );
+      _recordEndedOpening(active, authBloc, userId, epoch, sessionScope);
       return;
     }
     // Ahead of the gate callback, so a home it routes to is built for this
@@ -5138,6 +5325,7 @@ class _AuthScopeState extends State<_AuthScope> {
     // anyway.
     if (mounted) {
       _leftSession = null;
+      _reopening = false;
       widget.homeSession.value = (
         serverId: active.serverId,
         userId: userId,

@@ -19,6 +19,7 @@ import 'package:server_onboarding/server_onboarding.dart';
 
 import '../support/active_server_fakes.dart';
 import '../support/fake_platform_bootstrap.dart';
+import '../support/fake_user_session_scope.dart';
 
 /// Maps a link's `bgeServerId` to this device's registration of it.
 class _FakeLookup implements KnownServerLookup {
@@ -100,6 +101,19 @@ class _OnlineConnectivity implements ConnectivityService {
 
 class _MockServerContext extends Mock implements ServerContext {}
 
+/// A user session whose opening waits on [hold] while one is set, as a real
+/// one waits on its installers.
+class _HeldUserSessionScope extends FakeUserSessionScope {
+  Future<void>? hold;
+
+  @override
+  Future<void> activate(String userId) async {
+    final hold = this.hold;
+    if (hold != null) await hold;
+    await super.activate(userId);
+  }
+}
+
 // `BgeApp` drains the held deep link (#82): when one arrives, and when the
 // shell signals authenticated, which is also how bootstrap enters Ready.
 void main() {
@@ -164,22 +178,34 @@ void main() {
   /// makes the switched-to server active. Disconnecting the active server
   /// leaves none active, as the orchestrator does with no other server
   /// connected to promote.
+  ///
+  /// [firstSession] is `bge-1`'s user session where a test watches it. A
+  /// switch away from `bge-1` ends it first, as backgrounding the server
+  /// does.
   ({AppBootstrapCubit cubit, _MockServerOrchestrator orchestrator})
   buildTwoServerCubit(
     FakeAuthRepository secondRepo, {
     FakeAuthRepository? firstRepo,
+    UserSessionScope? firstSession,
   }) {
     final first = buildActiveServer(
       firstRepo ?? FakeAuthRepository(initialSession: testAuthResponse()),
+      userSessionScope: firstSession,
     );
     final second = buildActiveServer(secondRepo, serverId: 'server-uuid-2');
     final servers = {first.serverId: first, second.serverId: second};
     final scope = _SwitchableActiveServerScope(first);
     addTearDown(scope.close);
     String? activeId = first.serverId;
-    void makeActive(Invocation invocation) {
-      activeId = invocation.positionalArguments.single as String;
-      scope.switchTo(servers[activeId]!);
+    Future<void> makeActive(Invocation invocation) async {
+      final target = invocation.positionalArguments.single as String;
+      if (firstSession != null &&
+          activeId == first.serverId &&
+          target != first.serverId) {
+        await firstSession.deactivate();
+      }
+      activeId = target;
+      scope.switchTo(servers[target]!);
     }
 
     final orchestrator = _MockServerOrchestrator();
@@ -192,10 +218,10 @@ void main() {
         any(),
         makeActive: any(named: 'makeActive'),
       ),
-    ).thenAnswer((invocation) async => makeActive(invocation));
+    ).thenAnswer(makeActive);
     when(
       () => orchestrator.switchActiveServer(any()),
-    ).thenAnswer((invocation) async => makeActive(invocation));
+    ).thenAnswer(makeActive);
     when(() => orchestrator.disconnectServer(any())).thenAnswer((
       invocation,
     ) async {
@@ -501,6 +527,56 @@ void main() {
     expect(holder.peek, isNull);
   });
 
+  // #1021: the switch to B ended A's user session, as backgrounding A does,
+  // and A's bloc, still mounted, has no sign-in outcome coming to open it
+  // again. The shell opens it on the way back, and the link waits for that
+  // as it would for a sign-in: its page reads the session's services.
+  testWidgets("an A → B → A link round trip opens A's session again "
+      '(#1021)', (tester) async {
+    const firstServerLink = ServerDeepLink(
+      serverId: 'bge-1',
+      location: '/server/bge-1/event/ev-2',
+    );
+    final userId = testAuthResponse().user.id;
+    final firstSession = _HeldUserSessionScope();
+    final holder = buildHolder();
+    final (:cubit, :orchestrator) = buildTwoServerCubit(
+      FakeAuthRepository(initialSession: testAuthResponse()),
+      firstSession: firstSession,
+    );
+    await pumpApp(tester, cubit, holder: holder);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(firstSession.activeUserId, userId);
+    final opened = Completer<void>();
+    firstSession.hold = opened.future;
+
+    holder.set(secondServerLink);
+    // As in the test above: the switch to B runs to completion and no
+    // frame builds.
+    await tester.idle();
+    verify(
+      () => orchestrator.connectServer('server-uuid-2', makeActive: true),
+    ).called(1);
+    expect(firstSession.activeUserId, isNull);
+    holder.set(firstServerLink);
+    // Not pumpAndSettle: until A's session is open, home waits on the
+    // splash, which never settles.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    verify(() => orchestrator.switchActiveServer('server-uuid-1')).called(1);
+    expect(firstSession.activeUserId, isNull);
+    expect(location(tester), isNot('/events/ev-2'));
+    expect(holder.peek, firstServerLink);
+
+    opened.complete();
+    await tester.pumpAndSettle();
+
+    expect(location(tester), '/events/ev-2');
+    expect(holder.peek, isNull);
+    expect(firstSession.activeUserId, userId);
+  });
+
   // #985: once the scope has rebuilt for another server, switching back
   // mounts a fresh bloc for the first, whose sign-in outcome is unknown
   // again, so the link must wait for it rather than trust the old session.
@@ -557,6 +633,59 @@ void main() {
 
     secondCheck.complete();
     await tester.pumpAndSettle();
+  });
+
+  // #1021: the switch to B ended A's session, and a frame built with no
+  // server active took A's bloc down before the way back. The session isn't
+  // opened again under the bloc that went: the link waits for the fresh
+  // one's sign-in, as it would with no switch to B.
+  testWidgets('a link for a server switched away from, with none active '
+      'before the way back, waits for its sign-in again (#1021)', (
+    tester,
+  ) async {
+    const firstServerLink = ServerDeepLink(
+      serverId: 'bge-1',
+      location: '/server/bge-1/event/ev-2',
+    );
+    final userId = testAuthResponse().user.id;
+    final firstRepo = _HeldSessionCheckAuthRepository(
+      initialSession: testAuthResponse(),
+    );
+    final firstSession = FakeUserSessionScope();
+    final holder = buildHolder();
+    final (:cubit, :orchestrator) = buildTwoServerCubit(
+      FakeAuthRepository(initialSession: testAuthResponse()),
+      firstRepo: firstRepo,
+      firstSession: firstSession,
+    );
+    await pumpApp(tester, cubit, holder: holder);
+    expect(find.byType(HomeScreen), findsOneWidget);
+
+    // Away to B, which goes again with no other server to promote, all
+    // before a frame. The frame that follows builds no server's bloc.
+    await orchestrator.connectServer('server-uuid-2', makeActive: true);
+    await orchestrator.disconnectServer('server-uuid-2');
+    await tester.pump();
+    expect(cubit.orchestrator!.activeServerId, isNull);
+    expect(firstSession.activeUserId, isNull);
+
+    // Back to A for a link: its bloc is built afresh, its check held.
+    final firstCheck = Completer<void>();
+    firstRepo.sessionCheckGate = firstCheck;
+    holder.set(firstServerLink);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    verify(() => orchestrator.switchActiveServer('server-uuid-1')).called(1);
+    expect(holder.peek, firstServerLink);
+    expect(firstSession.activeUserId, isNull);
+
+    firstCheck.complete();
+    await tester.pumpAndSettle();
+
+    expect(location(tester), '/events/ev-2');
+    expect(holder.peek, isNull);
+    expect(firstSession.activeUserId, userId);
   });
 
   // #985: with no server active, the auth scope holds no bloc, so the one

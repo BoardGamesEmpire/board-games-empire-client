@@ -37,10 +37,13 @@ import 'package:observability/observability.dart';
 /// instead, and its sign-in drains later (#82). Links for other servers are
 /// acted on at once, so the newest link still wins, except the link handed
 /// back after an add: it waits for the added server's sign-in even when
-/// that server isn't the link's (#971). There is no wait
-/// when the switch lands back on the server the auth scope is still signed
-/// in on, before the scope rebuilt for another: its bloc never left, so no
-/// outcome would come, and the link lands at once (#985).
+/// that server isn't the link's (#971). There is no wait when the
+/// switched-to server's session went live while the switch ran: its outcome
+/// has drained already, so the link lands at once (#985). That is a server
+/// switched straight back to, before the auth scope rebuilt for another,
+/// whose session the shell opened again as the switch committed. Until it
+/// is open again the shell reports no session there, so the link waits
+/// for it as for any outcome (#1021).
 ///
 /// A switch happens once per link delivery. If a later pass finds that
 /// link's server no longer active, the app has moved elsewhere since the
@@ -90,9 +93,10 @@ class DeepLinkConsumer {
   /// waited, or after [dispose].
   final void Function(DeepLinkFailure failure)? _onFailure;
 
-  /// Whether the auth scope's mounted bloc is signed in on the server with
-  /// this local id (#985). Asked only after a switch, which web never makes,
-  /// so web passes none and it answers false.
+  /// Whether the auth scope's mounted bloc has a live session on the server
+  /// with this local id (#985): false from a switch away from that server
+  /// until its session is open again (#1021). Asked only after a switch,
+  /// which web never makes, so web passes none and it answers false.
   final bool Function(String localId) _isSignedInOn;
   final BgeLogger _logger;
 
@@ -126,10 +130,10 @@ class DeepLinkConsumer {
   /// link when its server isn't the one added: its unknown-server screen
   /// would leave that server's sign-in (#971). Links for other servers, and
   /// any other link for a server not added here, still act at once. A
-  /// switch back to the server the scope is still signed in on never sets
-  /// it (#985), so after a round trip it can name a server the app has
-  /// since left; it holds links only for the active server, and the next
-  /// outcome clears it.
+  /// switch to a server whose session went live while it ran never sets it
+  /// (#985, #1021). It can name a server the app has since left, after a
+  /// switch made elsewhere; it holds links only for the active server, and
+  /// the next outcome clears it.
   String? _awaitingSignInOn;
 
   /// Whether the sign-in outcome of a server switched to, or of one added
@@ -369,12 +373,14 @@ class DeepLinkConsumer {
       );
       return;
     }
-    // Switched back to the server the auth scope is still signed in on,
-    // before the scope rebuilt for the one in between: its bloc stays
-    // mounted, so no sign-in outcome is coming, and a wait set here would
-    // hold every later link for that server (#985). If this link is no
-    // longer the one to act on, the newer link's arrival has already queued
-    // a pass of its own, and a Ready regained drains.
+    // The session on the server switched to went live while the switch ran:
+    // switched straight back to, before the auth scope rebuilt for the one
+    // in between, its session was opened again as the switch committed
+    // (#1021). Its authenticated signal has drained already, so a wait set
+    // here would outlast it and hold every later link for that server
+    // (#985). If this link is no longer the one to act on, the newer link's
+    // arrival has already queued a pass of its own, and a Ready regained
+    // drains.
     if (_isSignedInOn(localId)) {
       if (!_stillCurrent(link)) return;
       _switchRequestedFor = null;
@@ -387,7 +393,10 @@ class DeepLinkConsumer {
     // the wait. The new server's own signal can't arrive inside the switch:
     // the orchestrator commits the new active server and completes with no
     // I/O in between, and that signal needs a later frame (the auth scope
-    // rebuild) and a session check.
+    // rebuild) and a session check. A server switched straight back to is
+    // the one exception, its session opened again as the switch commits
+    // (#1021), and the check above catches the signal if it came first. If
+    // it comes after, it clears this wait as any outcome does.
     _awaitingSignInOn = localId;
   }
 
