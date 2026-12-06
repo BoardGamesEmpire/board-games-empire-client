@@ -1,0 +1,7 @@
+{
+  "@@locale": "en",
+  "friendsTitle": "Friends",
+  "@friendsTitle": {
+    "description": "Title of the page that lists the signed-in user's friends on this server, with the friend requests they've received and the ones they've sent, and the label of the navigation menu's entry that opens it."
+  }
+}

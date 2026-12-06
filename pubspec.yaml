@@ -115,6 +115,7 @@ workspace:
   - packages/features/data_gateway
   - packages/features/events
   - packages/features/feedback
+  - packages/features/friends
   - packages/features/game_filters
   - packages/features/household
   - packages/features/invites
