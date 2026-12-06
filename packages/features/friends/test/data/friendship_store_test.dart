@@ -366,6 +366,23 @@ void main() {
       });
     }
 
+    // The row the list still holds is the one the action was refused over:
+    // it says nothing of how things stand now.
+    test('a 409 whose re-read fails returns no row', () async {
+      final sent = friendship('f_1', addressee: 'u_2');
+      await loaded([sent]);
+      remote
+        ..onWithdraw = ((_) async => throw refused(409))
+        ..onFetchFriendships = ((_, _) async => throw transient());
+
+      expect(
+        await store.withdraw('f_1'),
+        const FriendActionRefused(FriendRefusal.changed),
+      );
+      expect(remote.calls, ['withdraw(f_1)', _read]);
+      expect(store.current, FriendshipSnapshot(rows: [sent], failed: true));
+    });
+
     test('a 400 while a read is out re-reads after the refusal', () async {
       await loaded([]);
       final stale = Completer<PaginatedResult<Friendship>>();

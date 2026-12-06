@@ -69,6 +69,8 @@ final class FriendshipSnapshot {
 ///
 /// - 400 or 409: the friendship isn't where the screen thought. The list is
 ///   read again, and [FriendActionRefused.now] is the pair's row as it is.
+///   If that read fails, `now` is null: the row the list still holds is the
+///   one the server refused, and says nothing of how it stands.
 /// - 403 on [send]: they aren't taking friend requests. Nothing is read
 ///   again.
 /// - 403 on any other action: the row moved under the screen, as when the
@@ -103,7 +105,7 @@ final class FriendshipSnapshot {
 /// page boundary. Either way the read is torn, and landing it
 /// would drop a row: *Add friend* offered to a friend. So a repeated row, or
 /// a total that changes between pages, throws the read away and reads again
-/// from page 1. Three torn reads in a row are a failed read.
+/// from page 1. Three torn passes in one read are a failed read.
 ///
 /// ## Disposal
 ///
@@ -117,7 +119,7 @@ class FriendshipStore {
     BgeLogger? logger,
   }) : _logger = logger ?? BgeLogger('bge.friends.store');
 
-  /// How many torn reads in a row a refresh makes before it gives up.
+  /// How many torn passes one read makes before it gives up.
   static const int _tornReadTries = 3;
 
   /// The signed-in user whose friendships these are.
@@ -379,9 +381,12 @@ class FriendshipStore {
       }
 
       await _readAfterAnswer();
+      // A read that failed left the list as it was, so its row is the one
+      // the server refused.
+      final reread = !_current.failed;
       return FriendActionRefused(
         reason,
-        now: reason == FriendRefusal.changed
+        now: reason == FriendRefusal.changed && reread
             ? (other == null ? _withId(friendshipId) : between(other))
             : null,
       );
