@@ -34,15 +34,45 @@ class _MockPartyInviteRemote extends Mock
 class _MockFriendshipRemote extends Mock
     implements FriendshipRemoteDataSource {}
 
+class _MockUserRemote extends Mock implements UserRemoteDataSource {}
+
+const _me = UserSummary(id: 'u1', username: 'me');
+const _ana = UserSummary(
+  id: 'u_ana',
+  username: 'ana',
+  displayName: 'Ana Silva',
+);
+
 /// #1213 through the real composition: the drawer entry and its gate, the
-/// route and its fallback, and the tab the location names.
+/// route and its fallback, and the tab the location names. #1212: Find
+/// people, opened from Friends over the same store.
 void main() {
   late _MockAppBootstrapCubit cubit;
   late _MockFriendshipRemote remote;
   late FriendshipStore store;
+  late _MockUserRemote users;
 
   setUp(() {
     cubit = _MockAppBootstrapCubit();
+    users = _MockUserRemote();
+    when(
+      () => users.searchUsers(
+        any(),
+        page: any(named: 'page'),
+        limit: any(named: 'limit'),
+      ),
+    ).thenAnswer(
+      (_) async => const PaginatedResult(
+        items: [_ana],
+        meta: PaginationMeta(
+          page: 1,
+          limit: UserRemoteDataSource.maxSearchPageSize,
+          total: 1,
+          totalPages: 1,
+          hasMore: false,
+        ),
+      ),
+    );
     remote = _MockFriendshipRemote();
     when(
       () => remote.fetchFriendships(
@@ -76,11 +106,13 @@ void main() {
           as GoRouter;
 
   /// Pumps home in a session with a household repository, both invite
-  /// clients, so the menu shows Invites as a live session's does, and
-  /// the friendship store unless not [withFriends].
+  /// clients, so the menu shows Invites as a live session's does,
+  /// the friendship store unless not [withFriends], and the user search
+  /// unless not [withUsers].
   Future<GoRouter> pumpApp(
     WidgetTester tester, {
     bool withFriends = true,
+    bool withUsers = true,
   }) async {
     final households = _MockHouseholdRepository();
     when(households.watchHouseholds).thenAnswer((_) => Stream.value([]));
@@ -92,6 +124,7 @@ void main() {
       householdInviteRemoteDataSource: invites,
       partyInviteRemoteDataSource: _MockPartyInviteRemote(),
       friendshipStore: withFriends ? store : null,
+      userRemoteDataSource: withUsers ? users : null,
     );
     when(() => cubit.activeServerScope)
         .thenReturn(FakeActiveServerScope(server));
@@ -185,6 +218,16 @@ void main() {
       expectSelected(tester, FriendsTab.sent);
     });
 
+    testWidgets('/friends?tab=incoming opens on Incoming', (tester) async {
+      final router = await pumpApp(tester);
+
+      router.go('/friends?tab=incoming');
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FriendsScreen), findsOneWidget);
+      expectSelected(tester, FriendsTab.incoming);
+    });
+
     testWidgets('a tab the location names wrongly opens on Friends', (
       tester,
     ) async {
@@ -205,8 +248,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(history.locations.last, AppRoutes.friends);
       final entries = history.allLocations.length;
-      // FriendsScreen is stateless; the first state beneath it holds the
-      // screen's cubit.
+      // FriendsScreen is stateless. The first state beneath it is its tab
+      // controller's, which sits under the provider of the screen's cubit:
+      // while that state stays, so do the provider and its cubit.
       final cubitHost = find
           .descendant(
             of: find.byType(FriendsScreen),
@@ -271,6 +315,188 @@ void main() {
       expect(history.locations.last, AppRoutes.notifications);
       expect(history.allLocations, hasLength(entries));
       expect(router.state.uri.toString(), AppRoutes.notifications);
+    });
+  });
+
+  group('Find people (#1212)', () {
+    Finder appBarAction() => find.byKey(FriendsScreen.findPeopleKey);
+
+    /// The empty Friends tab's own way in.
+    Finder emptyAction() => find.descendant(
+      of: find.byKey(FriendsScreen.emptyKey),
+      matching: find.widgetWithText(FilledButton, 'Find people'),
+    );
+
+    testWidgets("the Friends app bar's action opens it", (tester) async {
+      final router = await pumpApp(tester);
+      router.go(AppRoutes.friends);
+      await tester.pumpAndSettle();
+
+      await tester.tap(appBarAction());
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsOneWidget);
+      expect(router.state.uri.toString(), AppRoutes.friendsFind);
+    });
+
+    testWidgets("the empty Friends tab's action opens it", (tester) async {
+      final router = await pumpApp(tester);
+      router.go(AppRoutes.friends);
+      await tester.pumpAndSettle();
+      expect(emptyAction(), findsOneWidget);
+
+      await tester.tap(emptyAction());
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsOneWidget);
+    });
+
+    testWidgets('Back returns to Friends, whose Sent tab shows a request '
+        'sent there with no read by hand', (tester) async {
+      final sent = Friendship(
+        id: 'f_ana',
+        requester: _me,
+        addressee: _ana,
+        status: FriendshipStatus.pending,
+        createdAt: DateTime.utc(2026, 12),
+        updatedAt: DateTime.utc(2026, 12),
+      );
+      when(() => remote.sendRequest(_ana.id)).thenAnswer((_) async => sent);
+      final router = await pumpApp(tester);
+      router.go(AppRoutes.friends);
+      await tester.pumpAndSettle();
+      await tester.tap(appBarAction());
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(FindPeopleScreen.searchFieldKey),
+        'an',
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(FindPeopleScreen.actionKey(FriendVerb.send, _ana.id)),
+      );
+      await tester.pumpAndSettle();
+      verify(() => remote.sendRequest(_ana.id)).called(1);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsNothing);
+      expect(find.byType(FriendsScreen), findsOneWidget);
+      expect(router.state.uri.toString(), AppRoutes.friends);
+
+      await tester.tap(tab(FriendsTab.sent));
+      await tester.pumpAndSettle();
+
+      // The server's list still reads empty: the row is the one the send
+      // put in the store both screens share.
+      expect(find.byKey(FriendsScreen.rowKey(sent.id)), findsOneWidget);
+    });
+
+    testWidgets('the tab the location names survives the push and the pop', (
+      tester,
+    ) async {
+      final history = FakeBrowserHistory.install(tester);
+      final router = await pumpApp(tester);
+      router.go(AppRoutes.friendsOf(tab: 'sent'));
+      await tester.pumpAndSettle();
+      expectSelected(tester, FriendsTab.sent);
+
+      await tester.tap(appBarAction());
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsOneWidget);
+      expect(history.locations.last, AppRoutes.friendsFind);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsNothing);
+      expectSelected(tester, FriendsTab.sent);
+      expect(router.state.uri.toString(), AppRoutes.friendsOf(tab: 'sent'));
+      expect(history.locations.last, AppRoutes.friendsOf(tab: 'sent'));
+    });
+
+    testWidgets('a tab told while it covers Friends leaves it and its '
+        'location', (tester) async {
+      final history = FakeBrowserHistory.install(tester);
+      final router = await pumpApp(tester);
+      router.go(AppRoutes.friends);
+      await tester.pumpAndSettle();
+      final screen = find.byType(FriendsScreen, skipOffstage: false);
+      final context = tester.element(
+        find
+            .descendant(
+              of: screen,
+              matching: find.byType(Scaffold, skipOffstage: false),
+              skipOffstage: false,
+            )
+            .first,
+      );
+      await tester.tap(appBarAction());
+      await tester.pumpAndSettle();
+      final entries = history.allLocations.length;
+
+      tester.widget<FriendsScreen>(screen).onTabChanged!(
+        context,
+        FriendsTab.sent,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsOneWidget);
+      expect(router.state.uri.toString(), AppRoutes.friendsFind);
+      expect(history.locations.last, AppRoutes.friendsFind);
+      expect(history.allLocations, hasLength(entries));
+    });
+
+    testWidgets('/friends/find opens it over Friends, and Back returns to '
+        'Friends', (tester) async {
+      final router = await pumpApp(tester);
+
+      router.go(AppRoutes.friendsFind);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsOneWidget);
+      // Built beneath it, as a child route's parent is.
+      expect(
+        find.byType(FriendsScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(router.state.uri.toString(), AppRoutes.friendsFind);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FindPeopleScreen), findsNothing);
+      expect(find.byType(FriendsScreen), findsOneWidget);
+      expect(router.state.uri.toString(), AppRoutes.friends);
+    });
+
+    testWidgets('without the user search, neither way in shows', (
+      tester,
+    ) async {
+      final router = await pumpApp(tester, withUsers: false);
+      router.go(AppRoutes.friends);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FriendsScreen), findsOneWidget);
+      expect(appBarAction(), findsNothing);
+      expect(find.byKey(FriendsScreen.emptyKey), findsOneWidget);
+      expect(emptyAction(), findsNothing);
+    });
+
+    testWidgets('/friends/find without the user search shows '
+        'NotYetAvailableScreen', (tester) async {
+      final router = await pumpApp(tester, withUsers: false);
+
+      router.go(AppRoutes.friendsFind);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+      expect(find.byType(FindPeopleScreen), findsNothing);
     });
   });
 }

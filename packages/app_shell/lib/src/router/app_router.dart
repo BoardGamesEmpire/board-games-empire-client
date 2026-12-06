@@ -196,6 +196,11 @@ abstract final class AppRoutes {
       ? friends
       : '$friends?$friendsTabParam=${Uri.encodeQueryComponent(tab)}';
 
+  /// Find people on the active server (#1212). A child of [friends], which
+  /// opens it, so Back returns there, on the tab it was on.
+  static const friendsFind = '$friends/$_friendsFindSegment';
+  static const _friendsFindSegment = 'find';
+
   /// The current user's own profile (#547).
   static const profile = '/profile';
 
@@ -833,6 +838,13 @@ typedef FriendsScreenBuilder = Widget? Function(
   String? tab,
 );
 
+/// Builds Find people (#1212) for the [AppRoutes.friendsFind] route.
+/// Supplied by `BgeApp`; returns null when no active server is resolvable
+/// or its container lacks the session's `FriendshipStore` or the
+/// `UserRemoteDataSource` the search reads, in which case the route falls
+/// back to [NotYetAvailableScreen].
+typedef FindPeopleScreenBuilder = Widget? Function(BuildContext context);
+
 /// Builds the current user's own profile (#547) for the [AppRoutes.profile]
 /// route. Supplied by `BgeApp`; returns null when no active server is
 /// resolvable, or its container lacks the `UserProfileRemoteDataSource` or
@@ -1274,6 +1286,7 @@ GoRouter buildAppRouter({
   HouseholdExcludeGamesScreenBuilder? householdExcludeGamesBuilder,
   InviteInboxScreenBuilder? inviteInboxBuilder,
   FriendsScreenBuilder? friendsBuilder,
+  FindPeopleScreenBuilder? findPeopleBuilder,
   ProfileScreenBuilder? profileBuilder,
   NotificationsScreenBuilder? notificationsBuilder,
   SentInvitesScreenBuilder? sentInvitesBuilder,
@@ -1882,7 +1895,8 @@ GoRouter buildAppRouter({
               // route per tab: go_router keys a page by its route, so a route
               // per tab would build the screen anew on every change. The
               // screen's own tab changes come back here as a replace that
-              // keeps this page and its key (see [FriendsScreenBuilder]).
+              // keeps this page and its key (see `_replaceFriendsLocation`
+              // in bge_app.dart).
               GoRoute(
                 path: AppRoutes.friends,
                 pageBuilder: (context, state) => _materialPage(
@@ -1896,6 +1910,19 @@ GoRouter buildAppRouter({
                         const NotYetAvailableScreen(),
                   ),
                 ),
+                routes: [
+                  // #1212: Find people, pushed from Friends. A push leaves
+                  // the friends page, and the tab its location names, as
+                  // they were, so Back returns to the same tab.
+                  GoRoute(
+                    path: AppRoutes._friendsFindSegment,
+                    pageBuilder: (context, state) => _materialPage(
+                      state,
+                      findPeopleBuilder?.call(context) ??
+                          const NotYetAvailableScreen(),
+                    ),
+                  ),
+                ],
               ),
               // #44: the collection list. Inside the navigation shell (#414)
               // and the auth scope (see [CollectionListScreenBuilder]), a
