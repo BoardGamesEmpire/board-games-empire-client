@@ -1569,17 +1569,27 @@ class _Device {
   /// stored when the game is cached no more: a late answer, for an entry
   /// purged since with the last record of its game. Nor is a live one that
   /// leaves ops queued recorded over a copy of the entry the row recorded and
-  /// the server stamped later ([_keepsLaterRecord]).
+  /// the server stamped later ([_keepsLaterRecord]). A removed one is
+  /// weighed the same way when an add still queued holds the row under the
+  /// entry's id: a read of the entry acquired again may have been recorded
+  /// there while the answer was on its way.
   Future<void> _heardAnswer(CollectionEntrySnapshot answer, String opId) async {
     if (answer.entry.deletedAt != null) {
-      _hold(answer);
       _removalConfirmed(answer.entry.medium, certain: true);
+      if (!await _heldUnderItsId(answer, opId)) {
+        _hold(answer);
+        return;
+      }
+    } else if ((await f.db.select(f.db.platformGamesTable).get()).isEmpty) {
       return;
     }
-    if ((await f.db.select(f.db.platformGamesTable).get()).isEmpty) return;
     switch (await _keepsLaterRecord(answer, opId)) {
       case true:
-        _tally.count('an answer kept behind a later copy recorded');
+        _tally.count(
+          answer.entry.deletedAt == null
+              ? 'an answer kept behind a later copy recorded'
+              : 'a removal kept behind a later copy recorded',
+        );
         // The row keeps the copy it recorded, and what that superseded with
         // what this answer moved past ([_recordingOver]).
         _movedPast.addAll(_supersededBeforeAnswer);
@@ -1591,6 +1601,24 @@ class _Device {
       case false:
         _hold(answer);
     }
+  }
+
+  /// Whether the removed [answer] to [opId] is stored on a row an add still
+  /// queued holds, the one under the entry's own id: the only row whose
+  /// recorded copy the repository weighs against a removal's
+  /// (`_settleRemoved`).
+  Future<bool> _heldUnderItsId(
+    CollectionEntrySnapshot answer,
+    String opId,
+  ) async {
+    final medium = answer.entry.medium;
+    final held = (await f.queue.getOutstandingEntries()).any(
+      (queued) =>
+          queued.id != opId &&
+          _entryOf[queued.id] == medium &&
+          _acquires(queued.operation),
+    );
+    return held && (await f.rows()).any((row) => row.id == answer.entry.id);
   }
 
   /// Whether the row of [answer]'s entry, an answer to [opId] that leaves ops

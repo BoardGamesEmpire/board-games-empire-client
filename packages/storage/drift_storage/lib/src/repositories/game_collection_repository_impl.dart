@@ -2793,6 +2793,13 @@ class GameCollectionRepositoryImpl
   /// spared row moved to the server's id takes that, and one left as it is
   /// records none. So no row keeps a live copy of the entry the server has
   /// removed, for a discard of a re-add to bring back.
+  ///
+  /// A copy of the same entry the row recorded stays instead when the server
+  /// stamped it later ([_recordingOver]): a read that found the entry
+  /// acquired again, on another device, merged while this answer was on its
+  /// way. The server holds that copy, and a discard of the add goes back to
+  /// it. A removal reported done already ([confirmRemoved]) is stamped older
+  /// than any copy, so it records its tombstone all the same.
   Future<void> _settleRemoved(GameCollection removed, _Behind behind) async {
     final now = _clock.nowUtc();
     final tombstone = CollectionEntrySnapshot(
@@ -2804,6 +2811,12 @@ class GameCollectionRepositoryImpl
       (queued) => _acquires(queued.operation),
     );
     final wireMedium = removed.medium.toWire();
+    // Read before the purge takes it. A removal reported done already is
+    // stamped older than any copy, so it has no stamp to weigh one by.
+    final recordedOn =
+        removed.updatedAt.isAtSameMomentAs(_olderThanAnyServerCopy)
+        ? null
+        : await _anyRow(removed.id);
     await _purgeRemovedTriplet(
       platformGameId: removed.platformGameId,
       wireMedium: wireMedium,
@@ -2837,10 +2850,7 @@ class GameCollectionRepositoryImpl
                 isLocalOnly: true,
                 updatedAt: now,
               ),
-              serverCopy: CollectionServerCopy(
-                snapshot: tombstone,
-                superseded: _supersededBy(behind),
-              ),
+              serverCopy: _recordingOver(recordedOn, tombstone, behind: behind),
             ),
           );
       await _copies.replaceAllReplayed(removed.id, replayed.copies);
