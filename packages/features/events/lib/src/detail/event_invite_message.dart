@@ -11,7 +11,9 @@ import 'package:network_interface/network_interface.dart';
 /// server's own message, which the server translates. The words for a send
 /// and for a revoke or withdraw differ on the same status: a 409 on a send
 /// is about the person, already coming or already invited, and on the other
-/// two about the invite, which someone answered or ended meanwhile.
+/// two about the invite, which someone answered or ended meanwhile. A 409
+/// whose `state` says the invite expired names that, as the invites page
+/// does.
 ///
 /// A send the screen dropped before it went out has no answer to word it
 /// from. It names the role the viewer may no longer offer
@@ -73,6 +75,10 @@ String _refusal(EventsLocalizations l10n, EventInviteOutcome outcome) {
       403 when outcome.write == EventInviteWrite.revoke =>
         l10n.eventsInviteRevokeRefused,
       404 => l10n.eventsInviteEndGone,
+      409
+          when error.code == InviteRefusedException.inviteNotOutstanding &&
+              error.state == 'Expired' =>
+        l10n.eventsInviteExpired,
       409 || 410 => l10n.eventsInviteAlreadySettled,
       _ => l10n.eventsInviteFailedUnexpected,
     },

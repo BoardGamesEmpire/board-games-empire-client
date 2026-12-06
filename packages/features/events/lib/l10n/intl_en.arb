@@ -680,6 +680,10 @@
   "@eventsInviteAlreadySettled": {
     "description": "Banner on an event's screen when a revoke or a withdraw found the invite no longer waiting for an answer: the person accepted or declined it, it ran out, or someone else cancelled it meanwhile. The Invites section reads the invites again. A warning, not an error."
   },
+  "eventsInviteExpired": "That invite has expired.",
+  "@eventsInviteExpired": {
+    "description": "Banner on an event's screen when a revoke or a withdraw found the invite had run out before the action reached the server (the server answers 409 with the invite's state, Expired). The Invites section reads the invites again. A warning, not an error."
+  },
   "eventsInviteRevokeRefused": "You can't revoke this invite any more.",
   "@eventsInviteRevokeRefused": {
     "description": "Banner on an event's screen when the server refused to cancel an invite because the user may no longer do so: their role on the event changed, perhaps on another device. The Invites section reads the invites again, and may then say it couldn't load them (eventsInvitesFailed). A warning, not an error."

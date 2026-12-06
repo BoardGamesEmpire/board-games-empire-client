@@ -49,6 +49,7 @@ class EventInviteRemoteDataSourceImpl implements EventInviteRemoteDataSource {
         refusal.message,
         statusCode: refusal.status,
         code: apiErrorField(refusal.body, 'code'),
+        state: apiErrorField(refusal.body, 'state'),
         quota: inviteRefusalQuota(refusal),
         cause: refusal.cause,
       );

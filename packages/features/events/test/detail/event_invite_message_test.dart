@@ -38,10 +38,15 @@ void main() {
     ),
   );
 
-  String refused(EventInviteWrite write, int status, {String? code}) => said(
+  String refused(
+    EventInviteWrite write,
+    int status, {
+    String? code,
+    String? state,
+  }) => said(
     write,
     InviteAnswerResult.refused,
-    error: inviteRefused(status, code: code),
+    error: inviteRefused(status, code: code, state: state),
   );
 
   group('done', () {
@@ -207,6 +212,28 @@ void main() {
           _alreadySettled,
         );
         expect(refused(write, 410), _alreadySettled);
+      });
+
+      test('${write.name}: a 409 whose state is Expired says it expired', () {
+        expect(
+          refused(
+            write,
+            409,
+            code: InviteRefusedException.inviteNotOutstanding,
+            state: 'Expired',
+          ),
+          'That invite has expired.',
+        );
+        // Any other state, or none, stays the general line.
+        expect(
+          refused(
+            write,
+            409,
+            code: InviteRefusedException.inviteNotOutstanding,
+            state: 'Revoked',
+          ),
+          _alreadySettled,
+        );
       });
 
       test('${write.name}: 404 says the invite is gone', () {

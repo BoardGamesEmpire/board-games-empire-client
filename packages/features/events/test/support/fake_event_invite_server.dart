@@ -126,9 +126,18 @@ PaginatedResult<PartyInvite> invitePageOf(
   ),
 );
 
-/// The API's refusal with [status], and [code] when the body carries one.
-InviteRefusedException inviteRefused(int status, {String? code}) =>
-    InviteRefusedException('refused', statusCode: status, code: code);
+/// The API's refusal with [status], and [code] and [state] when the body
+/// carries them.
+InviteRefusedException inviteRefused(
+  int status, {
+  String? code,
+  String? state,
+}) => InviteRefusedException(
+  'refused',
+  statusCode: status,
+  code: code,
+  state: state,
+);
 
 /// No usable answer from the API.
 InviteTransientException inviteOffline() =>

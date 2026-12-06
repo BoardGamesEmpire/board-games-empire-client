@@ -368,10 +368,13 @@ void main() {
     });
 
     test(
-      'a 409 coded INVITE_NOT_OUTSTANDING on revoke keeps the code',
+      'a 409 coded INVITE_NOT_OUTSTANDING on revoke keeps the code and state',
       () async {
         final remote = answering(
-          _envelope(409, {'code': InviteRefusedException.inviteNotOutstanding}),
+          _envelope(409, {
+            'code': InviteRefusedException.inviteNotOutstanding,
+            'state': 'Expired',
+          }),
           status: 409,
         );
 
@@ -381,6 +384,7 @@ void main() {
         final refused = error! as InviteRefusedException;
         expect(refused.statusCode, 409);
         expect(refused.code, 'INVITE_NOT_OUTSTANDING');
+        expect(refused.state, 'Expired');
       },
     );
 
