@@ -44,6 +44,12 @@ class GameCollectionsTable extends Table {
   /// fresh row with the same (user_id, platform_game_id, medium).
   DateTimeColumn get deletedAt => dateTime().nullable()();
 
+  /// The server's last copy of this entry, as encoded JSON, kept while the
+  /// entry has queued changes the server hasn't seen (#548). Null when there is
+  /// none to keep: an entry with nothing queued, or one cached before the
+  /// column existed.
+  TextColumn get serverCopy => text().nullable()();
+
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
 

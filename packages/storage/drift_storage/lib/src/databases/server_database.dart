@@ -64,7 +64,7 @@ part 'server_database.g.dart';
 ///
 /// ## Migrations
 ///
-/// `schemaVersion` is **24**.
+/// `schemaVersion` is **25**.
 ///
 /// - **v1 → v2 (#39):** adds `households.is_dirty` and
 ///   `households.is_local_only`, the optimistic-write flags the household
@@ -222,6 +222,10 @@ part 'server_database.g.dart';
 ///   no index. Nothing is backfilled: no earlier version queued a sharing
 ///   change or read an excluded game, so every member reads with none waiting
 ///   and their excluded games as not read.
+/// - **v24 → v25 (#548):** adds `game_collections.server_copy`, the server's
+///   last copy of an entry that has queued changes, as encoded JSON. One
+///   nullable `addColumn`, so no table is rebuilt. Nothing is backfilled: no
+///   earlier version recorded a copy, so every entry reads as having none.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
@@ -239,7 +243,7 @@ part 'server_database.g.dart';
 /// closure below for the generated `stepByStep(...)` dispatcher. Either
 /// way, the committed schema snapshot must be refreshed:
 /// `melos run schema:dump` writes
-/// `drift_schemas/server/drift_schema_v24.json`, and
+/// `drift_schemas/server/drift_schema_v25.json`, and
 /// `melos run schema:migrations` regenerates `server_database.steps.dart`
 /// plus the `test/drift/` scaffold; the CI schema freshness job
 /// byte-compares the snapshot against a fresh dump.
@@ -294,7 +298,7 @@ class ServerDatabase extends _$ServerDatabase {
   // `web_storage` (#288).
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   MigrationStrategy get migration => bgeMigrationStrategy(
@@ -635,6 +639,22 @@ class ServerDatabase extends _$ServerDatabase {
           householdMembersTable.excludedGamesReadAt,
         );
         await m.createTable(householdExcludedGamesTable);
+      }
+      if (from < 25 && to >= 25) {
+        // v24 → v25 (#548): the server's last copy of an entry that has queued
+        // changes. One nullable column: ALTER TABLE ADD COLUMN adds it in place
+        // and every entry reads null, which is right because nothing earlier
+        // recorded a copy. No table is rebuilt, so no FK-off wrapper is needed
+        // (#54 stays deferred).
+        //
+        // No earlier step reads `game_collections` through the live table,
+        // which has this column now: v5 → v6 backfills with literal SQL, v10 →
+        // v11 creates an index on `platform_game_id` and v20 → v21 drops
+        // `release_id` by name, so none needs to drop the column again.
+        await m.addColumn(
+          gameCollectionsTable,
+          gameCollectionsTable.serverCopy,
+        );
       }
     },
   );

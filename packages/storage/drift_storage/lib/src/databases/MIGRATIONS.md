@@ -7,7 +7,7 @@ bespoke migration registry.
 
 ## Current state
 
-`ServerDatabase` is at `schemaVersion == 24`; `MetaDatabase` is at
+`ServerDatabase` is at `schemaVersion == 25`; `MetaDatabase` is at
 `schemaVersion == 2`. Both databases have real forward migrations, so each has
 a generated `<name>_database.steps.dart` and a `test/drift/<name>/**` scaffold
 (schema helpers + migration tests), all **committed** — regenerate them with
@@ -220,6 +220,14 @@ Server schema history:
   nothing rebuilt, so #54 stays deferred. Nothing is backfilled: every member
   row holds no waiting change, and each household's excluded games read as not
   read until their first refresh.
+- **v24 → v25 (#548):** adds a nullable `game_collections.server_copy`, the
+  server's last copy of an entry that has queued changes, as encoded JSON, by
+  one `addColumn` (`ALTER TABLE … ADD COLUMN`, in place). An entry cached
+  before it holds null, read as no copy kept. Additive (one nullable column, no
+  rebuild), so #54 stays deferred. No earlier step reads `game_collections`
+  through the live table: v5 → v6 backfills the access rows with literal SQL,
+  v10 → v11 creates an index by its columns and v20 → v21 drops `release_id` by
+  name, so none needs to drop the column again.
 
 Meta schema history:
 
@@ -230,7 +238,7 @@ Meta schema history:
 
 Committed, generated artefacts (never hand-edited):
 
-- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v24.json`
+- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v25.json`
 - `drift_schemas/meta/drift_schema_v1.json`, `drift_schema_v2.json`
 
 CI fails if the latest snapshot of either database drifts from the live
