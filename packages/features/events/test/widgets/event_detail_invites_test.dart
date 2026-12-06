@@ -1619,6 +1619,44 @@ void main() {
       expect(focusOf(tester, dismiss()).hasPrimaryFocus, isTrue);
     });
 
+    for (final own in [false, true]) {
+      final action = own ? 'Withdraw' : 'Revoke';
+      testWidgets('a $action confirmed after a sync took the section away '
+          'sends nothing, says so, and hands focus to Dismiss', (tester) async {
+        server.listing(both());
+        await show(tester, _viewed(role: EventRole.coHost));
+        final row = own ? withdrawOf('mine') : revokeOf('theirs');
+
+        await tester.ensureVisible(row);
+        await tester.pump();
+        focusOf(tester, row).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await animate(tester);
+        // Made a participant on another device, while the dialog is open.
+        cache.add(_viewed(role: EventRole.participant));
+        await animate(tester);
+        expect(section(), findsNothing);
+
+        await tester.tap(
+          find.byKey(
+            own
+                ? EventDetailScreen.inviteWithdrawConfirmKey
+                : EventDetailScreen.inviteRevokeConfirmKey,
+          ),
+        );
+        await animate(tester);
+
+        expect(server.writes, isEmpty);
+        const copy =
+            "You can no longer see this event's invites. Nothing was sent.";
+        expect(inOutcome(copy), findsOneWidget);
+        expect(liveRegionSaying(copy), findsOne);
+        expect(toneOf(tester), BgeBannerTone.warning);
+        expect(focusOf(tester, dismiss()).hasPrimaryFocus, isTrue);
+      });
+    }
+
     testWidgets('a list read refused with 403 reads the event once; where the '
         'event still lets the viewer list, the retry stays', (tester) async {
       server.onFetch = (_, _, _) async => throw inviteRefused(403);

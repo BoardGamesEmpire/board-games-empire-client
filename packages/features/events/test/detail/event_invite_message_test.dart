@@ -226,6 +226,16 @@ void main() {
     test('a withdraw 403 has no cause the screen can name', () {
       expect(refused(EventInviteWrite.withdraw, 403), _unexpected);
     });
+
+    for (final write in [EventInviteWrite.revoke, EventInviteWrite.withdraw]) {
+      test('${write.name}: one the screen dropped says the viewer can no '
+          'longer see the invites, and that nothing was sent', () {
+        expect(
+          said(write, InviteAnswerResult.refused),
+          "You can no longer see this event's invites. Nothing was sent.",
+        );
+      });
+    }
   });
 
   group('failed', () {

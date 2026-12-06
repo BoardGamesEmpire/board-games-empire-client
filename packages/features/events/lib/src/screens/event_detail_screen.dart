@@ -1737,6 +1737,18 @@ class _EventInvitesHostState extends State<_EventInvitesHost>
     if (mounted) _bloc.add(EventInviteWithdrawRequested(inviteId));
   }
 
+  /// Says that a revoke or a withdraw confirmed after the section went was
+  /// not sent, and hands focus to the outcome's Dismiss: the row's button
+  /// it would go back to has gone with the section.
+  void dropEnd(EventInviteWrite write, String? name) {
+    if (!mounted) return;
+    _bloc.add(EventInviteEndDropped(write: write, name: name));
+    handFocusOnAfterFrame(
+      context,
+      to: () => (dismissFocus.context?.mounted ?? false) ? dismissFocus : null,
+    );
+  }
+
   void more() {
     if (mounted) _bloc.add(const EventInvitesMoreRequested());
   }
@@ -3183,6 +3195,7 @@ class _ReadyPage extends StatelessWidget {
             onWithdraw: invites.withdraw,
             onMore: invites.more,
             onRetry: invites.retry,
+            onDropped: invites.dropEnd,
           ),
         ],
       ],

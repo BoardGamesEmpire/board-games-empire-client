@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:events/src/bloc/event_invites_state.dart' show EventInviteWrite;
 import 'package:models/domain.dart' show EventRole;
 import 'package:network_interface/network_interface.dart';
 
@@ -63,6 +64,22 @@ final class EventInviteSendDropped extends EventInvitesEvent {
 
   @override
   List<Object?> get props => [name, role];
+}
+
+/// The screen dropped a revoke or a withdraw the viewer confirmed, because
+/// the list it was asked from went while its dialog was open: a sync took
+/// the invites from the viewer. Nothing is sent and nothing read. The
+/// outcome says so, or a screen reader would hear nothing happen. [name]
+/// is the name the row showed, null where it showed none.
+final class EventInviteEndDropped extends EventInvitesEvent {
+  const EventInviteEndDropped({required this.write, required this.name})
+    : assert(write != EventInviteWrite.send, 'a send drops as its own');
+
+  final EventInviteWrite write;
+  final String? name;
+
+  @override
+  List<Object?> get props => [write, name];
 }
 
 /// Cancel the open invite [inviteId], which someone else sent.

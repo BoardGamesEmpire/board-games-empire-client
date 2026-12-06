@@ -749,6 +749,27 @@ void main() {
     });
   });
 
+  group('a revoke or a withdraw the screen dropped', () {
+    for (final write in [EventInviteWrite.revoke, EventInviteWrite.withdraw]) {
+      test('${write.name}: reports as refused with no error, and reaches no '
+          'server', () async {
+        final bloc = hidden()
+          ..add(EventInviteEndDropped(write: write, name: 'Invitee i_1'));
+        await _settle();
+
+        expect(server.calls, isEmpty);
+        expect(
+          (bloc.state as EventInvitesHidden).outcome,
+          EventInviteOutcome(
+            write: write,
+            result: InviteAnswerResult.refused,
+            name: 'Invitee i_1',
+          ),
+        );
+      });
+    }
+  });
+
   group('writing', () {
     test('is true while a send or a revoke is out', () async {
       final sent = Completer<PartyInvite>();

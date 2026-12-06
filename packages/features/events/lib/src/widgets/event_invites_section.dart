@@ -64,6 +64,7 @@ class EventInvitesSection extends StatefulWidget {
     required this.onWithdraw,
     required this.onMore,
     required this.onRetry,
+    required this.onDropped,
     super.key,
   });
 
@@ -84,6 +85,11 @@ class EventInvitesSection extends StatefulWidget {
 
   /// Reads the invites again after a read that failed.
   final VoidCallback onRetry;
+
+  /// Says that a revoke or a withdraw the viewer confirmed was not sent:
+  /// the section went while its dialog was open. Named by the row's name,
+  /// null where it showed none.
+  final void Function(EventInviteWrite write, String? name) onDropped;
 
   @override
   State<EventInvitesSection> createState() => _EventInvitesSectionState();
@@ -181,9 +187,17 @@ class _EventInvitesSectionState extends State<EventInvitesSection> {
           ? EventDetailScreen.inviteWithdrawConfirmKey
           : EventDetailScreen.inviteRevokeConfirmKey,
     );
+    if (!confirmed) return;
     // The section can have gone while the dialog was open, as when a sync
-    // took the list from the viewer.
-    if (!confirmed || !mounted) return;
+    // took the list from the viewer. Nothing is sent, and the screen says
+    // so, or a screen reader would hear nothing happen.
+    if (!mounted) {
+      widget.onDropped(
+        own ? EventInviteWrite.withdraw : EventInviteWrite.revoke,
+        invite.inviteeLabel,
+      );
+      return;
+    }
     (own ? widget.onWithdraw : widget.onRevoke)(invite.id);
   }
 

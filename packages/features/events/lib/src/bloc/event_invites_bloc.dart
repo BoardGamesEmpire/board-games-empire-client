@@ -60,6 +60,10 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// roles, while the check is out, and the server would still seat whoever
 /// accepted an invite to a cancelled event.
 ///
+/// A revoke or a withdraw the screen drops ([EventInviteEndDropped]),
+/// because the list went while its dialog was open, reports as refused
+/// too, with no error, and reaches no server.
+///
 /// ## Whose session
 ///
 /// On web every tab shares one session cookie, and a sign-in in another tab
@@ -117,6 +121,7 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     on<EventInvitesMoreRequested>(_onMoreRequested);
     on<EventInviteSendRequested>(_onSendRequested, transformer: droppable());
     on<EventInviteSendDropped>(_onSendDropped);
+    on<EventInviteEndDropped>(_onEndDropped);
     on<EventInviteRevokeRequested>(
       _onRevokeRequested,
       transformer: sequential(),
@@ -264,6 +269,18 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
       result: InviteAnswerResult.refused,
       name: event.name,
       lostRole: event.role,
+    );
+    _emit(emit);
+  }
+
+  void _onEndDropped(
+    EventInviteEndDropped event,
+    Emitter<EventInvitesState> emit,
+  ) {
+    _outcome = EventInviteOutcome(
+      write: event.write,
+      result: InviteAnswerResult.refused,
+      name: event.name,
     );
     _emit(emit);
   }
