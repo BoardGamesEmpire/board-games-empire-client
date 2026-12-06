@@ -7,6 +7,7 @@ import 'package:drift/drift.dart'
         Value;
 import 'package:drift/native.dart' show NativeDatabase;
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/collection_server_copy.dart';
 import 'package:drift_storage/src/repositories/game_collection_repository_impl.dart';
 import 'package:drift_storage/src/tables/game_access_table.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,6 +86,15 @@ void main() {
         newCollectionId: any(named: 'newCollectionId'),
       ),
     ).thenAnswer((_) async => 0);
+    // A first local change lists what is queued for its entry (#548).
+    when(
+      () => queue.getOutstandingOpsFor(
+        any(),
+        including: any(named: 'including'),
+      ),
+    ).thenAnswer((_) async => const []);
+    // A read recorded on a row that recorded none places its ops (#548).
+    when(() => queue.lastDeliveredOpFor(any())).thenAnswer((_) async => null);
     repo = GameCollectionRepositoryImpl(
       db: db,
       syncQueue: queue,
@@ -516,6 +526,67 @@ void main() {
         expect(await f.owned(), {'s1'});
         expect((await f.row()).quantity, 1);
       });
+    });
+  });
+
+  group("a row the queue owns takes the server's copy as its record of it, "
+      'and nothing else (#548)', () {
+    late CollectionFixture f;
+
+    setUp(() => f = CollectionFixture.over(db));
+
+    test('its values, flags and copies stay as they were', () async {
+      await f.seedConfirmed(['s1', 's2'], rating: 7);
+      await f.update(comment: 'Mine');
+      final before = await f.row();
+      final copies = await f.allCopyRows();
+      statements.clear();
+
+      await f.hydrate(
+        f.owning(['s1', 's3'], rating: 9, updatedAt: DateTime.utc(2026, 4)),
+      );
+
+      final after = await f.row();
+      final copy = CollectionServerCopy.decode(after.serverCopy)!.snapshot;
+      expect(copy.entry.rating, 9);
+      expect({for (final listed in copy.copies) listed.id}, {'s1', 's3'});
+      expect(after.copyWith(serverCopy: Value(before.serverCopy)), before);
+      expect(await f.allCopyRows(), copies);
+      expect(statements.writes, isEmpty);
+    });
+
+    test('a page that changes nothing wakes no watcher, entries and copies '
+        'both', () async {
+      await f.seedConfirmed(['s1'], rating: 7);
+      await f.update(comment: 'Mine');
+      final page = f.owning(
+        ['s1', 's2'],
+        rating: 9,
+        updatedAt: DateTime.utc(2026, 4),
+      );
+      await f.hydrate(page);
+      final recorded = (await f.row()).serverCopy;
+      final entries = <List<GameCollection>>[];
+      final copies = <List<CollectionCopy>>[];
+      final watching = [
+        f.repo.watchCollection().listen(entries.add),
+        f.repo.watchCopies(CollectionFixture.serverId).listen(copies.add),
+      ];
+      addTearDown(
+        () => Future.wait([
+          for (final subscription in watching) subscription.cancel(),
+        ]),
+      );
+      await pumpEventQueue();
+
+      // The same page again, and one older than it.
+      await f.hydrate(page);
+      await f.hydrate(f.owning(['s1'], updatedAt: DateTime.utc(2026, 3)));
+      await pumpEventQueue();
+
+      expect((await f.row()).serverCopy, recorded);
+      expect(entries, hasLength(1));
+      expect(copies, hasLength(1));
     });
   });
 }

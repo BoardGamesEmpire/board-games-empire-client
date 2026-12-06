@@ -468,6 +468,28 @@ final class CreateHouseholdOperation extends SyncOperation {
 
   static const String type = 'create_household';
 
+  /// The [localId] of the household create [payload] holds, read without
+  /// decoding the rest, or null when [payload] holds no household create or
+  /// no readable id.
+  ///
+  /// For an entry whose `SyncQueueEntry.operation` throws: one a newer build
+  /// queued with a field this one can't read still names the local
+  /// household a discard has to delete with it.
+  static String? localIdOf(String payload) {
+    try {
+      return switch (jsonDecode(payload)) {
+        {
+          'type': CreateHouseholdOperation.type,
+          'local_id': final String localId,
+        } =>
+          localId,
+        _ => null,
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// Local cuid2 id of the optimistic `Household` row this op creates.
   ///
   /// Also the create's idempotency key: it goes to the server as

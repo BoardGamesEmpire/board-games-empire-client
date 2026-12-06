@@ -143,16 +143,18 @@ enum CollectionHydrateOutcome {
 ///   device syncs is confirmed that way, so in practice the re-run after
 ///   one drains in full. That is accepted: it costs no more than every
 ///   re-run did before the delta read. It moves too when
-///   [GameCollectionRepository.discardQueuedOp] leaves a row for a merge to
-///   rebuild (#190): the row holds the discarded op's values, the server's
-///   copy did not change, and no delta would read it. That holds for a
-///   discard through another browser tab too, which may close before its
-///   own hydrate rebuilds the row: the mark moves for it at this pass's
-///   read. And it moves when an add gets stuck after a merge left an entry
-///   to it (#1134): the entry has not changed on the server since, and the
-///   merge stores it now. Every completed pass records the one it read,
-///   whether or not the delta mark moved, so each move costs one full drain
-///   rather than every pass after it.
+///   [GameCollectionRepository.discardQueuedOp] deletes an entry the server
+///   had yet to see, or settles a row that recorded no copy of the server's
+///   (#548): that row holds values the server never had, the server's copy
+///   did not change, and no delta would read it. A row settled so through
+///   another browser tab, which may close before its own hydrate, moves the
+///   mark too, at this pass's read. Any other discard writes the row back
+///   from the copy it recorded, at once, and moves no mark, here or there.
+///   And it moves when an add gets stuck after a merge left an entry to it
+///   (#1134): the entry has not changed on the server since, and the merge
+///   stores it now. Every completed pass records the one it read, whether or
+///   not the delta mark moved, so each move costs one full drain rather than
+///   every pass after it.
 ///
 /// The delta mark is the server's timestamp, for the catch-up's reason. It
 /// has an overlap because the server stamps `updatedAt` before the write

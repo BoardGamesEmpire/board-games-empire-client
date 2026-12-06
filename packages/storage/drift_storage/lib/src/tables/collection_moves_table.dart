@@ -6,14 +6,14 @@ import 'package:drift/drift.dart';
 ///
 /// Written whenever a server write finds the triplet's local row under
 /// another id: the reconcile of an add made on this device (the usual
-/// case), but also a merge or a rebuild from the server whose row for the
-/// triplet differs in id, and a reconcile whose local row for the triplet
-/// is a tombstone. It is written in the same transaction that deletes the
-/// local row, so a reader that can no longer find [localId] in
-/// `game_collections` can find where it went. It lives in the
-/// database rather than in a repository's memory because every web tab
-/// reads one database: the tab that created an entry must find the move
-/// whichever tab reconciled it, and a reload must too.
+/// case), but also a merge from the server, or a discard that goes back to
+/// the server's copy (#548), whose row for the triplet differs in id, and a
+/// reconcile whose local row for the triplet is a tombstone. It is written
+/// in the same transaction that deletes the local row, so a reader that can
+/// no longer find [localId] in `game_collections` can find where it went.
+/// It lives in the database rather than in a repository's memory because
+/// every web tab reads one database: the tab that created an entry must
+/// find the move whichever tab reconciled it, and a reload must too.
 ///
 /// - **No foreign keys.** The reconcile deletes the [localId] row, and
 ///   the purge can delete the [serverId] one.

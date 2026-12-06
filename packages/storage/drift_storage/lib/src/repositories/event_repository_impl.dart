@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cuid2/cuid2.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/queued_discard.dart';
 import 'package:drift_storage/src/repositories/stored_enum_name.dart';
 import 'package:drift_storage/src/repositories/string_list_codec.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
@@ -778,23 +779,17 @@ class EventRepositoryImpl with WatchDisposal implements EventRepository {
   Future<bool> discardQueuedOp(String syncQueueId) async {
     checkNotDisposed();
     return _db.transaction(() async {
-      final entry = await _syncQueue.getEntry(syncQueueId);
-      if (entry == null) return false;
+      final read = await readQueuedDiscard(
+        _syncQueue,
+        syncQueueId,
+        owns: (op) => op is CreateEventOperation,
+        refusal:
+            'names a collection or household op; their own repositories '
+            'discard those',
+      );
+      if (read == null) return false;
+      final (:entry, operation: op) = read;
 
-      SyncOperation? op;
-      try {
-        op = entry.operation;
-      } on Object {
-        op = null;
-      }
-      if (op != null && op is! CreateEventOperation) {
-        throw ArgumentError.value(
-          syncQueueId,
-          'syncQueueId',
-          'names a collection or household op; their own repositories '
-              'discard those',
-        );
-      }
       final localId = switch (op) {
         CreateEventOperation(:final localId) => localId,
         // A create a newer build queued, with a name this one can't read,

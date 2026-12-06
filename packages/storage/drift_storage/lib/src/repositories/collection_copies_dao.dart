@@ -294,6 +294,10 @@ final class CollectionCopiesDao {
   );
 
   /// The columns an edit of [copy] can change, all of them.
+  ///
+  /// `GameCollectionRepositoryImpl._withValuesOf` lists the same values for
+  /// the recorded copy of the server's entry (#548): a value added here goes
+  /// there too.
   static CollectionCopiesTableCompanion _valuesOf(CollectionCopy copy) =>
       CollectionCopiesTableCompanion(
         releaseId: Value(copy.release?.id),

@@ -2,6 +2,7 @@ import 'package:cuid2/cuid2.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:drift_storage/src/repositories/household_game_pool_repository_impl.dart';
+import 'package:drift_storage/src/repositories/queued_discard.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
@@ -678,29 +679,29 @@ class HouseholdRepositoryImpl
   Future<bool> discardQueuedOp(String syncQueueId) async {
     checkNotDisposed();
     return _db.transaction(() async {
-      final entry = await _syncQueue.getEntry(syncQueueId);
-      if (entry == null) return false;
-
-      final SyncOperation op;
-      try {
-        op = entry.operation;
-      } on Object {
-        // Nothing it did can be read back, so there is nothing to undo.
-        return _syncQueue.discardStuck(entry.id);
-      }
-      if (op is! CreateHouseholdOperation) {
-        throw ArgumentError.value(
-          syncQueueId,
-          'syncQueueId',
-          'names a collection or event op; their own repositories discard '
-              'those',
-        );
-      }
+      final read = await readQueuedDiscard(
+        _syncQueue,
+        syncQueueId,
+        owns: (op) => op is CreateHouseholdOperation,
+        refusal:
+            'names a collection or event op; their own repositories discard '
+            'those',
+      );
+      if (read == null) return false;
+      final (:entry, operation: op) = read;
+      // A create a newer build queued, with a field this one can't read,
+      // still names its local household, which nothing else would remove:
+      // no read, purge or reconcile touches a local-only household. Anything
+      // else that won't decode left nothing here to undo.
+      final localId = switch (op) {
+        CreateHouseholdOperation(:final localId) => localId,
+        _ => CreateHouseholdOperation.localIdOf(entry.payload),
+      };
       // Checked in the statement that deletes it: a create another tab
       // retried since may be on its way to the server.
       if (!await _syncQueue.discardStuck(entry.id)) return false;
 
-      final localId = op.localId;
+      if (localId == null) return true;
       final localOnly = _db.selectOnly(_db.householdsTable)
         ..addColumns([_db.householdsTable.id])
         ..where(

@@ -37,6 +37,11 @@ GameCollection _server({
   updatedAt: DateTime.utc(2026, 2),
 );
 
+/// [row] without its record of the server's copy: a read refreshes that on a
+/// row the queue owns, and writes nothing else of it (#548).
+GameCollectionsTableData _unrecorded(GameCollectionsTableData row) =>
+    row.copyWith(serverCopy: const Value(null));
+
 /// An acknowledgement must not undo the ops still queued behind it (#429).
 ///
 /// Runs the real collection repository over the real queue on one database,
@@ -996,7 +1001,7 @@ void main() {
 
             await f.hydrate(ownedAgain());
 
-            expect(await f.row(), row);
+            expect(_unrecorded(await f.row()), _unrecorded(row));
             expect(await f.copyRows(), copies);
 
             // Its answer settles the row, and the removal of its copy.
@@ -1016,7 +1021,7 @@ void main() {
 
             await f.hydrate(ownedAgain());
 
-            expect(await f.row(), row);
+            expect(_unrecorded(await f.row()), _unrecorded(row));
           });
 
           test('$kind, failed with retries left', () async {
@@ -1026,7 +1031,7 @@ void main() {
 
             await f.hydrate(ownedAgain());
 
-            expect(await f.row(), row);
+            expect(_unrecorded(await f.row()), _unrecorded(row));
           });
 
           test('$kind, until it is parked: the next read stores the '
@@ -1064,7 +1069,7 @@ void main() {
 
             await f.hydrate(ownedAgain());
 
-            expect(await f.row(), row);
+            expect(_unrecorded(await f.row()), _unrecorded(row));
           });
         }
 
@@ -1080,7 +1085,7 @@ void main() {
 
           await f.hydrate(ownedAgain());
 
-          expect(await f.row(), row);
+          expect(_unrecorded(await f.row()), _unrecorded(row));
         });
 
         test("and past the removal of that one's copy, which waits for "
@@ -1097,7 +1102,7 @@ void main() {
 
           await f.hydrate(ownedAgain());
 
-          expect(await f.row(), row);
+          expect(_unrecorded(await f.row()), _unrecorded(row));
         });
 
         test('an entry add behind any other removal counts', () async {
@@ -1117,7 +1122,7 @@ void main() {
             f.owning(['s2', 's7'], updatedAt: DateTime.utc(2026, 9)),
           );
 
-          expect(await f.row(), row);
+          expect(_unrecorded(await f.row()), _unrecorded(row));
         });
 
         test('a copy add that waits behind a stuck entry add does '
@@ -1182,7 +1187,7 @@ void main() {
             f.owning(['s10'], updatedAt: DateTime.utc(2026, 9)),
           );
 
-          expect(await f.row(), row);
+          expect(_unrecorded(await f.row()), _unrecorded(row));
           expect(await repo.getCollection(), isEmpty);
         });
 
@@ -1202,7 +1207,11 @@ void main() {
           final row = await f.row();
           expect(row.deletedAt, isNotNull);
           await f.hydrate(ownedAgain());
-          expect(await f.row(), row, reason: 'the first add is to be sent');
+          expect(
+            _unrecorded(await f.row()),
+            _unrecorded(row),
+            reason: 'the first add is to be sent',
+          );
           final mark = await repo.removalMark();
 
           await f.park(stuck);
@@ -1237,12 +1246,35 @@ void main() {
             expect(await repo.removalMark(), mark);
           });
 
-          test('the mark moves when another tab discards the add, and the row '
-              'with it', () async {
+          test('nor when another tab discards the add: the row goes back to '
+              'the entry the read found, which it recorded', () async {
             final add = await keptForEntryAdd();
             await f.hydrate(ownedAgain());
             final mark = await repo.removalMark();
             await f.park(add);
+
+            expect(await f.otherTab().discardQueuedOp(add.id), isTrue);
+
+            final row = await f.row();
+            expect(row.deletedAt, isNull);
+            expect(row.isDirty, isFalse);
+            expect(row.isLocalOnly, isFalse);
+            expect(await f.owned(), {'s7'});
+            expect(await repo.removalMark(), mark);
+          });
+
+          test('the mark moves when another tab discards the add of a row '
+              'that recorded no copy, and the row with it', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            final mark = await repo.removalMark();
+            await f.park(add);
+            // As on a row that was dirty before rows recorded one (#548).
+            await db
+                .update(db.gameCollectionsTable)
+                .write(
+                  const GameCollectionsTableCompanion(serverCopy: Value(null)),
+                );
 
             expect(await f.otherTab().discardQueuedOp(add.id), isTrue);
 
@@ -1324,7 +1356,7 @@ void main() {
         // Added again on another device since.
         await f.hydrate(f.owning(['s7'], updatedAt: DateTime.utc(2026, 9)));
 
-        expect(await f.row(), kept);
+        expect(_unrecorded(await f.row()), _unrecorded(kept));
         expect(await f.copyRows(), copies);
 
         await f.ackAdd(add, f.owning(['s7', 's8']), made: 's8');
@@ -1360,8 +1392,10 @@ void main() {
 
         expect(await f.rows(), hasLength(2));
         expect(
-          (await f.rows()).singleWhere((row) => row.id == _kServerId),
-          kept,
+          _unrecorded(
+            (await f.rows()).singleWhere((row) => row.id == _kServerId),
+          ),
+          _unrecorded(kept),
         );
       });
 
@@ -1579,7 +1613,13 @@ void main() {
 
         await f.ack(second, removedSaying('Two'));
 
-        expect((await f.row()).copyWith(updatedAt: held.updatedAt), held);
+        expect(
+          (await f.row()).copyWith(
+            updatedAt: held.updatedAt,
+            serverCopy: Value(held.serverCopy),
+          ),
+          held,
+        );
         expect(await f.copyRows(), copies);
         expect(await f.outstandingIds(), [add.id]);
       });
