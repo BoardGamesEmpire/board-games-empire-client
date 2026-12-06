@@ -158,6 +158,7 @@ export 'src/forms/bge_text_field.dart';
 export 'src/images/bge_avatar.dart';
 export 'src/images/bge_cover_expansions.dart' show BgeCoverExpansions;
 export 'src/images/bge_cover_tile.dart';
+export 'src/images/bge_image_source.dart';
 export 'src/images/bge_stack_marker.dart';
 export 'src/images/bge_thumbnail.dart';
 export 'src/layout/bge_keyed_sliver_grid.dart';

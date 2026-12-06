@@ -1606,6 +1606,43 @@ void main() {
       expect(tester.widget<BgeThumbnail>(cover()).whole, isTrue);
     });
 
+    testWidgets('the cover falls back to the thumbnail', (tester) async {
+      final png = (await tester.runAsync(() => solidPng(8, 8)))!;
+      useViewSize(tester, const Size(430, 640));
+      remote.onFetchGame = (_) async => (
+        game: catan.copyWith(
+          image: 'https://example.com/full.png',
+          thumbnail: 'https://example.com/small.png',
+        ),
+        platformGames: const <PlatformGame>[],
+      );
+      await tester.pumpWidget(
+        BgeImageSource(
+          // The full image is not served, so it errors; the thumbnail is.
+          resolve: (url) =>
+              url == 'https://example.com/small.png' ? MemoryImage(png) : null,
+          child: catalogApp(
+            GameDetailScreen(gameId: 'g_catan', remote: remote),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await pumpUntilDecoded(tester, cover());
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: cover(), matching: find.byType(RawImage)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: cover(),
+          matching: find.byIcon(Icons.casino_outlined),
+        ),
+        findsNothing,
+      );
+    });
+
     testWidgets('reading order stays cover, title, subtitle, facts', (
       tester,
     ) async {
