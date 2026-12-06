@@ -1,0 +1,309 @@
+{
+  "@@locale": "en",
+  "friendsTitle": "Friends",
+  "@friendsTitle": {
+    "description": "Title of the page that lists the signed-in user's friends on this server, with the friend requests they've received and the ones they've sent, and the label of the navigation menu's entry that opens it."
+  },
+  "friendsTabFriends": "Friends ({count})",
+  "@friendsTabFriends": {
+    "description": "Label of the Friends screen's tab that lists the user's friends, with how many friends they have, whatever the filter shows. Kept short: three tabs share the width of a phone.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "friendsTabIncoming": "Incoming ({count})",
+  "@friendsTabIncoming": {
+    "description": "Label of the Friends screen's tab that lists the friend requests other people sent the user and that they haven't answered, with how many there are. Kept short: three tabs share the width of a phone.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "friendsTabSent": "Sent ({count})",
+  "@friendsTabSent": {
+    "description": "Label of the Friends screen's tab that lists the friend requests the user sent that are still waiting for an answer, with how many there are. Kept short: three tabs share the width of a phone.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "friendsLoading": "Loading your friends…",
+  "@friendsLoading": {
+    "description": "Announced and shown while the user's friends and friend requests are first being read from the server."
+  },
+  "friendsLoadFailed": "Couldn't load your friends",
+  "@friendsLoadFailed": {
+    "description": "Title shown when the user's friends and friend requests could not be read from the server, and there is nothing to show."
+  },
+  "friendsLoadFailedBody": "Check your connection and try again.",
+  "@friendsLoadFailedBody": {
+    "description": "Body under the title shown when the user's friends and friend requests could not be read."
+  },
+  "friendsRetry": "Try again",
+  "@friendsRetry": {
+    "description": "Button that reads the user's friends and friend requests from the server again after a read failed."
+  },
+  "friendsStale": "This list may be out of date — we couldn't refresh it.",
+  "@friendsStale": {
+    "description": "Banner on the Friends screen when reading the friends and friend requests again failed, for any reason, and the list shown is the one read before. It names no cause, since the screen can't know it."
+  },
+  "friendsRefreshing": "Refreshing…",
+  "@friendsRefreshing": {
+    "description": "Shown while a read the user asked for, from the out-of-date banner's button, runs. It replaces the banner's copy and is that button's label meanwhile. The button stays available and keeps focus, though a press does nothing until the read ends, so word it as busy, not as unavailable."
+  },
+  "friendsFindPeople": "Find people",
+  "@friendsFindPeople": {
+    "description": "Button, and the app bar button's tooltip and accessible name, that opens the page for finding other people on this server to send friend requests to."
+  },
+  "friendsFilterLabel": "Filter by name or username",
+  "@friendsFilterLabel": {
+    "description": "Label of the field that narrows the user's friends list to the friends whose name or username contains what is typed."
+  },
+  "friendsFilterClear": "Clear filter",
+  "@friendsFilterClear": {
+    "description": "Tooltip and accessible name of the button that empties the friends filter."
+  },
+  "friendsSortLabel": "Sort by",
+  "@friendsSortLabel": {
+    "description": "Shown before the two choices that order the friends list: by name, or with the friends added most recently first."
+  },
+  "friendsSortName": "Name",
+  "@friendsSortName": {
+    "description": "A choice that orders the friends list by the name shown, A to Z."
+  },
+  "friendsSortRecent": "Recently added",
+  "@friendsSortRecent": {
+    "description": "A choice that orders the friends list with the friends whose friend request was accepted most recently first."
+  },
+  "friendsEmptyFriends": "You have no friends on this server yet.",
+  "@friendsEmptyFriends": {
+    "description": "Shown on the Friends tab when the user has no friends on this server."
+  },
+  "friendsEmptyFiltered": "No friends match your filter.",
+  "@friendsEmptyFiltered": {
+    "description": "Shown on the Friends tab when the user has friends but none whose name or username contains what is typed in the filter."
+  },
+  "friendsEmptyIncoming": "No one has sent you a friend request.",
+  "@friendsEmptyIncoming": {
+    "description": "Shown on the Incoming tab when there is no friend request waiting for the user to answer."
+  },
+  "friendsEmptySent": "You have no friend requests waiting for an answer.",
+  "@friendsEmptySent": {
+    "description": "Shown on the Sent tab when none of the friend requests the user sent is still waiting for the other person to answer."
+  },
+  "friendsAccept": "Accept",
+  "@friendsAccept": {
+    "description": "Button on a friend request someone sent the user that accepts it, making them friends."
+  },
+  "friendsAcceptFor": "Accept {name}'s friend request",
+  "@friendsAcceptFor": {
+    "description": "Accessible name of the Accept button on a friend request, naming who sent it, by display name or username, so a screen reader moving between buttons hears whose request it is.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsDecline": "Decline",
+  "@friendsDecline": {
+    "description": "Button on a friend request someone sent the user that turns it down. It asks first."
+  },
+  "friendsDeclineFor": "Decline {name}'s friend request",
+  "@friendsDeclineFor": {
+    "description": "Accessible name of the Decline button on a friend request, naming who sent it, by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsWithdraw": "Withdraw",
+  "@friendsWithdraw": {
+    "description": "Button on a friend request the user sent that takes it back while the other person hasn't answered."
+  },
+  "friendsWithdrawFor": "Withdraw your friend request to {name}",
+  "@friendsWithdrawFor": {
+    "description": "Accessible name of the Withdraw button on a friend request the user sent, naming who it went to, by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsRemove": "Remove",
+  "@friendsRemove": {
+    "description": "Button on a friend's row that ends the friendship. It asks first."
+  },
+  "friendsRemoveFor": "Remove {name} from your friends",
+  "@friendsRemoveFor": {
+    "description": "Accessible name of the Remove button on a friend's row, naming the friend, by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsRemoveConfirmTitle": "Remove {name} from your friends?",
+  "@friendsRemoveConfirmTitle": {
+    "description": "Title of the dialog asking the user to confirm ending a friendship, naming the friend by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsRemoveConfirmBody": "To be friends again, one of you will need to send a new friend request.",
+  "@friendsRemoveConfirmBody": {
+    "description": "Body of the dialog asking the user to confirm ending a friendship: what it takes to undo it."
+  },
+  "friendsDeclineConfirmTitle": "Decline {name}'s friend request?",
+  "@friendsDeclineConfirmTitle": {
+    "description": "Title of the dialog asking the user to confirm turning down a friend request, naming who sent it, by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsDeclineConfirmBody": "Either of you can send a new friend request later.",
+  "@friendsDeclineConfirmBody": {
+    "description": "Body of the dialog asking the user to confirm turning down a friend request: declining doesn't stop either person from asking again."
+  },
+  "friendsCancel": "Cancel",
+  "@friendsCancel": {
+    "description": "Button that closes a confirmation dialog on the Friends screen without doing anything."
+  },
+  "friendsDismiss": "Dismiss",
+  "@friendsDismiss": {
+    "description": "Button that closes the banner saying how an action on a friend or a friend request went."
+  },
+  "friendsRowBusy": "Updating…",
+  "@friendsRowBusy": {
+    "description": "Announced on a person's row while an action on their friendship, such as accepting or withdrawing a friend request, waits for the server."
+  },
+  "friendsDoneSend": "Friend request sent to {name}.",
+  "@friendsDoneSend": {
+    "description": "Banner after the server took a friend request the user sent, naming who it went to, by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsDoneAccept": "You and {name} are now friends.",
+  "@friendsDoneAccept": {
+    "description": "Banner after the user accepted someone's friend request, naming them by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsDoneDecline": "Declined {name}'s friend request.",
+  "@friendsDoneDecline": {
+    "description": "Banner after the user turned down someone's friend request, naming them by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsDoneWithdraw": "Withdrew your friend request to {name}.",
+  "@friendsDoneWithdraw": {
+    "description": "Banner after the user took back a friend request they sent, naming who it went to, by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsDoneRemove": "Removed {name} from your friends.",
+  "@friendsDoneRemove": {
+    "description": "Banner after the user ended a friendship, naming the former friend by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsChangedFriends": "You're already friends with {name}.",
+  "@friendsChangedFriends": {
+    "description": "Banner when the server refused an action because, by the time it arrived, the user and this person were already friends, as when they accepted a request the user was withdrawing. Names them by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsChangedRequestSent": "Your friend request to {name} is already waiting.",
+  "@friendsChangedRequestSent": {
+    "description": "Banner when the server refused an action because the user's friend request to this person is already pending. Names them by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsChangedRequestReceived": "{name} has already sent you a friend request.",
+  "@friendsChangedRequestReceived": {
+    "description": "Banner when the server refused an action because this person has already sent the user a friend request that is pending. Names them by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsChanged": "That changed meanwhile.",
+  "@friendsChanged": {
+    "description": "Banner when the server refused an action because the friendship had changed since the screen last read it. The screen reads the list again, but that read can fail and leave the old row showing, so the line must not say the list shows how things stand now."
+  },
+  "friendsRefusedNotTaking": "{name} isn't taking friend requests.",
+  "@friendsRefusedNotTaking": {
+    "description": "Banner when the server refused a friend request because this person doesn't accept them from the user. It must not say why: that could reveal a block. Names them by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsRefusedGone": "{name} is no longer on this server.",
+  "@friendsRefusedGone": {
+    "description": "Banner when the server refused an action because the person, or the friendship, no longer exists there. Names them by display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsUnclear": "Something went wrong. Check the list before trying again.",
+  "@friendsUnclear": {
+    "description": "Banner when the server answered an action on a friend or a friend request in a way the app can't read. The server may have done it, and the list has been read again, so the user checks it there before trying again."
+  },
+  "friendsFailed": "Couldn't reach the server. Try again in a minute.",
+  "@friendsFailed": {
+    "description": "Banner when an action on a friend or a friend request got no answer that says anything, as when the server couldn't be reached or asked the user to slow down."
+  }
+}

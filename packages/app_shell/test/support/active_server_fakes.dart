@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bge_test_support/domain.dart';
 import 'package:di/di.dart';
 import 'package:events/events.dart';
+import 'package:friends/friends.dart' show FriendshipStore;
 import 'package:game_catalog/game_catalog.dart' show DataGatewaySearchGrant;
 import 'package:game_collection/game_collection.dart';
 import 'package:household/household.dart';
@@ -278,6 +279,7 @@ ActiveServer buildActiveServer(
   AdminHouseholdRemoteDataSource? adminHouseholdRemoteDataSource,
   SystemSettingsRemoteDataSource? systemSettingsRemoteDataSource,
   NotificationRemoteDataSource? notificationRemoteDataSource,
+  FriendshipStore? friendshipStore,
   CallerAccessRepository? callerAccess,
   GamesRemoteDataSource? gamesRemoteDataSource,
   GameRepository? gameRepository,
@@ -420,6 +422,9 @@ ActiveServer buildActiveServer(
     container.registerSingleton<NotificationRemoteDataSource>(
       notificationRemoteDataSource,
     );
+  }
+  if (friendshipStore != null) {
+    container.registerSingleton<FriendshipStore>(friendshipStore);
   }
   if (callerAccess != null) {
     container.registerSingleton<CallerAccessRepository>(callerAccess);

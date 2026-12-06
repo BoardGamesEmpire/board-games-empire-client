@@ -10,6 +10,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_storage/drift_storage.dart';
 import 'package:drift_storage/drift_storage_native.dart';
 import 'package:events/events.dart';
+import 'package:friends/friends.dart' show FriendshipStoreInstaller;
 import 'package:game_catalog/game_catalog.dart'
     show DataGatewaySearchGrantInstaller, catalogResourceTypes;
 import 'package:game_collection/game_collection.dart';
@@ -131,6 +132,13 @@ List<ServerScopeInstaller> buildNativeServerScopeInstallers({
 /// resolves nothing, so it never throws or waits, and its place is for
 /// reading order: it sits with the other installers the search reads.
 ///
+/// [FriendshipStoreInstaller] runs after [DataGatewaySearchGrantInstaller]
+/// (#1213). It registers the session's store of friendships, which the
+/// Friends screen and Find people read, when the user scope can resolve the
+/// `FriendshipRemoteDataSource` the network installer registers per server,
+/// and registers nothing where it cannot. It never reads, throws or waits, and
+/// asks the server for nothing until a screen does.
+///
 /// The sync queue's installers run **last** (#121). [SyncSenderInstaller]
 /// registers the one sender the create screen and the drain share, over the
 /// repositories above it. [SyncQueueDrainInstaller] starts the drain over
@@ -154,6 +162,7 @@ List<UserScopeInstaller> buildNativeUserScopeInstallers() => const [
     },
   ),
   DataGatewaySearchGrantInstaller(),
+  FriendshipStoreInstaller(),
   SyncSenderInstaller(),
   SyncQueueDrainInstaller(),
 ];

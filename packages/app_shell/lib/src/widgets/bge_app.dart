@@ -57,6 +57,7 @@ import 'package:feedback/feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:friends/friends.dart';
 import 'package:game_catalog/game_catalog.dart';
 import 'package:game_catalog/l10n/game_catalog_localizations.dart';
 import 'package:game_collection/game_collection.dart';
@@ -119,6 +120,7 @@ const List<LocalizationsDelegate<dynamic>> bgeFeatureLocalizationsDelegates = [
   DataExportLocalizations.delegate,
   ApiKeysLocalizations.delegate,
   NotificationsLocalizations.delegate,
+  FriendsLocalizations.delegate,
 ];
 
 /// The shared application widget.
@@ -521,6 +523,7 @@ class _BgeAppState extends State<BgeApp> {
       householdGamesBuilder: _buildHouseholdGamesRoute,
       householdExcludeGamesBuilder: _buildHouseholdExcludeGamesRoute,
       inviteInboxBuilder: _buildInviteInboxRoute,
+      friendsBuilder: _buildFriendsRoute,
       profileBuilder: _buildProfileRoute,
       notificationsBuilder: _buildNotificationsRoute,
       sentInvitesBuilder: _buildSentInvitesRoute,
@@ -1149,6 +1152,16 @@ class _BgeAppState extends State<BgeApp> {
           label: householdL10n.householdListTitle,
           location: AppRoutes.household,
         ),
+      // #1213: under the screen's own gate, the session's friendship store,
+      // which the user tier installs, so it holds exactly while a session is
+      // active.
+      if (_canReadFriends(container))
+        HomeMenuEntry(
+          id: 'friends',
+          icon: Icons.people_outline,
+          label: FriendsLocalizations.of(context).friendsTitle,
+          location: AppRoutes.friends,
+        ),
       if (canReadInvites)
         HomeMenuEntry(
           id: 'invites',
@@ -1229,6 +1242,13 @@ class _BgeAppState extends State<BgeApp> {
   static bool _canReadNotifications(DependencyContainer container) =>
       container.isRegistered<HouseholdRepository>() &&
       container.isRegistered<NotificationRemoteDataSource>();
+
+  /// Whether [container]'s session can read its friends (#1213): the
+  /// session's [FriendshipStore], which the user tier installs, so it holds
+  /// exactly while a session is active. The route and the menu entry both
+  /// stand on it.
+  static bool _canReadFriends(DependencyContainer container) =>
+      container.isRegistered<FriendshipStore>();
 
   /// [container]'s [NotificationRemoteDataSource] where its session can read
   /// its notifications ([_canReadNotifications]), or null.
@@ -2081,6 +2101,27 @@ class _BgeAppState extends State<BgeApp> {
           unawaited(ctx.push<void>(AppRoutes.householdDetailOf(id))),
       onOpenEvent: _openEvent,
       onOpenSent: (ctx) => unawaited(ctx.push<void>(AppRoutes.invitesSent)),
+    );
+  }
+
+  /// The #1213 friends wiring, behind [_canReadFriends]: null where no active
+  /// server is resolvable or its session has no friendship store.
+  ///
+  /// The screen opens on the tab [tab] names, the location's
+  /// [AppRoutes.friendsTabParam], and on Friends where it names none. Each
+  /// tab the user chooses replaces the location: see
+  /// [_replaceFriendsLocation].
+  Widget? _buildFriendsRoute(BuildContext context, String? tab) {
+    final active = widget.bootstrapCubit.activeServerScope?.active;
+    if (active == null) return null;
+
+    final container = active.container;
+    if (!_canReadFriends(container)) return null;
+
+    return FriendsScreen(
+      store: container.get<FriendshipStore>(),
+      tab: FriendsTab.values.asNameMap()[tab] ?? FriendsTab.friends,
+      onTabChanged: _replaceFriendsLocation,
     );
   }
 
@@ -5590,6 +5631,33 @@ void _replaceEventLocation(
     context,
     () => context.replace(
       AppRoutes.eventDetailOf(eventId, tab: tab.query, date: date),
+    ),
+  );
+}
+
+/// Puts [tab], the tab the friends screen at [context] has settled on, in
+/// its location in place of the one it has (#1213), leaving the parameter
+/// out for Friends, its first.
+///
+/// A replace keeps the screen's page and its key, so the screen and its
+/// cubit stay, and Back still returns to wherever it was opened from. Under
+/// [Router.neglect], so on the web it takes the screen's browser history
+/// entry rather than adding one, and Back leaves the screen.
+///
+/// Only while the router's top location is still the friends screen: the
+/// screen tells a tab whenever its tab controller moves, and a replace while
+/// another page is on top would put the friends location in its place. The
+/// top is read from the router's current configuration, as
+/// [_replaceEventLocation] reads it.
+void _replaceFriendsLocation(BuildContext context, FriendsTab tab) {
+  final router = GoRouter.of(context);
+  // The not-found page matches no route, so there is no top to read.
+  if (router.routerDelegate.currentConfiguration.isEmpty) return;
+  if (router.state.fullPath != AppRoutes.friends) return;
+  Router.neglect(
+    context,
+    () => context.replace(
+      AppRoutes.friendsOf(tab: tab == FriendsTab.friends ? null : tab.name),
     ),
   );
 }

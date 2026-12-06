@@ -4,6 +4,7 @@ export 'src/collection_sharing_remote_data_source.dart';
 export 'src/data_gateway_remote_data_source.dart';
 export 'src/event_invite_remote_data_source.dart';
 export 'src/event_remote_data_source.dart';
+export 'src/friendship_remote_data_source.dart';
 export 'src/game_collection_remote_data_source.dart';
 export 'src/game_expansions_target.dart';
 export 'src/game_search_stream.dart';

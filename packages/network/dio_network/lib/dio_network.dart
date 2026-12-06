@@ -15,6 +15,8 @@ export 'src/event/event_remote_data_source_impl.dart';
 
 export 'src/feedback/feedback_dio_transport.dart';
 
+export 'src/friendship/friendship_remote_data_source_impl.dart';
+
 export 'src/game_collection/game_collection_remote_data_source_impl.dart';
 
 export 'src/games/game_search_channel_impl.dart';

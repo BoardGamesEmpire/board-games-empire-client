@@ -626,7 +626,11 @@ The pages that pin, and this list is where a new one is added:
   any length (#1134);
 - a game's rating history, whose footer says how a change to the history
   went: an earlier rating added, a change corrected, taken back or its
-  take-back undone, or a version restored, on a list of any length (#1134).
+  take-back undone, or a version restored, on a list of any length (#1134);
+- the Friends page, whose footer says how an action on a row of one of its
+  tabs went: a friend removed, or a friend request accepted, declined or
+  withdrawn, on a list of any length (#1213). Its refresh banner answers
+  the whole screen, so it stays above the tabs, in the header (Tabs).
 
 A pop-up has no `BgePage`, so the quick look pins through
 `QuickLookLayout.footer`, not `BgePage.footer`, and keeps its rules, save
