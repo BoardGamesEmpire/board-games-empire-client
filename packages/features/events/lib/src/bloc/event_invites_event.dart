@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:models/domain.dart' show EventRole;
 import 'package:network_interface/network_interface.dart';
 
 /// Input to an event's invites on its detail screen (#1119).
@@ -31,6 +32,27 @@ final class EventInviteSendRequested extends EventInvitesEvent {
 
   @override
   List<Object?> get props => [draft, name];
+}
+
+/// The screen dropped a send before it went out: by the time the invite
+/// page answered, the viewer could no longer offer what they picked.
+/// Nothing is sent and nothing read. The outcome says so, so the person
+/// hears why no invite went. [name] is the person the page picked.
+///
+/// Ignored while a send is on its way, whose own outcome is coming.
+final class EventInviteSendDropped extends EventInvitesEvent {
+  const EventInviteSendDropped({required this.name, required this.role});
+
+  final String name;
+
+  /// The role the page picked and the viewer may no longer offer, while
+  /// they may still offer another: the banner names it, since the same
+  /// person can still be invited with a role that is left. Null where the
+  /// viewer may offer none any more, and so may not invite at all.
+  final EventRole? role;
+
+  @override
+  List<Object?> get props => [name, role];
 }
 
 /// Cancel the open invite [inviteId], which someone else sent.

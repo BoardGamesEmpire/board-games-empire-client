@@ -1821,6 +1821,15 @@ class _BgeAppState extends State<BgeApp> {
       ? container.get<PartyInviteRemoteDataSource>()
       : null;
 
+  /// The per-server event invite client (#1119), which sends an event's
+  /// invites, lists its open ones and revokes another person's, or null
+  /// where this composition has none.
+  EventInviteRemoteDataSource? _eventInviteClient(
+    DependencyContainer container,
+  ) => container.isRegistered<EventInviteRemoteDataSource>()
+      ? container.get<EventInviteRemoteDataSource>()
+      : null;
+
   /// Whether [container] holds what the #455 send-invite form needs: the
   /// per-server invite client the invite is sent through, the user-session
   /// [HouseholdRepository] that says who is looking, and the per-server
@@ -2907,10 +2916,18 @@ class _BgeAppState extends State<BgeApp> {
   /// through, so a composition that can't send it is not offered a way to a
   /// placeholder.
   ///
-  /// *Add people* pushes the invite page above it the same way (#510,
-  /// #1119), with what the page offers as the push's `extra`, and the detail
-  /// sends what the page pops with. Offered only where the server has the
-  /// user search the page finds people through.
+  /// *Invite* pushes the invite page above it the same way (#1119), with
+  /// what the page offers as the push's `extra`, and the detail sends the
+  /// invite the page pops with. Offered only where the server has the user
+  /// search the page finds people through, and both invite clients: the
+  /// event's, which sends an invite, lists the open ones and revokes another
+  /// person's, and the party one, which withdraws the viewer's own. The
+  /// screen offers neither Invite nor the list without both.
+  ///
+  /// The viewer, who says whose rows on the list are their own, is the
+  /// session scope's user: see [_eventViewer], which the screen asks again
+  /// with each thing the event shows. While it names nobody, the screen
+  /// reads the viewer from their own row on the event.
   ///
   /// *Offer games*, on the Games tab, pushes the Offer games page above it
   /// the same way (#516), with what the page leaves out as the push's
@@ -2955,7 +2972,10 @@ class _BgeAppState extends State<BgeApp> {
       onEdit: _eventRemote(container) == null
           ? null
           : (ctx) => ctx.push<void>(AppRoutes.eventEditOf(eventId)),
-      onAddAttendee: container.isRegistered<UserRemoteDataSource>()
+      inviteRemote: _eventInviteClient(container),
+      partyInvites: _partyInviteClient(container),
+      viewerUserId: _eventViewer(container),
+      onInvite: container.isRegistered<UserRemoteDataSource>()
           ? (ctx, args) => ctx.push<EventInviteRequest>(
               AppRoutes.eventInviteOf(eventId),
               extra: args,
@@ -3102,6 +3122,23 @@ class _BgeAppState extends State<BgeApp> {
       return user != null &&
           await guard.confirm(user) == SessionConfirmation.confirmed;
     };
+  }
+
+  /// Answers who the event screen's viewer is (#1119): the session scope's
+  /// user when the route is built, as [_confirmSession] takes it. Null where
+  /// the composition has no user session to name one.
+  ///
+  /// A route built while that scope is still being installed finds no user
+  /// yet, and nothing builds it again once there is one. So the answer is
+  /// taken from the scope at the first ask that finds one, and only while
+  /// the lease the route was built under is live: a later session's user is
+  /// never taken for this one's. Until then it is null.
+  static String? Function()? _eventViewer(DependencyContainer container) {
+    if (!container.isRegistered<UserSessionScope>()) return null;
+    final scope = container.get<UserSessionScope>();
+    final lease = _sessionLease(container);
+    var userId = scope.activeUserId;
+    return () => userId ??= lease.isLive ? scope.activeUserId : null;
   }
 
   /// The user's role in a household, from the cached memberships, or null

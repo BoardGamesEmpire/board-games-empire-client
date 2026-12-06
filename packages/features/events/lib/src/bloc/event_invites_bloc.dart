@@ -29,7 +29,8 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// and ignores a load or a More. Their sends still go, and report through
 /// the state's outcome as everyone's do. `listable` and the viewer are
 /// fixed for the bloc's life: a screen that learns them anew builds a new
-/// bloc.
+/// bloc, and can hand it the old one's `outcome` to show until a write of
+/// its own replaces it.
 ///
 /// ## The list
 ///
@@ -39,13 +40,18 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// ends, as the sent invites' withdraw does (see `SentInvitesBloc`). The
 /// row the server answers with is Revoked or Withdrawn, so it leaves the
 /// list, as the server's next read would leave it out. Every failed read
-/// is [EventInvitesFailed], a refusal included.
+/// is [EventInvitesFailed], a refusal included. One refused with 403 says
+/// so, as `forbidden`: the viewer's role may have gone since the event was
+/// read, and only a read of the event can take the list away.
 ///
 /// A send that lands reads the list again, and so does one refused with
 /// 409: the person is already coming or already invited, and an invite
 /// someone else sent since the list was read would then show. A send that
 /// fails reads nothing: a read while the server can't be reached would
 /// trade the rows on screen for a failure.
+///
+/// A send the screen drops before it goes out ([EventInviteSendDropped])
+/// reports as refused, with no error, and reaches no server.
 ///
 /// ## Revoke and withdraw
 ///
@@ -57,7 +63,8 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 ///
 /// A refusal that says the row is out of date reads the list again: the
 /// invite is no longer outstanding (409, or 410) or is gone (404), or the
-/// viewer may no longer revoke (403).
+/// viewer may no longer revoke (403). That read is refused too where the
+/// viewer may no longer list the invites, and says so as above.
 ///
 /// ## One at a time
 ///
@@ -70,11 +77,15 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     required this._invites,
     required this._listable,
     required this._viewerUserId,
+    EventInviteOutcome? outcome,
     int pageSize = EventInviteRemoteDataSource.defaultPageSize,
     BgeLogger? logger,
   }) : _logger = logger ?? BgeLogger('bge.events.invites'),
+       _outcome = outcome,
        super(
-         _listable ? const EventInvitesLoading() : const EventInvitesHidden(),
+         _listable
+             ? EventInvitesLoading(outcome: outcome)
+             : EventInvitesHidden(outcome: outcome),
        ) {
     _pages = InvitePages<PartyInvite>(
       fetch: (page, limit) =>
@@ -86,6 +97,7 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     on<EventInvitesLoadRequested>((_, emit) => _load(emit));
     on<EventInvitesMoreRequested>(_onMoreRequested);
     on<EventInviteSendRequested>(_onSendRequested, transformer: droppable());
+    on<EventInviteSendDropped>(_onSendDropped);
     on<EventInviteRevokeRequested>(
       _onRevokeRequested,
       transformer: sequential(),
@@ -109,6 +121,9 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
   /// Whether the last read of the list failed, so the list shows as
   /// [EventInvitesFailed] until the next read starts.
   bool _readFailed = false;
+
+  /// Whether that failure was a 403, so the list shows as forbidden.
+  bool _readForbidden = false;
 
   /// Whether a send is on its way.
   bool _sending = false;
@@ -134,6 +149,8 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
         stackTrace: stackTrace,
       );
       _readFailed = true;
+      _readForbidden =
+          error is InviteRefusedException && error.statusCode == 403;
       _emit(emit);
       return;
     }
@@ -178,6 +195,20 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
         !isClosed) {
       add(const EventInvitesLoadRequested());
     }
+  }
+
+  void _onSendDropped(
+    EventInviteSendDropped event,
+    Emitter<EventInvitesState> emit,
+  ) {
+    if (_sending) return;
+    _outcome = EventInviteOutcome(
+      write: EventInviteWrite.send,
+      result: InviteAnswerResult.refused,
+      name: event.name,
+      lostRole: event.role,
+    );
+    _emit(emit);
   }
 
   Future<void> _onRevokeRequested(
@@ -297,7 +328,11 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     if (rows == null) {
       emit(
         _readFailed
-            ? EventInvitesFailed(sending: _sending, outcome: _outcome)
+            ? EventInvitesFailed(
+                forbidden: _readForbidden,
+                sending: _sending,
+                outcome: _outcome,
+              )
             : EventInvitesLoading(sending: _sending, outcome: _outcome),
       );
       return;

@@ -136,6 +136,38 @@ void main() {
       },
     );
 
+    test('starts with the outcome it is handed, and keeps it through its '
+        'first read', () async {
+      const refused = EventInviteOutcome(
+        write: EventInviteWrite.revoke,
+        result: InviteAnswerResult.refused,
+        name: 'Ada',
+      );
+      final notListable = EventInvitesBloc(
+        eventId: inviteEventId,
+        remote: server,
+        invites: server,
+        listable: false,
+        viewerUserId: _viewer,
+        outcome: refused,
+      );
+      addTearDown(notListable.close);
+      expect(notListable.state, const EventInvitesHidden(outcome: refused));
+
+      server.listing([theirs('i_1')]);
+      final listable = EventInvitesBloc(
+        eventId: inviteEventId,
+        remote: server,
+        invites: server,
+        listable: true,
+        viewerUserId: _viewer,
+        outcome: refused,
+      )..add(const EventInvitesLoadRequested());
+      addTearDown(listable.close);
+      await _settle();
+      expect(ready(listable).outcome, refused);
+    });
+
     test('starts hidden or loading, by whether the viewer may list', () {
       final listable = build();
       final notListable = build(listable: false);
@@ -159,6 +191,22 @@ void main() {
 
       expect(server.reads, [_read, _read]);
       expect(ids(bloc), ['i_1']);
+    });
+
+    test('a read refused with 403 is Failed and forbidden; one that fails '
+        'otherwise is not forbidden', () async {
+      server.onFetch = (_, _, _) async => throw inviteRefused(403);
+      final bloc = build()..add(const EventInvitesLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+      expect(bloc.state, const EventInvitesFailed(forbidden: true));
+
+      // The retry starts afresh, and a 400 is no lost right.
+      server.onFetch = (_, _, _) async => throw inviteRefused(400);
+      final states = record(bloc);
+      bloc.add(const EventInvitesLoadRequested());
+      await _settle();
+      expect(states, const [EventInvitesLoading(), EventInvitesFailed()]);
     });
 
     test('More reads the next page below the rows shown', () async {
@@ -419,6 +467,68 @@ void main() {
       await _settle();
 
       expect(server.calls, [_read, 'send(e1, u_avery)']);
+    });
+
+    test('a send the screen dropped reports refused with no error, and '
+        'reaches no server', () async {
+      final bloc = await loaded([theirs('i_1')]);
+      final states = record(bloc);
+
+      bloc.add(
+        const EventInviteSendDropped(name: 'Avery', role: EventRole.coHost),
+      );
+      await _settle();
+
+      // With the role that was lost, for the banner's words.
+      const dropped = EventInviteOutcome(
+        write: EventInviteWrite.send,
+        result: InviteAnswerResult.refused,
+        name: 'Avery',
+        lostRole: EventRole.coHost,
+      );
+      expect(states, [
+        EventInvitesReady(
+          invites: [theirs('i_1')],
+          hasMore: false,
+          loadingMore: false,
+          outcome: dropped,
+        ),
+      ]);
+      // Neither a send nor a read of the list.
+      expect(server.calls, [_read]);
+    });
+
+    test('a hidden bloc reports a dropped send too', () async {
+      // No role: the viewer may offer none any more.
+      final bloc = hidden()
+        ..add(const EventInviteSendDropped(name: 'Avery', role: null));
+      await _settle();
+
+      expect(bloc.state, isA<EventInvitesHidden>());
+      expect(bloc.state.outcome?.result, InviteAnswerResult.refused);
+      expect(bloc.state.outcome?.error, isNull);
+      expect(bloc.state.outcome?.lostRole, isNull);
+      expect(server.calls, isEmpty);
+    });
+
+    test('a drop while a send is out says nothing: the send own outcome is '
+        'on its way', () async {
+      final answer = Completer<PartyInvite>();
+      server.onSend = (_, _) => answer.future;
+      final bloc = hidden()..add(sendTo('Avery'));
+      await _settle();
+
+      bloc.add(
+        const EventInviteSendDropped(name: 'Blake', role: EventRole.guest),
+      );
+      await _settle();
+      expect(bloc.state.sending, isTrue);
+      expect(bloc.state.outcome, isNull);
+
+      answer.complete(mine('i_new'));
+      await _settle();
+      expect(bloc.state.outcome?.name, 'Avery');
+      expect(bloc.state.outcome?.result, InviteAnswerResult.done);
     });
   });
 

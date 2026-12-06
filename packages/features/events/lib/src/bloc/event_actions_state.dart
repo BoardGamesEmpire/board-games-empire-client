@@ -55,11 +55,13 @@ enum EventStatusWrite {
   final EventAction action;
 }
 
-/// Which of the roster's three writes an outcome is for (#510).
+/// Which of the roster's two writes an outcome is for (#510): taking
+/// someone off the event, or setting their answer for them. Nobody is added
+/// to a roster directly: they are invited, and join by accepting (#1119).
 ///
-/// All three run under [EventAction.manageAttendees]; the banner tells them
+/// Both run under [EventAction.manageAttendees]; the banner tells them
 /// apart.
-enum EventAttendeeWrite { add, remove, answer }
+enum EventAttendeeWrite { remove, answer }
 
 /// The last event action's outcome, for the detail screen (#501).
 final class EventActionOutcome extends Equatable {
@@ -80,7 +82,7 @@ final class EventActionOutcome extends Equatable {
   /// status (#502). Null for every other action.
   final EventStatusWrite? statusWrite;
 
-  /// Which roster write this is, for the three of #510. Null for every
+  /// Which roster write this is, for the two of #510. Null for every
   /// other action.
   final EventAttendeeWrite? attendeeWrite;
 
@@ -125,9 +127,9 @@ final class EventActionOutcome extends Equatable {
   /// For an RSVP (#508) and an attendee write (#510), a failure reads again
   /// whatever its error, amending #508's write (#748): an answer lost after
   /// the server saved it leaves the cache on the old answer, and the page
-  /// refuses the press that would correct it. A retried add answers 409, and
-  /// a lost remove or answer leaves the roster stale. The read shows what the
-  /// server holds before the controls are pressed again.
+  /// refuses the press that would correct it. A lost remove or answer
+  /// leaves the roster stale. The read shows what the server holds before
+  /// the controls are pressed again.
   ///
   /// A write the screen dropped isn't read again: the page it was checked
   /// against is the event as the cache now holds it.

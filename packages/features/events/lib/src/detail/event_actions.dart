@@ -89,9 +89,11 @@ enum EventAction {
   /// Answer whether the viewer is coming (#508).
   rsvp,
 
-  /// Add people to the roster and remove them (#510). Held wherever
-  /// [attendeeReachFor] gives more than [AttendeeReach.none]: the role sets
-  /// below leave it out, so the reach is its one source.
+  /// Remove people from the roster and answer for them (#510). Held
+  /// wherever [attendeeReachFor] gives more than [AttendeeReach.none]: the
+  /// role sets below leave it out, so the reach is its one source. Nobody is
+  /// added through it: people are invited (#1119), by
+  /// [eventInviteRolesFor]'s rule.
   manageAttendees,
 
   /// Accept a nominated game (#518).
@@ -267,11 +269,12 @@ const _allAssignableRoles = <EventRole>[
   EventRole.moderator,
 ];
 
-/// The roles [reach] may give on an add (`create:event_attendee` under
+/// The roles [reach]'s attendee grants cover (`create:event_attendee` under
 /// `manage:event_attendee`, or `create:event_attendee:attending-role`), in
 /// this order: participant, guest, spectator, then, for
 /// [AttendeeReach.allRoles], coHost, organizer, moderator. Never host or
-/// unknown. Unmodifiable.
+/// unknown. Unmodifiable. Nobody is added straight to the roster: these are
+/// the roles an invite may offer, by [eventInviteRolesFor]'s rule.
 List<EventRole> assignableEventRoles(AttendeeReach reach) => switch (reach) {
   AttendeeReach.none => const <EventRole>[],
   AttendeeReach.attendingRoles => _attendingRoles,
@@ -281,16 +284,18 @@ List<EventRole> assignableEventRoles(AttendeeReach reach) => switch (reach) {
 /// The roles [event]'s viewer may offer in an invite, participant first and
 /// then [assignableEventRoles] of their [attendeeReachFor], each once: the
 /// host and a co-host offer all six, an organizer participant, guest and
-/// spectator, and a participant participant alone. Empty when the viewer may
+/// spectator, and a participant only participant. Empty when the viewer may
 /// not invite (#1119). Unmodifiable.
 ///
 /// Who may follows `create:event_invite` for the event roles (host, co-host,
 /// organizer and participant) and `create:event_invite:household` for a
 /// household owner or admin on a household event. A moderator, guest or
-/// spectator holds neither, so a moderator may add attendees yet not invite,
-/// though their [attendeeReachFor] is not empty. A participant's grant lasts
-/// while [policy] allows members to invite: `policy.allowMemberInvites` off
-/// takes it away, and a null [policy] reads as on, the server's default.
+/// spectator holds neither, so a moderator may not invite, though their
+/// [attendeeReachFor] is not empty: it lets them remove people from the
+/// roster and answer for them ([EventAction.manageAttendees]), and adds
+/// nobody. A participant's grant lasts while [policy] allows members to
+/// invite: `policy.allowMemberInvites` off takes it away, and a null
+/// [policy] reads as on, the server's default.
 /// The switch takes away only what a participant holds as a participant: a
 /// household owner or admin who attends keeps the household's grant.
 ///

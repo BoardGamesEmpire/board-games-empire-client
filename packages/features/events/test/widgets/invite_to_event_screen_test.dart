@@ -59,12 +59,12 @@ const Map<EventRole, (String, String)> _roles = {
   ),
   EventRole.organizer: (
     'Organizer',
-    'Edits the event, proposes dates, and adds or removes participants, '
+    'Edits the event, proposes dates, and invites or removes participants, '
         'guests and spectators.',
   ),
   EventRole.moderator: (
     'Moderator',
-    'Edits the event and its dates, settles nominations, and adds or removes '
+    'Edits the event and its dates, settles nominations, and removes '
         'participants, guests and spectators.',
   ),
 };

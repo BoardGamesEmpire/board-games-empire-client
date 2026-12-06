@@ -30,7 +30,9 @@ typedef CreatedEvent = ({EventSnapshot snapshot, DateTime? deletedAt});
 /// [submitAvailability] and [fetchAvailabilitySummary] vote on the dates of
 /// an event whose host is polling for one, and read how the poll stands
 /// (#507). [updateAttendeeStatus] answers an invitation (#508), and
-/// [addAttendee] and [removeAttendee] change the roster (#510).
+/// [removeAttendee] takes someone off the roster (#510). Nobody is added to
+/// one here: they are invited through `EventInviteRemoteDataSource`, and
+/// join by accepting (#1119).
 /// [fetchGamesPool] reads the games an event's attendees have offered to
 /// bring, [offerGames] offers up to [maxOfferBatch] from an attendee's
 /// collection at once and [takeBackGame] takes one back (#516, #851).
@@ -72,7 +74,6 @@ typedef CreatedEvent = ({EventSnapshot snapshot, DateTime? deletedAt});
 /// | [removeOccurrence] | `DELETE /api/events/:id/occurrences/:oid` | `{ message, ... }`, not read |
 /// | [submitAvailability] | `POST /api/events/:id/occurrences/:oid/availability` | `{ message, vote }` |
 /// | [updateAttendeeStatus] | `PATCH /api/events/:id/attendees/:aid/status` | `{ message, attendee }` |
-/// | [addAttendee] | `POST /api/events/:id/attendees` | `{ message, attendee }` |
 /// | [removeAttendee] | `DELETE /api/events/:id/attendees/:aid` | `{ message, attendee }` |
 /// | [fetchGamesPool] | `GET /api/events/:id/offered-games`, paged to the end | `{ offeredGames, pagination }` |
 /// | [offerGames] | `POST /api/events/:id/attendees/:aid/games/batch` | `{ results }` |
@@ -184,7 +185,7 @@ typedef CreatedEvent = ({EventSnapshot snapshot, DateTime? deletedAt});
 ///   message, from a write to an existing event's dates or a vote on one
 ///   (below), or from [nominate], [castVote], [withdrawNomination],
 ///   [approveNomination], [rejectNomination] or [resolveNomination]; and a
-///   409 carrying it from [addAttendee], [takeBackGame], [nominate],
+///   409 carrying it from [takeBackGame], [nominate],
 ///   [directAddGame] or [removeLineupGame] (#519, #520). A
 ///   caller that must tell a [nominate]'s 409 (the supplier is not
 ///   attending) from its 400 (the pool row does not match the game) reads
@@ -631,22 +632,6 @@ abstract class EventRemoteDataSource {
     String attendeeId,
     EventParticipationStatus status, {
     String? notes,
-  });
-
-  /// `POST /api/events/:eventId/attendees` with `{ userId, role }` (#510).
-  /// The server adds them as Invited. Answers the row with `user` and `role`
-  /// embedded, mapped as a roster row is. Throws [ArgumentError] for
-  /// [EventRole.host] or [EventRole.unknown], which can't be given.
-  ///
-  /// A 404 carrying the envelope is [EventRemoteNotFoundException]: the event
-  /// or the user is missing. A 403 carrying it is [EventWriteRefusedException]:
-  /// the caller lacks the right, or the invitee's block or preference
-  /// refuses. A 409 carrying it, a user already on the event, is
-  /// [EventWriteConflictException]; one marked retryable stays transient.
-  Future<EventAttendee> addAttendee(
-    String eventId, {
-    required String userId,
-    required EventRole role,
   });
 
   /// `DELETE /api/events/:eventId/attendees/:attendeeId` (#510). Answers the

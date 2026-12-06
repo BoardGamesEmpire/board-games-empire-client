@@ -59,6 +59,8 @@ final class EventDetailReady extends EventDetailState {
     this.refreshFailed = false,
     this.canRetry = false,
     this.attendeeReach = AttendeeReach.none,
+    this.inviteRoles = const [],
+    this.listsInvites = false,
   });
 
   final EventDetail detail;
@@ -104,6 +106,21 @@ final class EventDetailReady extends EventDetailState {
   /// How far the viewer reaches over other people's roster rows (#510).
   final AttendeeReach attendeeReach;
 
+  /// The roles the viewer may offer someone they invite to the event, in
+  /// the order the invite page lists them (`eventInviteRolesFor`). Empty
+  /// when they may not invite, which hides Invite (#1119), and whoever they
+  /// are once the event takes no more writes (`takesDateWrites`): cancelled,
+  /// archived, or of a status this app doesn't know. It follows the event's
+  /// policy as the cache holds it, so a host turning members' invites off
+  /// reaches a participant with their next read.
+  final List<EventRole> inviteRoles;
+
+  /// Whether the viewer may list the event's invites, and revoke other
+  /// people's (`canListEventInvites`): the screen reads the list only then
+  /// (#1119). Whatever the event's status, so the invites still open on a
+  /// cancelled or archived event can be seen and revoked.
+  final bool listsInvites;
+
   @override
   List<Object?> get props => [
     detail,
@@ -117,6 +134,8 @@ final class EventDetailReady extends EventDetailState {
     refreshFailed,
     canRetry,
     attendeeReach,
+    inviteRoles,
+    listsInvites,
   ];
 }
 

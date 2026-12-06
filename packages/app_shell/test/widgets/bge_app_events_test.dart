@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/domain.dart';
+import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:events/events.dart';
@@ -37,6 +38,12 @@ class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
 class _MockEventRemote extends Mock implements EventRemoteDataSource {}
 
 class _MockUserRemote extends Mock implements UserRemoteDataSource {}
+
+class _MockEventInviteRemote extends Mock
+    implements EventInviteRemoteDataSource {}
+
+class _MockPartyInviteRemote extends Mock
+    implements PartyInviteRemoteDataSource {}
 
 /// A collection cache holding [items], whose watch stays open, as Drift's
 /// does. Nothing else of it is read here.
@@ -257,8 +264,13 @@ void main() {
     EventRefresher? refresher,
     SessionRehydrator? rehydrator,
     SessionIdentityGuard? guard,
+    bool withSessionScope = false,
+    UserSessionScope? sessionScope,
+    SessionLease? lease,
     SyncOperationSender? sender,
     UserRemoteDataSource? users,
+    EventInviteRemoteDataSource? eventInvites,
+    PartyInviteRemoteDataSource? partyInvites,
     GameCollectionRepository? collection,
     GamesRemoteDataSource? games,
   }) async {
@@ -340,26 +352,32 @@ void main() {
       addTearDown(status.close);
     }
 
-    when(() => cubit.activeServerScope).thenReturn(
-      FakeActiveServerScope(
-        buildActiveServer(
-          FakeAuthRepository(initialSession: testAuthResponse()),
-          householdRepository: households,
-          eventRepository: withRepository ? repository : null,
-          eventHydrationStatus: status,
-          eventRefresher: refresher,
-          eventRemoteDataSource: remote,
-          // A guard is asked about the scope's user, so it comes with one.
-          userSessionScope: guard == null ? null : _UserSessionScope(),
-          sessionIdentityGuard: guard,
-          sessionRehydrator: rehydrator,
-          syncOperationSender: sender,
-          userRemoteDataSource: users,
-          gameCollectionRepository: collection,
-          gamesRemoteDataSource: games,
-        ),
-      ),
+    final active = buildActiveServer(
+      FakeAuthRepository(initialSession: testAuthResponse()),
+      householdRepository: households,
+      eventRepository: withRepository ? repository : null,
+      eventHydrationStatus: status,
+      eventRefresher: refresher,
+      eventRemoteDataSource: remote,
+      // A guard is asked about the scope's user, so it comes with one.
+      userSessionScope:
+          sessionScope ??
+          (guard == null && !withSessionScope ? null : _UserSessionScope()),
+      sessionIdentityGuard: guard,
+      sessionRehydrator: rehydrator,
+      syncOperationSender: sender,
+      userRemoteDataSource: users,
+      eventInviteRemoteDataSource: eventInvites,
+      partyInviteRemoteDataSource: partyInvites,
+      gameCollectionRepository: collection,
+      gamesRemoteDataSource: games,
     );
+    if (lease != null) {
+      active.container.registerSingleton<SessionLease>(lease);
+    }
+    when(
+      () => cubit.activeServerScope,
+    ).thenReturn(FakeActiveServerScope(active));
     whenListen(
       cubit,
       const Stream<AppBootstrapState>.empty(),
@@ -1373,8 +1391,11 @@ void main() {
       );
     });
 
-    group('adding people (#510)', () {
+    group('inviting people (#1119)', () {
       final at = DateTime.utc(2026);
+
+      setUpAll(() => registerFallbackValue(EventInviteDraft(userId: 'u0')));
+
       EventAttendee person(
         String id,
         String userId,
@@ -1405,26 +1426,59 @@ void main() {
           tester.widget<MaterialApp>(find.byType(MaterialApp)).routerConfig!
               as GoRouter;
 
-      /// A server that reads [hosted] and adds whom it is asked to, invited.
+      /// A server that reads [hosted].
       _MockEventRemote hosting() {
         final remote = _MockEventRemote();
         when(() => remote.fetchEvent(any())).thenAnswer((_) async => hosted);
+        return remote;
+      }
+
+      /// An invite to e-0, sent by [inviterId] to [invitee].
+      PartyInvite inviteOf(
+        String id, {
+        required String inviterId,
+        required String invitee,
+      }) => PartyInvite(
+        id: id,
+        status: HouseholdInviteStatus.pending,
+        inviter: UserSummary(id: inviterId, username: inviterId),
+        context: const EventInviteContext(
+          eventId: 'e-0',
+          eventTitle: 'Game night e-0',
+          role: EventRole.participant,
+        ),
+        inviteeName: invitee,
+        expiresAt: DateTime.utc(2027),
+        createdAt: at,
+      );
+
+      /// The event's invite client, whose list answers [open] and whose
+      /// send answers an invite to Cy.
+      _MockEventInviteRemote inviting({List<PartyInvite> open = const []}) {
+        final invites = _MockEventInviteRemote();
         when(
-          () => remote.addAttendee(
+          () => invites.fetchEventInvites(
             any(),
-            userId: any(named: 'userId'),
-            role: any(named: 'role'),
+            status: any(named: 'status'),
+            page: any(named: 'page'),
+            limit: any(named: 'limit'),
           ),
         ).thenAnswer(
-          (call) async => person(
-            'att-3',
-            call.namedArguments[#userId] as String,
-            'Cy',
-            call.namedArguments[#role] as EventRole,
-            status: EventParticipationStatus.invited,
+          (_) async => PaginatedResult(
+            items: open,
+            meta: PaginationMeta(
+              page: 1,
+              limit: EventInviteRemoteDataSource.defaultPageSize,
+              total: open.length,
+              totalPages: 1,
+              hasMore: false,
+            ),
           ),
         );
-        return remote;
+        when(() => invites.send(any(), any())).thenAnswer(
+          (_) async => inviteOf('i-new', inviterId: 'u1', invitee: 'Cy'),
+        );
+        return invites;
       }
 
       /// A user search that finds Cy.
@@ -1451,18 +1505,22 @@ void main() {
         return users;
       }
 
-      /// Opens e-0's detail, which the viewer hosts.
+      /// Opens e-0's detail, which the viewer hosts, on a server with both
+      /// invite clients unless a test leaves one out.
       Future<void> openHosted(
         WidgetTester tester, {
         required EventRemoteDataSource remote,
         UserRemoteDataSource? users,
+        EventInviteRemoteDataSource? eventInvites,
+        bool withEventInvites = true,
+        bool withPartyInvites = true,
       }) async {
-        when(() => repository.addCachedAttendee(any()))
-            .thenAnswer((_) async => true);
         await pumpHome(
           tester,
           remote: remote,
           users: users,
+          eventInvites: withEventInvites ? eventInvites ?? inviting() : null,
+          partyInvites: withPartyInvites ? _MockPartyInviteRemote() : null,
           detailCache: Stream.multi(
             (cache) => cache.add(EventDetail(snapshot: hosted, attendance: me)),
           ),
@@ -1478,14 +1536,19 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      testWidgets("the detail's Add people opens /events/:id/invite", (
+      testWidgets("the detail's Invite opens /events/:id/invite", (
         tester,
       ) async {
         final history = FakeBrowserHistory.install(tester);
-        final remote = hosting();
-        await openHosted(tester, remote: remote, users: finding());
+        final invites = inviting();
+        await openHosted(
+          tester,
+          remote: hosting(),
+          users: finding(),
+          eventInvites: invites,
+        );
 
-        await tapShown(tester, find.byKey(EventDetailScreen.addAttendeeKey));
+        await tapShown(tester, find.byKey(EventDetailScreen.inviteKey));
 
         expect(find.byType(InviteToEventScreen), findsOneWidget);
         // On web it has an address of its own (#321).
@@ -1499,21 +1562,224 @@ void main() {
         await tapShown(tester, find.byKey(InviteToEventScreen.resultKey('u3')));
         await tapShown(tester, find.byKey(InviteToEventScreen.sendKey));
 
-        // Back on the event, which sends the add.
+        // Back on the event, which sends the invite through the event's
+        // invite client.
         expect(find.byType(InviteToEventScreen), findsNothing);
         expect(find.byType(EventDetailScreen), findsOneWidget);
         expect(history.locations.last, AppRoutes.eventDetailOf('e-0'));
-        verify(
-          () => remote.addAttendee(
-            'e-0',
-            userId: 'u3',
-            role: EventRole.participant,
-          ),
-        ).called(1);
+        final draft =
+            verify(() => invites.send('e-0', captureAny())).captured.single
+                as EventInviteDraft;
+        expect(draft.userId, 'u3');
+        expect(draft.role, EventRole.participant);
+        expect(draft.message, isNull);
         expect(
-          find.text("Added Cy. They'll be asked whether they're coming."),
+          find.text('Invite sent to Cy.', skipOffstage: false),
           findsOneWidget,
         );
+      });
+
+      testWidgets("the host's open invites come from the event's invite "
+          'client, their own apart from another person', (tester) async {
+        final invites = inviting(
+          open: [
+            inviteOf('mine', inviterId: 'u1', invitee: 'Bo'),
+            inviteOf('theirs', inviterId: 'u2', invitee: 'Di'),
+          ],
+        );
+        await openHosted(
+          tester,
+          remote: hosting(),
+          users: finding(),
+          eventInvites: invites,
+        );
+
+        verify(
+          () => invites.fetchEventInvites(
+            'e-0',
+            status: any(named: 'status'),
+            page: any(named: 'page'),
+            limit: any(named: 'limit'),
+          ),
+        ).called(1);
+        expect(find.byKey(EventDetailScreen.invitesKey), findsOneWidget);
+        // The viewer's own is withdrawn, and another person's revoked.
+        expect(
+          find.byKey(EventDetailScreen.inviteWithdrawKey('mine')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(EventDetailScreen.inviteRevokeKey('mine')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(EventDetailScreen.inviteRevokeKey('theirs')),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets("an admin of the event's household who doesn't attend is "
+          "shown which invites are their own, from the session's user", (
+        tester,
+      ) async {
+        // They have no row on the event to name them, so only the session
+        // can, and without it no row offers an action.
+        final invites = inviting(
+          open: [
+            inviteOf('mine', inviterId: 'u1', invitee: 'Bo'),
+            inviteOf('theirs', inviterId: 'u2', invitee: 'Di'),
+          ],
+        );
+        final remote = _MockEventRemote();
+        when(() => remote.fetchEvent(any())).thenAnswer(
+          (_) async => EventSnapshot(
+            event: _upcoming('e-0').event,
+            occurrences: _upcoming('e-0').occurrences,
+            attendees: const [],
+          ),
+        );
+        await pumpHome(
+          tester,
+          remote: remote,
+          users: finding(),
+          eventInvites: invites,
+          partyInvites: _MockPartyInviteRemote(),
+          withHouseholds: true,
+          householdRole: HouseholdRole.householdAdmin,
+          withSessionScope: true,
+        );
+        await openTheOverview(tester);
+        await openRow(tester, 'e-0');
+
+        expect(find.byKey(EventDetailScreen.inviteKey), findsOneWidget);
+        expect(
+          find.byKey(EventDetailScreen.inviteWithdrawKey('mine')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(EventDetailScreen.inviteRevokeKey('theirs')),
+          findsOneWidget,
+        );
+      });
+
+      group('a session that names its user only once the event is open', () {
+        // A route built while the session's scope is still being installed
+        // asks who its user is and hears nobody, and nothing builds it
+        // again. An admin of the event's household who doesn't attend has
+        // no row on the event to name them either.
+        late _UserSessionScope scope;
+        late FakeSessionLease lease;
+        // Whoever watches the event, to show them something new.
+        late List<MultiStreamController<EventDetail?>> watching;
+
+        Future<void> openUnnamed(WidgetTester tester) async {
+          final invites = inviting(
+            open: [
+              inviteOf('mine', inviterId: 'u1', invitee: 'Bo'),
+              inviteOf('theirs', inviterId: 'u2', invitee: 'Di'),
+            ],
+          );
+          final remote = _MockEventRemote();
+          when(() => remote.fetchEvent(any())).thenAnswer(
+            (_) async => EventSnapshot(
+              event: _upcoming('e-0').event,
+              occurrences: _upcoming('e-0').occurrences,
+              attendees: const [],
+            ),
+          );
+          scope = _UserSessionScope();
+          lease = FakeSessionLease();
+          watching = [];
+          await pumpHome(
+            tester,
+            remote: remote,
+            users: finding(),
+            eventInvites: invites,
+            partyInvites: _MockPartyInviteRemote(),
+            withHouseholds: true,
+            householdRole: HouseholdRole.householdAdmin,
+            sessionScope: scope,
+            lease: lease,
+            // Left open, as Drift's watch is.
+            detailCache: Stream.multi((watch) {
+              watching.add(watch);
+              watch.add(_detail('e-0'));
+            }),
+          );
+          scope.activeUserId = null;
+          await openTheOverview(tester);
+          await openRow(tester, 'e-0');
+
+          // The list shows, on the household role, with no action on a row.
+          expect(find.byKey(EventDetailScreen.invitesKey), findsOneWidget);
+          expect(
+            find.byKey(EventDetailScreen.inviteWithdrawKey('mine')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(EventDetailScreen.inviteRevokeKey('theirs')),
+            findsNothing,
+          );
+        }
+
+        /// The event shows something new: the cache read it again.
+        Future<void> showAgain(WidgetTester tester) async {
+          final detail = _detail('e-0');
+          final renamed = EventDetail(
+            snapshot: EventSnapshot(
+              event: detail.snapshot.event.copyWith(title: 'Catan evening'),
+              occurrences: detail.snapshot.occurrences,
+            ),
+          );
+          for (final watch in watching) {
+            watch.add(renamed);
+          }
+          await tester.pumpAndSettle();
+          expect(find.text('Catan evening'), findsWidgets);
+        }
+
+        testWidgets('gives each row its action with the next thing the '
+            'event shows', (tester) async {
+          await openUnnamed(tester);
+
+          scope.activeUserId = 'u1';
+          await showAgain(tester);
+
+          expect(
+            find.byKey(EventDetailScreen.inviteWithdrawKey('mine')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(EventDetailScreen.inviteRevokeKey('mine')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(EventDetailScreen.inviteRevokeKey('theirs')),
+            findsOneWidget,
+          );
+        });
+
+        testWidgets("never takes the next session's user for its own", (
+          tester,
+        ) async {
+          await openUnnamed(tester);
+
+          // That session ends before it named anyone, and another begins.
+          lease.isLive = false;
+          scope.activeUserId = 'u2';
+          await showAgain(tester);
+
+          // As u2, 'theirs' would be withdrawn and 'mine' revoked.
+          expect(find.byKey(EventDetailScreen.invitesKey), findsOneWidget);
+          expect(
+            find.byKey(EventDetailScreen.inviteWithdrawKey('theirs')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(EventDetailScreen.inviteRevokeKey('mine')),
+            findsNothing,
+          );
+        });
       });
 
       testWidgets('a deep link to the invite page lands on the detail', (
@@ -1547,7 +1813,7 @@ void main() {
         // event's, so Back from there doesn't come straight back.
         final history = FakeBrowserHistory.install(tester);
         await openHosted(tester, remote: hosting(), users: finding());
-        await tapShown(tester, find.byKey(EventDetailScreen.addAttendeeKey));
+        await tapShown(tester, find.byKey(EventDetailScreen.inviteKey));
         expect(find.byType(InviteToEventScreen), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
@@ -1598,7 +1864,7 @@ void main() {
         // close the dialog and leave the spent page and its address.
         final history = FakeBrowserHistory.install(tester);
         await openHosted(tester, remote: hosting(), users: finding());
-        await tapShown(tester, find.byKey(EventDetailScreen.addAttendeeKey));
+        await tapShown(tester, find.byKey(EventDetailScreen.inviteKey));
         await tester.pageBack();
         await tester.pumpAndSettle();
         final detail = AppRoutes.eventDetailOf('e-0');
@@ -1623,7 +1889,7 @@ void main() {
         expect(history.locations.last, detail);
       });
 
-      testWidgets('no Add people where no user search is registered', (
+      testWidgets('no Invite where no user search is registered', (
         tester,
       ) async {
         // The page finds people through it.
@@ -1631,7 +1897,37 @@ void main() {
 
         expect(find.byKey(EventDetailScreen.attendeesKey), findsOneWidget);
         expect(find.text('Ada'), findsOneWidget);
-        expect(find.byKey(EventDetailScreen.addAttendeeKey), findsNothing);
+        expect(find.byKey(EventDetailScreen.inviteKey), findsNothing);
+      });
+
+      testWidgets('no Invite and no open invites where either invite client '
+          "isn't registered", (tester) async {
+        // The event's sends, lists and revokes, and the party one withdraws
+        // the viewer's own: the screen offers neither half without both.
+        for (final (withEvent, withParty) in [(false, true), (true, false)]) {
+          final reason = 'event: $withEvent, party: $withParty';
+          await openHosted(
+            tester,
+            remote: hosting(),
+            users: finding(),
+            withEventInvites: withEvent,
+            withPartyInvites: withParty,
+          );
+
+          expect(find.text('Ada'), findsOneWidget, reason: reason);
+          expect(
+            find.byKey(EventDetailScreen.inviteKey),
+            findsNothing,
+            reason: reason,
+          );
+          expect(
+            find.byKey(EventDetailScreen.invitesKey),
+            findsNothing,
+            reason: reason,
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+        }
       });
     });
 
@@ -1877,7 +2173,7 @@ void main() {
 
       testWidgets("the closed page's own history entry gives way to the "
           'event, in its place', (tester) async {
-        // As Add people's: go_router keeps a push's extra only as JSON,
+        // As Invite's: go_router keeps a push's extra only as JSON,
         // which the page's isn't, and runs no route redirect on a restored
         // push.
         final history = FakeBrowserHistory.install(tester);

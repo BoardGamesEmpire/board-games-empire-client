@@ -342,11 +342,11 @@
   },
   "eventsAttendeeSomeone": "this person",
   "@eventsAttendeeSomeone": {
-    "description": "Stands in for a person's name, inside another sentence, in the who's-coming section's menus, dialogs and banners on an event's screen, when the person has no name the app can show. It goes in place of {name} in the other eventsAttendee… strings where the name falls mid-sentence, so it is lower case where the language allows, on the Games tab in eventsGamesPersonLeftOut, eventsTakeBackTheirsConfirmTitle and the eventsGamesTheirs… banners (eventsGamesTheirsTakenBack and the eventsGamesTheirsStillSupplies… ones), and in its Nominations section in eventsNominatedBy, eventsNominationFrom and eventsNominationPaused. Where a sentence starts with the person, eventsAttendeeSomeoneStart is used instead."
+    "description": "Stands in for a person's name, inside another sentence, in the who's-coming section's menus, dialogs and banners on an event's screen, when the person has no name the app can show. It goes in place of {name} in the other eventsAttendee… strings where the name falls mid-sentence, so it is lower case where the language allows, on the Games tab in eventsGamesPersonLeftOut, eventsTakeBackTheirsConfirmTitle and the eventsGamesTheirs… banners (eventsGamesTheirsTakenBack and the eventsGamesTheirsStillSupplies… ones), and in its Nominations section in eventsNominatedBy, eventsNominationFrom and eventsNominationPaused. It also names the person an invite is to, in the banner eventsInviteSent and in the Invites section's eventsInviteRevokeFor, eventsInviteWithdrawFor, eventsInviteRevokeTitle and eventsInviteWithdrawTitle. Where a sentence starts with the person, eventsAttendeeSomeoneStart is used instead."
   },
   "eventsAttendeeSomeoneStart": "This person",
   "@eventsAttendeeSomeoneStart": {
-    "description": "Stands in for a person's name where a sentence on an event's screen starts with them, when the person has no name the app can show: the same as eventsAttendeeSomeone, written as a sentence's first words. It goes in place of {name} in eventsAttendeeRemoveGone, eventsAttendeeAnswerGone, eventsAttendeeAddAlreadyOn and eventsAttendeeAddRefused. On the Games tab it goes in place of {name} in eventsGamesTheirs and eventsLineupBrings, and names that person on their chip in the Whose games list (eventsGamesPeopleTitle) and under the search field while their games are kept. In the who-voted list of a nominated game it goes in place of {name} in eventsVoterLine and eventsVoterLineNotCounting."
+    "description": "Stands in for a person's name where a sentence on an event's screen starts with them, when the person has no name the app can show: the same as eventsAttendeeSomeone, written as a sentence's first words. It goes in place of {name} in eventsAttendeeRemoveGone and eventsAttendeeAnswerGone, and names the person an invite is to on its row in the Invites section (eventsInvitesTitle). On the Games tab it goes in place of {name} in eventsGamesTheirs and eventsLineupBrings, and names that person on their chip in the Whose games list (eventsGamesPeopleTitle) and under the search field while their games are kept. In the who-voted list of a nominated game it goes in place of {name} in eventsVoterLine and eventsVoterLineNotCounting."
   },
   "eventsAttendeeActions": "Actions for {name}",
   "@eventsAttendeeActions": {
@@ -372,9 +372,9 @@
       }
     }
   },
-  "eventsAttendeeRemoveBody": "Nominations of games {name} is bringing will be paused, and those games will come off every date still to come. Their votes stop counting. Adding them back brings the nominations back, but not the games.",
+  "eventsAttendeeRemoveBody": "Nominations of games {name} is bringing will be paused, and those games will come off every date still to come. Their votes stop counting. Inviting them back brings the nominations back once they accept, but not the games.",
   "@eventsAttendeeRemoveBody": {
-    "description": "Body of the remove dialog on an event's screen. Says four things, and a translation must keep all four: nominations of the games the person is bringing are paused, whoever made them; those games are taken off each of the event's dates that hasn't happened yet; the person's votes no longer count; and adding them to the event again brings the nominations back, but does not put the games back on those dates. Nominations the person made of games other people are bringing stay open, so it doesn't mention them.",
+    "description": "Body of the remove dialog on an event's screen. Says four things, and a translation must keep all four: nominations of the games the person is bringing are paused, whoever made them; those games are taken off each of the event's dates that hasn't happened yet; the person's votes no longer count; and inviting them to the event again brings the nominations back once they accept the invite, but does not put the games back on those dates. Nominations the person made of games other people are bringing stay open, so it doesn't mention them.",
     "placeholders": {
       "name": {
         "type": "String",
@@ -474,65 +474,25 @@
       }
     }
   },
-  "eventsAttendeeAdded": "Added {name}. They'll be asked whether they're coming.",
-  "@eventsAttendeeAdded": {
-    "description": "Banner on an event's screen once the server has added the person the user picked on the invite page (eventsInviteTitle). They are added as invited, and answer for themselves. {name} is that person's name, or eventsAttendeeSomeone.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Ada Lovelace"
-      }
-    }
-  },
-  "eventsAttendeeAddAlreadyOn": "{name} is already on this event.",
-  "@eventsAttendeeAddAlreadyOn": {
-    "description": "Banner on an event's screen when adding a person found them already on the event, perhaps added on another device meanwhile. The screen reads the event again, which shows them. A warning, not an error. {name} is that person's name, or eventsAttendeeSomeoneStart.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Ada Lovelace"
-      }
-    }
-  },
-  "eventsAttendeeAddGone": "Couldn't add {name}: they or this event can't be found.",
-  "@eventsAttendeeAddGone": {
-    "description": "Banner on an event's screen when the server could find neither the person the user picked to add, nor perhaps the event: the person's account is gone, or the event was deleted. The server doesn't say which. The screen reads the event again. A warning, not an error.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Ada Lovelace"
-      }
-    }
-  },
-  "eventsAttendeeAddRefused": "{name} can't be added to this event.",
-  "@eventsAttendeeAddRefused": {
-    "description": "Banner on an event's screen when the server refused to add the person. It covers both the user no longer being allowed to add people with that role, and the person's own settings, such as whom they accept invitations from; the app can't tell which, so the copy doesn't say. The screen reads the event again. A warning, not an error. {name} is that person's name, or eventsAttendeeSomeoneStart.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Ada Lovelace"
-      }
-    }
-  },
   "eventsAttendeeRosterChanged": "The roster changed before that went through. Check it below before trying again.",
   "@eventsAttendeeRosterChanged": {
-    "description": "Banner on an event's screen when adding or removing a person, or setting their answer, wasn't sent or was turned down because the event or its people had changed since the screen showed them: for example, the person was removed, the event was cancelled, or the user's own role changed, on another device while a dialog was open. 'The roster' is the event's who's-coming list. The screen may be reading the event again as it shows, so the copy must not say the list below is up to date. A warning, not an error."
+    "description": "Banner on an event's screen when removing a person, or setting their answer, wasn't sent or was turned down because the event or its people had changed since the screen showed them: for example, the person was removed, the event was cancelled, or the user's own role changed, on another device while a dialog was open. 'The roster' is the event's who's-coming list. The screen may be reading the event again as it shows, so the copy must not say the list below is up to date. A warning, not an error."
   },
   "eventsAttendeeWriteFailed": "Couldn't reach the server. Check the roster below before trying again.",
   "@eventsAttendeeWriteFailed": {
-    "description": "Banner on an event's screen when adding or removing a person, or setting their answer, ended without an answer that says what happened, most often because there was no connection. It may or may not have gone through, so the copy must not say it didn't. 'The roster' is the event's who's-coming list. The screen starts reading the event again as the banner shows, and with the server out of reach that read often fails too, so the copy must not say the list below is up to date."
+    "description": "Banner on an event's screen when removing a person, or setting their answer, ended without an answer that says what happened, most often because there was no connection. It may or may not have gone through, so the copy must not say it didn't. 'The roster' is the event's who's-coming list. The screen starts reading the event again as the banner shows, and with the server out of reach that read often fails too, so the copy must not say the list below is up to date."
   },
   "eventsAttendeeWriteFailedUnexpected": "Something went wrong. Check the roster below before trying again.",
   "@eventsAttendeeWriteFailedUnexpected": {
-    "description": "Banner on an event's screen when adding or removing a person, or setting their answer, failed for any reason other than the connection: the server rejected it, answered with something the app could not read, or the app sent nothing, for example because a different account signed in from another tab. It may have gone through, so the copy must not say it didn't. 'The roster' is the event's who's-coming list. The screen reads the event again after most of these, but not when nothing was sent, so the copy must not say the list below is up to date."
+    "description": "Banner on an event's screen when removing a person, or setting their answer, failed for any reason other than the connection: the server rejected it, answered with something the app could not read, or the app sent nothing, for example because a different account signed in from another tab. It may have gone through, so the copy must not say it didn't. 'The roster' is the event's who's-coming list. The screen reads the event again after most of these, but not when nothing was sent, so the copy must not say the list below is up to date."
   },
-  "eventsAddAttendee": "Add people",
-  "@eventsAddAttendee": {
-    "description": "Button in the who's-coming section of an event's screen, shown to someone who may add people to the event, such as its host. Opens the invite page (eventsInviteTitle), where they find someone with an account and pick the role they'll have."
+  "eventsInvite": "Invite",
+  "@eventsInvite": {
+    "description": "Button in the who's-coming section of an event's screen, shown to someone who may invite people to the event: its host or a co-host, an organizer, an owner or admin of the household the event belongs to, or a participant while the host lets members invite. Opens the invite page (eventsInviteTitle), where they find someone with an account and pick the role they'll have."
   },
-  "eventsAddAttendeeInProgress": "Adding…",
-  "@eventsAddAttendeeInProgress": {
-    "description": "Shown in place of eventsAddAttendee on that button, beside a spinner, once the user has picked someone on the invite page (eventsInviteTitle) and the event's screen is sending the add. The button can't be pressed until it ends, and a banner then says how it went."
+  "eventsInviteInProgress": "Inviting…",
+  "@eventsInviteInProgress": {
+    "description": "Shown in place of eventsInvite on that button, beside a spinner, once the user has pressed Send invite (eventsInviteSend) on the invite page (eventsInviteTitle) and the event's screen is sending the invite. The button can't be pressed until it ends, and a banner then says how it went."
   },
   "eventsInviteTitle": "Invite someone",
   "@eventsInviteTitle": {
@@ -570,13 +530,171 @@
   "@eventsRoleDescriptionCoHost": {
     "description": "On the invite page (eventsInviteTitle), the line under the Co-host role (eventsRoleLabelCoHost) saying what the person invited may do once they accept: run the event alongside the user, its dates, who's on it and its games, everything but delete it. 'You' is the user inviting them."
   },
-  "eventsRoleDescriptionOrganizer": "Edits the event, proposes dates, and adds or removes participants, guests and spectators.",
+  "eventsRoleDescriptionOrganizer": "Edits the event, proposes dates, and invites or removes participants, guests and spectators.",
   "@eventsRoleDescriptionOrganizer": {
-    "description": "On the invite page (eventsInviteTitle), the line under the Organizer role (eventsRoleLabelOrganizer) saying what the person invited may do once they accept: change the event's details, propose dates, and add people to it or take them off, but only participants, guests and spectators."
+    "description": "On the invite page (eventsInviteTitle), the line under the Organizer role (eventsRoleLabelOrganizer) saying what the person invited may do once they accept: change the event's details, propose dates, and invite people to it or take them off, but only as participants, guests and spectators."
   },
-  "eventsRoleDescriptionModerator": "Edits the event and its dates, settles nominations, and adds or removes participants, guests and spectators.",
+  "eventsRoleDescriptionModerator": "Edits the event and its dates, settles nominations, and removes participants, guests and spectators.",
   "@eventsRoleDescriptionModerator": {
-    "description": "On the invite page (eventsInviteTitle), the line under the Moderator role (eventsRoleLabelModerator) saying what the person invited may do once they accept: change the event's details and its dates, decide on the games put forward for it, and add people to it or take them off, but only participants, guests and spectators."
+    "description": "On the invite page (eventsInviteTitle), the line under the Moderator role (eventsRoleLabelModerator) saying what the person invited may do once they accept: change the event's details and its dates, decide on the games put forward for it, and take people off it, but only participants, guests and spectators. A moderator can't invite people."
+  },
+  "eventsInvitesTitle": "Invites",
+  "@eventsInvitesTitle": {
+    "description": "Heading of the section of an event's screen, under the who's-coming section, that lists the invites to the event nobody has answered yet: those still open and those that ran out. Shown only to someone who may see them all: the event's host, a co-host, or an owner or admin of the household the event belongs to."
+  },
+  "eventsInvitesLoading": "Loading invites…",
+  "@eventsInvitesLoading": {
+    "description": "Read to a screen reader in place of the spinner in the Invites section (eventsInvitesTitle) of an event's screen while its invites are being read from the server."
+  },
+  "eventsInvitesEmpty": "No open invites.",
+  "@eventsInvitesEmpty": {
+    "description": "In the Invites section (eventsInvitesTitle) of an event's screen when the event has no invite waiting for an answer and none that ran out unanswered."
+  },
+  "eventsInvitesFailed": "Couldn't load the invites.",
+  "@eventsInvitesFailed": {
+    "description": "Banner in the Invites section (eventsInvitesTitle) of an event's screen, with a Try again button (eventsRefreshRetry), when the event's invites couldn't be read from the server. It takes the place of the list, also when the read that failed followed a change, such as a revoke the server refused. A warning, not an error: the rest of the event's screen still works."
+  },
+  "eventsInvitesMore": "Load more",
+  "@eventsInvitesMore": {
+    "description": "Button at the foot of the Invites section (eventsInvitesTitle) of an event's screen when the server has more invites than the ones listed. Reads the next ones and adds them below."
+  },
+  "eventsInviteFrom": "Invited by {name}",
+  "@eventsInviteFrom": {
+    "description": "Line of an invite's row in the Invites section (eventsInvitesTitle) of an event's screen: who sent the invite. {name} is the sender's name, the user's own included.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada Lovelace"
+      }
+    }
+  },
+  "eventsInviteRevoke": "Revoke",
+  "@eventsInviteRevoke": {
+    "description": "Button under an invite someone else sent, in the Invites section (eventsInvitesTitle) of an event's screen: cancels that invite, so the person can no longer accept it. Opens a dialog that asks first (eventsInviteRevokeTitle), and is the dialog's confirm button too. The user's own invites say eventsInviteWithdraw instead."
+  },
+  "eventsInviteRevokeFor": "Revoke the invite to {name}",
+  "@eventsInviteRevokeFor": {
+    "description": "Read to a screen reader as the name of the Revoke button (eventsInviteRevoke) under an invite, in place of the one word, so each row's button says whose invite it cancels. {name} is the name of the person invited, or eventsAttendeeSomeone.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada Lovelace"
+      }
+    }
+  },
+  "eventsInviteWithdraw": "Withdraw",
+  "@eventsInviteWithdraw": {
+    "description": "Button under an invite the user sent themself, in the Invites section (eventsInvitesTitle) of an event's screen: takes that invite back, so the person can no longer accept it. Opens a dialog that asks first (eventsInviteWithdrawTitle), and is the dialog's confirm button too. Invites other people sent say eventsInviteRevoke instead."
+  },
+  "eventsInviteWithdrawFor": "Withdraw your invite to {name}",
+  "@eventsInviteWithdrawFor": {
+    "description": "Read to a screen reader as the name of the Withdraw button (eventsInviteWithdraw) under an invite, in place of the one word, so each row's button says whose invite it takes back. {name} is the name of the person invited, or eventsAttendeeSomeone.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada Lovelace"
+      }
+    }
+  },
+  "eventsInviteRevokeTitle": "Revoke the invite to {name}?",
+  "@eventsInviteRevokeTitle": {
+    "description": "Title of the dialog asking the user to confirm cancelling an invite someone else sent, opened by Revoke (eventsInviteRevoke) under that invite in the Invites section of an event's screen. {name} is the name of the person invited, or eventsAttendeeSomeone.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada Lovelace"
+      }
+    }
+  },
+  "eventsInviteWithdrawTitle": "Withdraw your invite to {name}?",
+  "@eventsInviteWithdrawTitle": {
+    "description": "Title of the dialog asking the user to confirm taking back an invite they sent, opened by Withdraw (eventsInviteWithdraw) under that invite in the Invites section of an event's screen. {name} is the name of the person invited, or eventsAttendeeSomeone.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada Lovelace"
+      }
+    }
+  },
+  "eventsInviteEndBody": "They won't be able to accept it.",
+  "@eventsInviteEndBody": {
+    "description": "Body of the dialogs that ask before an invite to an event is revoked (eventsInviteRevokeTitle) or withdrawn (eventsInviteWithdrawTitle). 'They' is the person invited, named in the title; 'it' is the invite."
+  },
+  "eventsInviteKeep": "Keep the invite",
+  "@eventsInviteKeep": {
+    "description": "Button of the dialogs that ask before an invite to an event is revoked (eventsInviteRevokeTitle) or withdrawn (eventsInviteWithdrawTitle): closes the dialog and leaves the invite as it is."
+  },
+  "eventsInviteSent": "Invite sent to {name}.",
+  "@eventsInviteSent": {
+    "description": "Banner on an event's screen once the server has taken the invite the user sent from the invite page (eventsInviteTitle). The person joins the event only if they accept. {name} is that person's name, or eventsAttendeeSomeone.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada Lovelace"
+      }
+    }
+  },
+  "eventsInviteRevoked": "Invite revoked.",
+  "@eventsInviteRevoked": {
+    "description": "Banner on an event's screen once the server has cancelled an invite someone else sent, after the user confirmed the revoke dialog (eventsInviteRevokeTitle). The invite leaves the Invites section."
+  },
+  "eventsInviteWithdrawn": "Invite withdrawn.",
+  "@eventsInviteWithdrawn": {
+    "description": "Banner on an event's screen once the server has taken back an invite the user sent, after they confirmed the withdraw dialog (eventsInviteWithdrawTitle). The invite leaves the Invites section."
+  },
+  "eventsInviteDailyLimit": "You've reached today's limit on event invites. Try again tomorrow.",
+  "@eventsInviteDailyLimit": {
+    "description": "Banner on an event's screen when the server refused an invite because the user has sent as many event invites as their account may send in a day. A warning, not an error."
+  },
+  "eventsInviteMembersOff": "The host has turned off invites from members.",
+  "@eventsInviteMembersOff": {
+    "description": "Banner on an event's screen when the server refused an invite because the event no longer lets its participants invite people: the host changed that setting, perhaps on another device, after the screen showed the Invite button (eventsInvite). The screen reads the event again, and the button then goes. A warning, not an error."
+  },
+  "eventsInviteRefused": "You can't invite them to this event.",
+  "@eventsInviteRefused": {
+    "description": "Banner on an event's screen when the server refused an invite for a reason the app can't tell apart: the user may no longer invite people, or not with the role they picked, or the person's own settings turn the invite down. 'Them' is the person picked on the invite page. A warning, not an error."
+  },
+  "eventsInviteRoleLost": "You can no longer invite someone to be {role}. Nothing was sent.",
+  "@eventsInviteRoleLost": {
+    "description": "Banner on an event's screen when the invite page (eventsInviteTitle) closed with a role the user may no longer give: their own role on the event changed while the page was open. The app sent nothing. They may still invite people, the same person included, with a role they can still give, so the copy is about the role and not about the person. {role} is the role they picked, with its article, as it reads mid-sentence: eventsRoleCoHost ('a co-host'), eventsRoleOrganizer ('an organizer'), eventsRoleModerator, eventsRoleGuest or eventsRoleSpectator. A warning, not an error.",
+    "placeholders": {
+      "role": {
+        "type": "String",
+        "example": "a co-host"
+      }
+    }
+  },
+  "eventsInviteNoLonger": "You can no longer invite people to this event. Nothing was sent.",
+  "@eventsInviteNoLonger": {
+    "description": "Banner on an event's screen when the invite page (eventsInviteTitle) closed after the user lost the right to invite anyone, with any role: their role on the event changed, the host turned off invites from members, or the event was cancelled or archived, while the page was open. The app sent nothing, and the Invite button (eventsInvite) is gone. A warning, not an error."
+  },
+  "eventsInviteGone": "This event or person is no longer available.",
+  "@eventsInviteGone": {
+    "description": "Banner on an event's screen when the server could find neither the event nor the person the user invited: the event was deleted, or the person's account is gone. The server doesn't say which. A warning, not an error."
+  },
+  "eventsInviteAlreadyThere": "They're already coming, or already invited.",
+  "@eventsInviteAlreadyThere": {
+    "description": "Banner on an event's screen when the server refused an invite because the person is already on the event, or already has an invite to it that is waiting for an answer. The server doesn't always say which. 'They' is the person picked on the invite page. A warning, not an error."
+  },
+  "eventsInviteAlreadySettled": "That invite was already answered or ended.",
+  "@eventsInviteAlreadySettled": {
+    "description": "Banner on an event's screen when a revoke or a withdraw found the invite no longer waiting for an answer: the person accepted or declined it, it ran out, or someone else cancelled it meanwhile. The Invites section reads the invites again. A warning, not an error."
+  },
+  "eventsInviteRevokeRefused": "You can't revoke this invite any more.",
+  "@eventsInviteRevokeRefused": {
+    "description": "Banner on an event's screen when the server refused to cancel an invite because the user may no longer do so: their role on the event changed, perhaps on another device. The Invites section reads the invites again, and may then say it couldn't load them (eventsInvitesFailed). A warning, not an error."
+  },
+  "eventsInviteEndGone": "That invite no longer exists.",
+  "@eventsInviteEndGone": {
+    "description": "Banner on an event's screen when a revoke or a withdraw found the invite gone from the server. The Invites section reads the invites again. A warning, not an error."
+  },
+  "eventsInviteFailedOffline": "Couldn't reach the server. Try again.",
+  "@eventsInviteFailedOffline": {
+    "description": "Banner on an event's screen when sending, revoking or withdrawing an invite ended without an answer that says what happened, most often because there was no connection. It may or may not have gone through, so the copy must not say it didn't. Trying again is safe: the same button sends it again, and where the first one did go through the server says so (eventsInviteAlreadyThere for a send, eventsInviteAlreadySettled or eventsInviteEndGone for a revoke or a withdraw). The Invites section (eventsInvitesTitle) is not read again for this, so the copy must not say what it lists is up to date."
+  },
+  "eventsInviteFailedUnexpected": "Something went wrong on the server. Try again later.",
+  "@eventsInviteFailedUnexpected": {
+    "description": "Banner on an event's screen when sending, revoking or withdrawing an invite failed for any reason other than the connection and the refusals that have words of their own: the server rejected it, or answered with something the app could not read."
   },
   "eventsDetailTabDetails": "Details",
   "@eventsDetailTabDetails": {

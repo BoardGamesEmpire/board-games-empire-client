@@ -34,7 +34,19 @@ final class EventInvitesLoading extends EventInvitesState {
 
 /// The read failed or was refused. Retryable.
 final class EventInvitesFailed extends EventInvitesState {
-  const EventInvitesFailed({super.sending, super.outcome});
+  const EventInvitesFailed({
+    this.forbidden = false,
+    super.sending,
+    super.outcome,
+  });
+
+  /// Whether the server refused the read with 403: as far as it knows, the
+  /// viewer may no longer list the invites, and the event as read, which
+  /// says they may, is out of date.
+  final bool forbidden;
+
+  @override
+  List<Object?> get props => [...super.props, forbidden];
 }
 
 /// The event's open and expired invites, newest first. May be empty.
@@ -80,6 +92,7 @@ final class EventInviteOutcome extends Equatable {
     required this.result,
     this.name,
     this.error,
+    this.lostRole,
   });
 
   final EventInviteWrite write;
@@ -90,9 +103,15 @@ final class EventInviteOutcome extends Equatable {
   final String? name;
 
   /// What the write failed with, for the banner's words. Null when it was
-  /// done.
+  /// done, and for a send the screen dropped before it went out, which is
+  /// refused with no answer to word it from: [lostRole] words that one.
   final Object? error;
 
+  /// On a send the screen dropped (`EventInviteSendDropped`), the role the
+  /// viewer may no longer offer while they may still offer another. Null on
+  /// a dropped send where they may offer none, and on every other outcome.
+  final EventRole? lostRole;
+
   @override
-  List<Object?> get props => [write, result, name, error];
+  List<Object?> get props => [write, result, name, error, lostRole];
 }

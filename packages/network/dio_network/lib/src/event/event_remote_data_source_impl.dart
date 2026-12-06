@@ -501,34 +501,6 @@ class EventRemoteDataSourceImpl implements EventRemoteDataSource {
   }
 
   @override
-  Future<EventAttendee> addAttendee(
-    String eventId, {
-    required String userId,
-    required EventRole role,
-  }) async {
-    checkPathId(eventId, name: 'eventId');
-    checkIdNotEmpty(userId, name: 'userId');
-    if (role == EventRole.host || role == EventRole.unknown) {
-      // The host belongs to whoever created the event, and unknown has no
-      // wire name.
-      throw ArgumentError.value(role, 'role', 'cannot be given to an attendee');
-    }
-
-    const action = 'Add attendee';
-    const failures = _EventFailures(_Route.attendeeAdd);
-    return sendForParsed(
-      () => _dio.post<String>(
-        '${_pathOf(eventId)}/attendees',
-        options: _plainBody,
-        data: {'userId': userId, 'role': role.toWire()},
-      ),
-      action: action,
-      family: failures,
-      map: (body) => mapAttendee(requireObject(body['attendee'], 'attendee')),
-    );
-  }
-
-  @override
   Future<EventAttendee> removeAttendee(
     String eventId,
     String attendeeId,
@@ -1139,7 +1111,6 @@ final class _EventFailures extends RemoteFailureFamily<EventRemoteException> {
           apiMessage: apiErrorField(body, 'message'),
         ),
         _Route.write ||
-        _Route.attendeeAdd ||
         _Route.gameTakeBack ||
         _Route.nominate ||
         _Route.lineupAdd ||
@@ -1163,7 +1134,6 @@ final class _EventFailures extends RemoteFailureFamily<EventRemoteException> {
         _Route.row ||
         _Route.householdList ||
         _Route.write ||
-        _Route.attendeeAdd ||
         _Route.gameTakeBack ||
         _Route.nominate ||
         _Route.lineupAdd ||
@@ -1182,16 +1152,15 @@ final class _EventFailures extends RemoteFailureFamily<EventRemoteException> {
       };
     }
     if (status == 409 &&
-        (route == _Route.attendeeAdd ||
-            route == _Route.gameTakeBack ||
+        (route == _Route.gameTakeBack ||
             route == _Route.nominate ||
             route == _Route.lineupAdd ||
             route == _Route.lineupRemove)) {
-      // The user is already on the event, the game still supplies a
-      // nomination or a lineup, a nomination's or a direct add's supplier is
-      // not attending, or a lineup game's lineup has started (its `code`,
-      // `LINEUP_STARTED`). A 409 asking for a retry never gets here: the
-      // shared classifier reads it as transient first.
+      // The game still supplies a nomination or a lineup, a nomination's or
+      // a direct add's supplier is not attending, or a lineup game's lineup
+      // has started (its `code`, `LINEUP_STARTED`). A 409 asking for a
+      // retry never gets here: the shared classifier reads it as transient
+      // first.
       return EventWriteConflictException(
         message,
         cause: cause,
@@ -1249,12 +1218,6 @@ enum _Route {
   /// 400 is always the validation pipe's, with a list of messages, so it is
   /// permanent, and so is its 409 unless it asks for a retry (#851).
   write,
-
-  /// `POST /api/events/:id/attendees` (#510). It maps as [write] does, and
-  /// its 404 is the event or the invitee (the service refuses an unknown
-  /// user), its 403 a missing right or the invitee's block or preference, and
-  /// its enveloped 409 a user already on the event.
-  attendeeAdd,
 
   /// `DELETE /api/events/:id/attendees/:aid/games/:gid` (#516). Its 403
   /// refuses the take-back, its 404 is no such offered game (or one already
