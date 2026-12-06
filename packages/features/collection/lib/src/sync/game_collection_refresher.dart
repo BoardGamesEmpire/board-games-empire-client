@@ -34,10 +34,12 @@ class GameCollectionRefresher {
   /// have merged that row's page before the write, and its catch-up asks
   /// only for rows the server changed since.
   ///
-  /// A discard that leaves a row for a merge to rebuild also moves the
-  /// repository's removal mark, so the first pass to start after it, this
-  /// one or one a trigger started first, reads the whole list rather than
-  /// only what changed (#450). The server's copy of that row did not
-  /// change, so a delta read would not include it.
+  /// A discard writes its row back from the copy of the server's entry the
+  /// row recorded (#548), which leaves this pass nothing to correct. One
+  /// that had no copy to go by, or that deleted an entry the server had yet
+  /// to see, also moves the repository's removal mark, so the first pass to
+  /// start after it, this one or one a trigger started first, reads the
+  /// whole list rather than only what changed (#450). The server's copy of
+  /// that row did not change, so a delta read would not include it.
   Future<void> refreshAfterChange() => (_afterChange ?? _pass)();
 }

@@ -603,8 +603,8 @@ abstract class GameCollectionRepository {
   /// it when the removal is acknowledged.
   ///
   /// A server-driven pull must not come here; it goes through
-  /// [mergeFromServer] (#259), which leaves a dirty or local-only row
-  /// alone.
+  /// [mergeFromServer] (#259), which leaves alone all that a dirty or
+  /// local-only row shows.
   ///
   /// ### Sync-queue closure
   ///
@@ -666,7 +666,8 @@ abstract class GameCollectionRepository {
   });
 
   /// Discards the queued collection op [syncQueueId] names, and undoes what
-  /// it did to the local row (#190).
+  /// it did to the local row (#190), at once and with no read of the server
+  /// (#548).
   ///
   /// Only for an op that is stuck: the server refused it, or its retries ran
   /// out. The queue entry is deleted through
@@ -674,19 +675,49 @@ abstract class GameCollectionRepository {
   /// so either both land or neither does, and an op that isn't stuck by
   /// then, such as one another tab retried, changes nothing.
   ///
-  /// What goes with the op, and what the entry is left as, is read off the
-  /// stored row and the queue (#1134). No op records what it found when it
-  /// was queued: the server may have held other copies by the time an
-  /// acknowledgement replayed a removal, and the edits, removals and adds
-  /// the user made after that must not go with it.
+  /// ### What the row goes back to
+  ///
+  /// A row with changes queued records the server's last copy of its entry,
+  /// copies included: the row as its first change found it, then each answer
+  /// that left ops queued ([reconcileFromServer]), and each read made since
+  /// ([mergeFromServer]). The row is that copy with the ops still queued
+  /// replayed over it, as [reconcileFromServer] replays them. So the discard
+  /// deletes the op, with any that go with it (below), and replays the ops
+  /// left over the copy again:
+  ///
+  /// - **None is left.** The row is the server's copy exactly: its values and
+  ///   its copies, clean, with the server's `updatedAt`. That includes a
+  ///   change the server made while the op waited. A copy that is a removed
+  ///   entry, removed on another device or by a removal the server confirmed,
+  ///   deletes the row. One under another id than the row's, for an add of a
+  ///   game the server holds already, puts the server's entry in the row's
+  ///   place, as [mergeFromServer] would.
+  /// - **Some are left.** The row stays dirty, with what the replay leaves of
+  ///   its values, its copies and their marks. It keeps the copy it recorded,
+  ///   for the next discard or answer.
+  /// - **Some are left for an entry the server has yet to see**, or holds
+  ///   under another id. The replay starts from nothing, and an add among the
+  ///   ops left makes the entry. When no op the row shows revives it, the row
+  ///   is undone as it stands instead, as under "A row that recorded no copy"
+  ///   below. A local-only row whose copy is a removed entry under its own id
+  ///   replays over that copy, and stays local-only while an add still
+  ///   queued holds it, even one the row does not show.
+  ///
+  /// ### Which ops the row shows
+  ///
+  /// What goes with the op is read off the stored row and the queue (#1134).
+  /// No op records what it found when it was queued: the server may have
+  /// held other copies by the time an acknowledgement replayed a removal,
+  /// and the edits, removals and adds the user made after that must not go
+  /// with it.
   ///
   /// The queue is read as the row shows it. An acknowledgement moves past an
   /// op queued before the one it answers ([reconcileFromServer]): the row
-  /// then shows nothing of that op, though it is still queued. So the ops for
-  /// the entry are placed against the one delivered last, as a rebuild places
-  /// them ([mergeFromServer]), and **the row shows** the ones queued after
-  /// it. A copy is marked as being removed only by a removal of its own that
-  /// the row shows.
+  /// then shows nothing of that op, though it is still queued. The copy the
+  /// row records lists those ops, and the ones the first change to a clean
+  /// row found queued. **The row shows** every other op queued for the entry,
+  /// and only those are replayed. A copy is marked as being removed only by a
+  /// removal of its own that the row shows.
   ///
   /// **An op the row does not show goes alone, whatever its kind**: nothing
   /// queued since assumed it. The case that matters is a removal the server
@@ -697,120 +728,110 @@ abstract class GameCollectionRepository {
   /// An entry add that was refused, with the entry removed and added again
   /// since, goes alone the same way. The rules below that take later ops are
   /// for an op the row shows. With no row left there is nothing to go by,
-  /// and they apply as they stand.
+  /// and they apply as they stand. A clean row shows none of the ops queued
+  /// for it, and a discard leaves it as it is.
   ///
-  /// **An update** is dropped alone. The row stays dirty while any other op
-  /// for it is outstanding.
+  /// ### What goes with the op
   ///
-  /// **A copy add** goes with its local copy and with any removal queued
-  /// against that copy, which has nothing left to remove. Nothing else goes.
-  /// The quantity falls by one while the copy is still counted. It is not
-  /// when a removal queued against it had taken it off already, or when the
-  /// add was stuck behind an acknowledged op, whose replay left the copy out
-  /// of the entry. An entry left owning nothing is left removed, as the
-  /// removals still queued for its other copies will leave it.
+  /// **An update** goes alone. Each field it set goes back to the server's
+  /// value, or to the one an update still queued set.
   ///
-  /// **A copy removal** is always dropped alone. A game added again after one
-  /// that took the last copy stands by its own add, whose answer stores
-  /// whatever the server then holds. What the discard leaves:
+  /// **A copy add** goes with the copy it made here and with any removal
+  /// queued against that copy, which has nothing left to remove. Nothing else
+  /// goes. An entry left owning nothing is left removed, as the removals
+  /// still queued for its other copies will leave it. A copy the server made
+  /// for the add, in an answer that was lost, stays when a read has recorded
+  /// it since: the server holds it.
   ///
-  /// - **The copy is marked**, and the row shows no other removal of it still
-  ///   queued: the copy is owned again, and counted again. If the entry has
-  ///   been emptied since by the removal of its other copies, it comes back
-  ///   with this one. If an entry removal is queued after it, the entry stays
-  ///   removed, and counts the copy for that removal's discard to bring back.
-  /// - **The copy is marked by another removal of it** the row shows: the
-  ///   mark stays, and nothing changes.
-  /// - **The copy is owned** (the removal was moved past): nothing changes.
-  /// - **The copy is no longer stored**, the entry is removed, and the server
-  ///   holds it. If the row shows no other removal still queued, the entry
-  ///   comes back counting one copy: its copies went with a re-add discarded
-  ///   since, and the next read brings them. Otherwise nothing changes:
-  ///   that other removal keeps the entry removed.
+  /// **A copy removal** always goes alone. A game added again after one that
+  /// took the last copy stands by its own add, whose answer stores whatever
+  /// the server then holds. The copy is owned and counted again, unless
+  /// another removal of it that the row shows is still queued, whose mark
+  /// stays. An entry emptied since by the removal of its other copies comes
+  /// back with this one. With an entry removal still queued, the entry stays
+  /// removed, and holds the copy for that removal's discard to bring back.
   ///
   /// **An entry removal** the row shows goes with every op queued for the
   /// entry after it, which all assumed it, and the entry goes back to how it
-  /// was before it: it comes back with the copies and the count it kept, less
-  /// any copy a removal still queued marks.
+  /// was before it: the server's copy, with the ops queued before the removal
+  /// replayed. The copies a re-add replaced come back with it.
   ///
   /// One the row shows has left the entry removed, and a removed entry takes
   /// no op but an entry add. So the op queued right after it is an entry add,
   /// or nothing is queued after it and the entry is removed. A removal
   /// followed by anything else, or by nothing with its entry in the
-  /// collection, goes alone, whatever the queue still remembers of what was
-  /// delivered. It was moved past, with one exception. The answer to an op
-  /// queued before a moved-past removal, arriving after the ops queued since,
-  /// replays the removal over them: the entry is removed again, with those
-  /// ops queued right after the removal. They were made on the entry while
-  /// it was in the collection, so they stand without the removal, and it
-  /// goes alone here too. The entry then stays removed until the next read
-  /// rebuilds it: nothing stored says what it is without the removal.
+  /// collection, goes alone. It was moved past, with one exception. The
+  /// answer to an op queued before a moved-past removal, arriving after the
+  /// ops queued since, replays the removal over them: the entry is removed
+  /// again, with those ops queued right after the removal. They were made on
+  /// the entry while it was in the collection, so they stand without the
+  /// removal, and it goes alone here too. The entry is back at once, with
+  /// what those ops did to it.
   ///
   /// **An entry add** the row shows depends on whether the server has seen
   /// its entry:
   ///
   /// - **It has** (the row isn't [GameCollection.isLocalOnly]: an op queued
   ///   after the add was acknowledged first, and found the entry live). The
-  ///   add would change nothing there but a rating or comment, so it is
-  ///   dropped alone, and the ops after it stand.
+  ///   add would change nothing there but a rating or comment, so it goes
+  ///   alone, and the ops after it stand.
   /// - **It has not.** The add goes with every op queued after it, which name
   ///   an entry only it would create:
   ///   - **over a removal still queued that the row shows**, of the entry or
-  ///     of a copy: the row goes back to that removal's tombstone;
+  ///     of a copy: the row goes back to that removal's tombstone, with the
+  ///     copies the server holds under it;
   ///   - **over an entry add still queued that creates the entry** (the
   ///     discarded one was queued by an earlier version, to raise a
   ///     quantity): the entry stays that add's;
   ///   - **otherwise** it created the entry, or revived it from a removal the
   ///     server has confirmed: the row is deleted, unless a copy add queued
-  ///     before it still holds the entry, which is then left removed.
+  ///     before it still holds the entry, which is then left removed. Where a
+  ///     read has since recorded the game under another id, the server's
+  ///     entry is left in the row's place.
   /// - **An add an earlier version queued over a live entry**, saying so: the
   ///   entry stays, and the ops after it go, as that version had it.
   ///
-  /// The copies the ops discarded with it made here go with them, and come
-  /// off the quantity. Copies a re-add replaced are not brought back: until
-  /// the server's copy is read again the entry lists none of them, and
-  /// counts one, since a live entry never counts none.
+  /// The copies the ops discarded with it made here go with them.
   ///
-  /// **An entry the server has yet to see is held by the adds queued for
-  /// it.** When a discard leaves one with no add queued (a copy add or an
-  /// entry add that creates), the row is deleted: nothing queued would make
-  /// the server own it. An edit or a removal still queued for it stays
-  /// queued, and settles without it. [removalMark] moves, so the next read is
-  /// a full one: the server may hold the entry all the same, added on
-  /// another device.
+  /// ### An entry the server has yet to see
   ///
-  /// The row is local-only afterwards if it was, unless an entry add
-  /// discarded with it is what made it so and no entry add is left to create
-  /// the entry.
+  /// **It is held by the adds queued for it.** When a discard leaves one
+  /// with no add queued (a copy add or an entry add that creates), the row is
+  /// deleted: nothing queued would make the server own it. An edit or a
+  /// removal still queued for it stays queued, and settles without it.
+  /// [removalMark] moves, so the next read is a full one: the server may hold
+  /// the entry all the same, added on another device.
   ///
-  /// When nothing is left queued for the row, it is left clean and older
-  /// than any copy the server holds. Its values are still the discarded
-  /// op's, so the next [mergeFromServer] of a read made after the discard
-  /// writes over them with the server's. Until that hydrate runs, the row
-  /// shows what the discarded op set.
+  /// The row is local-only afterwards as the replay leaves it: when an add
+  /// still queued creates the entry, or revives it from a removal.
   ///
-  /// When an op is left queued for a row the server has, the row stays
-  /// dirty, and the next [mergeFromServer] of a read made after the discard
-  /// rebuilds it rather than keeping it: see that method. A row the server
-  /// has yet to see keeps the discarded op's values until the add that
-  /// creates it is acknowledged, which rebuilds it the same way.
+  /// ### A row that recorded no copy
   ///
-  /// Once the queue has pruned the op delivered last, every op still queued
-  /// counts as shown, a moved-past one included. The entry removal's rule
-  /// above reads no history, so it mostly holds all the same: a moved-past
-  /// removal goes alone when the entry was edited, added to or removed again
-  /// since. Two shapes are left in which a moved-past op takes the ops after
-  /// it once more: an entry removal with an entry add still queued right
-  /// after it (the game added again after the server confirmed a later
-  /// removal), and a moved-past entry add. A row the server has is rebuilt
-  /// by the next read whatever the discard left of it.
+  /// A row whose changes were queued before rows recorded the server's copy
+  /// has none, until a read gives it one ([mergeFromServer]). A copy that
+  /// can't be read, as one a later version wrote might be, counts as none.
+  /// Nothing stored then says what the entry was:
   ///
-  /// The op delivered last is the completed one claimed last
-  /// (`SyncQueueRepository.lastDeliveredOpFor`), which is the one answered
-  /// last unless an answer arrived after its claim's lease ran out and
-  /// another op of the entry was claimed and answered meanwhile. The row is
-  /// then as that late answer left it, and an op it moved past still counts
-  /// as shown.
+  /// - **Every op still queued counts as shown**, a moved-past one included.
+  ///   The entry removal's rule above reads no history, so it mostly holds
+  ///   all the same: a moved-past removal goes alone when the entry was
+  ///   edited, added to or removed again since. Two shapes are left in which
+  ///   a moved-past op takes the ops after it: an entry removal with an entry
+  ///   add still queued right after it (the game added again after the server
+  ///   confirmed a later removal), and a moved-past entry add.
+  /// - **The op is undone on the row as it stands.** A copy it added goes,
+  ///   and a mark or a tombstone it set is lifted, with the count to match.
+  ///   The values an update set stay. Copies a re-add replaced are not
+  ///   brought back: the entry lists none of them, and counts one, since a
+  ///   live entry never counts none. A removal that goes alone from under ops
+  ///   made on the entry leaves it removed.
+  /// - **When nothing is left queued**, the row is left clean and older than
+  ///   any copy the server holds, and [removalMark] moves: the next read is
+  ///   of everything, and writes the server's copy over it. Until then the
+  ///   row shows what the discarded op set.
+  /// - **When an op is left queued**, the row stays dirty and keeps what the
+  ///   discard left until its ops settle: an answer stores the server's copy,
+  ///   and a discard goes back to the copy a read has recorded since.
   ///
   /// A completed or unknown entry changes nothing, and so does a payload
   /// that won't decode, beyond deleting the entry. Returns whether the entry
@@ -830,10 +851,10 @@ abstract class GameCollectionRepository {
   Future<String?> titleOf(String collectionId);
 
   /// A mark to pass to [mergeFromServer] (#121): it moves each time this
-  /// repository confirms a removal, each time a [discardQueuedOp] leaves a
-  /// row for a merge to rebuild (#190) or deletes an entry the server may
-  /// hold all the same (#1134), and each time an add gets stuck that a merge
-  /// left an entry to ([mergeFromServer], #1134).
+  /// repository confirms a removal, each time a [discardQueuedOp] deletes an
+  /// entry the server may hold all the same (#1134) or settles a row that
+  /// recorded no copy of the server's (#548), and each time an add gets stuck
+  /// that a merge left an entry to ([mergeFromServer], #1134).
   ///
   /// A confirmation is the server's answer, to an op this device sent,
   /// that the entry is removed: [reconcileFromServer] with a tombstone,
@@ -843,16 +864,15 @@ abstract class GameCollectionRepository {
   /// Read it **before** requesting the entries a merge will write, and pass
   /// it with every [mergeFromServer] call they go into. A removal confirmed
   /// after this read may have been confirmed after the server answered, so
-  /// those entries can still show it live. A read made before a discard may
-  /// predate an acknowledgement that came before it, so it doesn't rebuild
-  /// the row.
+  /// those entries can still show it live.
   ///
   /// The mark lives in this instance, not the database, so a confirmation
   /// made through another instance over the same database, such as another
-  /// browser tab's, doesn't move it. A discard through another instance
-  /// does, at the next read here: the row it leaves is in the database. A
-  /// read that moves the mark for such a row moves it once, until a merge
-  /// here sees that row's server copy.
+  /// browser tab's, doesn't move it. Nor does a discard through another
+  /// instance. It writes the row back from the copy the row recorded, in the
+  /// database both share, which leaves nothing for a read here to restore.
+  /// One that had no copy to go by moves that instance's mark alone, and its
+  /// next read is of everything.
   ///
   /// So a removal confirmed through another instance, such as another
   /// browser tab's send or drain, doesn't move this instance's mark. A
@@ -895,13 +915,14 @@ abstract class GameCollectionRepository {
   /// too, and each copy with its `clientRequestId`. It goes on the row with
   /// the entry's id, or else on the triplet's canonical row, in place of the
   /// copy recorded before, with that copy's list of the ops it superseded.
-  /// Not when the copy recorded is stamped later; an equal stamp records.
-  /// Not for a live entry of a removal confirmed since [removalsSince],
-  /// below. A copy that comes back as it is recorded writes nothing, and one
-  /// recorded that won't decode is left as it is.
+  /// Not when that row is clean: it is the server's copy itself. Not when the
+  /// copy recorded is stamped later; an equal stamp records. Not for a live
+  /// entry of a removal confirmed since [removalsSince], below. A copy that
+  /// comes back as it is recorded writes nothing, and one recorded that won't
+  /// decode is left as it is.
   ///
-  /// Two rows are not left to the queue alone: the one a discard left, and
-  /// the removed one kept for a stuck add. Both are below.
+  /// One row is not left to the queue alone: the removed one kept for a stuck
+  /// add, below.
   ///
   /// This is the rule #298 set for households' `cacheHousehold`.
   ///
@@ -927,31 +948,7 @@ abstract class GameCollectionRepository {
   ///
   /// The mark is required because any read can race a confirmation.
   ///
-  /// ### A row a discard left is rebuilt
-  ///
-  /// A row [discardQueuedOp] left holds values no queued op set. The first
-  /// live entry for it from a read made after the discard, by
-  /// [removalsSince], is written as [reconcileFromServer] writes one, and
-  /// an entry from a read made before it is passed over. That read may
-  /// predate an acknowledgement that came before the discard. The ops still
-  /// queued for it are replayed over that as the acknowledgement of the one
-  /// delivered last replayed them, so a stuck op queued before that one
-  /// stays out. Once
-  /// the queue has purged the delivered op, every op still queued is
-  /// replayed, stuck ones included. The row stays dirty while any remain.
-  /// An acknowledgement for the entry before then does that rebuild itself,
-  /// from a newer copy, so the merge then keeps the row as above. A restart
-  /// before then forgets the row: one still dirty keeps its values until its
-  /// ops settle, and a clean one takes the next read's copy.
-  ///
-  /// The rules above still apply first: the merge rebuilds nothing over a
-  /// server tombstone, a removal confirmed since [removalsSince], a row for
-  /// the triplet that is local-only or, under another id, dirty, or a clean
-  /// row stamped later than the entry, such as one another tab cached since
-  /// the read. A row those rules keep waits for the next live entry, as the
-  /// server brings back a removed entry under the same id.
-  ///
-  /// ### A removed row kept for a stuck add is rebuilt
+  /// ### A removed row kept for a stuck add takes the entry
   ///
   /// [reconcileFromServer] keeps a row the server confirmed removed while an
   /// add is still queued for it: removed, dirty and local-only, under the
@@ -960,20 +957,20 @@ abstract class GameCollectionRepository {
   /// another device.
   ///
   /// So a live entry whose triplet's only row is removed, local-only and
-  /// under its id is written the same way: as [reconcileFromServer] writes
-  /// one, with the ops still queued for it replayed as the acknowledgement
-  /// of the one delivered last replayed them. The row stays dirty while any
-  /// remain. A read made before the removal was confirmed is passed over, by
-  /// [removalsSince], as above.
+  /// under its id is written as [reconcileFromServer] writes one, with the
+  /// ops still queued for it replayed, less the ones the copy the row
+  /// recorded superseded (#548). The row stays dirty while any remain. A read
+  /// made before the removal was confirmed is passed over, by
+  /// [removalsSince], as above, and so is a server tombstone.
   ///
   /// While an add queued for the entry is still going to be sent, waiting its
   /// turn, out for delivery or failed with retries left, the row is the
   /// queue's alone, as any local-only row is, and the read writes nothing
   /// but its record of the server's copy, as above. The add's answer settles
   /// it. One that is stuck, or that waits behind one that is, is not going to
-  /// be sent by itself. If the add gets stuck after
-  /// such a read, [removalMark] moves, so that the next read is of everything
-  /// and brings the entry, unchanged on the server or not.
+  /// be sent by itself. If the add gets stuck after such a read,
+  /// [removalMark] moves, so that the next read is of everything and brings
+  /// the entry, unchanged on the server or not.
   ///
   /// A row removed here, added again and removed again before any of that
   /// was sent matches too, once that add is stuck. The same replay over the
@@ -1040,8 +1037,9 @@ abstract class GameCollectionRepository {
   ///
   /// An entry moves when a live server copy of its triplet replaces the
   /// local row under a different id: usually the reconcile of an add made
-  /// on this device, but also a merge or rebuild from the server, or a
-  /// reconcile over a removed local row, whose id differs.
+  /// on this device, but also a merge from the server, a discard that goes
+  /// back to the server's copy (#548), or a reconcile over a removed local
+  /// row, whose id differs.
   ///
   /// For a screen that holds an entry by id when the id changes under it
   /// (#693): one open when the move commits, or one rebuilt on the old id
