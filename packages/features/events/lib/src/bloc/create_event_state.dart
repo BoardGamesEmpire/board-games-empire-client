@@ -36,7 +36,7 @@ enum CreateEventSync {
 /// The refused create stays parked, with its local-only event, until the
 /// next submit discards both and creates afresh.
 final class CreateEventRefused extends CreateEventState {
-  const CreateEventRefused({this.inviteeId});
+  const CreateEventRefused({this.inviteeId, this.overInviteLimit = false});
 
   /// The invitee the refusal names: one of the draft's `inviteUserIds`, found
   /// in the server's own text of a 404, which the remote keeps as
@@ -45,8 +45,13 @@ final class CreateEventRefused extends CreateEventState {
   /// no one, as a 403 never does.
   final String? inviteeId;
 
+  /// Whether the server refused the create because the user has spent the
+  /// day's event invites (its 402): the cap counts every invitee sent, and
+  /// the refusal names no one (#1119).
+  final bool overInviteLimit;
+
   @override
-  List<Object?> get props => [inviteeId];
+  List<Object?> get props => [inviteeId, overInviteLimit];
 }
 
 /// The form is done.

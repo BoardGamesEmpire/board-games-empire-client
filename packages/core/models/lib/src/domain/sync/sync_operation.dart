@@ -799,6 +799,7 @@ final class CreateEventOperation extends SyncOperation {
     ],
     if (draft.policy case final policy?)
       'policy': {
+        'allow_member_invites': ?policy.allowMemberInvites,
         'game_addition_mode': ?policy.gameAdditionMode?.toWire(),
         'vote_threshold_type': ?policy.voteThresholdType?.toWire(),
         'vote_threshold_value': ?policy.voteThresholdValue,
@@ -819,6 +820,7 @@ final class CreateEventOperation extends SyncOperation {
 
   static EventPolicyDraft _policyFromJson(Map<String, dynamic> json) =>
       EventPolicyDraft(
+        allowMemberInvites: json['allow_member_invites'] as bool?,
         gameAdditionMode: _enumFromWireOrNull(
           json['game_addition_mode'],
           GameAdditionMode.fromWire,

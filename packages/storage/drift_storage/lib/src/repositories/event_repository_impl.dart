@@ -1121,51 +1121,6 @@ class EventRepositoryImpl with WatchDisposal implements EventRepository {
   }
 
   @override
-  Future<bool> addCachedAttendee(EventAttendee attendee) async {
-    checkNotDisposed();
-    final eventId = attendee.eventId;
-    return _db.transaction(() async {
-      if (!await _isCachedAndServerOwned(eventId)) return false;
-
-      // A roster this client never read gets no row: one alone would read as
-      // a roster of one.
-      final cachedRows = _db.eventAttendeesTable.id.count();
-      final count =
-          await (_db.selectOnly(_db.eventAttendeesTable)
-                ..addColumns([cachedRows])
-                ..where(_db.eventAttendeesTable.eventId.equals(eventId)))
-              .map((r) => r.read(cachedRows) ?? 0)
-              .getSingle();
-      if (count == 0) return false;
-
-      await _db
-          .into(_db.eventAttendeesTable)
-          .insertOnConflictUpdate(_attendeeToCompanion(attendee));
-
-      // A household owner or admin who isn't on the roster can add
-      // themselves (#510). The server lists every event the user is on, so
-      // the event joins their attending list now rather than at the next
-      // hydrate, and the answer their lists show follows.
-      if (attendee.userId == _userId) {
-        await _db
-            .into(_db.eventAccessTable)
-            .insert(
-              EventAccessTableCompanion.insert(
-                userId: _userId,
-                eventId: eventId,
-                source: eventAccessSourceAttending,
-              ),
-              mode: InsertMode.insertOrIgnore,
-            );
-      }
-      await _writeOwnAnswer(attendee);
-
-      await _db.batch((b) => _stampGeneration(b, [eventId]));
-      return true;
-    });
-  }
-
-  @override
   Future<bool> removeCachedAttendee({
     required String eventId,
     required String attendeeId,

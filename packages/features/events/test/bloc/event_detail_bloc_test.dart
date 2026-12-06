@@ -1704,6 +1704,158 @@ void main() {
       );
     });
 
+    test('a ready state carries the roles the viewer may offer in an invite, '
+        'and whether they list the invites (#1119)', () async {
+      EventPolicy policy({required bool allowMemberInvites}) => EventPolicy(
+        id: 'p-1',
+        eventId: 'e-1',
+        allowMemberInvites: allowMemberInvites,
+        allowGuestInvites: false,
+        restrictToGameCategories: false,
+        requireHostApprovalToJoin: false,
+        allowSpectators: false,
+        strictCapacity: false,
+        gameAdditionMode: GameAdditionMode.direct,
+        restrictToAttendeePool: false,
+        voteThresholdType: VoteThresholdType.simpleMajority,
+        voteQuorumType: VoteQuorumType.none,
+        voteEligibility: VoteEligibility.allAttendees,
+        interestedWeight: InterestedWeight.asAbstain,
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      final bloc = build();
+      addTearDown(bloc.close);
+      EventDetailReady ready() => bloc.state as EventDetailReady;
+
+      cache.add(_detail(attendance: _attending(EventRole.host)));
+      await settle();
+      expect(
+        ready().inviteRoles,
+        eventInviteRolesFor(_snapshot().event, eventRole: EventRole.host),
+      );
+      expect(ready().inviteRoles, hasLength(6));
+      expect(ready().listsInvites, isTrue);
+
+      // An organizer invites, and finds their own among those they sent.
+      cache.add(_detail(attendance: _attending(EventRole.organizer)));
+      await settle();
+      expect(ready().inviteRoles, [
+        EventRole.participant,
+        EventRole.guest,
+        EventRole.spectator,
+      ]);
+      expect(ready().listsInvites, isFalse);
+
+      // A participant's invite follows the event's policy as the cache
+      // holds it, and reads as allowed where none was served.
+      cache.add(_detail(attendance: _attending(EventRole.participant)));
+      await settle();
+      expect(ready().inviteRoles, [EventRole.participant]);
+      cache.add(
+        _detail(
+          snapshot: _snapshot().copyWith(
+            policy: policy(allowMemberInvites: false),
+          ),
+          attendance: _attending(EventRole.participant),
+        ),
+      );
+      await settle();
+      expect(ready().inviteRoles, isEmpty);
+      expect(ready().listsInvites, isFalse);
+
+      // A moderator reaches the roster, and may not invite.
+      cache.add(_detail(attendance: _attending(EventRole.moderator)));
+      await settle();
+      expect(ready().attendeeReach, AttendeeReach.attendingRoles);
+      expect(ready().inviteRoles, isEmpty);
+
+      cache.add(_detail());
+      await settle();
+      expect(ready().inviteRoles, isEmpty);
+      expect(ready().listsInvites, isFalse);
+    });
+
+    test('a household admin invites and lists without attending, once their '
+        'role is known (#1119)', () async {
+      final role = Completer<HouseholdRole?>();
+      final bloc = build(householdRole: (_) => role.future);
+      addTearDown(bloc.close);
+      EventDetailReady ready() => bloc.state as EventDetailReady;
+
+      cache.add(_detail(snapshot: _snapshot(householdId: 'h-1')));
+      await settle();
+      expect(ready().inviteRoles, isEmpty);
+      expect(ready().listsInvites, isFalse);
+
+      role.complete(HouseholdRole.householdAdmin);
+      await settle();
+      expect(ready().inviteRoles, hasLength(6));
+      expect(ready().inviteRoles.first, EventRole.participant);
+      expect(ready().listsInvites, isTrue);
+    });
+
+    test(
+      'an event made offline offers no invite and lists none (#1119)',
+      () async {
+        final bloc = build();
+        addTearDown(bloc.close);
+
+        cache.add(
+          _detail(
+            snapshot: _snapshot(isLocalOnly: true),
+            attendance: _attending(EventRole.host),
+          ),
+        );
+        await settle();
+
+        final ready = bloc.state as EventDetailReady;
+        expect(ready.inviteRoles, isEmpty);
+        expect(ready.listsInvites, isFalse);
+      },
+    );
+
+    test('an event that takes no more writes offers no invite, and its '
+        'host still lists them (#1119)', () async {
+      final bloc = build();
+      addTearDown(bloc.close);
+      EventDetailReady ready() => bloc.state as EventDetailReady;
+      EventDetail hosted(EventStatus status) => _detail(
+        snapshot: _snapshot().copyWith(
+          event: _snapshot().event.copyWith(status: status),
+        ),
+        attendance: _attending(EventRole.host),
+      );
+
+      for (final status in [
+        EventStatus.cancelled,
+        EventStatus.archived,
+        EventStatus.unknown,
+      ]) {
+        cache.add(hosted(status));
+        await settle();
+
+        // The server would take the invite, and seat whoever accepted it.
+        expect(ready().inviteRoles, isEmpty, reason: status.name);
+        // What is open can still be seen, and revoked.
+        expect(ready().listsInvites, isTrue, reason: status.name);
+      }
+
+      // Reopened, or unarchived, it invites again.
+      for (final status in [
+        EventStatus.planning,
+        EventStatus.scheduled,
+        EventStatus.ongoing,
+        EventStatus.completed,
+      ]) {
+        cache.add(hosted(status));
+        await settle();
+
+        expect(ready().inviteRoles, hasLength(6), reason: status.name);
+        expect(ready().listsInvites, isTrue, reason: status.name);
+      }
+    });
+
     test('the actions follow the attendance', () async {
       final bloc = build();
       addTearDown(bloc.close);

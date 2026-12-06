@@ -30,7 +30,9 @@ typedef CreatedEvent = ({EventSnapshot snapshot, DateTime? deletedAt});
 /// [submitAvailability] and [fetchAvailabilitySummary] vote on the dates of
 /// an event whose host is polling for one, and read how the poll stands
 /// (#507). [updateAttendeeStatus] answers an invitation (#508), and
-/// [addAttendee] and [removeAttendee] change the roster (#510).
+/// [removeAttendee] takes someone off the roster (#510). Nobody is added to
+/// one here: they are invited through `EventInviteRemoteDataSource`, and
+/// join by accepting (#1119).
 /// [fetchGamesPool] reads the games an event's attendees have offered to
 /// bring, [offerGames] offers up to [maxOfferBatch] from an attendee's
 /// collection at once and [takeBackGame] takes one back (#516, #851).
@@ -72,7 +74,6 @@ typedef CreatedEvent = ({EventSnapshot snapshot, DateTime? deletedAt});
 /// | [removeOccurrence] | `DELETE /api/events/:id/occurrences/:oid` | `{ message, ... }`, not read |
 /// | [submitAvailability] | `POST /api/events/:id/occurrences/:oid/availability` | `{ message, vote }` |
 /// | [updateAttendeeStatus] | `PATCH /api/events/:id/attendees/:aid/status` | `{ message, attendee }` |
-/// | [addAttendee] | `POST /api/events/:id/attendees` | `{ message, attendee }` |
 /// | [removeAttendee] | `DELETE /api/events/:id/attendees/:aid` | `{ message, attendee }` |
 /// | [fetchGamesPool] | `GET /api/events/:id/offered-games`, paged to the end | `{ offeredGames, pagination }` |
 /// | [offerGames] | `POST /api/events/:id/attendees/:aid/games/batch` | `{ results }` |
@@ -184,7 +185,7 @@ typedef CreatedEvent = ({EventSnapshot snapshot, DateTime? deletedAt});
 ///   message, from a write to an existing event's dates or a vote on one
 ///   (below), or from [nominate], [castVote], [withdrawNomination],
 ///   [approveNomination], [rejectNomination] or [resolveNomination]; and a
-///   409 carrying it from [addAttendee], [takeBackGame], [nominate],
+///   409 carrying it from [takeBackGame], [nominate],
 ///   [directAddGame] or [removeLineupGame] (#519, #520). A
 ///   caller that must tell a [nominate]'s 409 (the supplier is not
 ///   attending) from its 400 (the pool row does not match the game) reads
@@ -495,8 +496,8 @@ abstract class EventRemoteDataSource {
   /// [cancelEvent].
   Future<Event> updateEvent(String id, EventUpdate update);
 
-  /// `PATCH /api/events/:id/policy`: changes the event's game and vote rules as
-  /// [update] says, and returns the policy as the server holds it (#500).
+  /// `PATCH /api/events/:id/policy`: changes the event's rules as [update]
+  /// says, and returns the policy as the server holds it (#500).
   ///
   /// Only what [update] names is sent, and a cleared voting window goes as
   /// `null`. The answer is `{ message, policy }`. A `null` policy there is a
@@ -631,22 +632,6 @@ abstract class EventRemoteDataSource {
     String attendeeId,
     EventParticipationStatus status, {
     String? notes,
-  });
-
-  /// `POST /api/events/:eventId/attendees` with `{ userId, role }` (#510).
-  /// The server adds them as Invited. Answers the row with `user` and `role`
-  /// embedded, mapped as a roster row is. Throws [ArgumentError] for
-  /// [EventRole.host] or [EventRole.unknown], which can't be given.
-  ///
-  /// A 404 carrying the envelope is [EventRemoteNotFoundException]: the event
-  /// or the user is missing. A 403 carrying it is [EventWriteRefusedException]:
-  /// the caller lacks the right, or the invitee's block or preference
-  /// refuses. A 409 carrying it, a user already on the event, is
-  /// [EventWriteConflictException]; one marked retryable stays transient.
-  Future<EventAttendee> addAttendee(
-    String eventId, {
-    required String userId,
-    required EventRole role,
   });
 
   /// `DELETE /api/events/:eventId/attendees/:attendeeId` (#510). Answers the
@@ -1086,8 +1071,9 @@ final class EventUpdate {
   }
 }
 
-/// A change to an event's game and vote rules, for
-/// [EventRemoteDataSource.updateEventPolicy] (#500).
+/// A change to an event's rules, for
+/// [EventRemoteDataSource.updateEventPolicy] (#500): whether members may
+/// invite (#1119), and how games get added and voted on.
 ///
 /// A field left out stays as it is. To clear [votingWindowHours] set
 /// [clearVotingWindowHours] instead of a value: the PATCH can't send both, so
@@ -1099,6 +1085,7 @@ final class EventUpdate {
 @immutable
 final class EventPolicyUpdate {
   EventPolicyUpdate({
+    this.allowMemberInvites,
     this.gameAdditionMode,
     this.voteThresholdType,
     this.voteThresholdValue,
@@ -1140,6 +1127,9 @@ final class EventPolicyUpdate {
     _checkAtLeastOne(votingWindowHours, 'votingWindowHours');
   }
 
+  /// Whether an attendee who holds only the participant role may invite
+  /// others. Sent either way: turned back on is as much a change as off.
+  final bool? allowMemberInvites;
   final GameAdditionMode? gameAdditionMode;
   final VoteThresholdType? voteThresholdType;
   final int? voteThresholdValue;
@@ -1151,6 +1141,7 @@ final class EventPolicyUpdate {
   @override
   bool operator ==(Object other) =>
       other is EventPolicyUpdate &&
+      other.allowMemberInvites == allowMemberInvites &&
       other.gameAdditionMode == gameAdditionMode &&
       other.voteThresholdType == voteThresholdType &&
       other.voteThresholdValue == voteThresholdValue &&
@@ -1161,6 +1152,7 @@ final class EventPolicyUpdate {
 
   @override
   int get hashCode => Object.hash(
+    allowMemberInvites,
     gameAdditionMode,
     voteThresholdType,
     voteThresholdValue,
@@ -1172,6 +1164,7 @@ final class EventPolicyUpdate {
 
   /// Whether this changes nothing, which the remote refuses to send.
   bool get isEmpty =>
+      allowMemberInvites == null &&
       gameAdditionMode == null &&
       voteThresholdType == null &&
       voteThresholdValue == null &&

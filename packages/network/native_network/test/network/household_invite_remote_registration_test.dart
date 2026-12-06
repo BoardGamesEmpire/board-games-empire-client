@@ -85,4 +85,23 @@ void main() {
       );
     });
   });
+
+  group('registerServerNetwork event invite remote (#1119)', () {
+    test('registers the interface beside the party invite remote', () {
+      expect(container.isRegistered<EventInviteRemoteDataSource>(), isTrue);
+      expect(
+        container.get<EventInviteRemoteDataSource>(),
+        isA<EventInviteRemoteDataSourceImpl>(),
+      );
+      expect(
+        container.isRegistered<EventInviteRemoteDataSourceImpl>(),
+        isFalse,
+      );
+      expect(
+        container.get<EventInviteRemoteDataSource>(),
+        same(container.get<EventInviteRemoteDataSource>()),
+      );
+      expect(container.isRegistered<PartyInviteRemoteDataSource>(), isTrue);
+    });
+  });
 }

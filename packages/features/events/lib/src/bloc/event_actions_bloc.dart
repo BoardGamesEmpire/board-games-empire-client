@@ -236,7 +236,6 @@ class EventActionsBloc extends Bloc<EventActionsEvent, EventActionsState> {
     on<EventArchiveRequested>(_onArchiveRequested);
     on<EventUnarchiveRequested>(_onUnarchiveRequested);
     on<EventRsvpRequested>(_onRsvpRequested);
-    on<EventAttendeeAddRequested>(_onAttendeeAddRequested);
     on<EventAttendeeRemoveRequested>(_onAttendeeRemoveRequested);
     on<EventAttendeeAnswerRequested>(_onAttendeeAnswerRequested);
     on<EventWriteDropped>(_onWriteDropped);
@@ -436,25 +435,6 @@ class EventActionsBloc extends Bloc<EventActionsEvent, EventActionsState> {
         notes: event.notes,
       ),
       _repository.cacheAttendee,
-    ),
-  );
-
-  Future<void> _onAttendeeAddRequested(
-    EventAttendeeAddRequested event,
-    Emitter<EventActionsState> emit,
-  ) => _runWrite(
-    emit,
-    () => _sendWrite(
-      EventAction.manageAttendees,
-      'Attendee add',
-      () => _remote.addAttendee(
-        event.eventId,
-        userId: event.userId,
-        role: event.role,
-      ),
-      _repository.addCachedAttendee,
-      attendeeWrite: EventAttendeeWrite.add,
-      attendeeName: event.name,
     ),
   );
 

@@ -28,6 +28,8 @@ void main() {
       form.control(EventCreateControls.quorumValue) as FormControl<String>;
   FormControl<String> windowOf(FormGroup form) =>
       form.control(EventCreateControls.windowHours) as FormControl<String>;
+  FormControl<bool> memberInvitesOf(FormGroup form) =>
+      form.control(EventCreateControls.memberInvites) as FormControl<bool>;
 
   /// A form whose other sections are filled in, so that its rules alone
   /// decide whether it is valid.
@@ -95,6 +97,75 @@ void main() {
       gameAdditionOf(form).value = GameAdditionMode.direct;
 
       expect(policyOf(form), isNull);
+    });
+
+    test('turning Members can invite off sends a policy with '
+        'allowMemberInvites false even under Direct', () {
+      final form = buildEventCreateForm();
+      memberInvitesOf(form).value = false;
+
+      // How games get added untouched: the switch alone.
+      expect(policyOf(form), const EventPolicyDraft(allowMemberInvites: false));
+
+      gameAdditionOf(form).value = GameAdditionMode.direct;
+      expect(
+        policyOf(form),
+        const EventPolicyDraft(
+          gameAdditionMode: GameAdditionMode.direct,
+          allowMemberInvites: false,
+        ),
+      );
+
+      // Beside another way, with it.
+      gameAdditionOf(form).value = GameAdditionMode.hostOnly;
+      expect(
+        policyOf(form),
+        const EventPolicyDraft(
+          gameAdditionMode: GameAdditionMode.hostOnly,
+          allowMemberInvites: false,
+        ),
+      );
+
+      // And so the draft the form sends.
+      final valid = validForm();
+      memberInvitesOf(valid).value = false;
+      expect(
+        draftOf(valid).policy,
+        const EventPolicyDraft(allowMemberInvites: false),
+      );
+    });
+
+    test('leaving it on sends no policy under Direct', () {
+      final form = buildEventCreateForm();
+
+      // On at first, as the server's own default is.
+      expect(memberInvitesOf(form).value, isTrue);
+      gameAdditionOf(form).value = GameAdditionMode.direct;
+      expect(policyOf(form), isNull);
+
+      // Under another way, on is left out: the server's default applies.
+      gameAdditionOf(form).value = GameAdditionMode.hostApproval;
+      expect(policyOf(form)?.allowMemberInvites, isNull);
+
+      // Turned off and back on, it is untouched again.
+      gameAdditionOf(form).value = GameAdditionMode.direct;
+      memberInvitesOf(form)
+        ..value = false
+        ..value = true;
+      expect(policyOf(form), isNull);
+    });
+
+    test('rulesOf reads the switch as it stands, on or off', () {
+      // The edit form compares it with the stored rule, so on is read as
+      // on, not as untouched.
+      final form = buildEventCreateForm();
+      expect(rulesOf(form).allowMemberInvites, isTrue);
+
+      memberInvitesOf(form).value = false;
+      expect(rulesOf(form).allowMemberInvites, isFalse);
+
+      votingWith(form);
+      expect(rulesOf(form).allowMemberInvites, isFalse);
     });
 
     test('Host approval sends only the mode', () {
@@ -455,8 +526,8 @@ void main() {
       // Open, it shows once still.
       await toggleRules(tester);
       expect(find.text(note), findsOneWidget);
-      // With nothing above it, the first menu's label floats above the
-      // menu, where the tile clips what it opens below the header.
+      // The first menu's label floats above the menu, clear of where the
+      // tile clips what it opens below the header.
       expect(
         tester
             .getRect(
@@ -488,6 +559,69 @@ void main() {
       await tester.tap(title());
       await tester.pump();
       expect(tester.getSize(tile).height, closed);
+    });
+
+    testWidgets('Members can invite people shows above how games get added, '
+        'on at first', (tester) async {
+      await tester.pumpWidget(host());
+      expect(find.byKey(EventRulesSection.memberInvitesKey), findsNothing);
+      await toggleRules(tester);
+
+      final row = find.byKey(EventRulesSection.memberInvitesKey);
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('Members can invite people'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('Participants may invite others to this event.'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<SwitchListTile>(row).value, isTrue);
+      expect(
+        tester.getRect(row).bottom,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(EventRulesSection.gameAdditionKey)).top,
+        ),
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(memberInvitesOf(form).value, isFalse);
+      expect(tester.widget<SwitchListTile>(row).value, isFalse);
+    });
+
+    testWidgets("the switch's focus ring clears the rules' clip at its "
+        'sides', (tester) async {
+      // The ring of a switch row with no content padding is drawn outside
+      // the row at its sides, and the tile clips what it opens to its own
+      // width.
+      await tester.pumpWidget(host());
+      await toggleRules(tester);
+
+      final row = tester.getRect(
+        find.byKey(EventRulesSection.memberInvitesKey),
+      );
+      final ring = BgeTokens.standard.focusOutlineWidth;
+      final clips = find.ancestor(
+        of: find.byKey(EventRulesSection.memberInvitesKey),
+        matching: find.descendant(
+          of: find.byKey(EventRulesSection.tileKey),
+          matching: find.byType(ClipRect),
+        ),
+      );
+      expect(clips, findsWidgets);
+      for (final clip in clips.evaluate()) {
+        final box = clip.renderObject! as RenderBox;
+        final bounds = box.localToGlobal(Offset.zero) & box.size;
+        expect(row.left - ring, greaterThanOrEqualTo(bounds.left));
+        expect(row.right + ring, lessThanOrEqualTo(bounds.right));
+      }
     });
 
     testWidgets('voting settings show only for Attendees vote', (tester) async {
@@ -668,9 +802,25 @@ void main() {
         );
         expect(field.readOnly, isTrue, reason: '$key');
       }
+      // The switch takes no toggle, and is read-only, not disabled.
+      await tester.ensureVisible(
+        find.byKey(EventRulesSection.memberInvitesKey),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(EventRulesSection.memberInvitesKey),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(memberInvitesOf(form).value, isTrue);
+      expect(
+        tester.widget<BgeSwitchField>(find.byType(BgeSwitchField)).readOnly,
+        isTrue,
+      );
       // Locked by readOnly, not by disabling: no control was disabled.
       expect(thresholdValueOf(form).enabled, isTrue);
       expect(quorumValueOf(form).enabled, isTrue);
+      expect(memberInvitesOf(form).enabled, isTrue);
     });
 
     testWidgets('the rules fit at 320dp wide at 2.0 text scale', (

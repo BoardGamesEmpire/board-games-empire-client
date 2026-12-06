@@ -39,10 +39,11 @@ EventPolicy _policy({
   VoteQuorumType quorum = VoteQuorumType.percentOfAttendees,
   int? quorumValue = 40,
   int? window = 48,
+  bool memberInvites = true,
 }) => EventPolicy(
   id: 'p_1',
   eventId: 'ev_1',
-  allowMemberInvites: true,
+  allowMemberInvites: memberInvites,
   allowGuestInvites: false,
   restrictToGameCategories: false,
   requireHostApprovalToJoin: false,
@@ -73,6 +74,7 @@ final EventPolicy _direct = _policy(
 );
 
 const List<String> _rulesControls = [
+  EventCreateControls.memberInvites,
   EventCreateControls.gameAddition,
   EventCreateControls.threshold,
   EventCreateControls.thresholdValue,
@@ -427,6 +429,70 @@ void main() {
     expect(update, EventPolicyUpdate(clearVotingWindowHours: true));
   });
 
+  test('the members-invite switch opens as stored', () {
+    expect(
+      controlOf<bool>(
+        buildEventEditForm(_event(), _policy()),
+        EventCreateControls.memberInvites,
+      ).value,
+      isTrue,
+    );
+    final off = buildEventEditForm(_event(), _policy(memberInvites: false));
+    expect(
+      controlOf<bool>(off, EventCreateControls.memberInvites).value,
+      isFalse,
+    );
+    expect(editValuesOf(off).rules?.allowMemberInvites, isFalse);
+  });
+
+  test('policyUpdateOf sends allowMemberInvites only when it changed', () {
+    // Left as stored, on or off: nothing.
+    for (final stored in [true, false]) {
+      final policy = _policy(memberInvites: stored);
+      final rules = editValuesOf(buildEventEditForm(_event(), policy)).rules!;
+      expect(rules.allowMemberInvites, stored);
+      expect(policyUpdateOf(policy, rules).isEmpty, isTrue, reason: '$stored');
+    }
+
+    // Turned off.
+    final on = _policy();
+    final turnedOff = buildEventEditForm(_event(), on);
+    controlOf<bool>(turnedOff, EventCreateControls.memberInvites).value = false;
+    expect(
+      policyUpdateOf(on, editValuesOf(turnedOff).rules!),
+      EventPolicyUpdate(allowMemberInvites: false),
+    );
+
+    // Turned back on: sent as on, since the server keeps what it stores.
+    final off = _policy(memberInvites: false);
+    final turnedOn = buildEventEditForm(_event(), off);
+    controlOf<bool>(turnedOn, EventCreateControls.memberInvites).value = true;
+    expect(
+      policyUpdateOf(off, editValuesOf(turnedOn).rules!),
+      EventPolicyUpdate(allowMemberInvites: true),
+    );
+
+    // Resent unchanged, it goes all the same.
+    expect(
+      policyUpdateOf(
+        on,
+        editValuesOf(buildEventEditForm(_event(), on)).rules!,
+        resend: {EventEditField.allowMemberInvites},
+      ),
+      EventPolicyUpdate(allowMemberInvites: true),
+    );
+
+    // Rules that don't carry it never send it, even resent.
+    expect(
+      policyUpdateOf(
+        on,
+        const EventPolicyDraft(gameAdditionMode: GameAdditionMode.direct),
+        resend: {EventEditField.allowMemberInvites},
+      ),
+      EventPolicyUpdate(gameAdditionMode: GameAdditionMode.direct),
+    );
+  });
+
   test('a policy with an unknown mode is not editable', () {
     final policy = _policy(mode: GameAdditionMode.unknown);
 
@@ -484,7 +550,12 @@ void main() {
           editValuesOf(form).rules!,
           resend: EventEditField.values.toSet(),
         ),
-        EventPolicyUpdate(gameAdditionMode: GameAdditionMode.hostApproval),
+        // The members-invite switch is carried under every mode, so it is
+        // resent with the mode.
+        EventPolicyUpdate(
+          gameAdditionMode: GameAdditionMode.hostApproval,
+          allowMemberInvites: true,
+        ),
       );
     });
 
@@ -698,6 +769,23 @@ void main() {
       expect(
         rulesFieldsSentBy(EventPolicyUpdate(clearVotingWindowHours: true)),
         {EventEditField.votingWindowHours},
+      );
+    });
+
+    test('rulesFieldsSentBy names allowMemberInvites when sent', () {
+      // Either way: back on is as much a write as off.
+      for (final on in [true, false]) {
+        expect(
+          rulesFieldsSentBy(EventPolicyUpdate(allowMemberInvites: on)),
+          {EventEditField.allowMemberInvites},
+          reason: '$on',
+        );
+      }
+      expect(
+        rulesFieldsSentBy(
+          EventPolicyUpdate(gameAdditionMode: GameAdditionMode.hostOnly),
+        ),
+        isNot(contains(EventEditField.allowMemberInvites)),
       );
     });
   });

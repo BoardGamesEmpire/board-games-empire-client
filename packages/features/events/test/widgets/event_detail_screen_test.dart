@@ -14,6 +14,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_filters/game_filters.dart' show GameFiltersLocalizations;
 import 'package:interfaces/repositories.dart';
+import 'package:invites/invites.dart' show InvitesLocalizations;
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -21,6 +22,7 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/event_list_items.dart';
+import '../support/fake_event_invite_server.dart';
 import '../support/fake_event_remote.dart';
 import '../support/held_through_read.dart';
 
@@ -108,7 +110,8 @@ const _rsvpFailedUnexpectedCopy =
 const _removeAdaBodyCopy =
     'Nominations of games Ada is bringing will be paused, and those games '
     'will come off every date still to come. Their votes stop counting. '
-    'Adding them back brings the nominations back, but not the games.';
+    'Inviting them back brings the nominations back once they accept, but '
+    'not the games.';
 const _notGoingForAdaBodyCopy =
     'Nominations of games Ada is bringing will be paused, and those games '
     'will come off every date still to come. Their votes stop counting. '
@@ -266,11 +269,12 @@ void main() {
     Future<HouseholdRole?> Function(String householdId)? householdRole,
     void Function(BuildContext context)? onBack,
     void Function(BuildContext context)? onWhoAnswered,
-    Future<EventAttendeeAddition?> Function(
+    FakeEventInviteServer? invites,
+    Future<EventInviteRequest?> Function(
       BuildContext context,
-      AddAttendeeArgs args,
+      InviteToEventArgs args,
     )?
-    onAddAttendee,
+    onInvite,
     Future<void> Function(BuildContext context)? onEdit,
     Future<bool> Function()? confirmSession,
     TextScaler? textScaler,
@@ -284,6 +288,9 @@ void main() {
       ...EventsLocalizations.localizationsDelegates,
       // The Games tab's Filters, its sheet and its chips (#851).
       GameFiltersLocalizations.delegate,
+      // An open invite's row words its expiry as every invite list does
+      // (#1119).
+      InvitesLocalizations.delegate,
     ],
     supportedLocales: EventsLocalizations.supportedLocales,
     builder: (context, child) {
@@ -318,7 +325,9 @@ void main() {
       householdRole: householdRole,
       onBack: onBack,
       onWhoAnswered: onWhoAnswered,
-      onAddAttendee: onAddAttendee,
+      inviteRemote: invites,
+      partyInvites: invites,
+      onInvite: onInvite,
       onEdit: onEdit,
       confirmSession: confirmSession,
       now: clock ?? () => now,
@@ -342,11 +351,6 @@ void main() {
     Future<HouseholdRole?> Function(String householdId)? householdRole,
     void Function(BuildContext context)? onBack,
     void Function(BuildContext context)? onWhoAnswered,
-    Future<EventAttendeeAddition?> Function(
-      BuildContext context,
-      AddAttendeeArgs args,
-    )?
-    onAddAttendee,
     Future<void> Function(BuildContext context)? onEdit,
     Future<bool> Function()? confirmSession,
     TextScaler? textScaler,
@@ -360,7 +364,6 @@ void main() {
         householdRole: householdRole,
         onBack: onBack,
         onWhoAnswered: onWhoAnswered,
-        onAddAttendee: onAddAttendee,
         onEdit: onEdit,
         confirmSession: confirmSession,
         textScaler: textScaler,
@@ -8856,12 +8859,6 @@ void main() {
         );
         return true;
       });
-      when(() => repository.addCachedAttendee(any()))
-          .thenAnswer((invocation) async {
-            final row = invocation.positionalArguments.single as EventAttendee;
-            recache((roster) => [...roster, row]);
-            return true;
-          });
     });
 
     /// The viewer's own row on `e-1`, `att-me`, named Me, holding [role]
@@ -8898,12 +8895,11 @@ void main() {
     /// A server whose reads serve what the cache holds, or answer from
     /// [read]. An answer set for someone answers from [answered], by
     /// default their row with that answer and the note it had, and a remove
-    /// from [removed], by default the row. An add answers from [added].
+    /// from [removed], by default the row.
     FakeEventRemote answering({
       FutureOr<EventSnapshot> Function(String id)? read,
       FutureOr<EventAttendee> Function(RsvpRequest request)? answered,
       FutureOr<EventAttendee> Function(RemoveAttendeeRequest request)? removed,
-      FutureOr<EventAttendee> Function(AddAttendeeRequest request)? added,
     }) => FakeEventRemote.detail(
       read ?? (_) => cached.snapshot,
       rsvp:
@@ -8911,22 +8907,15 @@ void main() {
           (request) =>
               rowOf(request.attendeeId).copyWith(status: request.status),
       removed: removed ?? (request) => rowOf(request.attendeeId),
-      added: added ?? (_) => throw UnimplementedError('no add is sent'),
       summary: (_) => const AvailabilitySummary(occurrences: []),
     );
 
-    /// Shows [detail] from [remote], with a way back, and with
-    /// [onAddAttendee] as the way to the Add people page.
+    /// Shows [detail] from [remote], with a way back.
     Future<void> showRoster(
       WidgetTester tester,
       EventDetail detail,
       FakeEventRemote remote, {
       TextScaler? textScaler,
-      Future<EventAttendeeAddition?> Function(
-        BuildContext context,
-        AddAttendeeArgs args,
-      )?
-      onAddAttendee,
     }) async {
       cached = detail;
       await show(
@@ -8934,7 +8923,6 @@ void main() {
         detail,
         remote: remote,
         onBack: (_) {},
-        onAddAttendee: onAddAttendee,
         textScaler: textScaler,
       );
       await settle(tester);
@@ -9484,563 +9472,6 @@ void main() {
       }
     });
 
-    group('Add people', () {
-      /// Whom the page answers with in these tests.
-      const cy = UserSummary(id: 'user-cy', username: 'cy', displayName: 'Cy');
-
-      /// Cy's row once added with [role]: invited, as every add is.
-      EventAttendee cysRow(EventRole role) => _member(
-        'att-cy',
-        displayName: 'Cy',
-        role: role,
-        status: invited,
-      ).copyWith(userId: cy.id);
-
-      Finder addPeople() => find.byKey(EventDetailScreen.addAttendeeKey);
-
-      /// A server whose add answers Cy's row, with the role asked for,
-      /// unless [added] says otherwise.
-      FakeEventRemote adding({
-        FutureOr<EventSnapshot> Function(String id)? read,
-        FutureOr<EventAttendee> Function(AddAttendeeRequest request)? added,
-      }) => answering(
-        read: read,
-        added: added ?? (request) => cysRow(request.role),
-      );
-
-      /// Presses Add people, and lets what it sends land.
-      Future<void> pressAddPeople(WidgetTester tester) async {
-        await tester.ensureVisible(addPeople());
-        await tester.pump();
-        await tester.tap(addPeople());
-        await animate(tester);
-      }
-
-      testWidgets("Add people opens the page with the roles and the roster's "
-          'user ids', (tester) async {
-        final opened = <AddAttendeeArgs>[];
-        Future<EventAttendeeAddition?> open(
-          BuildContext _,
-          AddAttendeeArgs args,
-        ) async {
-          opened.add(args);
-          // Back, from the page.
-          return null;
-        }
-
-        final remote = adding();
-        // Dee, a guest without an account, has no user id to leave out.
-        await showRoster(
-          tester,
-          viewed(others: [ada, bo, _guest('att-4', 'Dee')]),
-          remote,
-          onAddAttendee: open,
-        );
-        final reads = remote.detailRequests.length;
-        expect(
-          find.descendant(of: addPeople(), matching: find.text('Add people')),
-          findsOneWidget,
-        );
-        // Under the viewer's own answer, over the roster it adds to.
-        expect(
-          tester.getTopLeft(addPeople()).dy,
-          greaterThan(
-            tester
-                .getBottomLeft(
-                  find.byKey(
-                    EventDetailScreen.rsvpAnswerKey(
-                      EventParticipationStatus.attending,
-                    ),
-                  ),
-                )
-                .dy,
-          ),
-        );
-        expect(
-          tester.getBottomLeft(addPeople()).dy,
-          lessThan(
-            tester
-                .getTopLeft(
-                  find.byKey(EventDetailScreen.attendeeGroupKey(going)),
-                )
-                .dy,
-          ),
-        );
-
-        await pressAddPeople(tester);
-
-        expect(opened, [
-          AddAttendeeArgs(
-            roles: assignableEventRoles(AttendeeReach.allRoles),
-            rosterUserIds: const {'user-me', 'user-att-2', 'user-att-3'},
-          ),
-        ]);
-        // Back from the page sends nothing, and says nothing.
-        expect(remote.adds, isEmpty);
-        expect(outcome(), findsNothing);
-        expect(remote.detailRequests, hasLength(reads));
-
-        // An organizer's page offers those who attend.
-        await leave(tester);
-        await showRoster(
-          tester,
-          viewed(role: EventRole.organizer),
-          adding(),
-          onAddAttendee: open,
-        );
-        await pressAddPeople(tester);
-        expect(opened.last.roles, [
-          EventRole.participant,
-          EventRole.guest,
-          EventRole.spectator,
-        ]);
-      });
-
-      testWidgets('an addition sends the add', (tester) async {
-        final remote = adding();
-        await showRoster(
-          tester,
-          viewed(),
-          remote,
-          onAddAttendee: (_, _) async =>
-              const EventAttendeeAddition(user: cy, role: EventRole.guest),
-        );
-        final reads = remote.detailRequests.length;
-
-        await pressAddPeople(tester);
-
-        expect(remote.adds, [
-          (eventId: 'e-1', userId: 'user-cy', role: EventRole.guest),
-        ]);
-        verify(
-          () => repository.addCachedAttendee(
-            any(
-              that: isA<EventAttendee>()
-                  .having((row) => row.userId, 'userId', 'user-cy')
-                  .having((row) => row.role, 'role', EventRole.guest),
-            ),
-          ),
-        ).called(1);
-        expect(
-          inOutcome("Added Cy. They'll be asked whether they're coming."),
-          findsOneWidget,
-        );
-        expect(toneOf(tester), BgeBannerTone.success);
-        expect(inGroup(invited, 'Cy'), findsOneWidget);
-        // As after every write's done, so the roster shows what the server
-        // holds.
-        expect(remote.detailRequests, hasLength(reads + 1));
-      });
-
-      testWidgets('a role taken away while the page is open drops the add', (
-        tester,
-      ) async {
-        for (final (name, synced, role, stillOffered) in [
-          // An organizer still adds people, but appoints no co-hosts, and
-          // the server would refuse it.
-          (
-            'made an organizer',
-            viewed(role: EventRole.organizer),
-            EventRole.coHost,
-            true,
-          ),
-          (
-            'made a participant',
-            viewed(role: EventRole.participant),
-            EventRole.participant,
-            false,
-          ),
-          (
-            'the event cancelled',
-            viewed(status: EventStatus.cancelled),
-            EventRole.participant,
-            false,
-          ),
-        ]) {
-          final page = Completer<EventAttendeeAddition?>();
-          final remote = adding();
-          await showRoster(
-            tester,
-            viewed(),
-            remote,
-            onAddAttendee: (_, _) => page.future,
-          );
-          final reads = remote.detailRequests.length;
-          await pressAddPeople(tester);
-
-          // From another device, through a sync, while the page is open.
-          cached = synced;
-          cache.add(cached);
-          await settle(tester);
-          expect(
-            addPeople(),
-            stillOffered ? findsOneWidget : findsNothing,
-            reason: name,
-          );
-          page.complete(EventAttendeeAddition(user: cy, role: role));
-          await animate(tester);
-
-          expect(remote.adds, isEmpty, reason: name);
-          // The banner is a live region, so a screen reader hears why
-          // nothing happened. The page already shows the event as cached,
-          // so nothing is read again.
-          expect(inOutcome(_rosterChangedCopy), findsOneWidget, reason: name);
-          expect(liveRegionSaying(_rosterChangedCopy), findsOne, reason: name);
-          expect(toneOf(tester), BgeBannerTone.warning, reason: name);
-          expect(remote.detailRequests, hasLength(reads), reason: name);
-          await leave(tester);
-        }
-      });
-
-      testWidgets('someone added by a sync while the page was open drops the '
-          'add with the roster-changed banner', (tester) async {
-        final page = Completer<EventAttendeeAddition?>();
-        final remote = adding();
-        await showRoster(
-          tester,
-          viewed(),
-          remote,
-          onAddAttendee: (_, _) => page.future,
-        );
-        final reads = remote.detailRequests.length;
-        await pressAddPeople(tester);
-
-        // Added on another device: the page couldn't have offered them.
-        cached = viewed(others: [ada, bo, cysRow(EventRole.participant)]);
-        cache.add(cached);
-        await settle(tester);
-        page.complete(
-          const EventAttendeeAddition(user: cy, role: EventRole.participant),
-        );
-        await animate(tester);
-
-        expect(remote.adds, isEmpty);
-        expect(inOutcome(_rosterChangedCopy), findsOneWidget);
-        expect(toneOf(tester), BgeBannerTone.warning);
-        expect(remote.detailRequests, hasLength(reads));
-      });
-
-      testWidgets('a roster gone from view while the page is open drops the '
-          'add', (tester) async {
-        // Read as hidden from the viewer, or not yet read at all: the page
-        // beneath shows no roster, and no Add people.
-        for (final (name, roster) in [
-          ('hidden', const <EventAttendee>[]),
-          ('not read', null),
-        ]) {
-          final page = Completer<EventAttendeeAddition?>();
-          final remote = adding();
-          await showRoster(
-            tester,
-            viewed(),
-            remote,
-            onAddAttendee: (_, _) => page.future,
-          );
-          final reads = remote.detailRequests.length;
-          await pressAddPeople(tester);
-
-          cached = _detail(
-            event: _event(),
-            occurrences: [_ahead()],
-            attendees: roster,
-            attendance: me(EventRole.host),
-          );
-          cache.add(cached);
-          await settle(tester);
-          expect(addPeople(), findsNothing, reason: name);
-          page.complete(
-            const EventAttendeeAddition(user: cy, role: EventRole.participant),
-          );
-          await animate(tester);
-
-          expect(remote.adds, isEmpty, reason: name);
-          expect(inOutcome(_rosterChangedCopy), findsOneWidget, reason: name);
-          expect(toneOf(tester), BgeBannerTone.warning, reason: name);
-          expect(remote.detailRequests, hasLength(reads), reason: name);
-          await leave(tester);
-        }
-      });
-
-      testWidgets('a press that finds no role left to give opens nothing', (
-        tester,
-      ) async {
-        final opened = <AddAttendeeArgs>[];
-        final remote = adding();
-        await showRoster(
-          tester,
-          viewed(),
-          remote,
-          onAddAttendee: (_, args) async {
-            opened.add(args);
-            return null;
-          },
-        );
-        await tester.ensureVisible(addPeople());
-        await tester.pump();
-
-        // A sync makes the viewer a participant, and the detail has it, but
-        // no frame has shown it yet: the button is still there to press.
-        cached = viewed(role: EventRole.participant);
-        cache.add(cached);
-        for (var i = 0; i < 10; i++) {
-          await Future<void>.value();
-        }
-        final shown = blocOf(tester).state as EventDetailReady;
-        expect(shown.attendeeReach, AttendeeReach.none);
-        expect(addPeople(), findsOneWidget);
-
-        await tester.tap(addPeople());
-        await animate(tester);
-
-        // The page needs a role to offer, so it isn't opened.
-        expect(opened, isEmpty);
-        expect(remote.adds, isEmpty);
-        expect(outcome(), findsNothing);
-        expect(addPeople(), findsNothing);
-      });
-
-      testWidgets('a press on an event a sync has cancelled opens nothing', (
-        tester,
-      ) async {
-        // Nor archived: the host keeps the grant, and the event takes no
-        // such write.
-        for (final status in [EventStatus.cancelled, EventStatus.archived]) {
-          final opened = <AddAttendeeArgs>[];
-          final remote = adding();
-          cached = viewed();
-          await showRoster(
-            tester,
-            viewed(),
-            remote,
-            onAddAttendee: (_, args) async {
-              opened.add(args);
-              return null;
-            },
-          );
-          await tester.ensureVisible(addPeople());
-          await tester.pump();
-
-          // The detail has it, but no frame has shown it yet: the button is
-          // still there to press, and the role table still gives roles.
-          cached = viewed(status: status);
-          cache.add(cached);
-          for (var i = 0; i < 10; i++) {
-            await Future<void>.value();
-          }
-          final shown = blocOf(tester).state as EventDetailReady;
-          expect(shown.detail.snapshot.event.status, status);
-          expect(shown.attendeeReach, isNot(AttendeeReach.none));
-          expect(addPeople(), findsOneWidget, reason: '$status');
-
-          await tester.tap(addPeople());
-          await animate(tester);
-
-          expect(opened, isEmpty, reason: '$status');
-          expect(remote.adds, isEmpty, reason: '$status');
-          expect(outcome(), findsNothing, reason: '$status');
-          expect(addPeople(), findsNothing, reason: '$status');
-          await leave(tester);
-        }
-      });
-
-      testWidgets("the add's 409 says they're already on", (tester) async {
-        final remote = adding(
-          added: (_) =>
-              throw const EventWriteConflictException('on', statusCode: 409),
-        );
-        await showRoster(
-          tester,
-          viewed(),
-          remote,
-          onAddAttendee: (_, _) async => const EventAttendeeAddition(
-            user: cy,
-            role: EventRole.participant,
-          ),
-        );
-        final reads = remote.detailRequests.length;
-
-        await pressAddPeople(tester);
-
-        expect(remote.adds, hasLength(1));
-        expect(inOutcome('Cy is already on this event.'), findsOneWidget);
-        expect(toneOf(tester), BgeBannerTone.warning);
-        // The read shows them.
-        expect(remote.detailRequests, hasLength(reads + 1));
-      });
-
-      testWidgets('no Add people without onAddAttendee', (tester) async {
-        await showRoster(tester, viewed(), adding());
-
-        expect(inGroup(going, 'Ada'), findsOneWidget);
-        expect(addPeople(), findsNothing);
-        await leave(tester);
-
-        // Nor without a server to send it to, where nothing is offered.
-        cached = viewed();
-        await show(tester, viewed(), onAddAttendee: (_, _) async => null);
-        expect(inGroup(going, 'Ada'), findsOneWidget);
-        expect(addPeople(), findsNothing);
-      });
-
-      testWidgets('no Add people on a cancelled event', (tester) async {
-        // Nor on an archived one (#510): the host keeps the grant, and the
-        // event takes no such write.
-        for (final status in [EventStatus.cancelled, EventStatus.archived]) {
-          await showRoster(
-            tester,
-            viewed(status: status),
-            adding(),
-            onAddAttendee: (_, _) async => null,
-          );
-
-          expect(inGroup(going, 'Ada'), findsOneWidget, reason: '$status');
-          expect(addPeople(), findsNothing, reason: '$status');
-          await leave(tester);
-        }
-      });
-
-      testWidgets('no Add people for a participant, or with no roster to add '
-          'to', (tester) async {
-        Future<EventAttendeeAddition?> open(
-          BuildContext _,
-          AddAttendeeArgs _,
-        ) => Future.value();
-        final unread = _detail(
-          event: _event(),
-          occurrences: [_ahead()],
-          attendance: me(EventRole.host),
-        );
-        for (final (name, detail) in [
-          ('a participant', viewed(role: EventRole.participant)),
-          ('a roster not read yet', unread),
-          (
-            "a roster the viewer can't see",
-            _detail(
-              event: _event(),
-              occurrences: [_ahead()],
-              attendees: const [],
-              attendance: me(EventRole.host),
-            ),
-          ),
-        ]) {
-          await showRoster(tester, detail, adding(), onAddAttendee: open);
-
-          expect(
-            find.byKey(EventDetailScreen.attendeesKey),
-            findsOneWidget,
-            reason: name,
-          );
-          expect(addPeople(), findsNothing, reason: name);
-          await leave(tester);
-        }
-      });
-
-      testWidgets('Add people keeps its place, focused, while a detail read '
-          'runs, and opens its page once after it (#1136)', (tester) async {
-        var opened = 0;
-        final shown = viewed();
-        await showRoster(
-          tester,
-          shown,
-          adding(read: (_) => heldRead?.future ?? cached.snapshot),
-          onAddAttendee: (_, _) async {
-            opened++;
-            return null;
-          },
-        );
-
-        await expectHeldThroughRead(
-          tester,
-          control: addPeople(),
-          start: () => startRead(tester),
-          end: () => endRead(shown),
-          done: () => opened,
-        );
-      });
-
-      testWidgets('Add people waits for a running read and for another '
-          'request, and keeps its focus through its own add', (tester) async {
-        final reads = <Completer<EventSnapshot>>[];
-        final written = Completer<EventAttendee>();
-        final added = Completer<EventAttendee>();
-        final remote = answering(
-          read: (_) {
-            final read = Completer<EventSnapshot>();
-            reads.add(read);
-            return read.future;
-          },
-          answered: (_) => written.future,
-          added: (_) => added.future,
-        );
-        await showRoster(
-          tester,
-          viewed(),
-          remote,
-          onAddAttendee: (_, _) async => const EventAttendeeAddition(
-            user: cy,
-            role: EventRole.participant,
-          ),
-        );
-        TextButton button() => tester.widget<TextButton>(addPeople());
-        Finder showing(String label) =>
-            find.descendant(of: addPeople(), matching: find.text(label));
-
-        // The open's read runs, whose answer landing after the add would
-        // leave the roster without them (#589).
-        expect(button().onPressed, isNull);
-        reads.single.complete(cached.snapshot);
-        await settle(tester);
-        expect(button().onPressed, isNotNull);
-
-        // Another request is out: Ada's answer, then the read its done
-        // starts.
-        await choose(tester, 'att-2', 'maybe');
-        expect(remote.rsvps, hasLength(1));
-        expect(button().onPressed, isNull);
-        written.complete(rowOf('att-2').copyWith(status: maybe));
-        await settle(tester);
-        expect(button().onPressed, isNull);
-        reads[1].complete(cached.snapshot);
-        await settle(tester);
-        await animate(tester);
-        expect(button().onPressed, isNotNull);
-
-        // Its own add, from the keyboard: the page hands the focus back to
-        // it as it closes, and a disabled button would drop it (#607).
-        final focus = button().focusNode!;
-        await tester.ensureVisible(addPeople());
-        await tester.pump();
-        focus.requestFocus();
-        await tester.pump();
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await settle(tester);
-        expect(remote.adds, hasLength(1));
-        expect(focus.hasPrimaryFocus, isTrue);
-        expect(showing('Adding…'), findsOneWidget);
-        expect(
-          tester.getSemantics(addPeople()),
-          isSemantics(label: 'Adding…', isEnabled: false, isFocused: true),
-        );
-        // A press meanwhile sends nothing more.
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await settle(tester);
-        expect(remote.adds, hasLength(1));
-
-        // Held through the read its done starts, then let go.
-        added.complete(cysRow(EventRole.participant));
-        await settle(tester);
-        expect(reads, hasLength(3));
-        expect(focus.hasPrimaryFocus, isTrue);
-        expect(showing('Adding…'), findsOneWidget);
-        reads[2].complete(cached.snapshot);
-        await settle(tester);
-        await animate(tester);
-        expect(focus.hasPrimaryFocus, isTrue);
-        expect(showing('Add people'), findsOneWidget);
-        expect(button().onPressed, isNotNull);
-      });
-    });
-
     group('each other remove and answer end has its copy and tone', () {
       final ends = [
         (
@@ -10086,6 +9517,17 @@ void main() {
           copy: _attendeeWriteFailedCopy,
           tone: BgeBannerTone.error,
         ),
+        (
+          // An answer this device could not read.
+          name: "a remove's any other failure",
+          remove: true,
+          thrown: const EventRemotePermanentException(
+            'unreadable',
+            statusCode: 200,
+          ),
+          copy: _attendeeWriteFailedUnexpectedCopy,
+          tone: BgeBannerTone.error,
+        ),
       ];
 
       for (final end in ends) {
@@ -10117,142 +9559,6 @@ void main() {
           expect(remote.detailRequests, hasLength(reads + 1));
         });
       }
-    });
-
-    group('each add end has its copy and tone', () {
-      // Task 10's page sends an add. Here the actions bloc is sent one
-      // directly, as the poll's outcome audit sends its bloc a vote.
-      final cy = _member('att-9', displayName: 'Cy', status: invited);
-      final ends = [
-        (
-          name: 'done',
-          answer: (AddAttendeeRequest _) => cy,
-          who: 'Cy',
-          copy: "Added Cy. They'll be asked whether they're coming.",
-          tone: BgeBannerTone.success,
-          rereads: true,
-        ),
-        (
-          // A person with no name is named for what they are.
-          name: 'done, for someone with no name',
-          answer: (AddAttendeeRequest _) => cy,
-          who: null,
-          copy: "Added this person. They'll be asked whether they're coming.",
-          tone: BgeBannerTone.success,
-          rereads: true,
-        ),
-        (
-          // On the event already, perhaps added on another device.
-          name: 'a 409',
-          answer: (AddAttendeeRequest _) =>
-              throw const EventWriteConflictException('on', statusCode: 409),
-          who: 'Cy',
-          copy: 'Cy is already on this event.',
-          tone: BgeBannerTone.warning,
-          rereads: true,
-        ),
-        (
-          name: 'a 409, for someone with no name',
-          answer: (AddAttendeeRequest _) =>
-              throw const EventWriteConflictException('on', statusCode: 409),
-          who: null,
-          copy: 'This person is already on this event.',
-          tone: BgeBannerTone.warning,
-          rereads: true,
-        ),
-        (
-          name: 'a 404',
-          answer: (AddAttendeeRequest _) =>
-              throw const EventRemoteNotFoundException('gone'),
-          who: 'Cy',
-          copy: "Couldn't add Cy: they or this event can't be found.",
-          tone: BgeBannerTone.warning,
-          rereads: true,
-        ),
-        (
-          // A grant gone, or the invitee's own settings: one copy for both.
-          name: 'a 403',
-          answer: (AddAttendeeRequest _) =>
-              throw const EventWriteRefusedException('no', statusCode: 403),
-          who: 'Cy',
-          copy: "Cy can't be added to this event.",
-          tone: BgeBannerTone.warning,
-          rereads: true,
-        ),
-        (
-          name: 'a transient failure',
-          answer: (AddAttendeeRequest _) => throw _offline,
-          who: 'Cy',
-          copy: _attendeeWriteFailedCopy,
-          tone: BgeBannerTone.error,
-          rereads: true,
-        ),
-        (
-          name: 'any other failure',
-          answer: (AddAttendeeRequest _) =>
-              throw const EventRemotePermanentException(
-                'unreadable',
-                statusCode: 200,
-              ),
-          who: 'Cy',
-          copy: _attendeeWriteFailedUnexpectedCopy,
-          tone: BgeBannerTone.error,
-          rereads: true,
-        ),
-      ];
-
-      for (final end in ends) {
-        testWidgets('${end.name}: ${end.copy}', (tester) async {
-          final remote = answering(added: end.answer);
-          await showRoster(tester, viewed(), remote);
-          final reads = remote.detailRequests.length;
-
-          tester
-              .element(find.byKey(EventDetailScreen.attendeesKey))
-              .read<EventActionsBloc>()
-              .add(
-                EventAttendeeAddRequested(
-                  'e-1',
-                  'user-att-9',
-                  EventRole.participant,
-                  name: end.who,
-                ),
-              );
-          await settle(tester);
-
-          expect(remote.adds, [
-            (eventId: 'e-1', userId: 'user-att-9', role: EventRole.participant),
-          ]);
-          expect(inOutcome(end.copy), findsOneWidget);
-          expect(toneOf(tester), end.tone);
-          expect(
-            remote.detailRequests,
-            hasLength(reads + (end.rereads ? 1 : 0)),
-          );
-        });
-      }
-
-      testWidgets('dropped: $_rosterChangedCopy', (tester) async {
-        final remote = answering();
-        await showRoster(tester, viewed(), remote);
-        final reads = remote.detailRequests.length;
-
-        tester
-            .element(find.byKey(EventDetailScreen.attendeesKey))
-            .read<EventActionsBloc>()
-            .add(
-              const EventWriteDropped.attendee(
-                EventAttendeeWrite.add,
-                name: 'Cy',
-              ),
-            );
-        await settle(tester);
-
-        expect(remote.adds, isEmpty);
-        expect(inOutcome(_rosterChangedCopy), findsOneWidget);
-        expect(toneOf(tester), BgeBannerTone.warning);
-        expect(remote.detailRequests, hasLength(reads));
-      });
     });
   });
 
@@ -11176,7 +10482,8 @@ void main() {
           households: Stream.value([_household('h-1', 'The Smiths')]),
           onBack: (_) {},
           onWhoAnswered: (_) {},
-          onAddAttendee: (_, _) async => null,
+          invites: FakeEventInviteServer()..listing(const []),
+          onInvite: (_, _) async => null,
           onEdit: (_) async {},
           offline: isOffline ? offline : null,
         );
@@ -11200,7 +10507,7 @@ void main() {
         EventDetailScreen.addDateKey,
         EventDetailScreen.rsvpAnswerKey(notGoing),
         EventDetailScreen.rsvpNoteKey,
-        EventDetailScreen.addAttendeeKey,
+        EventDetailScreen.inviteKey,
       ]) {
         expect(find.byKey(key), findsOneWidget, reason: '$key');
       }
@@ -11444,6 +10751,9 @@ void main() {
             reason: id,
           );
         }
+        // The host's open invites, none yet (#1119). Its rows, its failure
+        // and its dialogs are audited beside its own tests.
+        expect(find.byKey(EventDetailScreen.invitesKey), findsOneWidget);
         expectWholePage(tester);
       },
     );
@@ -11456,7 +10766,8 @@ void main() {
         EventDetailScreen.dateMenuKey('o-3'),
         EventDetailScreen.confirmLeaderKey('o-1'),
         EventDetailScreen.addDateKey,
-        EventDetailScreen.addAttendeeKey,
+        EventDetailScreen.inviteKey,
+        EventDetailScreen.invitesKey,
       ]) {
         expect(find.byKey(key), findsNothing, reason: '$key');
       }
@@ -11683,7 +10994,7 @@ void main() {
           isNull,
         );
         // Under Add a date, Confirm this date and each proposed date's
-        // chips, and under the host's answer and Add people.
+        // chips, and under the host's answer and Invite.
         expect(
           inSection(EventDetailScreen.datesKey, _onlineOnlyCopy),
           findsNWidgets(4),
@@ -11695,7 +11006,7 @@ void main() {
         expect(
           tester
               .widget<ButtonStyleButton>(
-                find.byKey(EventDetailScreen.addAttendeeKey),
+                find.byKey(EventDetailScreen.inviteKey),
               )
               .onPressed,
           isNull,

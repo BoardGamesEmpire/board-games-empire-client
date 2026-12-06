@@ -21,6 +21,7 @@ import 'package:network_interface/network_interface.dart'
         ApiKeyRemoteDataSource,
         CollectionSharingRemoteDataSource,
         DataGatewayRemoteDataSource,
+        EventInviteRemoteDataSource,
         EventRemoteDataSource,
         GameCollectionRemoteDataSource,
         GamesRemoteDataSource,
@@ -201,6 +202,13 @@ void registerServerNetwork({
     // invite remote above. Const and stateless; the container owns the Dio.
     ..registerSingleton<PartyInviteRemoteDataSource>(
       PartyInviteRemoteDataSourceImpl(dio),
+    )
+    // #1119: the per-server event invite remote, for the host's side of an
+    // event's invites: sending one, reading the open ones and revoking one.
+    // Same convention and placement as the party invite remote above. Const
+    // and stateless; the container owns the Dio.
+    ..registerSingleton<EventInviteRemoteDataSource>(
+      EventInviteRemoteDataSourceImpl(dio),
     )
     // #1028: the per-server API key remote, for the API keys screens. Same
     // convention and placement as the remotes above: it shares the per-server

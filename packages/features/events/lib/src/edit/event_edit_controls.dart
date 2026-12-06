@@ -15,7 +15,9 @@ import 'package:reactive_forms/reactive_forms.dart';
 /// - A type or reach this app doesn't know opens empty, and an empty one is
 ///   never sent, so the event keeps it.
 /// - With rules this form can't show ([rulesEditable]), it has no rules
-///   controls at all, and saves none.
+///   controls at all, and saves none. That takes the members-invite switch
+///   (#1119) with them: it is one of the rules.
+/// - The members-invite switch opens as stored, on or off.
 /// - A rule's number that still holds what the server stores, under the
 ///   type it is stored with, passes its range check, and so does a voting
 ///   window that still holds the stored one. The server takes numbers the
@@ -45,6 +47,8 @@ FormGroup buildEventEditForm(Event event, EventPolicy? policy) {
   fill(EventCreateControls.url, event.url);
 
   if (editable && policy != null) {
+    fill(EventCreateControls.memberInvites, policy.allowMemberInvites);
+
     // Before the numbers are filled in, so each is checked as it lands.
     _passStored(
       controlOf<String>(form, EventCreateControls.thresholdValue),
@@ -208,6 +212,7 @@ enum EventEditField {
   url,
   type,
   reach,
+  allowMemberInvites,
   gameAdditionMode,
   voteThresholdType,
   voteThresholdValue,
@@ -294,6 +299,9 @@ EventUpdate eventUpdateOf(
 /// A field is sent when [rules] carries it and it differs from the
 /// original's, or when it is in [resend]:
 ///
+/// - Whether members may invite (#1119) is always carried, as the switch
+///   stands, and sent on as well as off: the server keeps what it stores,
+///   so on is no default here.
 /// - How games get added is always carried.
 /// - The vote settings are carried only under a vote, and each number only
 ///   where its type takes one ([thresholdNumberOf], [quorumNumberOf]). One
@@ -376,6 +384,11 @@ EventPolicyUpdate policyUpdateOf(
         );
 
   return EventPolicyUpdate(
+    allowMemberInvites: sent(
+      EventEditField.allowMemberInvites,
+      rules.allowMemberInvites,
+      original.allowMemberInvites,
+    ),
     gameAdditionMode: sent(
       EventEditField.gameAdditionMode,
       mode,
@@ -406,6 +419,7 @@ Set<EventEditField> fieldsSentBy(EventUpdate update) => {
 /// The rules' fields [update] sends, a cleared window included: the ones a
 /// failed send may have written.
 Set<EventEditField> rulesFieldsSentBy(EventPolicyUpdate update) => {
+  if (update.allowMemberInvites != null) EventEditField.allowMemberInvites,
   if (update.gameAdditionMode != null) EventEditField.gameAdditionMode,
   if (update.voteThresholdType != null) EventEditField.voteThresholdType,
   if (update.voteThresholdValue != null) EventEditField.voteThresholdValue,

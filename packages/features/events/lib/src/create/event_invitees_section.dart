@@ -15,6 +15,8 @@ import 'package:user_search/user_search.dart';
 /// [buildEventCreateForm], and searches through the [UserSearchBloc] above
 /// it.
 ///
+/// - Under the heading, a line says each person is sent an invite to accept,
+///   not added (#1119).
 /// - The search field is plain, not a form control: what is typed is a
 ///   search, not part of the event.
 /// - A tap on a result picks that person, or takes them off if they are
@@ -35,6 +37,7 @@ class EventInviteesSection extends StatelessWidget {
   static const Key searchKey = Key('event_create.invitee_search');
   static const Key countKey = Key('event_create.invitees_count');
   static const Key fullKey = Key('event_create.invitees_full');
+  static const Key hintKey = Key('event_create.invitees_hint');
 
   /// A picked person's chip.
   static Key inviteeKey(String userId) => Key('event_create.invitee_$userId');
@@ -60,6 +63,12 @@ class EventInviteesSection extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         EventCreateHeading(l10n.eventCreateInviteesTitle),
+        const BgeGap.sm(),
+        Text(
+          key: hintKey,
+          l10n.eventCreateInviteesHint,
+          style: eventCreateQuiet(Theme.of(context)),
+        ),
         const BgeGap.sm(),
         // Rebuilt for each pick, as the result list below is. The search
         // field between them is not, so it keeps its text and focus.

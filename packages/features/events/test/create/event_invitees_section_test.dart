@@ -90,6 +90,15 @@ void main() {
   Finder chipOf(UserSummary user) =>
       find.byKey(EventInviteesSection.inviteeKey(user.id));
 
+  testWidgets('says each person gets an invite to accept', (tester) async {
+    await tester.pumpWidget(host());
+
+    expect(
+      tester.widget<Text>(find.byKey(EventInviteesSection.hintKey)).data,
+      'Each person gets an invite to accept.',
+    );
+  });
+
   testWidgets('picking a result adds them as a chip', (tester) async {
     await tester.pumpWidget(host());
     expect(find.text('No one yet'), findsOneWidget);

@@ -200,26 +200,8 @@ final class EventRsvpRequested extends EventActionsEvent {
   List<Object?> get props => [eventId, attendeeId, status, notes];
 }
 
-/// Add the user [userId] to [eventId]'s roster as [role] (#510). [name] is
-/// the person's name, for the outcome's copy. Null where they have none.
-final class EventAttendeeAddRequested extends EventActionsEvent {
-  const EventAttendeeAddRequested(
-    this.eventId,
-    this.userId,
-    this.role, {
-    this.name,
-  });
-
-  final String eventId;
-  final String userId;
-  final EventRole role;
-  final String? name;
-
-  @override
-  List<Object?> get props => [eventId, userId, role, name];
-}
-
-/// Remove the roster row [attendeeId] from [eventId] (#510).
+/// Remove the roster row [attendeeId] from [eventId] (#510). [name] is the
+/// person's name, for the outcome's copy. Null where they have none.
 final class EventAttendeeRemoveRequested extends EventActionsEvent {
   const EventAttendeeRemoveRequested(
     this.eventId,
