@@ -113,8 +113,9 @@ typedef AcceptedHouseholdInvite = ({
 
 /// Which limit a 402 hit, read from the refusal's own fields (#455).
 ///
-/// The values are the server's: [resource] is `household_invite_daily_count`
-/// or `household_member_count`, and [scope] is `Server`, `Household`,
+/// The values are the server's: [resource] is
+/// `household_invite_daily_count`, `household_member_count` or
+/// `event_invite_daily_count`, and [scope] is `Server`, `Household`,
 /// `HouseholdMember` or `User`. They are kept as strings, because a limit
 /// added server-side should still reach the screen as a 402 it can word
 /// generally rather than fail to parse.

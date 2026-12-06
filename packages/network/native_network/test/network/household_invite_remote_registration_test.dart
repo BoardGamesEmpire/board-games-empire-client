@@ -67,4 +67,22 @@ void main() {
       expect(container.isRegistered<HouseholdRemoteDataSource>(), isTrue);
     });
   });
+
+  group('registerServerNetwork party invite remote (#1118)', () {
+    test('registers the interface beside the household invite remote', () {
+      expect(container.isRegistered<PartyInviteRemoteDataSource>(), isTrue);
+      expect(
+        container.get<PartyInviteRemoteDataSource>(),
+        isA<PartyInviteRemoteDataSourceImpl>(),
+      );
+      expect(
+        container.isRegistered<PartyInviteRemoteDataSourceImpl>(),
+        isFalse,
+      );
+      expect(
+        container.get<PartyInviteRemoteDataSource>(),
+        same(container.get<PartyInviteRemoteDataSource>()),
+      );
+    });
+  });
 }
