@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:drift_storage/src/databases/database_files.dart';
 import 'package:drift_storage/src/databases/encrypted_executor_factory.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:drift_storage/src/repositories/unsent_changes_notice_repository_impl.dart';
@@ -128,7 +127,7 @@ class StorageScopeInstaller implements ServerScopeInstaller {
       await db.customSelect('SELECT 1').get();
       return db;
     } catch (_) {
-      await _safeClose(db);
+      await closeQuietly(db);
       rethrow;
     }
   }
@@ -155,7 +154,7 @@ class StorageScopeInstaller implements ServerScopeInstaller {
     // that path — not error.databasePath, which is whatever the failing
     // open reported and may be non-canonical.
     final file = await _factory.resolveDatabaseFile(config.databasePath);
-    await _deleteDatabaseFiles(file);
+    await deleteDatabaseFiles(file);
 
     _onRecovery?.call(
       DatabaseRecoveryEvent(
@@ -165,33 +164,5 @@ class StorageScopeInstaller implements ServerScopeInstaller {
       ),
     );
     return _open(config);
-  }
-
-  /// Deletes the database file and its SQLite companions. Best-effort and
-  /// fully async — missing files or transient FS errors are ignored rather
-  /// than pre-checked (which would require a blocking sync stat).
-  Future<void> _deleteDatabaseFiles(File file) async {
-    for (final path in [
-      file.path,
-      '${file.path}-wal',
-      '${file.path}-shm',
-      '${file.path}-journal',
-    ]) {
-      try {
-        await File(path).delete();
-      } on FileSystemException {
-        // File absent or momentarily locked; cleanup is best-effort.
-      }
-    }
-  }
-
-  /// Closes a database whose open may have failed; drift can throw again
-  /// from close() in that situation, which is irrelevant here.
-  Future<void> _safeClose(ServerDatabase db) async {
-    try {
-      await db.close();
-    } on Object catch (_) {
-      // Best-effort: the executor never opened successfully.
-    }
   }
 }

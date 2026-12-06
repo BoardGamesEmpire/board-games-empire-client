@@ -1,6 +1,8 @@
+import 'package:drift_storage/src/databases/game_image_database.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:drift_storage/src/repositories/event_repository_impl.dart';
 import 'package:drift_storage/src/repositories/game_collection_repository_impl.dart';
+import 'package:drift_storage/src/repositories/game_image_cache_impl.dart';
 import 'package:drift_storage/src/repositories/game_repository_impl.dart';
 import 'package:drift_storage/src/repositories/household_game_pool_repository_impl.dart';
 import 'package:drift_storage/src/repositories/household_repository_impl.dart';
@@ -32,6 +34,18 @@ import 'package:models/domain.dart';
 /// reads. The event cache is data-scoped for reads the same way (#496), and
 /// serves an event's roster only to a user on it. The game pool cache keeps
 /// a copy per user (#492): each household's game pool as that user read it.
+///
+/// ### The game image cache: an eighth, conditional registration (#449)
+///
+/// [GameImageCache] is registered only when the server scope holds a
+/// [GameImageDatabase], which `GameImageCacheScopeInstaller` registers on
+/// native when the cache opens. Web registers none, and a native cache that
+/// couldn't open leaves none either; the session then runs uncached, with
+/// covers from the network alone. It is data-scoped for reads like the game
+/// cache: this user reads only the images written for them. It vends no
+/// streams, but is [Disposable] like the rest (#254), so a departed user's
+/// instance throws on use. Popping the scope closes it, never the database,
+/// which belongs to the server scope.
 ///
 /// ### Naming (#150)
 ///
@@ -209,6 +223,16 @@ class UserSessionScopeInstaller implements UserScopeInstaller {
       ..registerSingleton<HouseholdGamePoolRepository>(
         HouseholdGamePoolRepositoryImpl(db, userId: userId, clock: clock),
       );
+
+    // Conditional (#449): see the class doc. Fixed-id like the others: an
+    // image fetched just before the scope pops was fetched for this user. It
+    // is Disposable (WatchDisposal), so the container closes it without a
+    // callback.
+    if (container.isRegistered<GameImageDatabase>()) {
+      container.registerSingleton<GameImageCache>(
+        GameImageCacheImpl(container.get<GameImageDatabase>(), userId: userId),
+      );
+    }
   }
 
   /// Reads the authenticated user id from [authRepository] at call time
