@@ -137,7 +137,10 @@ void main() {
     String userId,
     ScriptedGameImageFetch fetch,
   ) async {
+    // Disposed at teardown too, so a run that fails before [stop] doesn't
+    // leave the database open. Disposing twice is a no-op.
     final container = DependencyContainerImpl();
+    addTearDown(container.dispose);
     await GameImageCacheScopeInstaller(
       cacheExecutorFactory: factory,
     ).install(container, _config);

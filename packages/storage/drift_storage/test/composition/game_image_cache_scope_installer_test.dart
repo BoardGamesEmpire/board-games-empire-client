@@ -441,8 +441,8 @@ void main() {
   });
 
   // An activation waits for eviction, and the first screen for activation.
-  test('evicts at most maxEvictedOnOpen on one open, the least recently '
-      'used first, and the rest at the next', () async {
+  test('stops evicting once maxEvictedOnOpen has gone on one open, the least '
+      'recently used first, and evicts the rest at the next', () async {
     final first = await install(now: () => _t0);
     final db = first.get<GameImageDatabase>();
     const size = 1024 * 1024;

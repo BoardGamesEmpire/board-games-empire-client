@@ -61,7 +61,9 @@ final ProviderSignInBrowser _providerBrowser =
 /// cache must open under the key recovery leaves. A cache that has to be
 /// replaced, and one that can't open at all and leaves the server without
 /// one, are each logged by [logGameImageError]; neither fails the server's
-/// activation.
+/// activation. [EncryptionUnavailableError] does: a build without cipher
+/// support fails activation here as it already has in
+/// [StorageScopeInstaller], which runs first.
 ///
 /// The user-session scope is **not** in this list: since #135 it is a
 /// per-*user* installer — see [buildNativeUserScopeInstallers]. Registering

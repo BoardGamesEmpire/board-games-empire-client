@@ -39,6 +39,59 @@ final Matcher _invalidImageData = isA<Exception>().having(
   contains('Invalid image data'),
 );
 
+/// What the engine throws for an image whose header reads but whose first
+/// frame doesn't decode.
+final Matcher _noFrame = isA<Exception>().having(
+  (e) => '$e',
+  'message',
+  contains('Codec failed to produce an image'),
+);
+
+/// [png] with its pixel data scrambled and its header intact: the engine
+/// reads its size and makes a codec for it, and fails only when the codec
+/// is asked for a frame.
+Uint8List _scrambledPixels(Uint8List png) {
+  final scrambled = Uint8List.fromList(png);
+  final view = ByteData.sublistView(scrambled);
+  // Past the 8-byte signature, each chunk is a length, a type, its data and
+  // a CRC.
+  var at = 8;
+  while (at + 8 <= scrambled.length) {
+    final length = view.getUint32(at);
+    final type = ascii.decode(scrambled.sublist(at + 4, at + 8));
+    if (type == 'IDAT') {
+      // Past the two-byte zlib header, so the stream starts and then breaks.
+      for (var i = at + 8 + 2; i < at + 8 + length; i++) {
+        scrambled[i] ^= 0xA5;
+      }
+      return scrambled;
+    }
+    at += 12 + length;
+  }
+  throw StateError('the PNG has no IDAT chunk');
+}
+
+/// A 1×1 GIF of two frames, a tenth of a second each: red, then blue.
+final Uint8List _redThenBlueGif = Uint8List.fromList([
+  ...ascii.encode('GIF89a'),
+  // 1×1, a global table of two colours, no background, square pixels.
+  1, 0, 1, 0, 0x80, 0, 0,
+  255, 0, 0, // 0: red
+  0, 0, 255, // 1: blue
+  // Loops forever.
+  0x21, 0xFF, 11, ...ascii.encode('NETSCAPE2.0'), 3, 1, 0, 0, 0,
+  // Colour 0, then colour 1.
+  for (final lzw in [0x44, 0x4C]) ...[
+    // Shown for 10 hundredths of a second.
+    0x21, 0xF9, 4, 0, 10, 0, 0, 0,
+    // The whole screen, no local table.
+    0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0,
+    // LZW at two bits: clear, the frame's colour, end.
+    2, 2, lzw, 0x01, 0,
+  ],
+  0x3B,
+]);
+
 /// A 200 that isn't an image: what a captive portal answers.
 final Uint8List _notAnImage = utf8.encode(
   '<html><body>Sign in to Wi-Fi</body></html>',
@@ -287,6 +340,20 @@ void main() {
       expect(escaped, isEmpty);
     });
 
+    testWidgets("a body whose header reads but whose pixels don't is not "
+        'stored', (tester) async {
+      final broken = _scrambledPixels(await png(tester, 1, 1));
+      fetch.answer(GameImageResponse.fresh(broken, etag: '"broken"'));
+
+      final loaded = await load(tester, provider());
+
+      expect(loaded.size, isNull);
+      expect(loaded.error, _noFrame);
+      expect(cache.calls, ['read']);
+      expect(cache.stored, isEmpty);
+      expect(escaped, isEmpty);
+    });
+
     testWidgets('a failed fetch is an image error', (tester) async {
       fetch.fail(const SocketException('Failed host lookup'));
 
@@ -474,6 +541,72 @@ void main() {
       expect(reported, [_invalidImageData]);
       expect(escaped, isEmpty);
     });
+
+    testWidgets("stored bytes whose pixels don't decode are fetched again", (
+      tester,
+    ) async {
+      final image = await png(tester, 1, 1);
+      cache.stored[_url] = storedImage(
+        _scrambledPixels(await png(tester, 2, 1)),
+        etag: '"v1"',
+      );
+      fetch.answer(GameImageResponse.fresh(image, etag: '"v2"'));
+
+      final loaded = await load(tester, provider());
+
+      expect(loaded, (size: const Size(1, 1), error: null));
+      expect(fetch.calls, [
+        (url: Uri.parse(_url), etag: null, lastModified: null),
+      ]);
+      expect(cache.stored[_url]!.bytes, image);
+      expect(cache.stored[_url]!.etag, '"v2"');
+      expect(reported, [_noFrame]);
+      expect(escaped, isEmpty);
+    });
+
+    // The first frame is decoded to check the bytes; it must still be the
+    // first drawn, and the second must follow it.
+    for (final stored in [false, true]) {
+      testWidgets('an animation ${stored ? 'from the device' : 'fetched'} '
+          'starts at its first frame and goes on to its second', (
+        tester,
+      ) async {
+        if (stored) {
+          cache.stored[_url] = storedImage(_redThenBlueGif);
+        } else {
+          fetch.answer(GameImageResponse.fresh(_redThenBlueGif));
+        }
+
+        final frames = <ui.Image>[];
+        final stream = provider().resolve(ImageConfiguration.empty);
+        final listener = ImageStreamListener(
+          (info, _) => frames.add(info.image.clone()),
+        );
+        stream.addListener(listener);
+        // The decode runs in real time, and the next frame is asked for at
+        // a frame of the app's, a tenth of a second on.
+        for (var i = 0; i < 100 && frames.length < 2; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        stream.removeListener(listener);
+        final colors = (await tester.runAsync(
+          () => Future.wait([
+            for (final frame in frames.take(2))
+              frame.toByteData().then((pixel) => pixel!.getUint32(0)),
+          ]),
+        ))!;
+        for (final frame in frames) {
+          frame.dispose();
+        }
+
+        // RGBA, read big-endian.
+        expect(colors, [0xFF0000FF, 0x0000FFFF]);
+        expect(reported, isEmpty);
+      });
+    }
   });
 
   group('a re-check', () {
@@ -598,6 +731,23 @@ void main() {
       expect(loaded, (size: const Size(2, 1), error: null));
       expect(cache.calls, ['read', 'recordCheck']);
       expect(reported, [_invalidImageData]);
+      expect(escaped, isEmpty);
+      await expectCheckedAndKept(tester);
+    });
+
+    testWidgets("a re-check whose body's pixels don't decode keeps the old "
+        'bytes and records the check', (tester) async {
+      final broken = _scrambledPixels(await png(tester, 1, 1));
+      fetch.answer(GameImageResponse.fresh(broken, etag: '"broken"'));
+
+      final loaded = await loadDue(
+        tester,
+        then: () => until(() => cache.checks.isNotEmpty, 'recorded the check'),
+      );
+
+      expect(loaded, (size: const Size(2, 1), error: null));
+      expect(cache.calls, ['read', 'recordCheck']);
+      expect(reported, [_noFrame]);
       expect(escaped, isEmpty);
       await expectCheckedAndKept(tester);
     });
