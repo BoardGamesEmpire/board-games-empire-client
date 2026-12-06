@@ -1888,7 +1888,8 @@ class GameCollectionRepositoryImpl
   /// The checks and the writes share one transaction, so a local edit
   /// cannot land between "no row is dirty" and the upsert that would
   /// overwrite it. See the interface doc for the
-  /// cases the check covers.
+  /// cases the check covers. A row it keeps still takes the entry as its
+  /// record of the server's copy ([_recordServerCopy], #548).
   ///
   /// The copies stored for the page's entries are read once, ahead of the
   /// writes (#1134), so an entry whose copies come back as they are stored
@@ -1938,7 +1939,14 @@ class GameCollectionRepositoryImpl
           written.add(serverEntry.id);
           continue;
         }
-        if (_localRowWins(serverEntry, rows)) continue;
+        if (_localRowWins(serverEntry, rows)) {
+          await _recordServerCopy(
+            snapshot,
+            rows: rows,
+            removalsSince: removalsSince,
+          );
+          continue;
+        }
         if (_removedSince(serverEntry, removalsSince)) continue;
         _rebuildFromServer.remove(serverEntry.id);
         await _writeServerEntry(
@@ -2126,6 +2134,65 @@ class GameCollectionRepositoryImpl
         row.isLocalOnly ||
         row.updatedAt.isAfter(serverEntry.updatedAt),
   );
+
+  /// Records [snapshot], keys included, as the server's copy of its entry on
+  /// the row the queue owns, for a discard to go back to (#548): for a merge
+  /// that [_localRowWins] keeps from writing the entry. Only that column is
+  /// written. The row's values, flags and copies stay the queue's. Runs
+  /// inside the caller's transaction.
+  ///
+  /// The row is the one under the entry's id, or else the triplet's canonical
+  /// row ([_findCanonicalRow]). So an add the server has yet to confirm, under
+  /// its own id, records the copy the server holds under the server's.
+  ///
+  /// Nothing is recorded:
+  /// - on a clean row, one kept for a newer stamp: it is the server's copy;
+  /// - for a live entry of a removal confirmed since the read
+  ///   ([_removedSince]), which a discard would bring back;
+  /// - over a copy the server stamped later. An equal stamp records, as one
+  ///   writes over a clean row;
+  /// - over a recorded copy that won't decode, perhaps a newer build's, which
+  ///   the discard falls back on;
+  /// - when the copy comes back as it is recorded, since the table's
+  ///   watchers re-run on every write.
+  ///
+  /// The ops the recorded copy superseded stay superseded: a later copy is
+  /// later than the answer that put them behind it. A row that recorded none
+  /// supersedes the ones the op delivered last for it moved past
+  /// ([_movedPast]): a row dirty before rows recorded a copy shows none of
+  /// them.
+  ///
+  /// [rows] is what [_rowsAt] finds for the entry.
+  Future<void> _recordServerCopy(
+    CollectionEntrySnapshot snapshot, {
+    required List<GameCollectionsTableData> rows,
+    required int removalsSince,
+  }) async {
+    final serverEntry = snapshot.entry;
+    if (_removedSince(serverEntry, removalsSince)) return;
+    final row =
+        rows.where((row) => row.id == serverEntry.id).firstOrNull ??
+        await _findCanonicalRow(
+          platformGameId: serverEntry.platformGameId,
+          wireMedium: serverEntry.medium.toWire(),
+        );
+    if (row == null || !(row.isDirty || row.isLocalOnly)) return;
+    final stored = row.serverCopy;
+    final recorded = CollectionServerCopy.decode(stored);
+    if (stored != null && recorded == null) return;
+    if (recorded != null &&
+        recorded.snapshot.entry.updatedAt.isAfter(serverEntry.updatedAt)) {
+      return;
+    }
+    final encoded = CollectionServerCopy(
+      snapshot: snapshot,
+      superseded: recorded?.superseded ?? await _movedPast(row.id),
+    ).encode();
+    if (encoded == stored) return;
+    await (_db.update(_db.gameCollectionsTable)
+          ..where((t) => t.id.equals(row.id)))
+        .write(GameCollectionsTableCompanion(serverCopy: Value(encoded)));
+  }
 
   /// [find]'s row for [id], or, when it has none, for the id [id]'s entry
   /// moved to, with the id it was found under (#693). The id is [id] when
@@ -2409,6 +2476,24 @@ class GameCollectionRepositoryImpl
             ..where((t) => t.id.equals(spared!.id)))
           .write(const GameCollectionsTableCompanion(serverCopy: Value(null)));
     }
+  }
+
+  /// The ops still queued for the entry [collectionId] that were queued
+  /// before the op delivered for it last
+  /// ([SyncQueueRepository.lastDeliveredOpFor]): that op's acknowledgement
+  /// moved past them, and the row shows none of them (#190, #548).
+  ///
+  /// For a row that recorded no copy of the server's, whose ops nothing else
+  /// places: one dirty before rows recorded any, or one a discard left stamped
+  /// [_olderThanAnyServerCopy] and changed since. None when no op of the
+  /// entry's was delivered, as for a fresh add, and none once the one
+  /// delivered last is purged.
+  Future<Set<String>> _movedPast(String collectionId) async {
+    final delivered = await _syncQueue.lastDeliveredOpFor(collectionId);
+    if (delivered == null) return const {};
+    return _supersededBy(
+      await _queuedBehind(collectionId, acknowledged: delivered.id),
+    );
   }
 
   /// The ids of the ops in [behind] that were queued before the acknowledged

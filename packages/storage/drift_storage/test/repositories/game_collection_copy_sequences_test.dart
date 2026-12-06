@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interfaces/repositories.dart' show CopyMove;
@@ -1375,10 +1376,13 @@ class _Device {
   /// queued hides it.
   Future<void> hydrate() async {
     if (_reading) return;
+    // Without the row's record of the server's copy, which the read refreshes
+    // (#548) while it writes nothing else of the row.
     List<GameCollectionsTableData> kept(List<GameCollectionsTableData> rows) =>
         [
           for (final row in rows)
-            if (row.deletedAt != null && row.isLocalOnly) row,
+            if (row.deletedAt != null && row.isLocalOnly)
+              row.copyWith(serverCopy: const Value(null)),
         ];
     final before = kept(await f.rows());
     final awaiting = await _awaitingAnAdd();
