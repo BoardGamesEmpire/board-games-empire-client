@@ -180,6 +180,22 @@ abstract final class AppRoutes {
   /// spans every household, so it belongs under none of them.
   static const invites = '/invites';
 
+  /// The current user's friends and friend requests (#1213). Top-level: a
+  /// friend is no household's, so the screen belongs under none of them.
+  static const friends = '/friends';
+
+  /// The query parameter of [friends] that names the tab the screen shows
+  /// (#1213): `incoming` or `sent`, and none for Friends, its first. The
+  /// screen opens on Friends where the value names no tab.
+  static const friendsTabParam = 'tab';
+
+  /// The location of the friends screen, on the tab [tab] names as its
+  /// [friendsTabParam] (#1213). Null leaves the parameter out, which is
+  /// Friends.
+  static String friendsOf({String? tab}) => tab == null
+      ? friends
+      : '$friends?$friendsTabParam=${Uri.encodeQueryComponent(tab)}';
+
   /// The current user's own profile (#547).
   static const profile = '/profile';
 
@@ -806,6 +822,17 @@ typedef HouseholdDetailScreenBuilder = Widget? Function(
 /// the route falls back to [NotYetAvailableScreen].
 typedef InviteInboxScreenBuilder = Widget? Function(BuildContext context);
 
+/// Builds the current user's friends (#1213) for the [AppRoutes.friends]
+/// route, on the tab [tab] names: the location's [AppRoutes.friendsTabParam],
+/// passed on as it came, so the builder reads it. Supplied by `BgeApp`;
+/// returns null when no active server is resolvable or its container lacks
+/// the session's `FriendshipStore`, in which case the route falls back to
+/// [NotYetAvailableScreen].
+typedef FriendsScreenBuilder = Widget? Function(
+  BuildContext context,
+  String? tab,
+);
+
 /// Builds the current user's own profile (#547) for the [AppRoutes.profile]
 /// route. Supplied by `BgeApp`; returns null when no active server is
 /// resolvable, or its container lacks the `UserProfileRemoteDataSource` or
@@ -1246,6 +1273,7 @@ GoRouter buildAppRouter({
   HouseholdGamesScreenBuilder? householdGamesBuilder,
   HouseholdExcludeGamesScreenBuilder? householdExcludeGamesBuilder,
   InviteInboxScreenBuilder? inviteInboxBuilder,
+  FriendsScreenBuilder? friendsBuilder,
   ProfileScreenBuilder? profileBuilder,
   NotificationsScreenBuilder? notificationsBuilder,
   SentInvitesScreenBuilder? sentInvitesBuilder,
@@ -1848,6 +1876,26 @@ GoRouter buildAppRouter({
                     ),
                   ),
                 ],
+              ),
+              // #1213: the current user's friends, pushed from the navigation
+              // menu. The tab shown is the location's `tab` parameter, not a
+              // route per tab: go_router keys a page by its route, so a route
+              // per tab would build the screen anew on every change. The
+              // screen's own tab changes come back here as a replace that
+              // keeps this page and its key (see [FriendsScreenBuilder]).
+              GoRoute(
+                path: AppRoutes.friends,
+                pageBuilder: (context, state) => _materialPage(
+                  state,
+                  BgeTopLevelRoute(
+                    child:
+                        friendsBuilder?.call(
+                          context,
+                          state.uri.queryParameters[AppRoutes.friendsTabParam],
+                        ) ??
+                        const NotYetAvailableScreen(),
+                  ),
+                ),
               ),
               // #44: the collection list. Inside the navigation shell (#414)
               // and the auth scope (see [CollectionListScreenBuilder]), a
