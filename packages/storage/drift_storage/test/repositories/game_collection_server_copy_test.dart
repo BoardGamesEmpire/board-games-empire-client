@@ -693,6 +693,57 @@ void main() {
       expect(await recorded(), _copyOf(removed));
     });
 
+    test('keeps a later copy of the entry the row recorded, acquired again '
+        'while the answer was on its way, for a discard of the add to go '
+        'back to', () async {
+      await f.seedConfirmed(['s1']);
+      final stuck = await f.exhaust(await f.update(rating: 2));
+      final removal = await f.removeEntry();
+      await f.add();
+      final add = (await f.queue.getOutstandingEntries()).last;
+      // Another device added the game again after the server took the
+      // removal, and a read finds it before the removal's answer is stored.
+      final reacquired = f.owning(['s9'], updatedAt: DateTime.utc(2026, 4));
+      await f.hydrate(reacquired);
+      final removed = f
+          .server(
+            deletedAt: DateTime.utc(2026, 3),
+            updatedAt: DateTime.utc(2026, 3),
+          )
+          .snapshot;
+
+      await f.ack(removal, removed);
+
+      expect(
+        await recorded(),
+        CollectionServerCopy(snapshot: reacquired, superseded: {stuck.id}),
+      );
+
+      await f.exhaust(add);
+      final mark = await f.repo.removalMark();
+      expect(await f.repo.discardQueuedOp(add.id), isTrue);
+      expect(await f.repo.discardQueuedOp(stuck.id), isTrue);
+
+      final row = await f.row();
+      expect((row.isDirty, row.deletedAt), (false, null));
+      expect(await f.owned(), {'s9'});
+      expect(await f.repo.removalMark(), mark);
+    });
+
+    test('one the server reports done already records its own tombstone over '
+        'a copy recorded live, which it has no stamp to weigh', () async {
+      await f.seedConfirmed(['s1']);
+      final removal = await f.removeEntry();
+      await f.add();
+      await f.hydrate(f.owning(['s9'], updatedAt: DateTime.utc(2026, 4)));
+
+      await f.repo.confirmRemoved(_kServerId, completedSyncQueueId: removal.id);
+
+      final copy = (await recorded())!;
+      expect(copy.snapshot.entry.isDeleted, isTrue);
+      expect(copy.snapshot.entry.updatedAt, DateTime.utc(1970));
+    });
+
     test('one the server reports done already records it too', () async {
       await f.seedConfirmed(['s1'], rating: 7);
       final removal = await f.removeEntry();
