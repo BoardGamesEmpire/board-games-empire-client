@@ -2,6 +2,7 @@ import 'package:cuid2/cuid2.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:drift_storage/src/repositories/household_game_pool_repository_impl.dart';
+import 'package:drift_storage/src/repositories/queued_discard.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
@@ -678,23 +679,19 @@ class HouseholdRepositoryImpl
   Future<bool> discardQueuedOp(String syncQueueId) async {
     checkNotDisposed();
     return _db.transaction(() async {
-      final entry = await _syncQueue.getEntry(syncQueueId);
-      if (entry == null) return false;
-
-      final SyncOperation op;
-      try {
-        op = entry.operation;
-      } on Object {
+      final read = await readQueuedDiscard(
+        _syncQueue,
+        syncQueueId,
+        owns: (op) => op is CreateHouseholdOperation,
+        refusal:
+            'names a collection or event op; their own repositories discard '
+            'those',
+      );
+      if (read == null) return false;
+      final (:entry, operation: op) = read;
+      if (op is! CreateHouseholdOperation) {
         // Nothing it did can be read back, so there is nothing to undo.
         return _syncQueue.discardStuck(entry.id);
-      }
-      if (op is! CreateHouseholdOperation) {
-        throw ArgumentError.value(
-          syncQueueId,
-          'syncQueueId',
-          'names a collection or event op; their own repositories discard '
-              'those',
-        );
       }
       // Checked in the statement that deletes it: a create another tab
       // retried since may be on its way to the server.
