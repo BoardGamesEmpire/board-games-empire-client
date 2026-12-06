@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:ui/src/images/bge_image_source.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// A remote image at one fixed square size, or a placeholder while it loads,
@@ -30,8 +31,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// ## Caching and size
 ///
-/// No disk cache: Flutter's in-memory image cache only, so an offline
-/// restart shows placeholders until #449.
+/// Drawn through [BgeImageSource]. On native the app shell's source stores
+/// each cover on the device, so it shows offline and after a restart (#449);
+/// on web, and with no source, Flutter's in-memory image cache is all there
+/// is, and an offline restart shows placeholders.
 ///
 /// Decoded no larger than [decodeHeadroom] times its drawn size each way, in
 /// device pixels, keeping its shape ([ResizeImagePolicy.fit], which never
@@ -51,6 +54,7 @@ class BgeThumbnail extends StatelessWidget {
   /// Creates a thumbnail of [url], or of nothing.
   const BgeThumbnail({
     this.url,
+    this.fallbackUrl,
     this.extent = listExtent,
     this.placeholderIcon = Icons.image_outlined,
     this.placeholderKey,
@@ -99,6 +103,11 @@ class BgeThumbnail extends StatelessWidget {
   /// The image's address. Null shows the placeholder.
   final String? url;
 
+  /// The address to try when [url] fails to load, such as a game's thumbnail
+  /// behind its full image. Not tried when it equals [url]. With no [url],
+  /// the placeholder shows, whatever this is.
+  final String? fallbackUrl;
+
   /// The side of the square.
   final double extent;
 
@@ -128,28 +137,32 @@ class BgeThumbnail extends StatelessWidget {
     );
 
     final radius = BorderRadius.circular(BgeTokens.of(context).radiusSm);
+    final fallbackUrl = this.fallbackUrl;
+
+    Image draw(String source, {required Widget Function() onError}) => Image(
+      image: ResizeImage(
+        BgeImageSource.of(context, source),
+        width: decodeBound,
+        height: decodeBound,
+        policy: ResizeImagePolicy.fit,
+      ),
+      fit: whole ? BoxFit.contain : BoxFit.cover,
+      alignment: whole ? AlignmentDirectional.topStart : Alignment.topCenter,
+      excludeFromSemantics: true,
+      // Keyed on the first frame, not on load progress: a request
+      // that has no response yet reports no progress at all.
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+          frame == null ? placeholder : child,
+      errorBuilder: (context, error, stackTrace) => onError(),
+    );
+
     final image = url == null
         ? null
-        : Image(
-            image: ResizeImage(
-              NetworkImage(
-                url,
-                webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-              ),
-              width: decodeBound,
-              height: decodeBound,
-              policy: ResizeImagePolicy.fit,
-            ),
-            fit: whole ? BoxFit.contain : BoxFit.cover,
-            alignment: whole
-                ? AlignmentDirectional.topStart
-                : Alignment.topCenter,
-            excludeFromSemantics: true,
-            // Keyed on the first frame, not on load progress: a request
-            // that has no response yet reports no progress at all.
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
-                frame == null ? placeholder : child,
-            errorBuilder: (context, error, stackTrace) => placeholder,
+        : draw(
+            url,
+            onError: () => fallbackUrl == null || fallbackUrl == url
+                ? placeholder
+                : draw(fallbackUrl, onError: () => placeholder),
           );
 
     return SizedBox.square(
