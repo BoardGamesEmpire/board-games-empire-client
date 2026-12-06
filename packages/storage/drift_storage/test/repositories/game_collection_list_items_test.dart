@@ -85,6 +85,13 @@ void main() {
         createdAt: DateTime.now().toUtc(),
       ),
     );
+    // A first local change lists what is queued for its entry (#548).
+    when(
+      () => queue.getOutstandingOpsFor(
+        any(),
+        including: any(named: 'including'),
+      ),
+    ).thenAnswer((_) async => const []);
     collection = GameCollectionRepositoryImpl(
       db: db,
       syncQueue: queue,

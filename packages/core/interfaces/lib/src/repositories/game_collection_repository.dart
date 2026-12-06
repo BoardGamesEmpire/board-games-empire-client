@@ -218,8 +218,13 @@ abstract class GameCollectionRepository {
   /// Writes over the values of the copy cached under that id, every one of
   /// them: its edition, condition, acquisition, value and note. Nothing is
   /// written for a copy that isn't cached under [collectionId], or for an
-  /// entry that isn't this user's, and the entry itself isn't touched. The
-  /// caller has the entry read again.
+  /// entry that isn't this user's. The caller has the entry read again.
+  ///
+  /// The entry's own values aren't touched. An entry with changes still
+  /// queued keeps the server's last copy of itself, for a discard to go back
+  /// to (#548): when that copy lists this one, the same values are written
+  /// into it, since the server has the edit. A copy it doesn't list is left
+  /// out, for the read that follows.
   ///
   /// Where the copy stands on this device is left as it is: a removal of it
   /// that is queued here, whether it has been sent, its entry, and when it was

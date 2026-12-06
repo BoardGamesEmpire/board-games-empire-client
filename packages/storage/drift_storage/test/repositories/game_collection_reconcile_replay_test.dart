@@ -1579,7 +1579,13 @@ void main() {
 
         await f.ack(second, removedSaying('Two'));
 
-        expect((await f.row()).copyWith(updatedAt: held.updatedAt), held);
+        expect(
+          (await f.row()).copyWith(
+            updatedAt: held.updatedAt,
+            serverCopy: Value(held.serverCopy),
+          ),
+          held,
+        );
         expect(await f.copyRows(), copies);
         expect(await f.outstandingIds(), [add.id]);
       });

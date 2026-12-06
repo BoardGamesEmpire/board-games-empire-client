@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
 import 'package:drift_storage/src/repositories/collection_copies_dao.dart';
 import 'package:drift_storage/src/repositories/collection_replay.dart';
+import 'package:drift_storage/src/repositories/collection_server_copy.dart';
 import 'package:drift_storage/src/repositories/expansion_links_codec.dart';
 import 'package:drift_storage/src/repositories/game_cache_access.dart';
 import 'package:drift_storage/src/repositories/queued_discard.dart';
@@ -483,7 +484,7 @@ class GameCollectionRepositoryImpl
         _checkRoomFor(quantity, held: existing.quantity);
         entryId = existing.id;
         await _edit(
-          entryId,
+          existing,
           GameCollectionsTableCompanion(
             quantity: Value(existing.quantity + quantity),
             rating: rating != null ? Value(rating) : const Value.absent(),
@@ -568,19 +569,21 @@ class GameCollectionRepositoryImpl
           // closing an asymmetry where the resurrection
           // branch always overwrote with whatever the caller passed
           // (including null) while the live-row branch preserved.
+          //
+          // A local edit like any other, which sets isDirty and updatedAt:
+          // the tombstone of a removal still queued keeps the server's copy
+          // that removal recorded (#548).
           entryId = existing.id;
-          await (_db.update(
-            _db.gameCollectionsTable,
-          )..where((t) => t.id.equals(entryId))).write(
+          await _edit(
+            existing,
             GameCollectionsTableCompanion(
               quantity: Value(quantity),
               rating: rating != null ? Value(rating) : const Value.absent(),
               comment: comment != null ? Value(comment) : const Value.absent(),
               deletedAt: const Value(null),
-              isDirty: const Value(true),
               isLocalOnly: const Value(true),
-              updatedAt: Value(now),
             ),
+            at: now,
           );
           await _copies.replaceAll(entryId, const []);
         }
@@ -634,7 +637,7 @@ class GameCollectionRepositoryImpl
       _checkRoomFor(1, held: existing.quantity);
 
       await _edit(
-        target,
+        existing,
         GameCollectionsTableCompanion(quantity: Value(existing.quantity + 1)),
         at: now,
       );
@@ -675,7 +678,7 @@ class GameCollectionRepositoryImpl
       // the entry as it then stands.
       final isLast = existing.quantity <= 1;
       await _edit(
-        target,
+        existing,
         GameCollectionsTableCompanion(
           quantity: Value(isLast ? 0 : existing.quantity - 1),
           deletedAt: isLast ? Value(now) : const Value.absent(),
@@ -704,7 +707,54 @@ class GameCollectionRepositoryImpl
       );
       if (entry == null) return;
       await _copies.writeValues(target, copy);
+
+      // The server has the edit, so a discard of a change still queued for
+      // the entry must not take it back (#548). A copy the recorded copy
+      // doesn't list is left to the read that follows.
+      final recorded = CollectionServerCopy.decode(entry.serverCopy);
+      final edited = recorded == null ? null : _withValuesOf(recorded, copy);
+      if (edited == null) return;
+      final encoded = edited.encode();
+      if (encoded == entry.serverCopy) return;
+      await (_db.update(_db.gameCollectionsTable)
+            ..where((t) => t.id.equals(target)))
+          .write(GameCollectionsTableCompanion(serverCopy: Value(encoded)));
     });
+  }
+
+  /// [recorded] with the values of [copy] in the copy it lists under that id,
+  /// the ones [CollectionCopiesDao.writeValues] stores: its edition,
+  /// condition, acquisition, value and note. Its key, and where it stands, are
+  /// left as recorded. Null when [recorded] lists no copy under that id.
+  ///
+  /// Keep the values in step with that method's: one it stores and this
+  /// leaves out is an online edit a later discard takes back.
+  static CollectionServerCopy? _withValuesOf(
+    CollectionServerCopy recorded,
+    CollectionCopy copy,
+  ) {
+    final copies = recorded.snapshot.copies;
+    if (!copies.any((listed) => listed.id == copy.id)) return null;
+    return CollectionServerCopy(
+      snapshot: recorded.snapshot.copyWith(
+        copies: [
+          for (final listed in copies)
+            if (listed.id == copy.id)
+              listed.copyWith(
+                release: copy.release,
+                condition: copy.condition,
+                acquiredOn: copy.acquiredOn,
+                acquiredFrom: copy.acquiredFrom,
+                pricePaid: copy.pricePaid,
+                currentValue: copy.currentValue,
+                note: copy.note,
+              )
+            else
+              listed,
+        ],
+      ),
+      superseded: recorded.superseded,
+    );
   }
 
   @override
@@ -764,7 +814,7 @@ class GameCollectionRepositoryImpl
       if (existing == null) throw _noLiveEntry(id);
 
       await _edit(
-        target,
+        existing,
         GameCollectionsTableCompanion(
           // A field being cleared is null here, and is written as that.
           rating: rating != null || clearsRating
@@ -829,7 +879,7 @@ class GameCollectionRepositoryImpl
       // discard of the removal to bring back: a removed entry hides its
       // copies, and a copy is marked only by a removal of its own.
       await _edit(
-        target,
+        existing,
         GameCollectionsTableCompanion(deletedAt: Value(now)),
         at: now,
       );
@@ -871,7 +921,7 @@ class GameCollectionRepositoryImpl
       if (owned.isEmpty || owned.length < existing.quantity) return null;
 
       await _edit(
-        target,
+        existing,
         GameCollectionsTableCompanion(
           quantity: const Value(0),
           deletedAt: Value(now),
@@ -966,18 +1016,60 @@ class GameCollectionRepositoryImpl
     }
   }
 
-  /// Writes [changes] to the entry [id] as a local edit made at [at]: the row
-  /// is dirty from then on.
+  /// Writes [changes] to the entry [row], read in the caller's transaction, as
+  /// a local edit made at [at]: the row is dirty from then on.
+  ///
+  /// The first on a clean row records the server's copy of the entry, which
+  /// the row is until then ([_serverCopyOf], #548), so it runs before the
+  /// caller changes the entry's copies or queues the change. A row already
+  /// dirty keeps the copy it recorded, or none.
   Future<void> _edit(
-    String id,
+    GameCollectionsTableData row,
     GameCollectionsTableCompanion changes, {
     required DateTime at,
-  }) =>
-      (_db.update(
-        _db.gameCollectionsTable,
-      )..where((t) => t.id.equals(id) & t.userId.equals(_userId))).write(
-        changes.copyWith(isDirty: const Value(true), updatedAt: Value(at)),
-      );
+  }) async {
+    final serverCopy = row.isDirty
+        ? const Value<String?>.absent()
+        : Value(await _serverCopyOf(row));
+    await (_db.update(
+      _db.gameCollectionsTable,
+    )..where((t) => t.id.equals(row.id) & t.userId.equals(_userId))).write(
+      changes.copyWith(
+        isDirty: const Value(true),
+        updatedAt: Value(at),
+        serverCopy: serverCopy,
+      ),
+    );
+  }
+
+  /// The clean [row] as the server's copy of its entry, with the copies stored
+  /// for it, for a first local change to record (#548). It runs before the
+  /// change's own op is queued.
+  ///
+  /// Any op still queued for the entry is superseded, since a clean row shows
+  /// none. One can be: a removal confirmed with nothing acquiring purges the
+  /// row and leaves a stuck op queued before it, and a later read of the entry
+  /// writes the row clean.
+  ///
+  /// None for a row the server has yet to see, and none for one stamped
+  /// [_olderThanAnyServerCopy]: a discard left it holding values the server
+  /// never had.
+  Future<String?> _serverCopyOf(GameCollectionsTableData row) async {
+    if (row.isLocalOnly ||
+        row.updatedAt.isAtSameMomentAs(_olderThanAnyServerCopy)) {
+      return null;
+    }
+    return CollectionServerCopy(
+      snapshot: CollectionEntrySnapshot(
+        entry: _mapRow(row),
+        copies: await _copies.ofEntry(row.id),
+      ),
+      superseded: {
+        for (final queued in await _syncQueue.getOutstandingOpsFor(row.id))
+          queued.id,
+      },
+    ).encode();
+  }
 
   /// The current user's row under [id], tombstoned or live.
   Future<GameCollectionsTableData?> _anyRow(String id) =>
@@ -1329,6 +1421,8 @@ class GameCollectionRepositoryImpl
               : takesLaterOps
               ? Value(now)
               : const Value.absent(),
+          // Clean, it records no copy of the server's (#548).
+          serverCopy: settled ? const Value(null) : const Value.absent(),
         ),
       );
       // A row that isn't local-only is one the server has now. Otherwise the
@@ -2146,6 +2240,12 @@ class GameCollectionRepositoryImpl
   /// when the caller has read them. Copies that come back as they are stored
   /// are then not written again. It is ignored for an entry that moves, since
   /// the copies that came with it are not in it.
+  ///
+  /// ## The server's copy (#548)
+  ///
+  /// Stored clean, the row records none: it is the server's copy. Stored
+  /// dirty, it records [snapshot] as given, keys included, with the ops it
+  /// superseded ([_supersededBy]), in place of whatever it recorded before.
   Future<void> _storeLive(
     CollectionEntrySnapshot snapshot, {
     required GameCollectionsTableData? local,
@@ -2179,7 +2279,17 @@ class GameCollectionRepositoryImpl
     }
     await _db
         .into(_db.gameCollectionsTable)
-        .insertOnConflictUpdate(_modelToCompanion(entry));
+        .insertOnConflictUpdate(
+          _modelToCompanion(
+            entry,
+            serverCopy: replayed == null
+                ? null
+                : CollectionServerCopy(
+                    snapshot: snapshot,
+                    superseded: _supersededBy(behind),
+                  ),
+          ),
+        );
     if (moves) {
       await _copies.moveToEntry(from: local.id, to: serverEntry.id);
       await _dropMoved(from: local.id, to: serverEntry.id);
@@ -2233,16 +2343,21 @@ class GameCollectionRepositoryImpl
   /// earlier purge, moves to the server's id when the entry is stored: its
   /// ops name the server's id since [_moveQueueToServerId], and a row left
   /// under the old one would have no op to settle it.
+  ///
+  /// ## The server's copy (#548)
+  ///
+  /// A row stored here records the removed entry the replay started from as
+  /// the server's copy, with the ops it superseded ([_supersededBy]). A
+  /// spared row moved to the server's id takes that, and one left as it is
+  /// records none. So no row keeps a live copy of the entry the server has
+  /// removed, for a discard of a re-add to bring back.
   Future<void> _settleRemoved(GameCollection removed, _Behind behind) async {
     final now = _clock.nowUtc();
-    final replayed = replayCollectionOps(
-      CollectionEntrySnapshot(
-        entry: removed.copyWith(quantity: 0, isLocalOnly: false),
-        copies: const [],
-      ),
-      behind.later,
-      now: now,
+    final tombstone = CollectionEntrySnapshot(
+      entry: removed.copyWith(quantity: 0, isLocalOnly: false),
+      copies: const [],
     );
+    final replayed = replayCollectionOps(tombstone, behind.later, now: now);
     final held = behind.outstanding.any(
       (queued) => _acquires(queued.operation),
     );
@@ -2277,6 +2392,10 @@ class GameCollectionRepositoryImpl
                 isLocalOnly: true,
                 updatedAt: now,
               ),
+              serverCopy: CollectionServerCopy(
+                snapshot: tombstone,
+                superseded: _supersededBy(behind),
+              ),
             ),
           );
       await _copies.replaceAllReplayed(removed.id, replayed.copies);
@@ -2284,7 +2403,24 @@ class GameCollectionRepositoryImpl
       await (_db.delete(
         _db.gameCollectionsTable,
       )..where((t) => t.id.equals(spared.id))).go();
+    } else if (spared?.serverCopy != null) {
+      // A merge may have recorded the entry live on it.
+      await (_db.update(_db.gameCollectionsTable)
+            ..where((t) => t.id.equals(spared!.id)))
+          .write(const GameCollectionsTableCompanion(serverCopy: Value(null)));
     }
+  }
+
+  /// The ids of the ops in [behind] that were queued before the acknowledged
+  /// one: its answer counts them already, as far as the server took them, and
+  /// a replay over it leaves them out (#429). None when that op can't be
+  /// placed (#548).
+  static Set<String> _supersededBy(_Behind behind) {
+    final later = {for (final queued in behind.later) queued.id};
+    return {
+      for (final queued in behind.outstanding)
+        if (!later.contains(queued.id)) queued.id,
+    };
   }
 
   /// Whether the platform game [platformGameId] is in the cache, for an entry
@@ -2673,24 +2809,30 @@ class GameCollectionRepositoryImpl
     );
   }
 
-  GameCollectionsTableCompanion _modelToCompanion(GameCollection m) =>
-      GameCollectionsTableCompanion.insert(
-        id: m.id,
-        userId: m.userId,
-        platformGameId: m.platformGameId,
-        medium: m.medium.toWire(),
-        quantity: Value(m.quantity),
-        rating: Value(m.rating),
-        playCount: Value(m.playCount),
-        playAgain: Value(m.playAgain),
-        favorite: Value(m.favorite),
-        comment: Value(m.comment),
-        lastPlayed: Value(m.lastPlayed),
-        lastUpdated: Value(m.lastUpdated),
-        isDirty: Value(m.isDirty),
-        isLocalOnly: Value(m.isLocalOnly),
-        deletedAt: Value(m.deletedAt),
-        createdAt: m.createdAt,
-        updatedAt: m.updatedAt,
-      );
+  /// Every column of the row [m] is, for an upsert to leave nothing of the
+  /// row it replaces. The model has no field for the server's copy, so the
+  /// caller names it, or null for none (#548).
+  GameCollectionsTableCompanion _modelToCompanion(
+    GameCollection m, {
+    required CollectionServerCopy? serverCopy,
+  }) => GameCollectionsTableCompanion.insert(
+    id: m.id,
+    userId: m.userId,
+    platformGameId: m.platformGameId,
+    medium: m.medium.toWire(),
+    quantity: Value(m.quantity),
+    rating: Value(m.rating),
+    playCount: Value(m.playCount),
+    playAgain: Value(m.playAgain),
+    favorite: Value(m.favorite),
+    comment: Value(m.comment),
+    lastPlayed: Value(m.lastPlayed),
+    lastUpdated: Value(m.lastUpdated),
+    isDirty: Value(m.isDirty),
+    isLocalOnly: Value(m.isLocalOnly),
+    deletedAt: Value(m.deletedAt),
+    serverCopy: Value(serverCopy?.encode()),
+    createdAt: m.createdAt,
+    updatedAt: m.updatedAt,
+  );
 }
