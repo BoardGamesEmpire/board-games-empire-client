@@ -1,8 +1,8 @@
 import 'package:flutter/widgets.dart';
 
 /// The press of a button that opens a page, sends what the page answers, and
-/// keeps focus through that send (#607): event detail's Add people (#510),
-/// and the Games tab's Offer games (#516).
+/// keeps focus through that send (#607): event detail's Invite (#1119), and
+/// the Games tab's Offer games (#516).
 ///
 /// The page hands focus back to the button as it closes, just before what
 /// it answered goes out, and a disabled Material button can't hold focus.

@@ -112,6 +112,7 @@ void main() {
           const EventOccurrenceDraft(),
         ],
         policy: const EventPolicyDraft(
+          allowMemberInvites: false,
           gameAdditionMode: GameAdditionMode.requiresVote,
           voteThresholdType: VoteThresholdType.supermajority,
           voteThresholdValue: 66,
@@ -174,6 +175,7 @@ void main() {
           <String, dynamic>{},
         ],
         'policy': {
+          'allow_member_invites': false,
           'game_addition_mode': 'RequiresVote',
           'vote_threshold_type': 'Supermajority',
           'vote_threshold_value': 66,

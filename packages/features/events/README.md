@@ -241,10 +241,23 @@ each control is online-only: offline it stays, disabled, saying why.
   event. Archive and Unarchive tell nobody and undo each other, so they go at
   once. The row each is answered with is cached through
   `EventRepository.cacheEventRow`, and none leaves the screen.
+- **Invites** (#1119). *Invite*, under who's coming, opens
+  `InviteToEventScreen` with the roles `eventInviteRolesFor` gives the
+  viewer, and the screen sends the invite the page answers with. Nobody is
+  put on the roster directly: a person joins by accepting. It is not offered
+  once the event is cancelled or archived (`takesDateWrites`): the server
+  would take the invite, and seat whoever accepted it. A host, a co-host
+  and an owner or admin of the event's household (`canListEventInvites`)
+  also see the *Invites* section, on such an event too, with *Withdraw* on
+  an invite the viewer sent and *Revoke* on another person's, each after a
+  dialog that names the person. `EventInvitesBloc` drives both, and the
+  screen offers neither unless the server has both invite clients.
 
 Delete, the date writes and the status writes each wait for a running read
 and for a request already out, disabled meanwhile rather than hidden, since a
 read's answer landing after a write would put back what it changed (#589).
+An invite waits only for a request already out: it writes nothing a read
+could put back.
 Every end shows a banner over the event and reads it again where the outcome
 says to, but a done delete leaves with a snackbar and a done vote shows
 nothing. Editing the event and the other actions are their own issues (#500,
@@ -290,7 +303,11 @@ sync sender and the person search, and the route falls back without them. A
 created event's detail takes the form's place, so back never lands on it.
 
 Run `melos run generate` once after checkout: the localizations under
-`lib/l10n/` are generated and gitignored.
+`lib/l10n/` are generated and gitignored. The app registers
+`EventsLocalizations.delegate`, and also `InvitesLocalizations.delegate`
+from `packages/features/invites`: a row of the event screen's *Invites*
+section words its expiry from the invites package's copy, and fails to
+build without it.
 
 ## Not here yet
 

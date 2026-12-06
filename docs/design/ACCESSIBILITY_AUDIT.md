@@ -295,9 +295,14 @@ The same flows as the keyboard tests, plus the screens they don't reach:
 7. Event detail from Events: an answer, with its note and not-going dialogs,
    then as host the actions and date menus and the dialogs they open. Then
    a roster row's menu, with its Remove dialog and the Not going dialog for
-   someone else. Check that each dialog names the person. Then Add people:
-   the page's search, its role list and Add, and that focus is back on Add
-   people once the page closes. Then the Games tab (#516): check the tabs
+   someone else. Check that each dialog names the person. Then Invite
+   (#1119): the page's search, its role list, its message and Send invite,
+   and that focus is back on Invite once the page closes, with a banner
+   saying who the invite went to. As host, the Invites section under who's
+   coming: check each row is one item saying who is invited, the role, who
+   invited them and when the invite expires, that your own invite offers
+   Withdraw and another person's Revoke, and that each one's dialog names
+   the person. Then the Games tab (#516): check the tabs
    read "Tab 1 of 2" and "Tab 2 of 2", that opening Games reads "Loading
    the games" once and then the pool, and that each row is one item saying
    the game, where it is played ("Tabletop, Physical") and who brings it.
@@ -619,9 +624,10 @@ Flutter's semantics tree under `flutter test`.
 - **The unverified-session banner** (#98) gets the same container. A screen
   reader should reach it.
 - **Busy controls** (`BgeInertButton`: the refresh banners' retry, the
-  household member menu, the event poll's retry, event detail's Add people
-  while its own add is out, and its Games tab's Offer games while its own
-  run of offers is out). While busy they should read as in
+  household member menu, the event poll's retry, event detail's Invite
+  while its own invite is out, the retry of its Invites list, and its Games
+  tab's Offer games while its own run of offers is out). While busy they
+  should read as in
   progress, not as an available action, keep one node through the pass, and
   keep accessibility focus. On iOS they offer no focus action while busy.
 - **Online-only controls while offline** (the `BgeOnlineOnly` family, about 30
@@ -824,6 +830,25 @@ under the same guard.
 - The lineup game's quick look, opened by See in lineup and closed after a
   read took the game out: the same lines, rather than nowhere.
 
+### Focus hand-offs from #1119
+
+The same check, for the event screen's Invite and its Invites section. Each
+hand-off moves focus only if focus is then free, as #517's do.
+
+- The invite page, closed by Send invite or by Back: Invite, which keeps
+  it, read as "Inviting…", through the invite it sent.
+- Invite, gone while it holds focus, as a read shows the host has turned
+  off invites from members: the outcome banner's Dismiss, else the page's
+  heading.
+- Revoke or Withdraw, its row gone as the invite ends, or its row or
+  action gone after a refusal's re-read (the row left, expired, or the
+  list could not be read): the outcome banner's Dismiss. That Dismiss, pressed: the page's heading. A second
+  press there acts on no invite.
+- The list's Try again, after it could not be read: it keeps its place and
+  focus while its read runs, read as "Refreshing…". Once the rows are in,
+  it is gone and focus is on the Invites heading.
+- Load more, gone as the last invites come in: the Invites heading.
+
 ### #850's list from #517
 
 #850's device pass takes these too, from the same build: the Nominations
@@ -898,7 +923,6 @@ count them; they are listed after the audited screens.
 
 | Screen | Test file | Status |
 |---|---|---|
-| `AddAttendeeScreen` | `packages/features/events/test/widgets/add_attendee_screen_test.dart` | audited |
 | `AuthScreen` | `packages/features/auth/test/widgets/auth_screen_test.dart` | audited |
 | `BootstrapErrorScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `CollectionEntryScreen` | `packages/features/collection/test/widgets/collection_entry_screen_test.dart`; for its Past copies, live and on the gone view, `packages/features/collection/test/history/past_copies_on_entry_test.dart` and `packages/features/collection/test/history/past_copies_section_test.dart`; for its Rating history link, `packages/features/collection/test/history/rating_history_on_entry_test.dart` (#1134) | audited |
@@ -910,7 +934,7 @@ count them; they are listed after the audited screens.
 | `DataGatewayListScreen` | `packages/features/data_gateway/test/widgets/data_gateway_list_screen_test.dart` | audited |
 | `EditHouseholdScreen` | `packages/features/household/test/widgets/edit_household_screen_test.dart` | audited |
 | `EventAvailabilityScreen` | `packages/features/events/test/widgets/event_availability_screen_test.dart` | audited |
-| `EventDetailScreen` | `packages/features/events/test/widgets/event_detail_screen_test.dart` (the Nominations section's rows, Filters and Sort among them, #517, and a host's Close vote dialog, #518), `packages/features/events/test/widgets/event_detail_tabs_test.dart`, for the Games tab's rows, controls and *Whose games* (#516), and the dialog that asks before someone else's game is taken back (#518), `packages/features/events/test/widgets/event_games_tab_test.dart`, for a nomination row and Withdraw at 320dp and 200% text (#517), and a host's Approve, Reject and Close vote with their dialogs (#518), `packages/features/events/test/widgets/event_nominations_section_test.dart`, for the vote control and its note dialog (#517), `packages/features/events/test/widgets/nomination_vote_control_test.dart` and, for who voted (#517), `packages/features/events/test/widgets/nomination_voters_sheet_test.dart` | audited |
+| `EventDetailScreen` | `packages/features/events/test/widgets/event_detail_screen_test.dart` (the Nominations section's rows, Filters and Sort among them, #517, and a host's Close vote dialog, #518), `packages/features/events/test/widgets/event_detail_tabs_test.dart`, for the Games tab's rows, controls and *Whose games* (#516), and the dialog that asks before someone else's game is taken back (#518), `packages/features/events/test/widgets/event_games_tab_test.dart`, for a nomination row and Withdraw at 320dp and 200% text (#517), and a host's Approve, Reject and Close vote with their dialogs (#518), `packages/features/events/test/widgets/event_nominations_section_test.dart`, for the vote control and its note dialog (#517), `packages/features/events/test/widgets/nomination_vote_control_test.dart`, for who voted (#517), `packages/features/events/test/widgets/nomination_voters_sheet_test.dart` and, for Invite and the Invites section, loading, with rows, failed and offline, the Revoke and Withdraw dialogs and an invite's outcome banner (#1119), `packages/features/events/test/widgets/event_detail_invites_test.dart` | audited |
 | `EventGroupScreen` | `packages/features/events/test/widgets/event_group_screen_test.dart` | audited |
 | `EventOverviewScreen` | `packages/features/events/test/widgets/event_overview_screen_test.dart` | audited |
 | `FeedbackFlowScreen` | `packages/app_shell/test/screens/feedback_flow_screen_test.dart` | audited |
@@ -924,6 +948,7 @@ count them; they are listed after the audited screens.
 | `HouseholdInviteListScreen` | `packages/features/household/test/widgets/household_invite_list_screen_test.dart` | audited |
 | `HouseholdListScreen` | `packages/features/household/test/widgets/household_list_screen_test.dart` | audited |
 | `InviteInboxScreen` | `packages/features/invites/test/widgets/invite_inbox_screen_test.dart` | audited |
+| `InviteToEventScreen` | `packages/features/events/test/widgets/invite_to_event_screen_test.dart` | audited |
 | `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a failed import's row with a long error, at the top and scrolled to its Copy error and Mark read, which the test finds tappable there (#1158), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |
 | `NotYetAvailableScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `OfferGamesScreen` | `packages/features/events/test/widgets/offer_games_screen_test.dart` | audited |
@@ -1061,7 +1086,8 @@ edge. The first no longer reaches a control in `BgeOnlineOnly`, which merges the
 control's semantics: its merged node says disabled itself, offline, and online
 where the call site passes `enabled: false` (#50, #1123). So the states with
 such a control audit contrast too: the profile form with nothing to save, the
-data gateway and edit event forms as they send, Add people with no one picked,
+data gateway and edit event forms as they send, the event's invite page with no
+one picked,
 event detail with an answer in flight, and the sign-in methods withheld or
 offline. A call site that forgets `enabled` fails there. It still reaches the
 segments of create event and of the household invite form, which are disabled

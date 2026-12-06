@@ -1906,6 +1906,25 @@ void main() {
       });
     });
 
+    test('create sends policy.allowMemberInvites false', () async {
+      final remote = answering(_createdBody(created()), status: 201);
+
+      await remote.createEvent(
+        const EventDraft(
+          title: 'Game night',
+          policy: EventPolicyDraft(allowMemberInvites: false),
+        ),
+        clientRequestId: 'local-1',
+      );
+
+      expect(adapter.sent.single.body, {
+        'title': 'Game night',
+        'clientRequestId': 'local-1',
+        'schedulingMode': 'Fixed',
+        'policy': {'allowMemberInvites': false},
+      });
+    });
+
     test('a created event has lists but no date rules', () async {
       final remote = answering(
         _createdBody(
@@ -2079,6 +2098,38 @@ void main() {
         ),
       );
     });
+
+    // The invite quota: an event create sends an invite for each invitee,
+    // and the server refuses the whole create past the day's cap (#1119).
+    test(
+      'a 402 on create is EventCreateRefusedException with status 402',
+      () async {
+        final remote = answering(
+          jsonEncode({
+            'statusCode': 402,
+            'error': 'Payment Required',
+            'message': 'You have reached the daily limit on event invites.',
+            'code': 'QUOTA_EXCEEDED',
+            'resource': 'event_invite_daily_count',
+            'scope': 'User',
+          }),
+          status: 402,
+        );
+
+        await expectLater(
+          create(remote),
+          throwsA(
+            isA<EventCreateRefusedException>()
+                .having((e) => e.statusCode, 'statusCode', 402)
+                .having(
+                  (e) => e.apiMessage,
+                  'apiMessage',
+                  'You have reached the daily limit on event invites.',
+                ),
+          ),
+        );
+      },
+    );
 
     test('a 403 without the envelope is transient', () async {
       final remote = answering(
@@ -2667,6 +2718,32 @@ void main() {
         expect(policy?.voteThresholdValue, 75);
       },
     );
+
+    test('updateEventPolicy sends allowMemberInvites', () async {
+      final remote = answering(policyBody());
+
+      await remote.updateEventPolicy(
+        'e1',
+        EventPolicyUpdate(allowMemberInvites: false),
+      );
+      // Back on is sent as true: the PATCH has no default to fall back on.
+      await remote.updateEventPolicy(
+        'e1',
+        EventPolicyUpdate(
+          allowMemberInvites: true,
+          gameAdditionMode: GameAdditionMode.hostOnly,
+        ),
+      );
+
+      expect(adapter.sent, hasLength(2));
+      expect(adapter.sent.first.method, 'PATCH');
+      expect(adapter.sent.first.path, '/api/events/e1/policy');
+      expect(adapter.sent.first.body, {'allowMemberInvites': false});
+      expect(adapter.sent.last.body, {
+        'allowMemberInvites': true,
+        'gameAdditionMode': 'HostOnly',
+      });
+    });
 
     test('updateEventPolicy: a coded 400 carries its code', () async {
       final remote = answering(
@@ -3707,7 +3784,7 @@ void main() {
     });
   });
 
-  group('add and remove an attendee (#510)', () {
+  group('remove an attendee (#510)', () {
     String attendeeBody(String message) => jsonEncode({
       'message': message,
       'attendee': _attendeeRow(
@@ -3716,100 +3793,6 @@ void main() {
         user: _userRow(),
         role: _roleRow('EventParticipant'),
       ),
-    });
-
-    Future<EventAttendee> add(EventRemoteDataSource remote) =>
-        remote.addAttendee('e1', userId: 'u1', role: EventRole.participant);
-
-    test("addAttendee posts the user and the role's wire name", () async {
-      final remote = answering(attendeeBody('Attendee added'), status: 201);
-
-      await add(remote);
-
-      expect(adapter.sent.single.method, 'POST');
-      expect(adapter.sent.single.path, '/api/events/e1/attendees');
-      expect(adapter.sent.single.body, {
-        'userId': 'u1',
-        'role': 'EventParticipant',
-      });
-    });
-
-    test("addAttendee maps the answer's attendee", () async {
-      final remote = answering(attendeeBody('Attendee added'), status: 201);
-
-      final attendee = await add(remote);
-
-      expect(attendee.id, 'a9');
-      expect(attendee.status, EventParticipationStatus.invited);
-      expect(attendee.displayName, 'Ada');
-      expect(attendee.role, EventRole.participant);
-    });
-
-    test('an add answered 409 is a conflict', () async {
-      final remote = answering(
-        _envelope(409, 'Conflict', 'Already an attendee'),
-        status: 409,
-      );
-
-      await expectLater(
-        add(remote),
-        throwsA(
-          isA<EventWriteConflictException>()
-              .having((e) => e.apiMessage, 'apiMessage', 'Already an attendee')
-              .having((e) => e.statusCode, 'statusCode', 409),
-        ),
-      );
-    });
-
-    test('an add answered retryable 409 is transient', () async {
-      final remote = answering(_deadlock(), status: 409);
-
-      await expectLater(
-        add(remote),
-        throwsA(isA<EventRemoteTransientException>()),
-      );
-    });
-
-    test('an add answered 403 is refused', () async {
-      final remote = answering(
-        _envelope(403, 'Forbidden', 'Not allowed'),
-        status: 403,
-      );
-
-      await expectLater(
-        add(remote),
-        throwsA(
-          isA<EventWriteRefusedException>().having(
-            (e) => e.apiMessage,
-            'apiMessage',
-            'Not allowed',
-          ),
-        ),
-      );
-    });
-
-    test('an add answered 404 is not found', () async {
-      final remote = answering(
-        _envelope(404, 'Not Found', 'No such user'),
-        status: 404,
-      );
-
-      await expectLater(
-        add(remote),
-        throwsA(isA<EventRemoteNotFoundException>()),
-      );
-    });
-
-    test('addAttendee refuses the host and unknown roles', () async {
-      final remote = answering(attendeeBody('Attendee added'), status: 201);
-
-      for (final role in [EventRole.host, EventRole.unknown]) {
-        await expectLater(
-          remote.addAttendee('e1', userId: 'u1', role: role),
-          throwsArgumentError,
-        );
-      }
-      expect(adapter.sent, isEmpty);
     });
 
     test("removeAttendee deletes the attendee's path", () async {
@@ -6029,11 +6012,6 @@ void main() {
             EventParticipationStatus.maybe,
           ),
         ),
-        (
-          'eventId',
-          () =>
-              remote.addAttendee(id, userId: 'u1', role: EventRole.participant),
-        ),
         ('eventId', () => remote.removeAttendee(id, 'a1')),
         ('attendeeId', () => remote.removeAttendee('e1', id)),
         ('eventId', () => remote.fetchGamesPool(id)),
@@ -6106,11 +6084,6 @@ void main() {
       () async {
         final remote = answering('{}');
         final calls = <Future<Object?> Function()>[
-          () => remote.addAttendee(
-            'e1',
-            userId: '.',
-            role: EventRole.participant,
-          ),
           () => remote.fetchGamesPool('e1', attendeeIds: ['..']),
           () => remote.offerGames('e1', 'a1', collectionIds: ['.']),
           () => remote.nominate(

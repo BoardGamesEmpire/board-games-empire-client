@@ -52,9 +52,6 @@ typedef RsvpRequest = ({
   String? notes,
 });
 
-/// What an add sent (#510): the event, the user and the role.
-typedef AddAttendeeRequest = ({String eventId, String userId, EventRole role});
-
 /// What a remove sent (#510): the event and the attendee.
 typedef RemoveAttendeeRequest = ({String eventId, String attendeeId});
 
@@ -156,7 +153,6 @@ class FakeEventRemote implements EventRemoteDataSource {
     this.eventEdited = _noEventEdit,
     this.policyEdited = _noPolicyEdit,
     this.rsvp = _noRsvp,
-    this.added = _noAdd,
     this.removed = _noRemove,
     this.pool = _noPool,
     this.offeredBatch = _noOfferBatch,
@@ -189,7 +185,6 @@ class FakeEventRemote implements EventRemoteDataSource {
     this.eventEdited = _noEventEdit,
     this.policyEdited = _noPolicyEdit,
     this.rsvp = _noRsvp,
-    this.added = _noAdd,
     this.removed = _noRemove,
     this.pool = _noPool,
     this.offeredBatch = _noOfferBatch,
@@ -226,7 +221,6 @@ class FakeEventRemote implements EventRemoteDataSource {
     this.eventEdited = _noEventEdit,
     this.policyEdited = _noPolicyEdit,
     this.rsvp = _noRsvp,
-    this.added = _noAdd,
     this.removed = _noRemove,
     this.pool = _noPool,
     this.offeredBatch = _noOfferBatch,
@@ -264,9 +258,6 @@ class FakeEventRemote implements EventRemoteDataSource {
 
   static Never _noRsvp(RsvpRequest request) =>
       throw UnimplementedError('updateAttendeeStatus is not faked');
-
-  static Never _noAdd(AddAttendeeRequest request) =>
-      throw UnimplementedError('addAttendee is not faked');
 
   static Never _noRemove(RemoveAttendeeRequest request) =>
       throw UnimplementedError('removeAttendee is not faked');
@@ -371,13 +362,6 @@ class FakeEventRemote implements EventRemoteDataSource {
 
   /// Each RSVP, in order, recorded before it is answered.
   final List<RsvpRequest> rsvps = [];
-
-  /// Answers each add with the attendee as the server holds it after, which
-  /// throws unless a test supplies one (#510).
-  final FutureOr<EventAttendee> Function(AddAttendeeRequest request) added;
-
-  /// Each add, in order, recorded before it is answered.
-  final List<AddAttendeeRequest> adds = [];
 
   /// Answers each remove with the removed row, which throws unless a test
   /// supplies one (#510).
@@ -765,17 +749,6 @@ class FakeEventRemote implements EventRemoteDataSource {
     );
     rsvps.add(request);
     return rsvp(request);
-  }
-
-  @override
-  Future<EventAttendee> addAttendee(
-    String eventId, {
-    required String userId,
-    required EventRole role,
-  }) async {
-    final request = (eventId: eventId, userId: userId, role: role);
-    adds.add(request);
-    return added(request);
   }
 
   @override

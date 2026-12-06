@@ -1963,10 +1963,6 @@ void main() {
     setUpAll(() => registerFallbackValue(row));
 
     setUp(() {
-      when(() => repository.addCachedAttendee(any())).thenAnswer((_) async {
-        calls.add('cache add');
-        return true;
-      });
       when(
         () => repository.removeCachedAttendee(
           eventId: any(named: 'eventId'),
@@ -1988,10 +1984,6 @@ void main() {
       FutureOr<EventAttendee> Function() answer,
     ) => FakeEventRemote.detail(
       (_) => throw UnimplementedError('the actions read nothing'),
-      added: (_) {
-        calls.add('add');
-        return answer();
-      },
       removed: (_) {
         calls.add('remove');
         return answer();
@@ -2017,12 +2009,6 @@ void main() {
       ),
     );
 
-    const add = EventAttendeeAddRequested(
-      'e-1',
-      'u-2',
-      EventRole.participant,
-      name: 'Sam',
-    );
     const remove = EventAttendeeRemoveRequested('e-1', 'att-2', name: 'Sam');
     const answer = EventAttendeeAnswerRequested(
       'e-1',
@@ -2030,27 +2016,6 @@ void main() {
       EventParticipationStatus.attending,
       name: 'Sam',
     );
-
-    test('an add is sent, cached, and ends done', () async {
-      final remote = serverAnswering(() async => row);
-      final bloc = build(remote, confirmSession: answering([true]));
-      addTearDown(bloc.close);
-
-      bloc.add(add);
-      final state = await bloc.stream.firstWhere((s) => s.outcome != null);
-      await pumpEventQueue();
-
-      expect(remote.adds, [
-        (eventId: 'e-1', userId: 'u-2', role: EventRole.participant),
-      ]);
-      verify(() => repository.addCachedAttendee(row)).called(1);
-      expect(calls, ['session', 'add', 'cache add']);
-      expect(
-        state,
-        ended(EventAttendeeWrite.add, EventActionResult.done, name: 'Sam'),
-      );
-      expect(state.outcome!.rereads, isTrue);
-    });
 
     test('a remove is sent, cached, and ends done', () async {
       final remote = serverAnswering(() async => row);
@@ -2100,27 +2065,6 @@ void main() {
       );
     });
 
-    test('an add answered 409 is changed, and reads again', () async {
-      const conflict = EventWriteConflictException('already', statusCode: 409);
-      final bloc = build(serverAnswering(() async => throw conflict));
-      addTearDown(bloc.close);
-
-      bloc.add(add);
-      final state = await bloc.stream.firstWhere((s) => s.outcome != null);
-
-      expect(
-        state,
-        ended(
-          EventAttendeeWrite.add,
-          EventActionResult.changed,
-          error: conflict,
-          name: 'Sam',
-        ),
-      );
-      expect(state.outcome!.rereads, isTrue);
-      verifyNever(() => repository.addCachedAttendee(any()));
-    });
-
     test('a remove answered 404 is gone, and reads again', () async {
       final bloc = build(serverAnswering(() async => throw _gone));
       addTearDown(bloc.close);
@@ -2159,11 +2103,11 @@ void main() {
       verifyNever(() => repository.cacheAttendee(any()));
     });
 
-    test('a transient add failure reads again', () async {
+    test('a transient remove failure reads again', () async {
       final bloc = build(serverAnswering(() async => throw _offline));
       addTearDown(bloc.close);
 
-      bloc.add(add);
+      bloc.add(remove);
       final state = await bloc.stream.firstWhere((s) => s.outcome != null);
 
       expect(state.outcome!.result, EventActionResult.failed);
@@ -2177,15 +2121,15 @@ void main() {
       addTearDown(bloc.close);
 
       bloc
-        ..add(add)
-        ..add(remove);
+        ..add(remove)
+        ..add(answer);
       await pumpEventQueue();
-      expect(remote.adds, hasLength(1));
-      expect(remote.removes, isEmpty);
+      expect(remote.removes, hasLength(1));
+      expect(remote.rsvps, isEmpty);
       release.complete(row);
       await bloc.stream.firstWhere((s) => s.outcome != null);
 
-      expect(remote.removes, isEmpty);
+      expect(remote.rsvps, isEmpty);
     });
 
     blocTest<EventActionsBloc, EventActionsState>(
@@ -2219,7 +2163,7 @@ void main() {
       final bloc = build(remote, confirmSession: () async => false);
       addTearDown(bloc.close);
 
-      for (final request in [add, remove, answer]) {
+      for (final request in [remove, answer]) {
         bloc.add(request);
         final state = await bloc.stream.firstWhere((s) => s.outcome != null);
         expect(state.outcome!.result, EventActionResult.failed);
@@ -2229,10 +2173,14 @@ void main() {
         await bloc.stream.firstWhere((s) => s.outcome == null);
       }
 
-      expect(remote.adds, isEmpty);
       expect(remote.removes, isEmpty);
       expect(remote.rsvps, isEmpty);
-      verifyNever(() => repository.addCachedAttendee(any()));
+      verifyNever(
+        () => repository.removeCachedAttendee(
+          eventId: any(named: 'eventId'),
+          attendeeId: any(named: 'attendeeId'),
+        ),
+      );
       verifyNever(() => repository.cacheAttendee(any()));
     });
   });

@@ -96,7 +96,7 @@ class EventDetailHeader extends StatelessWidget {
           Text(
             kind.join(l10n.eventsDetailSeparator),
             semanticsLabel: kind.join(l10n.eventsDetailSpokenSeparator),
-            style: _quiet(theme),
+            style: eventDetailQuiet(theme),
           ),
         if (cancelled)
           // The note and why, read as one.
@@ -111,7 +111,7 @@ class EventDetailHeader extends StatelessWidget {
                 if (cancelReason != null)
                   Text(
                     l10n.eventsDateCancelReason(cancelReason),
-                    style: _quiet(theme),
+                    style: eventDetailQuiet(theme),
                   ),
               ],
             ),
@@ -211,12 +211,12 @@ class EventDatesSection extends StatelessWidget {
     final onAdd = this.onAdd;
     final poll = this.poll;
 
-    return _Section(
+    return EventDetailSection(
       key: EventDetailScreen.datesKey,
       title: l10n.eventsDetailDates,
       children: [
         if (occurrences.isEmpty)
-          _Note(
+          EventDetailNote(
             schedulingMode == EventSchedulingMode.poll
                 ? l10n.eventsDateBeingChosen
                 : l10n.eventsNoDateYet,
@@ -307,7 +307,7 @@ class _PollStatus extends StatelessWidget {
     final children = [
       // Only to someone with answers to give.
       if (!poll.counts && poll.canVoteOn != null)
-        _Note(l10n.eventsPollNotCounting),
+        EventDetailNote(l10n.eventsPollNotCounting),
       if (whoAnswered != null)
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -318,7 +318,7 @@ class _PollStatus extends StatelessWidget {
             label: Text(l10n.eventsPollWhoAnswered),
           ),
         ),
-      if (hidden) _Note(l10n.eventsPollHidden),
+      if (hidden) EventDetailNote(l10n.eventsPollHidden),
       if (poll.failed)
         BgeInlineBanner(
           tone: BgeBannerTone.warning,
@@ -457,11 +457,11 @@ class _OccurrenceEntry extends StatelessWidget {
         ? _present(occurrence.cancelReason)
         : null;
     final location = _present(occurrence.location);
-    final quiet = _quiet(theme);
+    final quiet = eventDetailQuiet(theme);
     final menu = this.menu;
     final poll = this.poll;
 
-    final entry = _Entry(
+    final entry = EventDetailEntry(
       children: [
         // Not a title role: those are the display face, which here would
         // read as one more section heading.
@@ -528,8 +528,9 @@ class _OccurrenceEntry extends StatelessWidget {
 ///
 /// The viewer's own answer, where they may give one, sits under the heading
 /// above whichever of the three shows (#508): it needs only their own row,
-/// not a roster they may read. The caller's [addButton] sits under it, over
-/// the roster.
+/// not a roster they may read. The caller's [inviteButton] sits under it,
+/// over the roster, and needs none either: someone who isn't on the event,
+/// and is shown no roster, may still invite to it (#1119).
 ///
 /// Each row the viewer may act on (#510) gets a menu beside it, as each date
 /// does: the answers [reach] lets them set for that person, through
@@ -546,7 +547,7 @@ class EventAttendeesSection extends StatelessWidget {
     this.enabled = false,
     this.onAnswer,
     this.onRemove,
-    this.addButton,
+    this.inviteButton,
     super.key,
   });
 
@@ -577,26 +578,29 @@ class EventAttendeesSection extends StatelessWidget {
 
   /// A control under the heading and the viewer's answer, held to its own
   /// width, an inter-control step above the roster. Null shows none.
-  final Widget? addButton;
+  final Widget? inviteButton;
 
   @override
   Widget build(BuildContext context) {
     final l10n = EventsLocalizations.of(context);
     final controls = this.controls;
-    final addButton = this.addButton;
+    final inviteButton = this.inviteButton;
 
-    return _Section(
+    return EventDetailSection(
       key: EventDetailScreen.attendeesKey,
       title: l10n.eventsDetailAttendees,
       children: [
         if (controls != null) ...[controls, const BgeGap.md()],
-        if (addButton != null) ...[
-          Align(alignment: AlignmentDirectional.centerStart, child: addButton),
+        if (inviteButton != null) ...[
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: inviteButton,
+          ),
           const BgeGap.md(),
         ],
         ...switch (attendees) {
-          null => [_Note(l10n.eventsDetailAttendeesNotLoaded)],
-          [] => [_Note(l10n.eventsDetailAttendeesHidden)],
+          null => [EventDetailNote(l10n.eventsDetailAttendeesNotLoaded)],
+          [] => [EventDetailNote(l10n.eventsDetailAttendeesHidden)],
           // A gap between the groups, so each heading reads as the start of
           // its group and not as a line of the row above it.
           final attendees => [
@@ -889,16 +893,16 @@ class _AttendeeEntry extends StatelessWidget {
     final details = _attendeeDetails(l10n, attendee);
     final menu = this.menu;
 
-    final entry = _Entry(
+    final entry = EventDetailEntry(
       children: [
         if (name != null) Text(name, style: theme.textTheme.bodyLarge),
         if (details.isNotEmpty)
           Text(
             details.join(l10n.eventsDetailSeparator),
             semanticsLabel: details.join(l10n.eventsDetailSpokenSeparator),
-            style: _quiet(theme),
+            style: eventDetailQuiet(theme),
           ),
-        if (note != null) Text(note, style: _quiet(theme)),
+        if (note != null) Text(note, style: eventDetailQuiet(theme)),
       ],
     );
 
@@ -924,30 +928,53 @@ class _AttendeeEntry extends StatelessWidget {
   }
 }
 
-/// A section: its heading, announced as one, over its content.
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children, super.key});
+/// A section of an event's detail: its heading, announced as one, over its
+/// content. The dates, who's coming and the invites (#1119) share it, so
+/// they are headed and spaced alike.
+///
+/// [headingFocus] goes on the heading, for a section that sends focus there
+/// when the control that had it leaves: a node Tab skips, so the next Tab
+/// goes on into the section.
+class EventDetailSection extends StatelessWidget {
+  const EventDetailSection({
+    required this.title,
+    required this.children,
+    this.headingFocus,
+    super.key,
+  });
 
   final String title;
   final List<Widget> children;
 
+  /// On the heading, or null for a heading that never takes focus.
+  final FocusNode? headingFocus;
+
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Semantics(
-        header: true,
-        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-      ),
-      const BgeGap.xs(),
-      ...children,
-    ],
-  );
+  Widget build(BuildContext context) {
+    final headingFocus = this.headingFocus;
+    final heading = Semantics(
+      header: true,
+      child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (headingFocus == null)
+          heading
+        else
+          Focus(focusNode: headingFocus, child: heading),
+        const BgeGap.xs(),
+        ...children,
+      ],
+    );
+  }
 }
 
-/// One date or one person: its lines, read as one semantics node.
-class _Entry extends StatelessWidget {
-  const _Entry({required this.children});
+/// One date, one person or one invite: its lines, read as one semantics
+/// node.
+class EventDetailEntry extends StatelessWidget {
+  const EventDetailEntry({required this.children, super.key});
 
   final List<Widget> children;
 
@@ -964,15 +991,15 @@ class _Entry extends StatelessWidget {
 }
 
 /// A section's single line where it has nothing to list.
-class _Note extends StatelessWidget {
-  const _Note(this.text);
+class EventDetailNote extends StatelessWidget {
+  const EventDetailNote(this.text, {super.key});
 
   final String text;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.symmetric(vertical: BgeTokens.of(context).spaceSm),
-    child: Text(text, style: _quiet(Theme.of(context))),
+    child: Text(text, style: eventDetailQuiet(Theme.of(context))),
   );
 }
 
@@ -999,7 +1026,9 @@ class _IconLine extends StatelessWidget {
 String? _present(String? text) =>
     text == null || text.trim().isEmpty ? null : text;
 
-/// A secondary line's style: body text in the theme's quieter color.
-TextStyle? _quiet(ThemeData theme) => theme.textTheme.bodyMedium?.copyWith(
-  color: theme.colorScheme.onSurfaceVariant,
-);
+/// A secondary line's style in an event's detail: body text in the theme's
+/// quieter color.
+TextStyle? eventDetailQuiet(ThemeData theme) =>
+    theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );

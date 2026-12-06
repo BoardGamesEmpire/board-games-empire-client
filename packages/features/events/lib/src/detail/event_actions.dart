@@ -89,9 +89,11 @@ enum EventAction {
   /// Answer whether the viewer is coming (#508).
   rsvp,
 
-  /// Add people to the roster and remove them (#510). Held wherever
-  /// [attendeeReachFor] gives more than [AttendeeReach.none]: the role sets
-  /// below leave it out, so the reach is its one source.
+  /// Remove people from the roster and answer for them (#510). Held
+  /// wherever [attendeeReachFor] gives more than [AttendeeReach.none]: the
+  /// role sets below leave it out, so the reach is its one source. Nobody is
+  /// added through it: people are invited (#1119), by
+  /// [eventInviteRolesFor]'s rule.
   manageAttendees,
 
   /// Accept a nominated game (#518).
@@ -267,16 +269,99 @@ const _allAssignableRoles = <EventRole>[
   EventRole.moderator,
 ];
 
-/// The roles [reach] may give on an add (`create:event_attendee` under
+/// The roles [reach]'s attendee grants cover (`create:event_attendee` under
 /// `manage:event_attendee`, or `create:event_attendee:attending-role`), in
 /// this order: participant, guest, spectator, then, for
 /// [AttendeeReach.allRoles], coHost, organizer, moderator. Never host or
-/// unknown. Unmodifiable.
+/// unknown. Unmodifiable. Nobody is added straight to the roster: these are
+/// the roles an invite may offer, by [eventInviteRolesFor]'s rule.
 List<EventRole> assignableEventRoles(AttendeeReach reach) => switch (reach) {
   AttendeeReach.none => const <EventRole>[],
   AttendeeReach.attendingRoles => _attendingRoles,
   AttendeeReach.allRoles => _allAssignableRoles,
 };
+
+/// The roles [event]'s viewer may offer in an invite, participant first and
+/// then [assignableEventRoles] of their [attendeeReachFor], each once: the
+/// host and a co-host offer all six, an organizer participant, guest and
+/// spectator, and a participant only participant. Empty when the viewer may
+/// not invite (#1119). Unmodifiable.
+///
+/// Who may follows `create:event_invite` for the event roles (host, co-host,
+/// organizer and participant) and `create:event_invite:household` for a
+/// household owner or admin on a household event. A moderator, guest or
+/// spectator holds neither, so a moderator may not invite, though their
+/// [attendeeReachFor] is not empty: it lets them remove people from the
+/// roster and answer for them ([EventAction.manageAttendees]), and adds
+/// nobody. A participant's grant lasts while [policy] allows members to
+/// invite: `policy.allowMemberInvites` off takes it away, and a null
+/// [policy] reads as on, the server's default.
+/// The switch takes away only what a participant holds as a participant: a
+/// household owner or admin who attends keeps the household's grant.
+///
+/// Offering a role other than participant needs the direct-add grant for it
+/// as well, which is what [attendeeReachFor] counts, so a participant offers
+/// participant and nothing else.
+///
+/// Empty for a local-only event, as [eventActionsFor] is.
+List<EventRole> eventInviteRolesFor(
+  Event event, {
+  EventPolicy? policy,
+  EventRole? eventRole,
+  HouseholdRole? householdRole,
+}) {
+  if (event.isLocalOnly) return const <EventRole>[];
+
+  final byEventRole = switch (eventRole) {
+    EventRole.host || EventRole.coHost || EventRole.organizer => true,
+    EventRole.participant => policy?.allowMemberInvites ?? true,
+    EventRole.moderator ||
+    EventRole.guest ||
+    EventRole.spectator ||
+    EventRole.unknown ||
+    null => false,
+  };
+
+  if (!byEventRole && !_isHouseholdStaff(event, householdRole)) {
+    return const <EventRole>[];
+  }
+
+  final reach = attendeeReachFor(
+    event,
+    eventRole: eventRole,
+    householdRole: householdRole,
+  );
+
+  return List.unmodifiable([
+    EventRole.participant,
+    for (final role in assignableEventRoles(reach))
+      if (role != EventRole.participant) role,
+  ]);
+}
+
+/// Whether [event]'s viewer sees its open invites, and may revoke another's
+/// (#1119): `read:event_invite` for the host and a co-host, and
+/// `read:event_invite:household` for a household owner or admin on a household
+/// event. Not an organizer or a participant, who may invite and find their own
+/// invites among those they sent. False for a local-only event.
+bool canListEventInvites(
+  Event event, {
+  EventRole? eventRole,
+  HouseholdRole? householdRole,
+}) {
+  if (event.isLocalOnly) return false;
+
+  return eventRole == EventRole.host ||
+      eventRole == EventRole.coHost ||
+      _isHouseholdStaff(event, householdRole);
+}
+
+/// A household owner or admin on a household event: the roles the backend's
+/// `:household` event invite grants follow, through the event's household.
+bool _isHouseholdStaff(Event event, HouseholdRole? householdRole) =>
+    event.householdId != null &&
+    (householdRole == HouseholdRole.householdOwner ||
+        householdRole == HouseholdRole.householdAdmin);
 
 /// Whether [reach] may remove [row] (`delete:event_attendee`, or
 /// `delete:event_attendee:attending-role`). Never the host's row, and never

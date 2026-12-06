@@ -169,6 +169,10 @@ abstract class EventOccurrenceDraft with _$EventOccurrenceDraft {
 @freezed
 abstract class EventPolicyDraft with _$EventPolicyDraft {
   const factory EventPolicyDraft({
+    /// Whether an attendee who holds only the participant role may invite
+    /// others (#1119). Null is untouched, so the server's default, on,
+    /// applies.
+    bool? allowMemberInvites,
     GameAdditionMode? gameAdditionMode,
 
     /// Only meaningful when [gameAdditionMode] is

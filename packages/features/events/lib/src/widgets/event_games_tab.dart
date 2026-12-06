@@ -1110,7 +1110,7 @@ class _PoolHeader extends StatelessWidget {
 }
 
 /// Offer games (#516). Opens the Offer games page, and is held through the
-/// run of offers the page answers with, as Add people is through its add.
+/// run of offers the page answers with, as Invite is through its invite.
 ///
 /// The page hands the focus back to it as it closes, just before the run
 /// goes out, and a disabled button can't hold focus (#607). So while it is

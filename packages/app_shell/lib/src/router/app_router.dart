@@ -407,19 +407,19 @@ abstract final class AppRoutes {
   static String eventEditOf(String eventId) =>
       '${eventDetailOf(eventId)}/$_eventEditSegment';
 
-  /// The Add people page of one event (#510), beneath its detail. Build a
-  /// concrete location with [eventAddAttendeeOf].
+  /// The invite page of one event (#510, #1119), beneath its detail. Build
+  /// a concrete location with [eventInviteOf].
   ///
   /// The page is opened only from the detail, which hands it what to offer
   /// as the push's `extra`. A deep link carries none, and is sent to the
-  /// detail: see [EventAddAttendeeScreenBuilder].
-  static const eventAddAttendee = '$eventDetail/$_eventAddAttendeeSegment';
+  /// detail: see [EventInviteScreenBuilder].
+  static const eventInvite = '$eventDetail/$_eventInviteSegment';
 
-  static const _eventAddAttendeeSegment = 'attendees/add';
+  static const _eventInviteSegment = 'invite';
 
-  /// The location of one event's Add people page.
-  static String eventAddAttendeeOf(String eventId) =>
-      '${eventDetailOf(eventId)}/$_eventAddAttendeeSegment';
+  /// The location of one event's invite page.
+  static String eventInviteOf(String eventId) =>
+      '${eventDetailOf(eventId)}/$_eventInviteSegment';
 
   /// The Offer games page of one event (#516), beneath its detail. Build a
   /// concrete location with [eventOfferGamesOf].
@@ -1054,8 +1054,8 @@ typedef EventEditScreenBuilder = Widget? Function(
   String eventId,
 );
 
-/// Builds one event's Add people page (#510) for the
-/// [AppRoutes.eventAddAttendee] route, given the `:eventId` the path carried
+/// Builds one event's invite page (#510, #1119) for the
+/// [AppRoutes.eventInvite] route, given the `:eventId` the path carried
 /// and the `extra` the detail pushed it with: what the page offers, worked
 /// out from the open detail. Same null contract as
 /// [EventOverviewScreenBuilder], and null too for [args] the builder doesn't
@@ -1074,7 +1074,7 @@ typedef EventEditScreenBuilder = Widget? Function(
 /// place: not a page whose answer nobody awaits any more, nor a placeholder
 /// that says the page doesn't exist. Only `extra` the builder doesn't
 /// recognise, which nothing pushes, falls back to [NotYetAvailableScreen].
-typedef EventAddAttendeeScreenBuilder = Widget? Function(
+typedef EventInviteScreenBuilder = Widget? Function(
   BuildContext context,
   String eventId,
   Object args,
@@ -1087,7 +1087,7 @@ typedef EventAddAttendeeScreenBuilder = Widget? Function(
 /// Same null contract as [EventOverviewScreenBuilder], and null too for
 /// [args] the builder doesn't recognise.
 ///
-/// Everything else is [EventAddAttendeeScreenBuilder]'s: [args] is `Object`
+/// Everything else is [EventInviteScreenBuilder]'s: [args] is `Object`
 /// so this file stays free of feature packages; a location that carries no
 /// `extra`, a deep link or a `go`, is redirected to the event's detail, on
 /// the Pool its Offer games is on (#856) and the date the location names
@@ -1262,7 +1262,7 @@ GoRouter buildAppRouter({
   EventDetailScreenBuilder? eventDetailBuilder,
   EventAvailabilityScreenBuilder? eventAvailabilityBuilder,
   EventEditScreenBuilder? eventEditBuilder,
-  EventAddAttendeeScreenBuilder? eventAddAttendeeBuilder,
+  EventInviteScreenBuilder? eventInviteBuilder,
   EventOfferGamesScreenBuilder? eventOfferGamesBuilder,
   StuckChangesScreenBuilder? stuckChangesBuilder,
   DataGatewayListScreenBuilder? dataGatewayListBuilder,
@@ -2057,15 +2057,15 @@ GoRouter buildAppRouter({
                     // to it builds the event beneath it, so back is a plain pop
                     // to there.
                     //
-                    // #510: the Add people page, nested the same way. It is
+                    // #510, #1119: the invite page, nested the same way. It is
                     // built only from what the detail pushed it with, so a deep
                     // link lands on the detail instead (see
-                    // [EventAddAttendeeScreenBuilder]).
+                    // [EventInviteScreenBuilder]).
                     //
-                    // #516: the Offer games page, nested and built as Add
-                    // people's is (see [EventOfferGamesScreenBuilder]). Where
-                    // it has nothing to build from, it lands on the event's
-                    // Pool, where Offer games is (#856).
+                    // #516: the Offer games page, nested and built as the
+                    // invite page's is (see [EventOfferGamesScreenBuilder]).
+                    // Where it has nothing to build from, it lands on the
+                    // event's Pool, where Offer games is (#856).
                     //
                     // #500: the edit page, nested as who answered is. A save
                     // leaves by a plain pop, as the household's edit does.
@@ -2097,7 +2097,7 @@ GoRouter buildAppRouter({
                         },
                       ),
                       GoRoute(
-                        path: AppRoutes._eventAddAttendeeSegment,
+                        path: AppRoutes._eventInviteSegment,
                         redirect: (context, state) => state.extra == null
                             ? AppRoutes.eventDetailOf(
                                 state.pathParameters[AppRoutes.eventIdParam] ??
@@ -2119,7 +2119,7 @@ GoRouter buildAppRouter({
                           }
                           return _materialPage(
                             state,
-                            eventAddAttendeeBuilder?.call(context, id, args) ??
+                            eventInviteBuilder?.call(context, id, args) ??
                                 const NotYetAvailableScreen(),
                           );
                         },
@@ -2409,10 +2409,10 @@ Page<void> _passThroughPage(GoRouterState state, Widget child) => _page(
   child,
 );
 
-/// What the Add people route (#510) and the Offer games route (#516) build
+/// What the invite route (#510, #1119) and the Offer games route (#516) build
 /// where they have nothing to build their page from: the page's own browser
 /// history entry, restored by Back or Forward once the page has closed (see
-/// [EventAddAttendeeScreenBuilder]).
+/// [EventInviteScreenBuilder]).
 ///
 /// It draws nothing, and after its first frame leaves for the event beneath
 /// it: a pop of its own page, or a `go` to the event where there is nothing

@@ -81,6 +81,14 @@ const _refusedQuietly = SyncParked(
   ),
 );
 
+/// The server refusing the create because the day's event invites are spent.
+const _overInviteLimit = SyncParked(
+  EventCreateRefusedException(
+    'Event create failed with status 402',
+    statusCode: 402,
+  ),
+);
+
 const _titleRequired = 'Give the event a title.';
 const _linkInvalid = 'Enter a full link, starting with https://';
 const _syncedCopy = 'Event created.';
@@ -95,6 +103,9 @@ const _refusedLateCopy =
 const _refusedCopy =
     "Someone you invited may not accept invites from you. Change who's "
     'invited and try again.';
+const _refusedInviteLimitCopy =
+    "You've reached today's limit on event invites. Remove some people, or "
+    'try again tomorrow.';
 const _refusedHouseholdCopy =
     'You may no longer be allowed to create events in this household. Pick '
     'another household, or none, and try again.';
@@ -723,6 +734,32 @@ void main() {
         findsOneWidget,
       );
       expect(textField(tester, CreateEventScreen.titleKey).readOnly, isFalse);
+    });
+
+    testWidgets('a 402 refusal names the daily invite limit', (tester) async {
+      stubDeliveries([_overInviteLimit]);
+      await open(tester);
+      await fill(tester);
+      await invite(tester, _ana);
+
+      await submit(tester);
+      await tester.pumpAndSettle();
+
+      expect(inBanner(CreateEventScreen.refusedKey, _failedTitle), findsOne);
+      expect(
+        inBanner(CreateEventScreen.refusedKey, _refusedInviteLimitCopy),
+        findsOneWidget,
+      );
+      expect(
+        inBanner(CreateEventScreen.refusedKey, _refusedCopy),
+        findsNothing,
+      );
+      expect(created, isEmpty);
+      // The form stays as it was sent, so people can come off it.
+      expect(
+        find.byKey(EventInviteesSection.inviteeKey('u_1')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a refusal naming no one stays on the form', (tester) async {

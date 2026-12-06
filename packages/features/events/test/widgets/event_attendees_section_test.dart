@@ -42,7 +42,7 @@ void main() {
     bool enabled = false,
     void Function(EventAttendee row, EventParticipationStatus answer)? onAnswer,
     void Function(EventAttendee row)? onRemove,
-    Widget? addButton,
+    Widget? inviteButton,
     bool offline = false,
   }) async {
     if (size != null) {
@@ -75,7 +75,7 @@ void main() {
               enabled: enabled,
               onAnswer: onAnswer,
               onRemove: onRemove,
-              addButton: addButton,
+              inviteButton: inviteButton,
             ),
           ),
         ),
@@ -258,19 +258,19 @@ void main() {
     }
   });
 
-  testWidgets('an add button sits under the controls, over the roster, at '
+  testWidgets('an invite button sits under the controls, over the roster, at '
       'its own width, a step above the first group', (tester) async {
-    // The slot #510's Add people fills.
+    // The slot the screen's Invite fills (#1119).
     await pump(
       tester,
       [_who('1', 'Ann', going)],
       controls: const Text('The answer chips'),
-      addButton: TextButton(onPressed: () {}, child: const Text('Add')),
+      inviteButton: TextButton(onPressed: () {}, child: const Text('Invite')),
     );
     double top(String text) => tester.getTopLeft(find.text(text)).dy;
 
-    expect(top('The answer chips'), lessThan(top('Add')));
-    expect(top('Add'), lessThan(top('Going (1)')));
+    expect(top('The answer chips'), lessThan(top('Invite')));
+    expect(top('Invite'), lessThan(top('Going (1)')));
     // An inter-control step between the button and the first group.
     expect(
       tester

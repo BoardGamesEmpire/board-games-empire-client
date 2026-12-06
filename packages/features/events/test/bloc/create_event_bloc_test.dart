@@ -285,6 +285,29 @@ void main() {
       ],
     );
 
+    // The invite quota refuses a create of any size once the day's cap is
+    // spent, and says nothing of who: the text here carries an invitee's id
+    // only to show that the bloc reads no name from a 402 (#1119).
+    blocTest<CreateEventBloc, CreateEventState>(
+      'a parked 402 emits CreateEventRefused with overInviteLimit and no '
+      'invitee',
+      setUp: () => stubDeliveries([
+        const SyncParked(
+          EventCreateRefusedException(
+            'Event create failed with status 402',
+            statusCode: 402,
+            apiMessage: 'Daily limit reached for u2',
+          ),
+        ),
+      ]),
+      build: build,
+      act: (bloc) => bloc.add(const CreateEventSubmitted(_draft)),
+      expect: () => const [
+        CreateEventSubmitting(),
+        CreateEventRefused(overInviteLimit: true),
+      ],
+    );
+
     for (final (name, error) in <(String, Object)>[
       // The server's 403 names no one: its gate won't say which invitee it
       // refused, or why. This one's text carries an invitee's id only to

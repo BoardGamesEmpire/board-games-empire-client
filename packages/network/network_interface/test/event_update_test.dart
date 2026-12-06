@@ -109,5 +109,24 @@ void main() {
       expect(EventPolicyUpdate(clearVotingWindowHours: true).isEmpty, isFalse);
       expect(EventPolicyUpdate(voteQuorumValue: 1).isEmpty, isFalse);
     });
+
+    test('allowMemberInvites alone is a change, either way, compared by '
+        'value', () {
+      // Off and back on are each a change: on is no default here.
+      expect(EventPolicyUpdate(allowMemberInvites: false).isEmpty, isFalse);
+      expect(EventPolicyUpdate(allowMemberInvites: true).isEmpty, isFalse);
+      expect(
+        EventPolicyUpdate(allowMemberInvites: false),
+        EventPolicyUpdate(allowMemberInvites: false),
+      );
+      expect(
+        EventPolicyUpdate(allowMemberInvites: false).hashCode,
+        EventPolicyUpdate(allowMemberInvites: false).hashCode,
+      );
+      expect(
+        EventPolicyUpdate(allowMemberInvites: false),
+        isNot(EventPolicyUpdate(allowMemberInvites: true)),
+      );
+    });
   });
 }

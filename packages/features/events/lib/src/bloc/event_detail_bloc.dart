@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:events/src/bloc/event_detail_event.dart';
 import 'package:events/src/bloc/event_detail_state.dart';
 import 'package:events/src/detail/event_actions.dart';
+import 'package:events/src/detail/event_date_actions.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
@@ -764,6 +765,24 @@ class EventDetailBloc extends Bloc<EventDetailEvent, EventDetailState> {
         householdRole: householdRole,
       ),
       attendeeReach: attendeeReachFor(
+        event,
+        eventRole: detail.attendance?.role,
+        householdRole: householdRole,
+      ),
+      // Nobody is invited to an event that takes no more writes, as nobody
+      // was added to one (#510). The server has no such guard, so an invite
+      // sent to a cancelled or archived event would seat whoever accepted
+      // it. Listing them follows the role alone: what is open can still be
+      // seen and revoked.
+      inviteRoles: takesDateWrites(event)
+          ? eventInviteRolesFor(
+              event,
+              policy: detail.snapshot.policy,
+              eventRole: detail.attendance?.role,
+              householdRole: householdRole,
+            )
+          : const <EventRole>[],
+      listsInvites: canListEventInvites(
         event,
         eventRole: detail.attendance?.role,
         householdRole: householdRole,

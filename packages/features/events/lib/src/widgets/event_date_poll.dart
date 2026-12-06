@@ -371,8 +371,8 @@ class DatePollBlock extends StatelessWidget {
 }
 
 /// The poll's *Try again* after a failed read (#507), on the dates and on
-/// who answered. It stays in place, with focus, while the read it started
-/// runs.
+/// who answered, and the open invites' after theirs (#1119). It stays in
+/// place, with focus, while the read it started runs.
 ///
 /// A disabled button can't hold focus, so a retry that disabled itself on
 /// press would drop a keyboard or screen-reader user's place (#607). This
@@ -384,7 +384,7 @@ class PollRetryButton extends StatelessWidget {
   /// Whether the read a press started is still under way.
   final bool busy;
 
-  /// Reads the poll again.
+  /// Reads again what could not be read.
   final VoidCallback onRetry;
 
   @override
