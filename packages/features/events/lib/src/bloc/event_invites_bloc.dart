@@ -54,7 +54,11 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// trade the rows on screen for a failure.
 ///
 /// A send the screen drops before it goes out ([EventInviteSendDropped])
-/// reports as refused, with no error, and reaches no server.
+/// reports as refused, with no error, and reaches no server. So does one
+/// whose role, once the session is confirmed, is no longer among those the
+/// send's `offered` names: a sync can cancel the event, or narrow the
+/// roles, while the check is out, and the server would still seat whoever
+/// accepted an invite to a cancelled event.
 ///
 /// ## Whose session
 ///
@@ -62,8 +66,9 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// moves it to another user under this screen (#432). So `confirmSession`
 /// is asked before each send, revoke and withdraw goes out, as the event's
 /// own writes ask it (`EventActionsBloc`). A no, or a throw, fails the
-/// write with no error, and reads nothing again: nothing reached the
-/// server. A null `confirmSession`, as on native, is always yes.
+/// write with no error, and reads nothing again, not even where a read was
+/// running as it ended: nothing reached the server. A null
+/// `confirmSession`, as on native, is always yes.
 ///
 /// ## Revoke and withdraw
 ///
@@ -200,27 +205,53 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     _outcome = null;
     _emit(emit);
 
-    final (_, result, error) = await _attempt(
-      EventInviteWrite.send,
-      () => _remote.send(_eventId, event.draft),
-    );
+    final outcome = await _send(event);
 
     _sending = false;
-    _outcome = EventInviteOutcome(
-      write: EventInviteWrite.send,
+    _outcome = outcome;
+    _emit(emit);
+
+    final error = outcome.error;
+    final alreadyThere =
+        error is InviteRefusedException && error.statusCode == 409;
+    if (_listable &&
+        (outcome.result == InviteAnswerResult.done || alreadyThere) &&
+        !isClosed) {
+      add(const EventInvitesLoadRequested());
+    }
+  }
+
+  /// Sends [event]'s invite once the session is confirmed as the viewer's,
+  /// and its role is still one they may offer, and answers how it ended.
+  Future<EventInviteOutcome> _send(EventInviteSendRequested event) async {
+    const write = EventInviteWrite.send;
+    if (!await _confirmed(write)) {
+      return EventInviteOutcome(
+        write: write,
+        result: InviteAnswerResult.failed,
+        name: event.name,
+      );
+    }
+    final offered = event.offered?.call();
+    if (offered != null && !offered.contains(event.draft.role)) {
+      _logger.info('Event invite send dropped: the role is no longer offered');
+      return EventInviteOutcome(
+        write: write,
+        result: InviteAnswerResult.refused,
+        name: event.name,
+        lostRole: offered.isEmpty ? null : event.draft.role,
+      );
+    }
+    final (_, result, error) = await _attempt(
+      write,
+      () => _remote.send(_eventId, event.draft),
+    );
+    return EventInviteOutcome(
+      write: write,
       result: result,
       name: event.name,
       error: error,
     );
-    _emit(emit);
-
-    final alreadyThere =
-        error is InviteRefusedException && error.statusCode == 409;
-    if (_listable &&
-        (result == InviteAnswerResult.done || alreadyThere) &&
-        !isClosed) {
-      add(const EventInvitesLoadRequested());
-    }
   }
 
   void _onSendDropped(
@@ -288,6 +319,19 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     _emit(emit);
     final mark = _pages.actionMark;
 
+    if (!await _confirmed(write)) {
+      // Nothing reached the server, so the rows stand and nothing is read
+      // again: a read running now answers for the list as it still is.
+      _busy.remove(id);
+      _outcome = EventInviteOutcome(
+        write: write,
+        result: InviteAnswerResult.failed,
+        name: row.inviteeLabel,
+      );
+      _emit(emit);
+      return;
+    }
+
     final (after, result, error) = await _attempt(write, request);
 
     _busy.remove(id);
@@ -308,17 +352,13 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     }
   }
 
-  /// Sends [request], the [write], once the session is confirmed as the
-  /// viewer's. Answers with the invite as the server left it, how the write
-  /// ended, and what it failed with: nothing, where the session wasn't
-  /// confirmed. Never throws.
+  /// Sends [request], the [write], whose session is already confirmed.
+  /// Answers with the invite as the server left it, how the write ended,
+  /// and what it failed with. Never throws.
   Future<(PartyInvite?, InviteAnswerResult, Object?)> _attempt(
     EventInviteWrite write,
     Future<PartyInvite> Function() request,
   ) async {
-    if (!await _confirmed(write)) {
-      return (null, InviteAnswerResult.failed, null);
-    }
     try {
       final answer = await request();
       return (answer, InviteAnswerResult.done, null);

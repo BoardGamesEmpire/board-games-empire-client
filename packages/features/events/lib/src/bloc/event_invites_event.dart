@@ -25,10 +25,20 @@ final class EventInvitesMoreRequested extends EventInvitesEvent {
 /// picked, for the outcome: a send that is refused or fails has no answer
 /// to name them from.
 final class EventInviteSendRequested extends EventInvitesEvent {
-  const EventInviteSendRequested(this.draft, {required this.name});
+  const EventInviteSendRequested(
+    this.draft, {
+    required this.name,
+    this.offered,
+  });
 
   final EventInviteDraft draft;
   final String name;
+
+  /// The roles the viewer may offer as the send goes out, asked once the
+  /// session is confirmed: a sync can cancel the event, or narrow the
+  /// roles, while the check is out. A role no longer among them is not
+  /// sent, as [EventInviteSendDropped] says. Null asks nothing.
+  final List<EventRole> Function()? offered;
 
   @override
   List<Object?> get props => [draft, name];

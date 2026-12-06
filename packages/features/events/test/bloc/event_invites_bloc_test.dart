@@ -629,6 +629,124 @@ void main() {
 
       expect(server.writes, ['send(e1, u_avery)']);
     });
+
+    test('a revoke the session stops reads nothing again, though a read was '
+        'running as it ended', () async {
+      final confirmed = Completer<bool>();
+      final bloc = await loaded(
+        [theirs('i_1')],
+        confirmSession: () => confirmed.future,
+      );
+      final read = Completer<PaginatedResult<PartyInvite>>();
+      server.onFetch = (_, _, _) => read.future;
+
+      bloc.add(const EventInviteRevokeRequested('i_1'));
+      await _settle();
+      bloc.add(const EventInvitesLoadRequested());
+      await _settle();
+      confirmed.complete(false);
+      await _settle();
+      read.complete(invitePageOf([theirs('i_1')]));
+      await _settle();
+
+      expect(server.calls, [_read, _read]);
+      expect(ids(bloc), ['i_1']);
+      expect(ready(bloc).busy, isEmpty);
+      expect(
+        ready(bloc).outcome,
+        const EventInviteOutcome(
+          write: EventInviteWrite.revoke,
+          result: InviteAnswerResult.failed,
+          name: 'Invitee i_1',
+        ),
+      );
+    });
+
+    group('the roles a send offers are asked again once the session is '
+        'confirmed', () {
+      Future<(EventInvitesBloc, Completer<bool>)> sendWhile(
+        List<EventRole> Function() offered,
+      ) async {
+        final confirmed = Completer<bool>();
+        final bloc = hiddenWith(() => confirmed.future)
+          ..add(
+            EventInviteSendRequested(
+              EventInviteDraft(userId: 'u_avery'),
+              name: 'Avery',
+              offered: offered,
+            ),
+          );
+        await _settle();
+        return (bloc, confirmed);
+      }
+
+      EventInviteOutcome? outcomeOf(EventInvitesBloc bloc) =>
+          (bloc.state as EventInvitesHidden).outcome;
+
+      test('and a cancellation that left none sends nothing, naming no '
+          'role', () async {
+        var roles = const [EventRole.participant];
+        final (bloc, confirmed) = await sendWhile(() => roles);
+        // A sync cancels the event while the session check is out.
+        roles = const [];
+        confirmed.complete(true);
+        await _settle();
+
+        expect(server.writes, isEmpty);
+        expect(bloc.state.sending, isFalse);
+        expect(
+          outcomeOf(bloc),
+          const EventInviteOutcome(
+            write: EventInviteWrite.send,
+            result: InviteAnswerResult.refused,
+            name: 'Avery',
+          ),
+        );
+      });
+
+      test('and a narrowing that left another names the role lost', () async {
+        var roles = const [EventRole.participant, EventRole.guest];
+        final (bloc, confirmed) = await sendWhile(() => roles);
+        roles = const [EventRole.guest];
+        confirmed.complete(true);
+        await _settle();
+
+        expect(server.writes, isEmpty);
+        expect(
+          outcomeOf(bloc),
+          const EventInviteOutcome(
+            write: EventInviteWrite.send,
+            result: InviteAnswerResult.refused,
+            name: 'Avery',
+            lostRole: EventRole.participant,
+          ),
+        );
+      });
+
+      test('and one still offered goes', () async {
+        server.onSend = (_, _) async => mine('i_new');
+        final (_, confirmed) = await sendWhile(
+          () => const [EventRole.participant],
+        );
+        confirmed.complete(true);
+        await _settle();
+
+        expect(server.writes, ['send(e1, u_avery)']);
+      });
+
+      test('but not where the session is not confirmed', () async {
+        var asked = 0;
+        final (_, confirmed) = await sendWhile(() {
+          asked++;
+          return const [EventRole.participant];
+        });
+        confirmed.complete(false);
+        await _settle();
+
+        expect(asked, 0);
+        expect(server.writes, isEmpty);
+      });
+    });
   });
 
   group('writing', () {

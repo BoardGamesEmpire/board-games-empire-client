@@ -1474,7 +1474,9 @@ typedef _InvitesFor = ({String eventId, bool listable, String? viewer});
 /// The bloc is provided by value, so the tree under the host keeps one
 /// shape through a swap, and the page its tabs and its scroll. A swap waits
 /// while the old bloc has a write out, so a send's end, or a revoke's, is
-/// still heard, and Invite stays held while a send is out. A swap the
+/// still heard, and Invite stays held while a send is out. The open
+/// invites follow the detail meanwhile: one that no longer lists them takes
+/// the section away at once, with its rows' Revoke and Withdraw. A swap the
 /// detail brings on the same event then keeps the old bloc's last outcome,
 /// so the banner of the write, or of a refusal that led to the swap, stays
 /// up, and with it any focus on its Dismiss. A swap to another id, as a
@@ -1686,7 +1688,9 @@ class _EventInvitesHostState extends State<_EventInvitesHost>
 
   /// Sends [request], as the invite page answered it, where [offered], the
   /// roles the viewer may offer now, still holds its role. Otherwise says
-  /// that nothing was sent. Answers whether an invite went out.
+  /// that nothing was sent. The bloc asks the roles again once the session
+  /// is confirmed, which a sync can narrow while the check is out. Answers
+  /// whether the send was handed on.
   bool send(EventInviteRequest request, {required List<EventRole> offered}) {
     if (!mounted) return false;
     final bloc = _bloc;
@@ -1711,9 +1715,18 @@ class _EventInvitesHostState extends State<_EventInvitesHost>
           message: request.message,
         ),
         name: request.name,
+        offered: _offeredNow,
       ),
     );
     return true;
+  }
+
+  /// The roles the viewer may offer as the detail shows them now: none
+  /// where it shows no event, or the screen has gone.
+  List<EventRole> _offeredNow() {
+    if (!mounted) return const [];
+    final state = context.read<EventDetailBloc>().state;
+    return state is EventDetailReady ? state.inviteRoles : const [];
   }
 
   void revoke(String inviteId) {
@@ -3154,10 +3167,14 @@ class _ReadyPage extends StatelessWidget {
         ),
         // Directly under who's coming: who has been asked and hasn't
         // answered (#1119). Only for a viewer who may list them, which the
-        // bloc says by not being hidden.
+        // bloc says by not being hidden, and the detail still says: a bloc
+        // that lists stays in hand while a write of its is out, after a
+        // sync has taken the list away, and its rows' Revoke and Withdraw
+        // would then be refused.
         if (invites != null &&
             invitesState != null &&
-            invitesState is! EventInvitesHidden) ...[
+            invitesState is! EventInvitesHidden &&
+            state.listsInvites) ...[
           const BgeGap.lg(),
           EventInvitesSection(
             state: invitesState,
@@ -4195,14 +4212,15 @@ Future<void> _answerFor(
 
 /// Opens the invite page through [open] (#1119), with the roles the viewer
 /// may offer as the detail shows them now, and sends the invite it answers
-/// with. Answers whether an invite went out: not when the page answered
-/// nothing, or the send was dropped. See [EventDetailScreen].
+/// with. Answers whether the send was handed on: not when the page
+/// answered nothing, or the send was dropped. See [EventDetailScreen].
 ///
 /// The roles are asked again once the page has closed, and once any read
 /// running then has ended (`readEnded`), as the detail's writes are: a
 /// sync can have narrowed them meanwhile, turned members' invites off, or
 /// cancelled or archived the event, which leaves none, and the read can be
-/// bringing that. A role the viewer may no longer
+/// bringing that. They are asked once more as the send goes out, after its
+/// session check. A role the viewer may no longer
 /// offer is not sent: the banner says so, naming the role while another is
 /// left, or a screen reader would hear nothing happen (#655). Nothing else
 /// is checked here.

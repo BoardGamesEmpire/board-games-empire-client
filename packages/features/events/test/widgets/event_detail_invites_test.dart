@@ -897,7 +897,8 @@ void main() {
     });
 
     testWidgets('a send still out when a sync takes the list away is still '
-        'heard: Invite stays held, and its banner shows', (tester) async {
+        'heard: Invite stays held, and its banner shows, but the section '
+        'goes at once', (tester) async {
       final sent = Completer<PartyInvite>();
       server
         ..onSend = ((_, _) => sent.future)
@@ -913,6 +914,8 @@ void main() {
       cache.add(_viewed(role: EventRole.organizer));
       await animate(tester);
       expect(showing('Inviting…'), findsOneWidget);
+      // Its rows' Revoke would be refused now.
+      expect(section(), findsNothing);
 
       sent.complete(_answer('i-new'));
       await animate(tester);
@@ -942,6 +945,34 @@ void main() {
         inOutcome('Something went wrong on the server. Try again later.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('an event cancelled while the session check is out sends '
+        'nothing, and says so', (tester) async {
+      // Answers at once until the test holds it.
+      Completer<bool>? held;
+      server.onSend = (_, _) async => _answer('i-new');
+      await show(
+        tester,
+        _viewed(),
+        onInvite: (_, _) async => _cy(),
+        confirmSession: () => held?.future ?? Future.value(true),
+      );
+      final check = held = Completer<bool>();
+
+      await press(tester, invite());
+      expect(
+        find.descendant(of: invite(), matching: find.text('Inviting…')),
+        findsOneWidget,
+      );
+      // A sync brings the event's cancellation before the check answers.
+      cache.add(_in(EventStatus.cancelled, _viewed()));
+      await settle(tester);
+      check.complete(true);
+      await animate(tester);
+
+      expect(server.writes, isEmpty);
+      expect(inOutcome(_noLongerCopy), findsOneWidget);
     });
 
     testWidgets('Dismiss clears the banner', (tester) async {
