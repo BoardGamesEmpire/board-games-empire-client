@@ -354,6 +354,27 @@ void main() {
       );
     });
   });
+
+  // #254: a departed user's cache throws on use, as every user-scope
+  // repository does once its scope pops.
+  test('read, write and recordCheck throw after dispose', () async {
+    final cache = cacheFor('user-a');
+    await cache.write(_url, _bytes(10));
+
+    await cache.onDispose();
+    // Late enough that a read would move last_used_at.
+    now = _t0.add(const Duration(days: 2));
+
+    await expectLater(cache.read(_url), throwsStateError);
+    await expectLater(cache.write(_url, _bytes(20, 2)), throwsStateError);
+    await expectLater(cache.recordCheck(_url, etag: '"v2"'), throwsStateError);
+    // None of them touched the row.
+    final stored = await row(_url);
+    expect(stored.bytes, _bytes(10));
+    expect(stored.etag, isNull);
+    expect(stored.checkedAt, _t0);
+    expect(stored.lastUsedAt, _t0);
+  });
 }
 
 /// Records `EXPLAIN QUERY PLAN` of every select and delete that reaches the

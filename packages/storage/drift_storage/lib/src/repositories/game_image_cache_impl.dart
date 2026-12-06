@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift_storage/src/databases/game_image_database.dart';
+import 'package:drift_storage/src/repositories/watch_disposal.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:interfaces/repositories.dart';
 
@@ -16,7 +17,11 @@ import 'package:interfaces/repositories.dart';
 ///   opens the database.
 /// - **`last_used_at` moves at most once per [lastUsedResolution]**, so
 ///   drawing a cover rarely writes.
-class GameImageCacheImpl implements GameImageCache {
+///
+/// It vends no streams, but takes [WatchDisposal] so the user-session scope
+/// closes it with the rest (#254): after `onDispose()` its methods throw
+/// [StateError], so a departed user's instance can't read or write.
+class GameImageCacheImpl with WatchDisposal implements GameImageCache {
   GameImageCacheImpl(
     this._db, {
     required this._userId,
@@ -39,6 +44,9 @@ class GameImageCacheImpl implements GameImageCache {
   /// How far a read lets `last_used_at` fall behind before it moves it.
   static const lastUsedResolution = Duration(days: 1);
 
+  @override
+  String get disposedRepositoryName => 'GameImageCache';
+
   DateTime _utcNow() => _now().toUtc();
 
   Expression<bool> _readable($GameImagesTable t) => existsQuery(
@@ -48,6 +56,7 @@ class GameImageCacheImpl implements GameImageCache {
 
   @override
   Future<StoredGameImage?> read(String url) async {
+    checkNotDisposed();
     final row = await (_db.select(
       _db.gameImages,
     )..where((t) => t.url.equals(url) & _readable(t))).getSingleOrNull();
@@ -78,6 +87,7 @@ class GameImageCacheImpl implements GameImageCache {
     String? lastModified,
     Duration? maxAge,
   }) async {
+    checkNotDisposed();
     if (bytes.length > GameImageCache.maxStoredBytes) {
       throw ArgumentError.value(
         bytes.length,
@@ -127,6 +137,7 @@ class GameImageCacheImpl implements GameImageCache {
     String? lastModified,
     Duration? maxAge,
   }) async {
+    checkNotDisposed();
     await (_db.update(
       _db.gameImages,
     )..where((t) => t.url.equals(url) & _readable(t))).write(

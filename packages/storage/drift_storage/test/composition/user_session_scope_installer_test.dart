@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:bge_test_support/domain.dart';
 import 'package:di/di.dart';
+import 'package:drift/native.dart';
 import 'package:drift_storage/drift_storage.dart';
 import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
@@ -204,6 +206,23 @@ class _RecordingContainer implements DependencyContainer {
   Future<void> dispose() => _inner.dispose();
 }
 
+/// The #254 contract for everything an installer registered: exactly
+/// [types], each instance a [Disposable] registered once with no `dispose:`
+/// callback, and nothing registered lazily or as a factory.
+void _expectDistinctDisposablesWithoutCallbacks(
+  _RecordingContainer container,
+  Set<Type> types,
+) {
+  expect(container.registered.keys.toSet(), types);
+  expect(container.registered.values, everyElement(isA<Disposable>()));
+  expect(container.withCallback, isEmpty);
+  expect(
+    container.registered.values.toSet(),
+    hasLength(container.registered.length),
+  );
+  expect(container.unrecorded, isEmpty);
+}
+
 void main() {
   const installer = UserSessionScopeInstaller();
 
@@ -225,7 +244,7 @@ void main() {
 
     await installer.install(container, _server(), _kUserId);
 
-    expect(container.registered.keys.toSet(), {
+    _expectDistinctDisposablesWithoutCallbacks(container, {
       SyncQueueRepository,
       HouseholdRepository,
       GameCollectionRepository,
@@ -235,13 +254,35 @@ void main() {
       HouseholdGamePoolRepository,
       CollectionSharingRepository,
     });
-    expect(container.registered.values, everyElement(isA<Disposable>()));
-    expect(container.withCallback, isEmpty);
-    expect(
-      container.registered.values.toSet(),
-      hasLength(container.registered.length),
+  });
+
+  // #449: the conditional registration joins the set when the server scope
+  // has a game image database, and holds to the same contract.
+  test('with a GameImageDatabase in the server scope, GameImageCache joins '
+      'them as a distinct Disposable with no callback', () async {
+    final container = _RecordingContainer(
+      _scopeContainer(
+        _FakeAuthRepository(AuthStateAuthenticated(session: _session())),
+      )..registerSingleton<GameImageDatabase>(
+        GameImageDatabase(NativeDatabase.memory()),
+        dispose: (d) => d.close(),
+      ),
     );
-    expect(container.unrecorded, isEmpty);
+    addTearDown(container.dispose);
+
+    await installer.install(container, _server(), _kUserId);
+
+    _expectDistinctDisposablesWithoutCallbacks(container, {
+      SyncQueueRepository,
+      HouseholdRepository,
+      GameCollectionRepository,
+      GameRepository,
+      EventRepository,
+      ListLayoutRepository,
+      HouseholdGamePoolRepository,
+      CollectionSharingRepository,
+      GameImageCache,
+    });
   });
 
   test('install never reads the auth state itself — resolution stays lazy '
@@ -703,6 +744,45 @@ void main() {
     expect(await eventsB.getEvent('e-1'), isNull);
     expect(await eventsB.getCurrentUserAttendance('e-1'), isNull);
     expect(await eventsB.watchAttendingEvents().first, isEmpty);
+  });
+
+  // ── GameImageCache (#449) ────────────────────────────────────────────
+
+  test('registers GameImageCache when the server scope has a '
+      'GameImageDatabase', () async {
+    final images = GameImageDatabase(NativeDatabase.memory());
+    final serverScope = _scopeContainer(
+      _FakeAuthRepository(AuthStateAuthenticated(session: _session())),
+    )..registerSingleton<GameImageDatabase>(images, dispose: (d) => d.close());
+    addTearDown(serverScope.dispose);
+    // The user-session scope as production opens it: a child whose lookups
+    // fall through to the server scope.
+    final host = UserScopeHost(parent: () => serverScope);
+    addTearDown(host.close);
+
+    await host.open((view) => installer.install(view, _server(), _kUserId));
+
+    final cache = host.maybeGet<GameImageCache>();
+    expect(cache, isA<GameImageCacheImpl>());
+    // Read for the install user only.
+    const url = 'https://img.example/a.png';
+    await cache!.write(url, Uint8List.fromList([1, 2, 3]));
+    expect(await cache.read(url), isNotNull);
+    expect(
+      await GameImageCacheImpl(images, userId: 'user-someone-else').read(url),
+      isNull,
+    );
+  });
+
+  test('registers none without one (the web shape)', () async {
+    final container = _scopeContainer(
+      _FakeAuthRepository(AuthStateAuthenticated(session: _session())),
+    );
+    addTearDown(container.dispose);
+
+    await installer.install(container, _server(), _kUserId);
+
+    expect(container.isRegistered<GameImageCache>(), isFalse);
   });
 
   // ── HouseholdGamePoolRepository (#492) ───────────────────────────────
