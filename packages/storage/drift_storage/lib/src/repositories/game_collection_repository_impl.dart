@@ -8,6 +8,7 @@ import 'package:drift_storage/src/repositories/collection_replay.dart';
 import 'package:drift_storage/src/repositories/excluded_games_dao.dart';
 import 'package:drift_storage/src/repositories/expansion_links_codec.dart';
 import 'package:drift_storage/src/repositories/game_cache_access.dart';
+import 'package:drift_storage/src/repositories/queued_discard.dart';
 import 'package:drift_storage/src/repositories/watch_disposal.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:interfaces/repositories.dart';
@@ -1220,26 +1221,22 @@ class GameCollectionRepositoryImpl
   Future<bool> discardQueuedOp(String syncQueueId) async {
     checkNotDisposed();
     return _db.transaction(() async {
-      final entry = await _syncQueue.getEntry(syncQueueId);
-      if (entry == null) return false;
-
-      final SyncOperation op;
-      try {
-        op = entry.operation;
-      } on Object {
+      final read = await readQueuedDiscard(
+        _syncQueue,
+        syncQueueId,
+        owns: (op) => op.collectionEntryId != null && op.changesEntry,
+        refusal:
+            'names an op that changes no collection entry: a household, '
+            'event, collection sharing or excluded game op. Their own '
+            'repositories discard those',
+      );
+      if (read == null) return false;
+      final (:entry, operation: op) = read;
+      if (op == null) {
         // Nothing it did can be read back, so there is nothing to undo.
         return _syncQueue.discardStuck(entry.id);
       }
-      final target = op.collectionEntryId;
-      if (target == null || !op.changesEntry) {
-        throw ArgumentError.value(
-          syncQueueId,
-          'syncQueueId',
-          'names an op that changes no collection entry: a household, event, '
-              'collection sharing or excluded game op. Their own repositories '
-              'discard those',
-        );
-      }
+      final target = op.collectionEntryId!;
 
       final row = await _anyRow(target);
       // Placed against the op delivered last, as a rebuild places them
