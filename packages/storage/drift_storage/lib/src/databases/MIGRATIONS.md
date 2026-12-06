@@ -1,9 +1,11 @@
 # Drift schema migrations
 
-How `drift_storage` versions and migrates its two databases — `ServerDatabase`
-(one file per connected server) and `MetaDatabase` (one file per device). We
-use drift's first-party tooling; we do **not** hand-write SQL snapshots or a
-bespoke migration registry.
+How `drift_storage` versions its three databases. Two are migrated:
+`ServerDatabase` (one file per connected server) and `MetaDatabase` (one file
+per device). We use drift's first-party tooling for them; we do **not**
+hand-write SQL snapshots or a bespoke migration registry. The third,
+`GameImageDatabase` (one game image cache file per server), is wiped rather
+than migrated (see below).
 
 ## Current state
 
@@ -222,6 +224,32 @@ Committed, generated artefacts (never hand-edited):
 
 CI fails if the latest snapshot of either database drifts from the live
 schema.
+
+## `GameImageDatabase`: no migration history, by design
+
+`GameImageDatabase` (#449), one game image cache file per server, is a cache:
+the operating system may delete it, a file that won't open is replaced, and
+nothing in it is worth carrying across a schema change. So it keeps no schema
+history. It is not in `build.yaml`'s `databases:`, has no snapshots under
+`drift_schemas/`, no `.steps.dart` and no `test/drift/` scaffold, and does not
+use `bgeMigrationStrategy()`:
+
+- **`onCreate`** runs `PRAGMA auto_vacuum = INCREMENTAL` before `createAll`.
+  The setting only takes on a file with no tables yet; eviction then gives
+  freed pages back with `PRAGMA incremental_vacuum`.
+- **`onUpgrade`**, which drift also calls on a downgrade, drops every table
+  on disk and creates the current schema, in one transaction. A downgrade is
+  wiped, not refused: there is no `SchemaDowngradeError` to handle. The file
+  keeps its `auto_vacuum` mode, since that lives in the header. Unlike
+  `bgeMigrationStrategy()`, the transaction does not also write
+  `user_version`; drift writes it after `onUpgrade` returns. That is on
+  purpose: a crash between the two leaves the old version, and the next open
+  wipes again, which is harmless. Don't move this database to
+  `bgeMigrationStrategy()` to "fix" it.
+- **`beforeOpen`** applies the standard PRAGMAs, as the other databases do.
+
+A schema change bumps `schemaVersion` and nothing else; every device's cache
+starts empty at the new version.
 
 ## Adding a schema change
 

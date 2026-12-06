@@ -1,7 +1,7 @@
 /// The platform-neutral half of `drift_storage` (#287, #63).
 ///
 /// Everything exported here is executor-agnostic pure drift and compiles for
-/// web: the two databases take their `QueryExecutor` from the caller, and the
+/// web: the databases take their `QueryExecutor` from the caller, and the
 /// repositories only ever talk to a database handed to them. A web build
 /// pairs these with `web_storage`'s wasm executor (#288); a native build
 /// pairs them with `drift_storage_native.dart`, which carries the `dart:io`
@@ -15,12 +15,14 @@ library;
 
 export 'src/composition/user_session_scope_installer.dart';
 
+export 'src/databases/game_image_database.dart';
 export 'src/databases/meta_database.dart';
 export 'src/databases/server_database.dart';
 
 export 'src/repositories/device_preferences_repository_impl.dart';
 export 'src/repositories/event_repository_impl.dart';
 export 'src/repositories/game_collection_repository_impl.dart';
+export 'src/repositories/game_image_cache_impl.dart';
 export 'src/repositories/game_repository_impl.dart';
 export 'src/repositories/household_game_pool_repository_impl.dart'
     show HouseholdGamePoolRepositoryImpl;
