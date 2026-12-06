@@ -1130,6 +1130,18 @@ final class _EventFailures extends RemoteFailureFamily<EventRemoteException> {
         ),
       };
     }
+    if (status == 402 && route == _Route.create) {
+      // The day's event invites are spent: the create sends one for each
+      // invitee, and the server refuses the whole create past the cap. Its
+      // `code` is `QUOTA_EXCEEDED`, and a retry won't change the answer
+      // until the day turns, so the sender parks it (#1119).
+      return EventCreateRefusedException(
+        message,
+        cause: cause,
+        statusCode: status,
+        apiMessage: apiErrorField(body, 'message'),
+      );
+    }
     if (status == 404) {
       return switch (route) {
         _Route.row ||

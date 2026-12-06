@@ -3509,6 +3509,10 @@
   "@eventCreateRefused": {
     "description": "Error above the Create event button, under the heading Couldn't create the event, when the server refused to create the event without saying why. The likely reason is someone invited whose settings refuse invites from the person. Gives only the reason: the heading says the event wasn't created. The form stays filled in."
   },
+  "eventCreateRefusedInviteLimit": "You've reached today's limit on event invites. Remove some people, or try again tomorrow.",
+  "@eventCreateRefusedInviteLimit": {
+    "description": "Error above the Create event button, under the heading Couldn't create the event, when the server refused to create the event because the person has used up the invites they may send to events today. Every person invited takes one, so taking some off can bring the create under the limit, and the limit resets each day. Gives only the reason: the heading says the event wasn't created. The form stays filled in."
+  },
   "eventCreateRefusedInvitee": "{name} can't be invited. Take them off and try again.",
   "@eventCreateRefusedInvitee": {
     "description": "Error above the Create event button, under the heading Couldn't create the event, when the server refused to create the event because of one person invited: it has no account for them. The form stays filled in, and that person can be taken off the list.",
@@ -3590,6 +3594,10 @@
   "eventCreateInviteesTitle": "Who's invited",
   "@eventCreateInviteesTitle": {
     "description": "Heading of the section of the new-event form where the person picks people to invite to the event, by searching for them."
+  },
+  "eventCreateInviteesHint": "Each person gets an invite to accept.",
+  "@eventCreateInviteesHint": {
+    "description": "Explains the Who's invited section of the new-event form, under its heading: the people picked aren't added to the event, each is sent an invite and joins once they accept. Each invite also counts toward the person's limit of event invites for the day."
   },
   "eventCreateInviteesCount": "{count, plural, =0{No one yet} one{1 person} other{{count} people}}",
   "@eventCreateInviteesCount": {

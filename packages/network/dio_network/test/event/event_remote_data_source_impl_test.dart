@@ -2099,6 +2099,38 @@ void main() {
       );
     });
 
+    // The invite quota: an event create sends an invite for each invitee,
+    // and the server refuses the whole create past the day's cap (#1119).
+    test(
+      'a 402 on create is EventCreateRefusedException with status 402',
+      () async {
+        final remote = answering(
+          jsonEncode({
+            'statusCode': 402,
+            'error': 'Payment Required',
+            'message': 'You have reached the daily limit on event invites.',
+            'code': 'QUOTA_EXCEEDED',
+            'resource': 'event_invite_daily_count',
+            'scope': 'User',
+          }),
+          status: 402,
+        );
+
+        await expectLater(
+          create(remote),
+          throwsA(
+            isA<EventCreateRefusedException>()
+                .having((e) => e.statusCode, 'statusCode', 402)
+                .having(
+                  (e) => e.apiMessage,
+                  'apiMessage',
+                  'You have reached the daily limit on event invites.',
+                ),
+          ),
+        );
+      },
+    );
+
     test('a 403 without the envelope is transient', () async {
       final remote = answering(
         '<html>Blocked by corporate proxy</html>',

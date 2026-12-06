@@ -213,10 +213,16 @@ class CreateEventBloc extends Bloc<CreateEventEvent, CreateEventState> {
             when created.operation.draft.householdId != null) {
           _refresh();
         }
+        final overInviteLimit =
+            error is EventCreateRefusedException && error.statusCode == 402;
         emit(
           CreateEventRefused(
-            // The draft as the op carries it: what the server judged.
-            inviteeId: _refusedInvitee(error, created.operation.draft),
+            // The draft as the op carries it: what the server judged. A 402
+            // names no one, whatever its text says.
+            inviteeId: overInviteLimit
+                ? null
+                : _refusedInvitee(error, created.operation.draft),
+            overInviteLimit: overInviteLimit,
           ),
         );
       case SyncNotClaimed() || SyncFailed():

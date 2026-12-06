@@ -217,11 +217,12 @@ class _CreateEventFormState extends State<CreateEventForm> {
   /// gives only why, since one that named the create as well would say it
   /// twice.
   BgeFormFailure? _failure(EventsLocalizations l10n) => switch (widget.state) {
-    CreateEventRefused(:final inviteeId) => BgeFormFailure(
-      key: CreateEventScreen.refusedKey,
-      title: l10n.eventCreateFailedTitle,
-      message: _refusal(l10n, inviteeId),
-    ),
+    CreateEventRefused(:final inviteeId, :final overInviteLimit) =>
+      BgeFormFailure(
+        key: CreateEventScreen.refusedKey,
+        title: l10n.eventCreateFailedTitle,
+        message: _refusal(l10n, inviteeId, overInviteLimit: overInviteLimit),
+      ),
     CreateEventFailure() => BgeFormFailure(
       key: CreateEventScreen.errorKey,
       title: l10n.eventCreateFailedTitle,
@@ -232,14 +233,22 @@ class _CreateEventFormState extends State<CreateEventForm> {
     CreateEventSuccess() => null,
   };
 
-  /// What a refusal of the create [_sent] says: the invitee it names, when
-  /// it names one, by the name the form shows them by; else who's invited,
+  /// What a refusal of the create [_sent] says: the day's cap on event
+  /// invites, when that is what was spent ([overInviteLimit], #1119); else
+  /// the invitee it names, when it names one, by the name the form shows
+  /// them by; else who's invited,
   /// the likeliest cause, when the create invited anyone; else the
   /// household, when it was in one; else no cause, since it had neither.
   ///
   /// The invitees the form holds are the ones sent: the form takes no edit
   /// while a create is on its way, and an edit takes the refusal down.
-  String _refusal(EventsLocalizations l10n, String? inviteeId) {
+  String _refusal(
+    EventsLocalizations l10n,
+    String? inviteeId, {
+    required bool overInviteLimit,
+  }) {
+    if (overInviteLimit) return l10n.eventCreateRefusedInviteLimit;
+
     final invitees = _invitees.value ?? const <UserSummary>[];
     final named = invitees.where((user) => user.id == inviteeId).firstOrNull;
     if (named != null) return l10n.eventCreateRefusedInvitee(named.label);
