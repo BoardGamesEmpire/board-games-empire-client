@@ -113,9 +113,14 @@ class SyncRecovery {
     try {
       op = entry.operation;
     } on Object {
-      // An event create a newer build queued still names its local event,
-      // and the events repository deletes the two together.
-      if (CreateEventOperation.localIdOf(entry.payload) != null) {
+      // A household or event create a newer build queued still names its
+      // local household or event, and that repository deletes the two
+      // together.
+      if (CreateHouseholdOperation.localIdOf(entry.payload) != null) {
+        if (await _households.discardQueuedOp(entryId)) {
+          _refresh(_refreshHouseholds, 'households');
+        }
+      } else if (CreateEventOperation.localIdOf(entry.payload) != null) {
         if (await _events.discardQueuedOp(entryId)) {
           _refresh(_refreshEvents, 'events');
         }

@@ -716,15 +716,19 @@ class HouseholdRepositoryImpl
       );
       if (read == null) return false;
       final (:entry, operation: op) = read;
-      if (op is! CreateHouseholdOperation) {
-        // Nothing it did can be read back, so there is nothing to undo.
-        return _syncQueue.discardStuck(entry.id);
-      }
+      // A create a newer build queued, with a field this one can't read,
+      // still names its local household, which nothing else would remove:
+      // no read, purge or reconcile touches a local-only household. Anything
+      // else that won't decode left nothing here to undo.
+      final localId = switch (op) {
+        CreateHouseholdOperation(:final localId) => localId,
+        _ => CreateHouseholdOperation.localIdOf(entry.payload),
+      };
       // Checked in the statement that deletes it: a create another tab
       // retried since may be on its way to the server.
       if (!await _syncQueue.discardStuck(entry.id)) return false;
 
-      final localId = op.localId;
+      if (localId == null) return true;
       final localOnly = _db.selectOnly(_db.householdsTable)
         ..addColumns([_db.householdsTable.id])
         ..where(
