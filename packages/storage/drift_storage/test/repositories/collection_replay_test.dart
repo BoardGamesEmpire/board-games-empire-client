@@ -30,6 +30,11 @@ GameCollection _entry({
 CollectionCopy _copy(String id) =>
     CollectionCopy(id: id, createdAt: DateTime.utc(2026));
 
+/// A copy as the owner's read lists it: under the server's id, with the key of
+/// the add that made it.
+CollectionCopy _keyed(String id, String key) =>
+    _copy(id).copyWith(clientRequestId: key);
+
 /// A live entry as the server sends it, owning [copyIds].
 CollectionEntrySnapshot _owning(
   List<String> copyIds, {
@@ -463,5 +468,97 @@ void main() {
     expect(replayed.entry.deletedAt, _kNow);
     expect(replayed.entry.quantity, 0);
     expect(_owned(replayed), isEmpty);
+  });
+
+  group('a copy the server made for a queued add, its answer lost (#548)', () {
+    test("a copy add the value already holds, under the server's id with the "
+        "add's key, is not counted twice", () {
+      final value = CollectionEntrySnapshot(
+        entry: _entry(quantity: 2),
+        copies: [_copy('s1'), _keyed('s9', 'k1')],
+      );
+
+      expect(_replay(value, [_addCopy('k1')]), value);
+    });
+
+    test('a copy add whose key no copy carries is added', () {
+      final replayed = _replay(
+        CollectionEntrySnapshot(
+          entry: _entry(quantity: 2),
+          copies: [_copy('s1'), _keyed('s9', 'k0')],
+        ),
+        [_addCopy('k1')],
+      );
+
+      expect(replayed.entry.quantity, 3);
+      expect(_owned(replayed), {'s1', 's9', 'k1'});
+    });
+
+    test("a removed server copy with the add's key does not count as held: "
+        'the add counts once too often until it is acknowledged', () {
+      // The server lists owned copies only, so one removed or taken back
+      // since can't be told from an add it never saw.
+      final replayed = _replay(
+        CollectionEntrySnapshot(
+          entry: _entry(),
+          copies: [
+            _copy('s1'),
+            _keyed('s9', 'k1').copyWith(removedAt: DateTime.utc(2026, 4)),
+          ],
+        ),
+        [_addCopy('k1')],
+      );
+
+      expect(replayed.entry.quantity, 2);
+      expect(_owned(replayed), {'s1', 'k1'});
+    });
+
+    test("an acknowledgement's replay over an answer holding that copy "
+        'counts it once', () {
+      // The answer to an acknowledged update lists the copy a later add made
+      // on an attempt whose answer was lost.
+      final answer = CollectionEntrySnapshot(
+        entry: _entry(quantity: 2, rating: 7),
+        copies: [_copy('s1'), _keyed('s9', 'k1')],
+      );
+
+      final replayed = _replay(answer, [
+        _addCopy('k1'),
+        _addCopy('k2'),
+        _update(rating: 9),
+      ]);
+
+      expect(replayed.entry.quantity, 3);
+      expect(replayed.entry.rating, 9);
+      expect(replayed.copies.map((copy) => copy.id), ['s1', 's9', 'k2']);
+      expect(replayed.copies[1], _keyed('s9', 'k1'));
+    });
+
+    test('an entry add whose revive the server made counts that copy once: '
+        'over the live entry it makes none', () {
+      final value = CollectionEntrySnapshot(
+        entry: _entry(),
+        copies: [_keyed('s9', 'k1')],
+      );
+
+      final replayed = _replay(value, [_addEntry(copyId: 'k1', rating: 8)]);
+
+      expect(replayed, value.copyWith(entry: value.entry.copyWith(rating: 8)));
+    });
+
+    test("a copy removal naming the add's key marks nothing until the add "
+        'is acknowledged', () {
+      // The removal names the copy by the id it had here, the key. The add's
+      // acknowledgement moves it to the server's id; until then the copy the
+      // server made counts, once too often, as a removed one does above.
+      final value = CollectionEntrySnapshot(
+        entry: _entry(quantity: 2),
+        copies: [_copy('s1'), _keyed('s9', 'k1')],
+      );
+
+      final replayed = _replay(value, [_addCopy('k1'), _removeCopy('k1')]);
+
+      expect(replayed, value);
+    });
   });
 }

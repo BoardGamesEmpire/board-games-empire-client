@@ -17,17 +17,27 @@ import 'package:models/domain.dart';
 ///   id the op holds for it, in place of any copy the removed entry held, and
 ///   sets the rating and comment it carries. Over a live entry it sets those
 ///   two alone: the server makes no copy for an entry add of a game the user
-///   owns. One that says it found the entry there (`raised`, queued by an
-///   earlier version) never revives.
+///   owns. So a revive the server made already, its answer lost, is counted
+///   once: the entry is live, and lists that copy. One that says it found the
+///   entry there (`raised`, queued by an earlier version) never revives.
 /// - **An update** sets the fields it carries, then clears the ones it names.
 /// - **An entry removal** tombstones the entry at [now], and leaves its
 ///   copies and its quantity as they are, as the local write does: a removed
 ///   entry hides its copies, and a copy is marked only by a removal of its
 ///   own.
-/// - **A copy add** puts its copy in the entry under the op's key, unless one
-///   is there under it already. Over a removed entry it revives the entry with
-///   that copy alone, as the server acquires a removed entry again when a
-///   copy is added to it.
+/// - **A copy add** puts its copy in the entry under the op's key, unless the
+///   entry holds it already: a copy under that key, or one that carries it as
+///   its `clientRequestId` (#548). That is a copy the server made for the add
+///   on an attempt whose answer was lost, listed under the server's id, and it
+///   is not counted again. Over a removed entry it revives the entry with that
+///   copy alone, as the server acquires a removed entry again when a copy is
+///   added to it.
+///
+///   Until the add is acknowledged, the copy the server made for it can count
+///   once too often. One removed or taken back on the server since is not
+///   listed, so it holds nothing, and the add counts it again. And a removal
+///   queued after the add names its copy by the key, so it marks nothing: the
+///   acknowledgement moves it to the server's id.
 /// - **A copy removal** marks its copy as being removed at [now]. When that
 ///   leaves the entry no owned copy it tombstones the entry too, with a
 ///   quantity of 0. That is decided by what the entry holds here, not by what
@@ -72,6 +82,12 @@ CollectionEntrySnapshot replayCollectionOps(
   int listed() => copies.values.where((copy) => copy.isOwned).length;
   // Copies the entry counts with no row here to show for them.
   var unlisted = entry.isDeleted ? 0 : math.max(0, entry.quantity - listed());
+
+  /// Whether the entry holds the copy of the add keyed [key]: one under the
+  /// key, or one the server made for it, which carries the key.
+  bool holds(String key) =>
+      copies.containsKey(key) ||
+      copies.values.any((copy) => copy.clientRequestId == key);
 
   /// Brings a removed entry back holding [copy] alone, as one the server has
   /// yet to see.
@@ -131,8 +147,8 @@ CollectionEntrySnapshot replayCollectionOps(
         );
         if (entry.isDeleted) {
           revive(copy);
-        } else {
-          copies.putIfAbsent(clientRequestId, () => copy);
+        } else if (!holds(clientRequestId)) {
+          copies[clientRequestId] = copy;
         }
       case RemoveCopyOperation(:final copyId):
         final copy = copies[copyId];
