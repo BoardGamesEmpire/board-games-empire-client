@@ -1813,8 +1813,8 @@ class _BgeAppState extends State<BgeApp> {
       : null;
 
   /// The per-server party invite client (#511), which reads and answers the
-  /// invites sent to the user, of every kind, or null where this
-  /// composition has none.
+  /// invites sent to the user, and reads and withdraws those they sent, of
+  /// every kind, or null where this composition has none.
   PartyInviteRemoteDataSource? _partyInviteClient(
     DependencyContainer container,
   ) => container.isRegistered<PartyInviteRemoteDataSource>()
@@ -2066,9 +2066,10 @@ class _BgeAppState extends State<BgeApp> {
     );
   }
 
-  /// The #487 sent invites: the same container lookups as
-  /// [_buildInviteInboxRoute], and null under the same conditions, so the
-  /// two routes are available together. The screen never reads the
+  /// The #487 sent invites, of every kind (#511): the same container
+  /// lookups as [_buildInviteInboxRoute], the party invite client and the
+  /// [HouseholdRepository], and null under the same conditions, so the two
+  /// routes are available together. The screen never reads the
   /// [HouseholdRepository]; it is asked for as the inbox's gate is, because
   /// the user tier registers it, so the route opens only in a live session.
   Widget? _buildSentInvitesRoute(
@@ -2079,7 +2080,7 @@ class _BgeAppState extends State<BgeApp> {
     if (active == null) return null;
 
     final container = active.container;
-    final invites = _inviteClient(container);
+    final invites = _partyInviteClient(container);
     if (invites == null || !container.isRegistered<HouseholdRepository>()) {
       return null;
     }

@@ -6,38 +6,59 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household/household.dart';
-import 'package:household/l10n/household_localizations.dart';
 import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-import '../support/fake_household_invite_remote.dart';
-import '../support/focus_walk.dart';
-import '../support/invite_filter_menu_support.dart';
+import '../support/fake_party_invite_remote.dart';
 
-HouseholdInvite _sent(
+/// A household invite the viewer, `u_me`, sent.
+PartyInvite _sent(
   String id, {
   HouseholdInviteStatus status = HouseholdInviteStatus.pending,
   String? inviteeEmail,
-  String householdName = 'Sunday Crew',
-}) => invite(
+  String? householdName = 'Sunday Crew',
+  HouseholdRole role = HouseholdRole.householdMember,
+  String? message,
+}) => partyInvite(
   id,
   status: status,
   inviterId: 'u_me',
+  inviteeName: 'Invitee $id',
   inviteeEmail: inviteeEmail,
-  householdId: 'hh_9',
-  householdName: householdName,
+  message: message,
+  context: HouseholdInviteContext(
+    householdId: 'hh_9',
+    householdName: householdName,
+    role: role,
+  ),
+);
+
+/// An event invite the viewer, `u_me`, sent.
+PartyInvite _sentToEvent(
+  String id, {
+  HouseholdInviteStatus status = HouseholdInviteStatus.pending,
+  String? eventTitle = 'Game night',
+}) => partyInvite(
+  id,
+  status: status,
+  inviterId: 'u_me',
+  inviteeName: 'Invitee $id',
+  context: EventInviteContext(
+    eventId: 'e1',
+    eventTitle: eventTitle,
+    role: EventRole.participant,
+  ),
 );
 
 const _onlineOnlyCopy = "Available when you're online";
 
 void main() {
-  late FakeHouseholdInviteRemote remote;
+  late FakePartyInviteRemote remote;
 
-  setUp(() => remote = FakeHouseholdInviteRemote());
+  setUp(() => remote = FakePartyInviteRemote());
 
   /// [textScaler], when given, overrides the scale the view gives the app.
   Widget harness({
@@ -47,11 +68,8 @@ void main() {
     SentInviteFilter initialFilter = SentInviteFilter.openAndExpired,
   }) => MaterialApp(
     theme: theme ?? BgeTheme.light(),
-    localizationsDelegates: const [
-      ...HouseholdLocalizations.localizationsDelegates,
-      InvitesLocalizations.delegate,
-    ],
-    supportedLocales: HouseholdLocalizations.supportedLocales,
+    localizationsDelegates: InvitesLocalizations.localizationsDelegates,
+    supportedLocales: InvitesLocalizations.supportedLocales,
     builder: (context, child) {
       final app = textScaler == null
           ? child!
@@ -75,7 +93,7 @@ void main() {
   );
 
   /// Answers every read with [rows], whatever the filter.
-  void listing(List<HouseholdInvite> rows) =>
+  void listing(List<PartyInvite> rows) =>
       remote.onFetchSent = (_, _, _) async => pageOf(rows);
 
   /// [matching] within the row for the invite [id].
@@ -112,7 +130,7 @@ void main() {
     /// Three pending invites, with the withdraw answering [answer].
     Future<void> load(
       WidgetTester tester,
-      Future<HouseholdInvite> Function(String id) answer, {
+      Future<PartyInvite> Function(String id) answer, {
       SentInviteFilter filter = SentInviteFilter.openAndExpired,
     }) async {
       listing([
@@ -123,7 +141,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<HouseholdInvite> withdrawn(String id) async =>
+    Future<PartyInvite> withdrawn(String id) async =>
         _sent(id, status: HouseholdInviteStatus.withdrawn);
 
     for (final backwards in const [false, true]) {
@@ -132,21 +150,21 @@ void main() {
         tester,
       ) async {
         await load(tester, withdrawn);
-        await walkTo(tester, withdraw(backwards ? 'i_3' : 'i_1'));
-        await walkTo(tester, withdraw('i_2'), backwards: backwards);
-        await pressKey(tester, LogicalKeyboardKey.enter);
-        await pumpHandOff(tester);
-        expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
+        await tabToButton(tester, withdraw(backwards ? 'i_3' : 'i_1'));
+        await tabToButton(tester, withdraw('i_2'), backwards: backwards);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+        await pumpFocusHandOff(tester);
+        expect(focusNodeOfButton(tester, dismiss).hasPrimaryFocus, isTrue);
 
-        await pressKey(tester, LogicalKeyboardKey.enter);
-        await pumpHandOff(tester);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+        await pumpFocusHandOff(tester);
         expect(dismiss, findsNothing);
         expect(
           FocusManager.instance.primaryFocus?.debugLabel,
           'SentInvitesScreen.heading',
         );
 
-        await pressKey(tester, LogicalKeyboardKey.enter);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(
           remote.calls.where((call) => !call.startsWith('fetch')),
@@ -157,36 +175,42 @@ void main() {
 
     testWidgets('a refused Withdraw has its focus back', (tester) async {
       await load(tester, (_) async => throw refused(429));
-      await walkTo(tester, withdraw('i_2'));
-      await pressKey(tester, LogicalKeyboardKey.enter);
-      await pumpHandOff(tester);
+      await tabToButton(tester, withdraw('i_2'));
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+      await pumpFocusHandOff(tester);
 
       expect(dismiss, findsOneWidget);
-      expect(focusNodeOf(tester, withdraw('i_2')).hasPrimaryFocus, isTrue);
+      expect(
+        focusNodeOfButton(tester, withdraw('i_2')).hasPrimaryFocus,
+        isTrue,
+      );
     });
 
     testWidgets('a user who has gone on stays where they are', (tester) async {
-      final answer = Completer<HouseholdInvite>();
+      final answer = Completer<PartyInvite>();
       await load(tester, (_) => answer.future);
-      await walkTo(tester, withdraw('i_2'));
-      await pressKey(tester, LogicalKeyboardKey.enter);
-      await walkTo(tester, withdraw('i_3'));
+      await tabToButton(tester, withdraw('i_2'));
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+      await tabToButton(tester, withdraw('i_3'));
       answer.complete(await withdrawn('i_2'));
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
 
       expect(dismiss, findsOneWidget);
-      expect(focusNodeOf(tester, withdraw('i_3')).hasPrimaryFocus, isTrue);
+      expect(
+        focusNodeOfButton(tester, withdraw('i_3')).hasPrimaryFocus,
+        isTrue,
+      );
     });
 
     testWidgets('a touch on the Dismiss with focus on no control focuses '
         'nothing', (tester) async {
       await load(tester, withdrawn);
       await tester.tap(withdraw('i_2'));
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
       final before = FocusManager.instance.primaryFocus;
       expect(before, isA<FocusScopeNode>(), reason: 'precondition');
       await tester.tap(dismiss);
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
 
       expect(FocusManager.instance.primaryFocus, same(before));
     });
@@ -196,13 +220,16 @@ void main() {
     ) async {
       await load(tester, withdrawn);
       await tester.tap(withdraw('i_2'));
-      await pumpHandOff(tester);
-      await walkTo(tester, withdraw('i_3'));
+      await pumpFocusHandOff(tester);
+      await tabToButton(tester, withdraw('i_3'));
       await tester.tap(dismiss);
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
 
       expect(dismiss, findsNothing);
-      expect(focusNodeOf(tester, withdraw('i_3')).hasPrimaryFocus, isTrue);
+      expect(
+        focusNodeOfButton(tester, withdraw('i_3')).hasPrimaryFocus,
+        isTrue,
+      );
     });
   });
 
@@ -243,12 +270,13 @@ void main() {
 
   testWidgets("shows each row's household, invitee and expiry", (tester) async {
     listing([
-      _sent('i_1').copyWith(message: 'Bring snacks'),
+      _sent('i_1', message: 'Bring snacks'),
       _sent(
         'i_2',
         status: HouseholdInviteStatus.awaitingApproval,
         householdName: 'Game Night',
-      ).copyWith(role: HouseholdRole.householdGuest),
+        role: HouseholdRole.householdGuest,
+      ),
     ]);
 
     await tester.pumpWidget(harness());
@@ -256,7 +284,7 @@ void main() {
 
     expect(inRow('i_1', find.text('Sunday Crew')), findsOneWidget);
     expect(inRow('i_1', find.text('For Invitee i_1')), findsOneWidget);
-    expect(inRow('i_1', find.text('Member')), findsOneWidget);
+    expect(inRow('i_1', find.text('Household member')), findsOneWidget);
     expect(inRow('i_1', find.text('Expires Oct 26, 2026')), findsOneWidget);
     expect(inRow('i_1', find.text('Bring snacks')), findsOneWidget);
     expect(
@@ -274,7 +302,7 @@ void main() {
 
     expect(inRow('i_2', find.text('Game Night')), findsOneWidget);
     expect(inRow('i_2', find.text('For Invitee i_2')), findsOneWidget);
-    expect(inRow('i_2', find.text('Guest')), findsOneWidget);
+    expect(inRow('i_2', find.text('Household guest')), findsOneWidget);
     expect(inRow('i_2', find.text('Awaiting approval')), findsOneWidget);
     expect(inRow('i_2', find.text('Expires Oct 26, 2026')), findsOneWidget);
     expect(inRow('i_1', find.text('Awaiting approval')), findsNothing);
@@ -313,6 +341,86 @@ void main() {
 
     expect(find.text(_onlineOnlyCopy), findsNothing);
     expect(tester.widget<ButtonStyleButton>(withdraw).onPressed, isNotNull);
+  });
+
+  testWidgets('an event row names its event and offers Withdraw while '
+      'pending', (tester) async {
+    var rows = [_sentToEvent('i_1'), _sent('i_2')];
+    remote
+      ..onFetchSent = ((_, _, _) async => pageOf(rows))
+      ..onWithdraw = (id) async {
+        rows = [_sent('i_2')];
+        return _sentToEvent(id, status: HouseholdInviteStatus.withdrawn);
+      };
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    // A flat list (#511): the row says which event, and the role in an
+    // event's words, beside a household's row.
+    expect(inRow('i_1', find.text('Game night')), findsOneWidget);
+    expect(inRow('i_1', find.text('Event participant')), findsOneWidget);
+    expect(inRow('i_1', find.text('For Invitee i_1')), findsOneWidget);
+    expect(inRow('i_1', find.text('Expires Oct 26, 2026')), findsOneWidget);
+    expect(inRow('i_2', find.text('Sunday Crew')), findsOneWidget);
+    expect(inRow('i_2', find.text('Household member')), findsOneWidget);
+
+    await tester.tap(find.byKey(SentInvitesScreen.withdrawKey('i_1')));
+    await tester.pumpAndSettle();
+
+    expect(remote.calls, contains('withdraw(i_1)'));
+    expect(remote.contexts, [
+      const EventInviteContext(
+        eventId: 'e1',
+        eventTitle: 'Game night',
+        role: EventRole.participant,
+      ),
+    ]);
+    expect(find.byKey(SentInvitesScreen.rowKey('i_1')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(SentInvitesScreen.outcomeKey),
+        matching: find.text('Invite withdrawn.'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('an expired event row offers no Withdraw', (tester) async {
+    listing([_sentToEvent('i_1', status: HouseholdInviteStatus.expired)]);
+
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    expect(inRow('i_1', find.text('Game night')), findsOneWidget);
+    expect(find.byKey(SentInvitesScreen.withdrawKey('i_1')), findsNothing);
+    expect(inRow('i_1', find.text('Expired Oct 26, 2026')), findsOneWidget);
+  });
+
+  testWidgets('an event row with no title says an event, and a row of a kind '
+      "this app doesn't know says so", (tester) async {
+    listing([
+      _sentToEvent('i_1', eventTitle: null),
+      partyInvite(
+        'i_2',
+        inviterId: 'u_me',
+        inviteeName: 'Invitee i_2',
+        context: const UnknownInviteContext(type: 'Campaign'),
+      ),
+    ]);
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    expect(inRow('i_1', find.text('An event')), findsOneWidget);
+    expect(
+      inRow('i_2', find.text("An invite this app can't open")),
+      findsOneWidget,
+    );
+    // Withdrawing needs only the invite: one of an unknown kind can still
+    // be taken back.
+    expect(
+      inRow('i_2', find.byKey(SentInvitesScreen.withdrawKey('i_2'))),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an expired row offers no withdraw', (tester) async {
@@ -375,13 +483,14 @@ void main() {
 
   testWidgets('a refused withdraw says why', (tester) async {
     // The invite ran out while the screen sat open: the server refuses the
-    // withdraw, and lists it as expired when read again.
+    // withdraw as no longer outstanding, and lists it as expired when read
+    // again.
     var rows = [_sent('i_1')];
     remote
       ..onFetchSent = ((_, _, _) async => pageOf(rows))
       ..onWithdraw = (_) async {
         rows = [_sent('i_1', status: HouseholdInviteStatus.expired)];
-        throw refused(410);
+        throw refused(409, code: 'INVITE_NOT_OUTSTANDING');
       };
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
@@ -392,7 +501,9 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(SentInvitesScreen.outcomeKey),
-        matching: find.text('This invite has expired.'),
+        matching: find.text(
+          'This invite was already settled. The list is up to date.',
+        ),
       ),
       findsOneWidget,
     );
@@ -467,7 +578,7 @@ void main() {
     await tester.pumpAndSettle();
     await choose(tester, 'Revoked');
 
-    final read = Completer<PaginatedResult<HouseholdInvite>>();
+    final read = Completer<PaginatedResult<PartyInvite>>();
     remote.onFetchSent = (_, _, _) => read.future;
     await tester.tap(find.byKey(SentInvitesScreen.filterKey));
     await tester.pumpAndSettle();
@@ -502,33 +613,33 @@ void main() {
     await tester.pumpAndSettle();
     final button = find.byKey(SentInvitesScreen.filterKey);
     Finder item(String label) => find.widgetWithText(MenuItemButton, label);
-    await tabTo(tester, button);
+    await tabUntilFocusWithin(tester, button);
 
     // Enter opens it, on the filter chosen now.
-    await press(tester, LogicalKeyboardKey.enter);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
     expect(find.byType(MenuItemButton), findsNWidgets(8));
-    expect(focusIn(item('Open and expired')), isTrue);
+    expect(focusIsWithin(item('Open and expired')), isTrue);
 
     // Down moves through the choices, and Enter picks one and closes it,
     // with focus back on the button.
-    await press(tester, LogicalKeyboardKey.arrowDown);
-    expect(focusIn(item('Pending')), isTrue);
-    await press(tester, LogicalKeyboardKey.enter);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.arrowDown);
+    expect(focusIsWithin(item('Pending')), isTrue);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
     expect(find.byType(MenuItemButton), findsNothing);
     expect(remote.calls.last, 'fetchSent(pending, 1, 25)');
     expect(chosen(tester), 'Show: Pending');
-    expect(focusIn(button), isTrue);
+    expect(focusIsWithin(button), isTrue);
 
     // Open again: Tab stays in the menu, and Escape closes it, with focus
     // back on the button and nothing asked for.
-    await press(tester, LogicalKeyboardKey.enter);
-    expect(focusIn(item('Pending')), isTrue);
-    await press(tester, LogicalKeyboardKey.tab);
-    expect(focusIn(find.byType(MenuItemButton)), isTrue);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
+    expect(focusIsWithin(item('Pending')), isTrue);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.tab);
+    expect(focusIsWithin(find.byType(MenuItemButton)), isTrue);
     final calls = remote.calls.length;
-    await press(tester, LogicalKeyboardKey.escape);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.escape);
     expect(find.byType(MenuItemButton), findsNothing);
-    expect(focusIn(button), isTrue);
+    expect(focusIsWithin(button), isTrue);
     expect(remote.calls.length, calls);
   });
 
@@ -606,7 +717,7 @@ void main() {
   });
 
   testWidgets('a row with no household name says a household', (tester) async {
-    listing([_sent('i_1').copyWith(householdName: null)]);
+    listing([_sent('i_1', householdName: null)]);
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
@@ -704,17 +815,21 @@ void main() {
       return harness(theme: theme, offline: offline);
     };
 
-    /// A pending row, an awaiting-approval one, an expired one and a settled
-    /// one, so every row shape is on the page.
+    /// A pending row, an awaiting-approval one, an expired one, a settled
+    /// one, and an event's pending and accepted ones, so every row shape is
+    /// on the page.
     void rows() => listing([
-      _sent('i_1').copyWith(message: 'Bring snacks'),
+      _sent('i_1', message: 'Bring snacks'),
+      _sentToEvent('i_5'),
       _sent(
         'i_2',
         status: HouseholdInviteStatus.awaitingApproval,
         householdName: 'Game Night',
-      ).copyWith(role: HouseholdRole.householdGuest),
+        role: HouseholdRole.householdGuest,
+      ),
       _sent('i_3', status: HouseholdInviteStatus.expired),
       _sent('i_4', status: HouseholdInviteStatus.declined),
+      _sentToEvent('i_6', status: HouseholdInviteStatus.accepted),
     ]);
 
     Future<void> withdrawOne(WidgetTester tester) async {
@@ -787,7 +902,7 @@ void main() {
           ..onFetchSent = ((_, _, _) async => pageOf(current))
           ..onWithdraw = (_) async {
             current = [_sent('i_1', status: HouseholdInviteStatus.expired)];
-            throw refused(410);
+            throw refused(409, code: 'INVITE_NOT_OUTSTANDING');
           };
       }),
       arrange: withdrawOne,
@@ -827,8 +942,8 @@ void main() {
     auditScreen(
       'loading',
       build: screenWith(() {
-        final read = Completer<PaginatedResult<HouseholdInvite>>();
-        addTearDown(() => read.complete(pageOf(const <HouseholdInvite>[])));
+        final read = Completer<PaginatedResult<PartyInvite>>();
+        addTearDown(() => read.complete(pageOf(const <PartyInvite>[])));
         remote.onFetchSent = (_, _, _) => read.future;
       }),
       arrange: (tester) async {

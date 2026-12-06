@@ -63,8 +63,6 @@ HouseholdMember _viewer(String householdId, HouseholdRole role) =>
 HouseholdInvite _invite(
   String id, {
   String? inviteeName,
-  String? householdId,
-  String? householdName,
   HouseholdInviteStatus status = HouseholdInviteStatus.pending,
 }) => HouseholdInvite(
   id: id,
@@ -72,8 +70,6 @@ HouseholdInvite _invite(
   inviter: const UserSummary(id: 'u-other', username: 'bo'),
   role: HouseholdRole.householdMember,
   inviteeName: inviteeName,
-  householdId: householdId,
-  householdName: householdName,
   expiresAt: DateTime.utc(2026, 10, 26, 12),
   createdAt: DateTime.utc(2026, 10, 19),
 );
@@ -94,6 +90,22 @@ PartyInvite _received(
   expiresAt: DateTime.utc(2026, 10, 26, 12),
   createdAt: DateTime.utc(2026, 10, 19),
 );
+
+/// An invite the viewer sent into the household [householdId], as the sent
+/// invites read it.
+PartyInvite _sentTo(String id, String householdId, String householdName) =>
+    PartyInvite(
+      id: id,
+      status: HouseholdInviteStatus.pending,
+      inviter: const UserSummary(id: 'u-me', username: 'me'),
+      context: HouseholdInviteContext(
+        householdId: householdId,
+        householdName: householdName,
+        role: HouseholdRole.householdMember,
+      ),
+      expiresAt: DateTime.utc(2026, 10, 26, 12),
+      createdAt: DateTime.utc(2026, 10, 19),
+    );
 
 /// What accepting [id] answers: Sunday Crew joined.
 JoinedHousehold _joined(String id) => JoinedHousehold(
@@ -277,16 +289,12 @@ void main() {
 
   testWidgets('the inbox opens the sent invites', (tester) async {
     when(
-      () => remote.fetchSent(
+      () => party.fetchSent(
         status: any(named: 'status'),
         page: any(named: 'page'),
         limit: any(named: 'limit'),
       ),
-    ).thenAnswer(
-      (_) async => _page([
-        _invite('i_s', householdId: 'hh_9', householdName: 'Sunday Crew'),
-      ]),
-    );
+    ).thenAnswer((_) async => _page([_sentTo('i_s', 'hh_9', 'Sunday Crew')]));
     await pumpApp(tester);
     await openDrawer(tester);
     await tester.tap(find.byKey(MenuDrawer.entryKey('invites')));
@@ -434,15 +442,13 @@ void main() {
       when(() => remote.send(any(), any()))
           .thenAnswer((_) async => _invite('i_new'));
       when(
-        () => remote.fetchSent(
+        () => party.fetchSent(
           status: any(named: 'status'),
           page: any(named: 'page'),
           limit: any(named: 'limit'),
         ),
       ).thenAnswer(
-        (_) async => _page([
-          _invite('i_new', householdId: 'hh_a', householdName: 'Alpha Crew'),
-        ]),
+        (_) async => _page([_sentTo('i_new', 'hh_a', 'Alpha Crew')]),
       );
     });
 
@@ -712,12 +718,12 @@ void main() {
   testWidgets('a link to the sent invites on Declined opens them there '
       '(#475)', (tester) async {
     when(
-      () => remote.fetchSent(
+      () => party.fetchSent(
         status: any(named: 'status'),
         page: any(named: 'page'),
         limit: any(named: 'limit'),
       ),
-    ).thenAnswer((_) async => _page(const []));
+    ).thenAnswer((_) async => _page(const <PartyInvite>[]));
     final router = await pumpApp(tester);
 
     router.go(AppRoutes.invitesSentOf(declined: true));
@@ -730,7 +736,7 @@ void main() {
       SentInviteFilter.declined,
     );
     verify(
-      () => remote.fetchSent(
+      () => party.fetchSent(
         status: HouseholdInviteStatus.declined,
         page: any(named: 'page'),
         limit: any(named: 'limit'),

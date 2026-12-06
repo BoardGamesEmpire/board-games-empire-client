@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
 
-import 'package:household/src/invites/sent_invite_filter.dart';
+import 'package:invites/src/invites/sent_invite_filter.dart';
 
-/// Input to the list of invites the viewer sent (#487).
+/// Input to the list of invites the viewer sent (#487, #511).
 sealed class SentInvitesEvent extends Equatable {
   const SentInvitesEvent();
 
@@ -31,7 +31,7 @@ final class SentInvitesMoreRequested extends SentInvitesEvent {
   const SentInvitesMoreRequested();
 }
 
-/// Take back the invite [inviteId].
+/// Take back the invite [inviteId], of whatever kind.
 final class SentInvitesWithdrawRequested extends SentInvitesEvent {
   const SentInvitesWithdrawRequested(this.inviteId);
 

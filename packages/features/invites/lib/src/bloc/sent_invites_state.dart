@@ -1,9 +1,9 @@
 import 'package:equatable/equatable.dart';
-import 'package:household/src/bloc/household_invite_list_state.dart';
-import 'package:household/src/invites/sent_invite_filter.dart';
+import 'package:invites/src/invite_answer.dart';
+import 'package:invites/src/invites/sent_invite_filter.dart';
 import 'package:models/domain.dart';
 
-/// What the list of invites the viewer sent is showing (#487).
+/// What the list of invites the viewer sent is showing (#487, #511).
 sealed class SentInvitesState extends Equatable {
   const SentInvitesState();
 
@@ -27,7 +27,8 @@ final class SentInvitesFailed extends SentInvitesState {
   const SentInvitesFailed();
 }
 
-/// The server's invites under [filter], newest first. May be empty.
+/// The server's invites under [filter], of every kind, newest first. May
+/// be empty.
 final class SentInvitesReady extends SentInvitesState {
   const SentInvitesReady({
     required this.invites,
@@ -38,7 +39,7 @@ final class SentInvitesReady extends SentInvitesState {
     this.outcome,
   });
 
-  final List<HouseholdInvite> invites;
+  final List<PartyInvite> invites;
   final SentInviteFilter filter;
 
   /// Whether the server has more rows past the ones shown.
@@ -50,9 +51,8 @@ final class SentInvitesReady extends SentInvitesState {
   /// Ids of the rows with a withdraw in flight.
   final Set<String> busy;
 
-  /// What the last withdraw answered, until dismissed or replaced. Its
-  /// action is always withdraw.
-  final HouseholdInviteListOutcome? outcome;
+  /// What the last withdraw answered, until dismissed or replaced.
+  final SentInvitesOutcome? outcome;
 
   @override
   List<Object?> get props => [
@@ -63,4 +63,18 @@ final class SentInvitesReady extends SentInvitesState {
     busy,
     outcome,
   ];
+}
+
+/// How the last withdraw ended, for the banner above the list.
+final class SentInvitesOutcome extends Equatable {
+  const SentInvitesOutcome({required this.result, this.error});
+
+  final InviteAnswerResult result;
+
+  /// What the withdraw failed with, for `inviteWithdrawMessage`. Null when
+  /// it was done.
+  final Object? error;
+
+  @override
+  List<Object?> get props => [result, error];
 }

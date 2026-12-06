@@ -8,6 +8,7 @@ import 'package:invites/src/bloc/invite_inbox_event.dart';
 import 'package:invites/src/bloc/invite_inbox_state.dart';
 import 'package:invites/src/invite_answer.dart';
 import 'package:invites/src/invite_answer_message.dart';
+import 'package:invites/src/invite_context_name.dart';
 import 'package:invites/src/invite_role_label.dart';
 import 'package:invites/src/invites/invite_expiry_line.dart';
 import 'package:invites/src/widgets/invite_busy_indicator.dart';
@@ -91,17 +92,6 @@ class InviteInboxScreen extends StatelessWidget {
     ),
   );
 }
-
-/// What [context] is to, as a row and its outcome name it: the household's
-/// name or the event's title, or the kind when the row names neither.
-String _contextName(InvitesLocalizations l10n, InviteContext context) =>
-    switch (context) {
-      HouseholdInviteContext(:final householdName) =>
-        householdName ?? l10n.inviteInboxUnknownHousehold,
-      EventInviteContext(:final eventTitle) =>
-        eventTitle ?? l10n.inviteInboxEventRowTitle,
-      UnknownInviteContext() => l10n.inviteInboxUnknownRowTitle,
-    };
 
 class _InviteInboxView extends StatefulWidget {
   const _InviteInboxView({
@@ -309,7 +299,7 @@ class _InboxRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ListTile(
-            title: Text(_contextName(l10n, invite.context)),
+            title: Text(inviteContextName(l10n, invite.context)),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -408,7 +398,7 @@ class _OutcomeBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = InvitesLocalizations.of(context);
-    final name = _contextName(l10n, outcome.context);
+    final name = inviteContextName(l10n, outcome.context);
     final accepted = outcome.accepted;
     final openHousehold = onOpenHousehold;
     final openEvent = onOpenEvent;

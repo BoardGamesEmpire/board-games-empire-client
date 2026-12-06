@@ -24,12 +24,6 @@ class FakeHouseholdInviteRemote implements HouseholdInviteRemoteDataSource {
     int limit,
   )?
   onFetchHouseholdInvites;
-  Future<PaginatedResult<HouseholdInvite>> Function(
-    HouseholdInviteStatus? status,
-    int page,
-    int limit,
-  )?
-  onFetchSent;
   Future<HouseholdInvite> Function(String inviteId)? onWithdraw;
   Future<HouseholdInvite> Function(String householdId, String inviteId)?
   onRevoke;
@@ -63,16 +57,6 @@ class FakeHouseholdInviteRemote implements HouseholdInviteRemoteDataSource {
       page,
       limit,
     );
-  }
-
-  @override
-  Future<PaginatedResult<HouseholdInvite>> fetchSent({
-    HouseholdInviteStatus? status,
-    int page = 1,
-    int limit = HouseholdInviteRemoteDataSource.defaultPageSize,
-  }) {
-    calls.add('fetchSent(${status?.name}, $page, $limit)');
-    return _run(onFetchSent, 'fetchSent')(status, page, limit);
   }
 
   @override

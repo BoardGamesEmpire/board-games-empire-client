@@ -63,6 +63,30 @@ void main() {
       );
     });
 
+    test('the template defines the sent invites surface (#487, #511)', () {
+      // With the inbox's shared strings (load more, try again, dismiss) and
+      // the expiry and status lines above.
+      expect(
+        report.templateKeys,
+        containsAll(<String>[
+          'sentInvitesTitle',
+          'sentInvitesLoading',
+          'sentInvitesFailed',
+          'sentInvitesEmpty',
+          'sentInvitesEmptyFiltered',
+          'sentInvitesFilterLabel',
+          'sentInvitesFilterOpenAndExpired',
+          'inviteStatusPending',
+          'inviteStatusAwaiting',
+          'inviteStatusExpired',
+          'sentInviteFor',
+          'sentInviteForAccount',
+          'sentInviteWithdraw',
+          'sentInviteDoneWithdraw',
+        ]),
+      );
+    });
+
     test('the template names every role an invite offers, by its kind '
         '(#511)', () {
       // Listed one by one: `inviteRoleLabel`'s switches are exhaustive, and

@@ -27,9 +27,8 @@ class HouseholdInviteRemoteDataSourceImpl
   /// See `DataGatewayRemoteDataSourceImpl._plainBody`.
   static Options get _plainBody => Options(responseType: ResponseType.plain);
 
-  /// The household list and the sent list: a list's 404 never says a row
-  /// is gone, so neither is a row route; the household's list included, for
-  /// the reason on [fetchHouseholdInvites].
+  /// The household list: a list's 404 never says a row is gone, so it is
+  /// not a row route, for the reason on [fetchHouseholdInvites].
   static const _listFailures = InviteFailures<HouseholdInviteRemoteException>(
     transient: HouseholdInviteTransientException.new,
     permanent: HouseholdInvitePermanentException.new,
@@ -103,19 +102,6 @@ class HouseholdInviteRemoteDataSourceImpl
       limit: limit,
     );
   }
-
-  @override
-  Future<PaginatedResult<HouseholdInvite>> fetchSent({
-    HouseholdInviteStatus? status,
-    int page = 1,
-    int limit = HouseholdInviteRemoteDataSource.defaultPageSize,
-  }) => _fetchPage(
-    '/api/invites/sent',
-    action: 'Sent invites',
-    status: status,
-    page: page,
-    limit: limit,
-  );
 
   /// Reads one page of invites from the list at [path], narrowed to
   /// [status] when one is given.
@@ -191,8 +177,10 @@ class HouseholdInviteRemoteDataSourceImpl
   /// Maps a server invite row to [HouseholdInvite], field by field.
   ///
   /// Explicit rather than generated, so the mapping reads only what the
-  /// model holds. `inviteeEmail` and `message` are absent from some rows;
-  /// `household` is present only on sent rows.
+  /// model holds. `inviteeEmail` and `message` are absent from some rows.
+  /// `household` is read when a row carries it; the household's own list
+  /// doesn't, and the sent list, whose rows do, is
+  /// `PartyInviteRemoteDataSource`'s (#511).
   static HouseholdInvite _mapInvite(Map<String, dynamic> json) {
     final role = json['role'] as Map<String, dynamic>?;
     final household = json['household'] as Map<String, dynamic>?;

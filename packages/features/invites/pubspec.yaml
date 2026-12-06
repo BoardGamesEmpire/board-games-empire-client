@@ -1,5 +1,5 @@
 name: invites
-description: "Invites — the invite inbox, and the paging and row helpers every invite list shares, household or event (#511)"
+description: "Invites — the invite inbox, the sent invites, and the paging and row helpers every invite list shares, household or event (#511)"
 publish_to: none
 
 environment:
@@ -17,8 +17,9 @@ dependencies:
   intl: ^0.20.2
   models:
     path: ../../core/models
-  # `PartyInviteRemoteDataSource`, which the inbox reads and answers
-  # through, and `PaginatedResult`, the page an invite list reads.
+  # `PartyInviteRemoteDataSource`, which the inbox and the sent invites
+  # read and act through, and `PaginatedResult`, the page an invite list
+  # reads.
   network_interface:
     path: ../../network/network_interface
   observability:
@@ -31,8 +32,8 @@ dependencies:
     path: ../../ui/tokens
 
 dev_dependencies:
-  # The inbox screen's accessibility audit and its viewport and scroll
-  # helpers.
+  # The inbox and sent invites screens' accessibility audits, and their
+  # viewport and scroll helpers.
   bge_test_support:
     path: ../../testing/support
   bloc_test: ^10.0.0

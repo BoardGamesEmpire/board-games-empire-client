@@ -1,27 +1,33 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:household/l10n/household_localizations.dart';
-import 'package:household/src/bloc/household_invite_list_state.dart';
-import 'package:household/src/bloc/sent_invites_bloc.dart';
-import 'package:household/src/bloc/sent_invites_event.dart';
-import 'package:household/src/bloc/sent_invites_state.dart';
-import 'package:household/src/invites/invite_refusal_message.dart';
-import 'package:household/src/invites/sent_invite_filter.dart';
-import 'package:household/src/permissions/household_actions.dart';
-import 'package:household/src/widgets/household_invite_awaiting_badge.dart';
-import 'package:household/src/widgets/household_role_label.dart';
-import 'package:invites/invites.dart';
+import 'package:invites/l10n/invites_localizations.dart';
+import 'package:invites/src/bloc/sent_invites_bloc.dart';
+import 'package:invites/src/bloc/sent_invites_event.dart';
+import 'package:invites/src/bloc/sent_invites_state.dart';
+import 'package:invites/src/invite_answer.dart';
+import 'package:invites/src/invite_context_name.dart';
+import 'package:invites/src/invite_role_label.dart';
+import 'package:invites/src/invite_withdraw_message.dart';
+import 'package:invites/src/invites/invite_expiry_line.dart';
+import 'package:invites/src/invites/sent_invite_filter.dart';
+import 'package:invites/src/sent_invite_actions.dart';
+import 'package:invites/src/widgets/invite_awaiting_badge.dart';
+import 'package:invites/src/widgets/invite_busy_indicator.dart';
+import 'package:invites/src/widgets/invite_filter_menu.dart';
+import 'package:invites/src/widgets/invite_outcome_focus.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// The invites the current user sent (#487), across every household, by
-/// status: withdraw one still outstanding, or see how the others ended.
+/// The invites the current user sent (#487, #511), to households and events
+/// in one flat list, by status: withdraw one still outstanding, or see how
+/// the others ended. Each row names its household or its event, and the
+/// role it offers in that kind's words.
 ///
 /// Online-only, read from the server when the screen opens. Decoupled from
-/// DI like the other household screens: the caller resolves the per-server
-/// [HouseholdInviteRemoteDataSource].
+/// DI and from the household and event features: the caller resolves the
+/// per-server [PartyInviteRemoteDataSource].
 class SentInvitesScreen extends StatelessWidget {
   const SentInvitesScreen({
     required this.remote,
@@ -44,7 +50,7 @@ class SentInvitesScreen extends StatelessWidget {
   static Key withdrawKey(String inviteId) =>
       Key('sent_invites.withdraw_$inviteId');
 
-  final HouseholdInviteRemoteDataSource remote;
+  final PartyInviteRemoteDataSource remote;
 
   /// The filter the list opens on: Open and expired, or Declined for a link
   /// from a notification (#475). The person changes it from there.
@@ -92,7 +98,7 @@ class _SentInvitesViewState extends State<_SentInvitesView>
 
   @override
   Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
+    final l10n = InvitesLocalizations.of(context);
 
     return BlocConsumer<SentInvitesBloc, SentInvitesState>(
       listener: _onState,
@@ -143,8 +149,8 @@ class _SentInvitesViewState extends State<_SentInvitesView>
                   key: SentInvitesScreen.failedKey,
                   icon: Icons.cloud_off_outlined,
                   title: l10n.sentInvitesFailed,
-                  body: l10n.householdInvitesFailedBody,
-                  retryLabel: l10n.householdInvitesRetry,
+                  body: l10n.invitesFailedBody,
+                  retryLabel: l10n.invitesRetry,
                   onRetry: () => bloc.add(const SentInvitesLoadRequested()),
                 ),
               ),
@@ -159,15 +165,14 @@ class _SentInvitesViewState extends State<_SentInvitesView>
                         : l10n.sentInvitesEmptyFiltered,
                   ),
                 ),
-              final SentInvitesReady ready =>
-                BgeKeyedSliverList<HouseholdInvite>(
-                  items: ready.invites,
-                  keyOf: (invite) => SentInvitesScreen.rowKey(invite.id),
-                  itemBuilder: (context, invite) => _SentRow(
-                    invite: invite,
-                    busy: ready.busy.contains(invite.id),
-                  ),
+              final SentInvitesReady ready => BgeKeyedSliverList<PartyInvite>(
+                items: ready.invites,
+                keyOf: (invite) => SentInvitesScreen.rowKey(invite.id),
+                itemBuilder: (context, invite) => _SentRow(
+                  invite: invite,
+                  busy: ready.busy.contains(invite.id),
                 ),
+              ),
             },
             if (ready != null && ready.hasMore)
               SliverToBoxAdapter(
@@ -179,7 +184,7 @@ class _SentInvitesViewState extends State<_SentInvitesView>
                       onPressed: ready.loadingMore
                           ? null
                           : () => bloc.add(const SentInvitesMoreRequested()),
-                      child: Text(l10n.householdInvitesMore),
+                      child: Text(l10n.invitesMore),
                     ),
                   ),
                 ),
@@ -199,7 +204,7 @@ class _FilterMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
+    final l10n = InvitesLocalizations.of(context);
 
     return InviteFilterMenu<SentInviteFilter>(
       buttonKey: SentInvitesScreen.filterKey,
@@ -213,11 +218,11 @@ class _FilterMenu extends StatelessWidget {
   }
 }
 
-String _filterLabel(HouseholdLocalizations l10n, SentInviteFilter filter) =>
+String _filterLabel(InvitesLocalizations l10n, SentInviteFilter filter) =>
     switch (filter) {
       SentInviteFilter.openAndExpired => l10n.sentInvitesFilterOpenAndExpired,
       SentInviteFilter.pending => l10n.inviteStatusPending,
-      SentInviteFilter.awaitingApproval => l10n.householdInviteStatusAwaiting,
+      SentInviteFilter.awaitingApproval => l10n.inviteStatusAwaiting,
       SentInviteFilter.expired => l10n.inviteStatusExpired,
       SentInviteFilter.accepted => l10n.inviteStatusAccepted,
       SentInviteFilter.declined => l10n.inviteStatusDeclined,
@@ -228,37 +233,36 @@ String _filterLabel(HouseholdLocalizations l10n, SentInviteFilter filter) =>
 class _SentRow extends StatelessWidget {
   const _SentRow({required this.invite, required this.busy});
 
-  final HouseholdInvite invite;
+  final PartyInvite invite;
   final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
+    final l10n = InvitesLocalizations.of(context);
     final theme = Theme.of(context);
     final tokens = BgeTokens.of(context);
     final invitee = invite.inviteeLabel;
-    final role = invite.role;
+    final role = inviteRoleLabel(l10n, invite.context);
     final message = invite.message;
-    final invitesL10n = InvitesLocalizations.of(context);
+    // A settled invite says how it ended in place of an expiry.
     final statusLine =
         inviteExpiryLine(
-          invitesL10n,
+          l10n,
           status: invite.status,
           expiresAt: invite.expiresAt,
         ) ??
-        inviteSettledLabel(invitesL10n, invite.status);
+        inviteSettledLabel(l10n, invite.status);
     // As on the household list, withdrawing your own invite does not ask.
-    final mayWithdraw = sentInviteRowActions(invite)
-        .contains(HouseholdInviteRowAction.withdraw);
+    final mayWithdraw = canWithdrawSentInvite(invite);
 
     return BgeOutlinedRow(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ListTile(
-            title: Text(
-              invite.householdName ?? l10n.inviteInboxUnknownHousehold,
-            ),
+            // A flat list of both kinds (#511): the title says which
+            // household or event.
+            title: Text(inviteContextName(l10n, invite.context)),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -268,9 +272,9 @@ class _SentRow extends StatelessWidget {
                       ? l10n.sentInviteForAccount
                       : l10n.sentInviteFor(invitee),
                 ),
-                if (role != null) Text(householdRoleLabel(l10n, role)),
+                if (role != null) Text(role),
                 if (invite.status == HouseholdInviteStatus.awaitingApproval)
-                  const HouseholdInviteAwaitingBadge(),
+                  const InviteAwaitingBadge(),
                 if (statusLine != null) Text(statusLine),
                 if (message != null) ...[
                   const BgeGap.xs(),
@@ -302,7 +306,7 @@ class _SentRow extends StatelessWidget {
                       : () => context.read<SentInvitesBloc>().add(
                           SentInvitesWithdrawRequested(invite.id),
                         ),
-                  child: Text(l10n.householdInviteWithdraw),
+                  child: Text(l10n.sentInviteWithdraw),
                 ),
               ),
             ),
@@ -319,34 +323,26 @@ class _OutcomeBanner extends StatelessWidget {
     required this.onDismiss,
   });
 
-  final HouseholdInviteListOutcome outcome;
+  final SentInvitesOutcome outcome;
   final FocusNode dismissFocus;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
+    final l10n = InvitesLocalizations.of(context);
 
     final (tone, message) = switch (outcome.result) {
-      HouseholdInviteActionResult.done => (
+      InviteAnswerResult.done => (
         BgeBannerTone.success,
-        l10n.householdInviteDoneWithdraw,
+        l10n.sentInviteDoneWithdraw,
       ),
-      HouseholdInviteActionResult.refused => (
+      InviteAnswerResult.refused => (
         BgeBannerTone.warning,
-        inviteRefusalMessage(
-          l10n,
-          HouseholdInviteAction.withdraw,
-          outcome.error ?? outcome,
-        ),
+        inviteWithdrawMessage(l10n, outcome.error ?? outcome),
       ),
-      HouseholdInviteActionResult.failed => (
+      InviteAnswerResult.failed => (
         BgeBannerTone.error,
-        inviteRefusalMessage(
-          l10n,
-          HouseholdInviteAction.withdraw,
-          outcome.error ?? outcome,
-        ),
+        inviteWithdrawMessage(l10n, outcome.error ?? outcome),
       ),
     };
 
@@ -357,7 +353,7 @@ class _OutcomeBanner extends StatelessWidget {
       action: TextButton(
         focusNode: dismissFocus,
         onPressed: onDismiss,
-        child: Text(l10n.householdInvitesDismiss),
+        child: Text(l10n.invitesDismiss),
       ),
     );
   }

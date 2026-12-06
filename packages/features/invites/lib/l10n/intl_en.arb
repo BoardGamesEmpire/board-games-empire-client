@@ -26,19 +26,31 @@
   },
   "inviteStatusAccepted": "Accepted",
   "@inviteStatusAccepted": {
-    "description": "An invite's status: the invitee accepted it. A choice in the sent invites filter menu, and the status line on an accepted invite's row."
+    "description": "An invite's status: the invitee accepted it. The status line on an accepted invite's row, and a choice in the sent invites filter menu."
   },
   "inviteStatusDeclined": "Declined",
   "@inviteStatusDeclined": {
-    "description": "An invite's status: the invitee declined it. A choice in the sent invites filter menu, and the status line on a declined invite's row."
+    "description": "An invite's status: the invitee declined it. The status line on a declined invite's row, in a household's invite list or the sent invites, and a choice in the sent invites filter menu."
   },
   "inviteStatusWithdrawn": "Withdrawn",
   "@inviteStatusWithdrawn": {
-    "description": "An invite's status: its sender took it back. A choice in the sent invites filter menu, and the status line on a withdrawn invite's row."
+    "description": "An invite's status: its sender took it back. The status line on a withdrawn invite's row, and a choice in the sent invites filter menu."
   },
   "inviteStatusRevoked": "Revoked",
   "@inviteStatusRevoked": {
-    "description": "An invite's status: it was cancelled, by an owner or admin of the household, or by the server when the household's invite policy no longer allowed it. A choice in the sent invites filter menu, and the status line on a revoked invite's row."
+    "description": "An invite's status: it was cancelled, by someone who manages the household or event it was to, or by the server when the invite was no longer allowed. The status line on a revoked invite's row, and a choice in the sent invites filter menu."
+  },
+  "inviteStatusPending": "Pending",
+  "@inviteStatusPending": {
+    "description": "An invite's status: sent and waiting for the invitee to answer. A choice in the sent invites filter menu."
+  },
+  "inviteStatusAwaiting": "Awaiting approval",
+  "@inviteStatusAwaiting": {
+    "description": "An invite's status: an owner or admin of its household has not approved it yet. The badge on such an invite's row, in a household's invite list or the sent invites, and a choice in the sent invites filter menu."
+  },
+  "inviteStatusExpired": "Expired",
+  "@inviteStatusExpired": {
+    "description": "An invite's status: it ran out before the invitee answered. A choice in the sent invites filter menu."
   },
   "inviteInboxTitle": "Invites",
   "@inviteInboxTitle": {
@@ -70,15 +82,15 @@
   },
   "inviteInboxUnknownHousehold": "A household",
   "@inviteInboxUnknownHousehold": {
-    "description": "Shown in place of a household's name on an invite whose row did not name it."
+    "description": "Shown in place of a household's name on an invite whose row did not name it, in the invite inbox or the sent invites."
   },
   "inviteInboxEventRowTitle": "An event",
   "@inviteInboxEventRowTitle": {
-    "description": "Shown in place of an event's title on an invite whose row did not name it."
+    "description": "Shown in place of an event's title on an invite whose row did not name it, in the invite inbox or the sent invites."
   },
   "inviteInboxUnknownRowTitle": "An invite this app can't open",
   "@inviteInboxUnknownRowTitle": {
-    "description": "Title of an invite of a kind this version of the app doesn't know, such as one added to the server since. It can only be declined."
+    "description": "Title of an invite of a kind this version of the app doesn't know, such as one added to the server since. In the invite inbox it can only be declined; in the sent invites it can still be withdrawn."
   },
   "inviteFrom": "Invited by {name}",
   "@inviteFrom": {
@@ -152,7 +164,59 @@
   },
   "sentInvitesTitle": "Sent invites",
   "@sentInvitesTitle": {
-    "description": "Title of the screen listing the invites the current user sent, and the tooltip of the invite inbox button that opens it."
+    "description": "Title of the screen listing the invites the current user sent, to households and events, and the tooltip of the invite inbox button that opens it."
+  },
+  "sentInvitesLoading": "Loading the invites you sent",
+  "@sentInvitesLoading": {
+    "description": "Announced and shown while the invites the user sent are first being read."
+  },
+  "sentInvitesFailed": "Couldn't load the invites you sent",
+  "@sentInvitesFailed": {
+    "description": "Title shown when the invites the user sent could not be read."
+  },
+  "sentInvitesEmpty": "You have no open or expired invites.",
+  "@sentInvitesEmpty": {
+    "description": "Shown on the sent invites screen, under the default filter, when none of the invites the user sent is still waiting or has expired."
+  },
+  "sentInvitesEmptyFiltered": "No invites you sent have this status.",
+  "@sentInvitesEmptyFiltered": {
+    "description": "Shown on the sent invites screen when none of the invites the user sent has the status chosen in the filter."
+  },
+  "sentInvitesFilterLabel": "Show: {filter}",
+  "@sentInvitesFilterLabel": {
+    "description": "The button on the sent invites screen that opens the menu picking which of the user's invites to list, by status. Names the status chosen now.",
+    "placeholders": {
+      "filter": {
+        "type": "String",
+        "example": "Open and expired"
+      }
+    }
+  },
+  "sentInvitesFilterOpenAndExpired": "Open and expired",
+  "@sentInvitesFilterOpenAndExpired": {
+    "description": "The sent invites filter's first choice, chosen when the screen opens: invites still waiting on someone, and those that expired."
+  },
+  "sentInviteFor": "For {name}",
+  "@sentInviteFor": {
+    "description": "On a row of the sent invites screen: who the invite is for, by the name the user gave them or the address it went to.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ana"
+      }
+    }
+  },
+  "sentInviteForAccount": "For a user account",
+  "@sentInviteForAccount": {
+    "description": "On a row of the sent invites screen: who the invite is for, when it went to a user account and the user gave no name."
+  },
+  "sentInviteWithdraw": "Withdraw",
+  "@sentInviteWithdraw": {
+    "description": "Button on a row of the sent invites screen that takes back an invite the user sent, to a household or an event."
+  },
+  "sentInviteDoneWithdraw": "Invite withdrawn.",
+  "@sentInviteDoneWithdraw": {
+    "description": "Shown on the sent invites screen when an invite was withdrawn."
   },
   "inviteRoleHouseholdOwner": "Household owner",
   "@inviteRoleHouseholdOwner": {
@@ -216,7 +280,7 @@
   },
   "inviteErrorGone": "This invite no longer exists.",
   "@inviteErrorGone": {
-    "description": "Shown when answering an invite of a kind this app doesn't know failed because the server has no such invite, or no longer has what it was to."
+    "description": "Shown when an action on an invite failed because the server has no such invite: withdrawing one the user sent, or answering one of a kind this app doesn't know, whose server may no longer have what it was to."
   },
   "inviteErrorGoneHousehold": "This invite or its household no longer exists.",
   "@inviteErrorGoneHousehold": {
@@ -244,6 +308,6 @@
   },
   "inviteErrorAlreadySettled": "This invite was already settled. The list is up to date.",
   "@inviteErrorAlreadySettled": {
-    "description": "Shown when declining an invite failed because it was already answered, withdrawn or revoked. The list reloads alongside."
+    "description": "Shown when declining or withdrawing an invite failed because it was no longer open: already answered, withdrawn, revoked or expired. The list reloads alongside."
   }
 }

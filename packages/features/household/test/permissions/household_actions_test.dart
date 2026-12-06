@@ -538,52 +538,6 @@ void main() {
     });
   });
 
-  group('sentInviteRowActions', () {
-    test('an outstanding invite offers withdraw', () {
-      for (final status in [
-        HouseholdInviteStatus.pending,
-        HouseholdInviteStatus.awaitingApproval,
-      ]) {
-        expect(sentInviteRowActions(_invite(status: status)), {
-          HouseholdInviteRowAction.withdraw,
-        }, reason: '$status');
-      }
-    });
-
-    test('a settled or expired invite offers nothing', () {
-      for (final status in [
-        HouseholdInviteStatus.expired,
-        HouseholdInviteStatus.accepted,
-        HouseholdInviteStatus.declined,
-        HouseholdInviteStatus.withdrawn,
-        HouseholdInviteStatus.revoked,
-        HouseholdInviteStatus.unknown,
-      ]) {
-        expect(
-          sentInviteRowActions(_invite(status: status)),
-          isEmpty,
-          reason: '$status',
-        );
-      }
-    });
-
-    test('answers a set nothing can change', () {
-      final some = sentInviteRowActions(_invite());
-      final none = sentInviteRowActions(
-        _invite(status: HouseholdInviteStatus.accepted),
-      );
-
-      expect(
-        () => some.add(HouseholdInviteRowAction.approve),
-        throwsUnsupportedError,
-      );
-      expect(
-        () => none.add(HouseholdInviteRowAction.approve),
-        throwsUnsupportedError,
-      );
-    });
-  });
-
   group('householdMemberActionsFor', () {
     test('an owner acts on everyone but themself', () {
       const onAnyoneElse = {

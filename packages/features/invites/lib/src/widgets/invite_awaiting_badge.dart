@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:household/l10n/household_localizations.dart';
+import 'package:invites/l10n/invites_localizations.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// "Awaiting approval" on an invite (#489), as an icon plus words, never
-/// color alone.
+/// "Awaiting approval" on a household invite (#489), as an icon plus words,
+/// never color alone. The household's invite list and the sent invites both
+/// show it.
 ///
 /// The color is the domain `pending` from [BgeStatusColors], not an accent
 /// role. Its paired icon is not [BgeStatusColors.iconFor]'s: that one says a
 /// change is queued to sync, and this is a person's decision still to come.
-class HouseholdInviteAwaitingBadge extends StatelessWidget {
-  const HouseholdInviteAwaitingBadge({super.key});
+class InviteAwaitingBadge extends StatelessWidget {
+  const InviteAwaitingBadge({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +30,7 @@ class HouseholdInviteAwaitingBadge extends StatelessWidget {
         const BgeGap.xs(axis: Axis.horizontal),
         Flexible(
           child: Text(
-            HouseholdLocalizations.of(context).householdInviteStatusAwaiting,
+            InvitesLocalizations.of(context).inviteStatusAwaiting,
             style: theme.textTheme.labelMedium?.copyWith(color: color),
           ),
         ),

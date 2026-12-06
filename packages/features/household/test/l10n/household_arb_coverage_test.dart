@@ -143,7 +143,6 @@ void main() {
           'householdInvitesDismiss',
           'householdInviteToAccount',
           'householdInviteFrom',
-          'householdInviteStatusAwaiting',
           'householdInviteWithdraw',
           'householdInviteRevoke',
           'householdInviteApprove',
@@ -200,30 +199,24 @@ void main() {
       );
     });
 
-    test('the template defines the sent invites surface (#487)', () {
-      // With what a sent row shows for a household it doesn't name, which
-      // began as the inbox's: the inbox moved to `package:invites` (#511).
-      expect(
-        report.templateKeys,
-        containsAll(<String>[
-          'sentInvitesTitle',
-          'sentInvitesLoading',
-          'sentInvitesFailed',
-          'sentInvitesEmpty',
-          'sentInvitesEmptyFiltered',
-          'sentInvitesFilterLabel',
-          'sentInvitesFilterOpenAndExpired',
-          'inviteStatusPending',
-          'inviteStatusExpired',
-          'inviteStatusAccepted',
-          'inviteStatusDeclined',
-          'inviteStatusWithdrawn',
-          'inviteStatusRevoked',
-          'sentInviteFor',
-          'sentInviteForAccount',
-          'inviteInboxUnknownHousehold',
-        ]),
-      );
+    test('the sent invites, and the statuses their filter names, are '
+        "`package:invites`'s (#511)", () {
+      // Moved with the screen, so one copy of each string exists.
+      for (final key in const [
+        'sentInvitesTitle',
+        'sentInvitesFilterLabel',
+        'sentInviteFor',
+        'inviteStatusPending',
+        'inviteStatusExpired',
+        'inviteStatusAccepted',
+        'inviteStatusDeclined',
+        'inviteStatusWithdrawn',
+        'inviteStatusRevoked',
+        'householdInviteStatusAwaiting',
+        'inviteInboxUnknownHousehold',
+      ]) {
+        expect(report.templateKeys, isNot(contains(key)), reason: key);
+      }
     });
 
     test("the template defines the household screen's invites entry "

@@ -12,7 +12,6 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/fake_party_invite_remote.dart';
-import '../support/focus_walk.dart';
 
 const _onlineOnlyCopy = "Available when you're online";
 
@@ -94,21 +93,21 @@ void main() {
           'heading, with no other invite answered'
           '${backwards ? ', by Shift+Tab' : ''}', (tester) async {
         await load(tester);
-        await walkTo(tester, accept(backwards ? 'i_3' : 'i_1'));
-        await walkTo(tester, accept('i_2'), backwards: backwards);
-        await pressKey(tester, LogicalKeyboardKey.enter);
-        await pumpHandOff(tester);
-        expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
+        await tabToButton(tester, accept(backwards ? 'i_3' : 'i_1'));
+        await tabToButton(tester, accept('i_2'), backwards: backwards);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+        await pumpFocusHandOff(tester);
+        expect(focusNodeOfButton(tester, dismiss).hasPrimaryFocus, isTrue);
 
-        await pressKey(tester, LogicalKeyboardKey.enter);
-        await pumpHandOff(tester);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+        await pumpFocusHandOff(tester);
         expect(dismiss, findsNothing);
         expect(
           FocusManager.instance.primaryFocus?.debugLabel,
           'InviteInboxScreen.heading',
         );
 
-        await pressKey(tester, LogicalKeyboardKey.enter);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(
           remote.calls.where((call) => !call.startsWith('fetch')),
@@ -120,16 +119,19 @@ void main() {
     testWidgets('hands it from Decline, answered in its dialog, to no other '
         "invite's button", (tester) async {
       await load(tester);
-      await walkTo(tester, accept('i_2'));
-      await walkTo(tester, decline('i_2'));
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tabToButton(tester, accept('i_2'));
+      await tabToButton(tester, decline('i_2'));
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      await walkTo(tester, find.byKey(InviteInboxScreen.declineConfirmKey));
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tabToButton(
+        tester,
+        find.byKey(InviteInboxScreen.declineConfirmKey),
+      );
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
+      expect(focusNodeOfButton(tester, dismiss).hasPrimaryFocus, isTrue);
 
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(
         remote.calls.where((call) => !call.startsWith('fetch')),

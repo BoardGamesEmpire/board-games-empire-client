@@ -2,21 +2,36 @@ import 'dart:async';
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household/household.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
-import '../support/fake_household_invite_remote.dart';
+import '../support/fake_party_invite_remote.dart';
 
-HouseholdInvite _sent(
-  String id, {
-  HouseholdInviteStatus status = HouseholdInviteStatus.pending,
-}) => invite(
-  id,
-  status: status,
-  inviterId: 'u_me',
+const _household = HouseholdInviteContext(
   householdId: 'hh_9',
   householdName: 'Sunday Crew',
+  role: HouseholdRole.householdMember,
+);
+
+const _event = EventInviteContext(
+  eventId: 'e1',
+  eventTitle: 'Game night',
+  role: EventRole.participant,
+);
+
+/// An invite the viewer, `u_me`, sent into [context]: the household Sunday
+/// Crew unless told otherwise.
+PartyInvite _sent(
+  String id, {
+  HouseholdInviteStatus status = HouseholdInviteStatus.pending,
+  InviteContext context = _household,
+}) => partyInvite(
+  id,
+  status: status,
+  context: context,
+  inviterId: 'u_me',
+  inviteeName: 'Invitee $id',
 );
 
 /// Lets every pending microtask and zero-delay timer run.
@@ -27,9 +42,9 @@ Future<void> _settle() async {
 }
 
 void main() {
-  late FakeHouseholdInviteRemote remote;
+  late FakePartyInviteRemote remote;
 
-  setUp(() => remote = FakeHouseholdInviteRemote());
+  setUp(() => remote = FakePartyInviteRemote());
 
   SentInvitesBloc build({
     int pageSize = 25,
@@ -43,7 +58,7 @@ void main() {
   SentInvitesReady ready(SentInvitesBloc bloc) =>
       bloc.state as SentInvitesReady;
 
-  void listing(List<HouseholdInvite> rows) =>
+  void listing(List<PartyInvite> rows) =>
       remote.onFetchSent = (_, _, _) async => pageOf(rows);
 
   List<String> withdraws() =>
@@ -119,7 +134,7 @@ void main() {
 
   test('a filter changed before the first read answers shows only the new '
       "filter's rows", () async {
-    final first = Completer<PaginatedResult<HouseholdInvite>>();
+    final first = Completer<PaginatedResult<PartyInvite>>();
     remote.onFetchSent = (status, _, _) => status == null
         ? first.future
         : Future.value(
@@ -152,7 +167,7 @@ void main() {
   test(
     'a filter changed over loaded rows starts over from the spinner',
     () async {
-      final revoked = Completer<PaginatedResult<HouseholdInvite>>();
+      final revoked = Completer<PaginatedResult<PartyInvite>>();
       remote.onFetchSent = (status, _, _) => status == null
           ? Future.value(pageOf([_sent('i_1')]))
           : revoked.future;
@@ -229,16 +244,39 @@ void main() {
         await _settle();
 
         expect(ready(bloc).invites.map((i) => i.id), ['i_2']);
-        expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.done);
-        expect(ready(bloc).outcome?.action, HouseholdInviteRowAction.withdraw);
+        expect(ready(bloc).outcome?.result, InviteAnswerResult.done);
         expect(ready(bloc).busy, isEmpty);
         expect(remote.calls.skip(before), ['withdraw(i_1)']);
       },
     );
   }
 
+  test('withdrawing an event invite sends its context and takes its row out '
+      'of Open and expired', () async {
+    listing([_sent('i_1', context: _event), _sent('i_2')]);
+    remote.onWithdraw = (id) async => _sent(
+      id,
+      status: HouseholdInviteStatus.withdrawn,
+      context: _event,
+    );
+    final bloc = build()..add(const SentInvitesLoadRequested());
+    addTearDown(bloc.close);
+    await _settle();
+
+    bloc.add(const SentInvitesWithdrawRequested('i_1'));
+    await _settle();
+
+    // The server is told the row's own context: its answer names none.
+    expect(withdraws(), ['withdraw(i_1)']);
+    expect(remote.contexts, [_event]);
+    // Withdrawn is no longer open, so the row leaves Open and expired.
+    expect(ready(bloc).invites.map((i) => i.id), ['i_2']);
+    expect(ready(bloc).outcome?.result, InviteAnswerResult.done);
+    expect(ready(bloc).busy, isEmpty);
+  });
+
   test('a double tap withdraws once', () async {
-    final answer = Completer<HouseholdInvite>();
+    final answer = Completer<PartyInvite>();
     remote.onWithdraw = (_) => answer.future;
     final bloc = await loaded(SentInviteFilter.openAndExpired);
 
@@ -275,7 +313,8 @@ void main() {
     expect(withdraws(), isEmpty);
   });
 
-  test('a 410 says it expired and reads the list again', () async {
+  test('a 410 keeps the refusal on the outcome and reads the list '
+      'again', () async {
     var reads = 0;
     remote
       ..onFetchSent = ((_, _, _) async => pageOf([
@@ -292,10 +331,9 @@ void main() {
     bloc.add(const SentInvitesWithdrawRequested('i_1'));
     await _settle();
 
-    expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.refused);
+    expect(ready(bloc).outcome?.result, InviteAnswerResult.refused);
     expect(
-      (ready(bloc).outcome!.error! as HouseholdInviteRefusedException)
-          .statusCode,
+      (ready(bloc).outcome!.error! as InviteRefusedException).statusCode,
       410,
     );
     expect(remote.calls.where((c) => c == 'fetchSent(null, 1, 25)'), [
@@ -322,7 +360,7 @@ void main() {
     await _settle();
     bloc.add(const SentInvitesWithdrawRequested('i_1'));
     await _settle();
-    expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.refused);
+    expect(ready(bloc).outcome?.result, InviteAnswerResult.refused);
 
     final states = <SentInvitesState>[];
     bloc.stream.listen(states.add);
@@ -342,7 +380,7 @@ void main() {
 
   test('a withdraw that answers after a reload settles against the reloaded '
       'rows', () async {
-    final answer = Completer<HouseholdInvite>();
+    final answer = Completer<PartyInvite>();
     listing([_sent('i_1')]);
     remote.onWithdraw = (_) => answer.future;
     final bloc = build()..add(const SentInvitesLoadRequested());
@@ -364,7 +402,7 @@ void main() {
 
   test('a withdraw that spans a filter change reads the new filter again, '
       'which the server may have answered before the withdraw', () async {
-    final answer = Completer<HouseholdInvite>();
+    final answer = Completer<PartyInvite>();
     var withdrawn = false;
     remote
       ..onFetchSent = ((status, _, _) async => pageOf([
@@ -392,7 +430,7 @@ void main() {
   });
 
   test('a withdraw that fails after a filter change still says so', () async {
-    final answer = Completer<HouseholdInvite>();
+    final answer = Completer<PartyInvite>();
     listing([_sent('i_1')]);
     remote.onWithdraw = (_) => answer.future;
     final bloc = build()..add(const SentInvitesLoadRequested());
@@ -411,7 +449,7 @@ void main() {
 
     // Nothing was written, so the new filter's rows stand.
     expect(remote.calls.length, reads);
-    expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.failed);
+    expect(ready(bloc).outcome?.result, InviteAnswerResult.failed);
   });
 
   test('a failure keeps the row', () async {
@@ -423,7 +461,7 @@ void main() {
     await _settle();
 
     expect(ready(bloc).invites.map((i) => i.id), ['i_1', 'i_2']);
-    expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.failed);
+    expect(ready(bloc).outcome?.result, InviteAnswerResult.failed);
     expect(remote.calls.skip(before), ['withdraw(i_1)']);
   });
 
@@ -466,8 +504,8 @@ void main() {
         '${withdrawFirst ? 'first' : 'last'})', () async {
       // The server holds a, b, c, d. Withdrawing a before the server reads
       // page 2 moves c onto page 1, so page 2 is d alone.
-      final more = Completer<PaginatedResult<HouseholdInvite>>();
-      final withdraw = Completer<HouseholdInvite>();
+      final more = Completer<PaginatedResult<PartyInvite>>();
+      final withdraw = Completer<PartyInvite>();
       var reads = 0;
       remote
         ..onFetchSent = ((_, page, limit) => switch (++reads) {

@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household/household.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 
-import '../support/fake_household_invite_remote.dart';
+import '../support/fake_party_invite_remote.dart';
 
 void main() {
   test('open and expired asks for no status, and every other filter for its '
@@ -15,31 +15,37 @@ void main() {
     }
   });
 
-  test('open and expired admits pending, awaiting and expired rows only', () {
+  test('open and expired admits pending, awaiting and expired rows only, of '
+      'either kind', () {
     const admitted = {
       HouseholdInviteStatus.pending,
       HouseholdInviteStatus.awaitingApproval,
       HouseholdInviteStatus.expired,
     };
     for (final status in HouseholdInviteStatus.values) {
-      expect(
-        SentInviteFilter.openAndExpired.admits(invite('i', status: status)),
-        admitted.contains(status),
-        reason: '$status',
-      );
+      for (final row in [
+        householdInvite('i', status: status),
+        eventInvite('i', status: status),
+      ]) {
+        expect(
+          SentInviteFilter.openAndExpired.admits(row),
+          admitted.contains(status),
+          reason: '$status, ${row.context.runtimeType}',
+        );
+      }
     }
   });
 
   test('a status filter admits only its status', () {
     expect(
       SentInviteFilter.pending.admits(
-        invite('i', status: HouseholdInviteStatus.withdrawn),
+        eventInvite('i', status: HouseholdInviteStatus.withdrawn),
       ),
       isFalse,
     );
     expect(
       SentInviteFilter.withdrawn.admits(
-        invite('i', status: HouseholdInviteStatus.withdrawn),
+        eventInvite('i', status: HouseholdInviteStatus.withdrawn),
       ),
       isTrue,
     );

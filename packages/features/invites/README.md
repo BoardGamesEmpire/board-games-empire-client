@@ -1,7 +1,8 @@
 # invites
 
 The invite inbox, where the user answers the invites sent to them, to a
-household or to an event (#455, #511). And the pieces every list of invites
+household or to an event (#455, #511), and the sent invites, where they take
+back the ones they sent (#487, #511). And the pieces every list of invites
 shares: the paging that fills a list from the server and settles an action
 on one of its rows, the words for a row's expiry, the filter menu, the busy
 spinner, and where focus goes as an action's outcome lands.
@@ -35,6 +36,24 @@ never the reverse.
 - `inviteAnswerMessage` — the words for a refused or failed answer, by its
   status and the invite's kind.
 
+## The sent invites
+
+- `SentInvitesScreen` — the invites the user sent, households' and events'
+  in one flat list (#511), by status through a `SentInviteFilter`. Each row
+  names its household or its event (`inviteContextName`, with "A household",
+  "An event" or "An invite this app can't open" when the row names none),
+  who it is for, its role in that kind's words, and its expiry or how it
+  ended. A household invite awaiting approval shows `InviteAwaitingBadge`.
+  The shell may open it on another filter, as a link from a declined-invite
+  notification does.
+  - **Withdraw** takes back an outstanding invite of any kind, without
+    asking (`canWithdrawSentInvite`). One of a kind this app doesn't know
+    can still be withdrawn: the withdraw needs only the invite.
+- `SentInvitesBloc` — the rows, through `InvitePages<PartyInvite>`, and the
+  withdraw, which tells the remote the row's own context. A withdraw refused
+  because the invite is gone, settled or expired reads the list again.
+- `inviteWithdrawMessage` — the words for a refused or failed withdraw.
+
 ## Shared pieces
 
 - `InvitePages<T>` — one paged list of invites of type `T`, read through the
@@ -61,11 +80,11 @@ never the reverse.
 
 ## Boundaries
 
-The inbox reads and answers invites through the remote the shell passes
-in. Every other list pages invites with these pieces: each bloc passes
-`InvitePages` its own `fetch` over its own remote, and each screen builds
-its own rows from them. The package imports no other feature and touches
-neither routing nor DI.
+The inbox and the sent invites read and act on invites through the remote
+the shell passes in. Every other list pages invites with these pieces: each
+bloc passes `InvitePages` its own `fetch` over its own remote, and each
+screen builds its own rows from them. The package imports no other feature
+and touches neither routing nor DI.
 
 ## i18n
 

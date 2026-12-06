@@ -1,12 +1,11 @@
+import 'package:bge_test_support/platform_fonts.dart';
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household/household.dart';
-import 'package:household/l10n/household_localizations.dart';
+import 'package:invites/invites.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-import '../support/fake_household_invite_remote.dart';
-import '../support/invite_filter_menu_support.dart';
+import '../support/fake_party_invite_remote.dart';
 
 /// The sent invites' filter on the smallest phone, in the face it is drawn
 /// in (#475): its label and its choices wrap between words, never inside
@@ -34,14 +33,14 @@ void main() {
       useViewSize(tester, const Size(320, 640));
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      final remote = FakeHouseholdInviteRemote()
+      final remote = FakePartyInviteRemote()
         ..onFetchSent = (_, _, _) async => pageOf(const []);
 
       await tester.pumpWidget(
         MaterialApp(
           theme: BgeTheme.light(),
-          localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
-          supportedLocales: HouseholdLocalizations.supportedLocales,
+          localizationsDelegates: InvitesLocalizations.localizationsDelegates,
+          supportedLocales: InvitesLocalizations.supportedLocales,
           home: SentInvitesScreen(remote: remote),
         ),
       );

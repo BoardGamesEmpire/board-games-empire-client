@@ -17,3 +17,11 @@
   kind, and `inviteAnswerMessage` words a refused answer by its kind.
 * `inviteExpiryLine` takes an invite's status and expiry rather than a
   `HouseholdInvite`, so a `PartyInvite` row words it too.
+* The sent invites move here from `household` (#511), and list invites to
+  events beside invites to households in one flat list. `SentInvitesScreen`
+  reads them and withdraws one through `PartyInviteRemoteDataSource`; each
+  row names its household or its event, and its role in that kind's words.
+  `canWithdrawSentInvite` offers Withdraw on any outstanding invite, whatever
+  its kind, and `inviteWithdrawMessage` words a refused withdraw. The
+  "Awaiting approval" badge moves with it, as `InviteAwaitingBadge`
+  (`HouseholdInviteAwaitingBadge` before).

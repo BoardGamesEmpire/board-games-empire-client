@@ -17,8 +17,6 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/fake_household_invite_remote.dart';
-import '../support/focus_walk.dart';
-import '../support/invite_filter_menu_support.dart';
 
 class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
 
@@ -336,22 +334,22 @@ void main() {
           'Enter acts on no invite', (tester) async {
         await load(tester, filter: filter);
         if (way.contains('Shift')) {
-          await walkTo(
+          await tabToButton(
             tester,
             action(HouseholdInviteRowAction.withdraw, 'i_2'),
           );
         }
-        await walkTo(
+        await tabToButton(
           tester,
           action(HouseholdInviteRowAction.approve, 'i_2'),
           backwards: way.contains('Shift'),
         );
-        await pressKey(tester, LogicalKeyboardKey.enter);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
         answer.complete(invite('i_2', inviterId: _me));
-        await pumpHandOff(tester);
+        await pumpFocusHandOff(tester);
 
-        expect(focusNodeOf(tester, dismiss).hasPrimaryFocus, isTrue);
-        await pressKey(tester, LogicalKeyboardKey.enter);
+        expect(focusNodeOfButton(tester, dismiss).hasPrimaryFocus, isTrue);
+        await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(
           remote.calls.where((call) => !call.startsWith('fetch')),
@@ -363,20 +361,23 @@ void main() {
     testWidgets('a refused Approve has its focus back', (tester) async {
       await load(tester);
       final approve = action(HouseholdInviteRowAction.approve, 'i_2');
-      await walkTo(tester, approve);
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tabToButton(tester, approve);
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
       answer.completeError(refused(429));
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
 
       expect(dismiss, findsOneWidget);
-      expect(focusNodeOf(tester, approve).hasPrimaryFocus, isTrue);
+      expect(focusNodeOfButton(tester, approve).hasPrimaryFocus, isTrue);
     });
 
     testWidgets('a control that goes on a page over the list hands nothing '
         'on', (tester) async {
       await load(tester);
-      await walkTo(tester, action(HouseholdInviteRowAction.approve, 'i_2'));
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tabToButton(
+        tester,
+        action(HouseholdInviteRowAction.approve, 'i_2'),
+      );
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
       final shown = ValueNotifier(true);
       addTearDown(shown.dispose);
       tester
@@ -400,7 +401,7 @@ void main() {
           .ignore();
       await tester.pumpAndSettle();
       expect(
-        focusNodeOf(
+        focusNodeOfButton(
           tester,
           find.widgetWithText(TextButton, 'Over'),
         ).hasPrimaryFocus,
@@ -409,7 +410,7 @@ void main() {
       );
       shown.value = false;
       answer.complete(invite('i_2', inviterId: _me));
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
 
       expect(
         FocusManager.instance.primaryFocus?.debugLabel,
@@ -419,38 +420,47 @@ void main() {
 
     testWidgets('a user who has gone on stays where they are', (tester) async {
       await load(tester);
-      await walkTo(tester, action(HouseholdInviteRowAction.approve, 'i_2'));
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tabToButton(
+        tester,
+        action(HouseholdInviteRowAction.approve, 'i_2'),
+      );
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
       final next = action(HouseholdInviteRowAction.approve, 'i_3');
-      await walkTo(tester, next);
+      await tabToButton(tester, next);
       answer.complete(invite('i_2', inviterId: _me));
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
 
       expect(dismiss, findsOneWidget);
-      expect(focusNodeOf(tester, next).hasPrimaryFocus, isTrue);
+      expect(focusNodeOfButton(tester, next).hasPrimaryFocus, isTrue);
     });
 
     testWidgets("the outcome's Dismiss hands focus to the heading, and the "
         'next Enter withdraws nothing', (tester) async {
       await load(tester, filter: HouseholdInviteFilter.awaitingApproval);
-      await walkTo(tester, action(HouseholdInviteRowAction.withdraw, 'i_1'));
-      await walkTo(tester, action(HouseholdInviteRowAction.withdraw, 'i_2'));
-      await pressKey(tester, LogicalKeyboardKey.enter);
-      await pumpHandOff(tester);
+      await tabToButton(
+        tester,
+        action(HouseholdInviteRowAction.withdraw, 'i_1'),
+      );
+      await tabToButton(
+        tester,
+        action(HouseholdInviteRowAction.withdraw, 'i_2'),
+      );
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+      await pumpFocusHandOff(tester);
       expect(
-        focusNodeOf(tester, dismiss).hasPrimaryFocus,
+        focusNodeOfButton(tester, dismiss).hasPrimaryFocus,
         isTrue,
         reason: 'precondition',
       );
 
-      await pressKey(tester, LogicalKeyboardKey.enter);
-      await pumpHandOff(tester);
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+      await pumpFocusHandOff(tester);
       expect(dismiss, findsNothing);
       expect(
         FocusManager.instance.primaryFocus?.debugLabel,
         'HouseholdInviteListScreen.heading',
       );
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(
         remote.calls.where((call) => !call.startsWith('fetch')),
@@ -463,14 +473,14 @@ void main() {
     ) async {
       await load(tester, filter: HouseholdInviteFilter.awaitingApproval);
       await tester.tap(action(HouseholdInviteRowAction.withdraw, 'i_2'));
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
       final next = action(HouseholdInviteRowAction.approve, 'i_3');
-      await walkTo(tester, next);
+      await tabToButton(tester, next);
       await tester.tap(dismiss);
-      await pumpHandOff(tester);
+      await pumpFocusHandOff(tester);
 
       expect(dismiss, findsNothing);
-      expect(focusNodeOf(tester, next).hasPrimaryFocus, isTrue);
+      expect(focusNodeOfButton(tester, next).hasPrimaryFocus, isTrue);
     });
   });
 
@@ -642,37 +652,37 @@ void main() {
     await tester.pumpAndSettle();
     final button = find.byKey(HouseholdInviteListScreen.filterKey);
     Finder item(String label) => find.widgetWithText(MenuItemButton, label);
-    await tabTo(tester, button);
+    await tabUntilFocusWithin(tester, button);
 
     // Enter opens it, on the filter chosen now.
-    await press(tester, LogicalKeyboardKey.enter);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
     expect(find.byType(MenuItemButton), findsNWidgets(3));
-    expect(focusIn(item('Open')), isTrue);
+    expect(focusIsWithin(item('Open')), isTrue);
 
     // Down moves through the choices, and Enter picks one and closes it,
     // with focus back on the button.
-    await press(tester, LogicalKeyboardKey.arrowDown);
-    expect(focusIn(item('Awaiting approval')), isTrue);
-    await press(tester, LogicalKeyboardKey.enter);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.arrowDown);
+    expect(focusIsWithin(item('Awaiting approval')), isTrue);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
     expect(find.byType(MenuItemButton), findsNothing);
     expect(
       remote.calls.last,
       'fetchHouseholdInvites(hh_1, awaitingApproval, 1, 25)',
     );
     expect(chosen(tester), 'Show: Awaiting approval');
-    expect(focusIn(button), isTrue);
+    expect(focusIsWithin(button), isTrue);
 
     // Open again: Tab stays in the menu, and Escape closes it, with focus
     // back on the button and nothing asked for.
     remote.listing([invite('i_1'), invite('i_2')]);
-    await press(tester, LogicalKeyboardKey.enter);
-    expect(focusIn(item('Awaiting approval')), isTrue);
-    await press(tester, LogicalKeyboardKey.tab);
-    expect(focusIn(find.byType(MenuItemButton)), isTrue);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
+    expect(focusIsWithin(item('Awaiting approval')), isTrue);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.tab);
+    expect(focusIsWithin(find.byType(MenuItemButton)), isTrue);
     final reads = remote.calls.length;
-    await press(tester, LogicalKeyboardKey.escape);
+    await pressKeyAndSettle(tester, LogicalKeyboardKey.escape);
     expect(find.byType(MenuItemButton), findsNothing);
-    expect(focusIn(button), isTrue);
+    expect(focusIsWithin(button), isTrue);
     expect(remote.calls.length, reads);
     expect(find.byType(AlertDialog), findsNothing);
   });

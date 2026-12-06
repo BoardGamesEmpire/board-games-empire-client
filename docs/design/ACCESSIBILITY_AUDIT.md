@@ -923,14 +923,14 @@ count them; they are listed after the audited screens.
 | `HouseholdDetailScreen` | `packages/features/household/test/widgets/household_detail_screen_test.dart` and `packages/features/household/test/widgets/household_detail_leave_test.dart` | audited |
 | `HouseholdInviteListScreen` | `packages/features/household/test/widgets/household_invite_list_screen_test.dart` | audited |
 | `HouseholdListScreen` | `packages/features/household/test/widgets/household_list_screen_test.dart` | audited |
-| `InviteInboxScreen` | `packages/features/household/test/widgets/invite_inbox_screen_test.dart` | audited |
+| `InviteInboxScreen` | `packages/features/invites/test/widgets/invite_inbox_screen_test.dart` | audited |
 | `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a failed import's row with a long error, at the top and scrolled to its Copy error and Mark read, which the test finds tappable there (#1158), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |
 | `NotYetAvailableScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `OfferGamesScreen` | `packages/features/events/test/widgets/offer_games_screen_test.dart` | audited |
 | `RatingHistoryScreen` | `packages/features/collection/test/history/rating_history_screen_test.dart` (#1134) | audited |
 | `RouteNotFoundScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `SendHouseholdInviteScreen` | `packages/features/household/test/widgets/send_household_invite_screen_test.dart` | audited |
-| `SentInvitesScreen` | `packages/features/household/test/widgets/sent_invites_screen_test.dart` | audited |
+| `SentInvitesScreen` | `packages/features/invites/test/widgets/sent_invites_screen_test.dart` | audited |
 | `ServerAddScreen` | `packages/features/server_onboarding/test/widget/server_add_screen_test.dart` | audited |
 | `SettingsScreen` | `packages/app_shell/test/screens/settings_screen_test.dart` | audited |
 | `ShellPlaceholderScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |

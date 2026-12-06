@@ -3,7 +3,8 @@ import 'package:models/domain.dart';
 /// What an invitee does with an invite sent to them (#455, #511).
 enum InviteAnswer { accept, decline }
 
-/// How an answer to an invite ended.
+/// How an answer to an invite ended: the invitee's accept or decline in the
+/// inbox, or the inviter's withdraw in the sent list.
 enum InviteAnswerResult {
   /// The server did it.
   done,

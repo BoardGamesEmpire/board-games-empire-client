@@ -1,7 +1,8 @@
 import 'package:models/domain.dart';
 
 /// Which of the viewer's sent invites the sent list asks the server for
-/// (#487), in the order the filter menu lists them.
+/// (#487), in the order the filter menu lists them. Each filter lists
+/// invites of every kind (#511).
 enum SentInviteFilter {
   /// Invites still waiting, and those that ran out. What the server lists
   /// when no status is asked for.
@@ -10,7 +11,8 @@ enum SentInviteFilter {
   /// Sent and waiting on the invitee.
   pending,
 
-  /// Waiting on an owner or admin to approve it.
+  /// Waiting on an owner or admin to approve it. Only a household invite
+  /// waits so.
   awaitingApproval,
 
   /// Ran out before the invitee answered.
@@ -25,8 +27,8 @@ enum SentInviteFilter {
   /// Taken back by the viewer.
   withdrawn,
 
-  /// Cancelled: by an owner or admin, or by the server when the household's
-  /// invite policy no longer allowed it.
+  /// Cancelled: by someone who manages its household or event, or by the
+  /// server when the invite was no longer allowed.
   revoked;
 
   /// The status to send the server, or null to leave it out, which lists
@@ -48,7 +50,7 @@ enum SentInviteFilter {
   /// answer to a withdraw, which may have moved out from under the filter.
   /// It never decides what a page shows: the server already filtered every
   /// row it sent, so nothing should run this over a page.
-  bool admits(HouseholdInvite invite) {
+  bool admits(PartyInvite invite) {
     final status = this.status;
     if (status != null) return invite.status == status;
     return invite.status.isOutstanding ||

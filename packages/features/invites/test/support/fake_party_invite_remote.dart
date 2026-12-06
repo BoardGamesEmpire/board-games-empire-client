@@ -110,17 +110,23 @@ InviteRefusedException refused(
 /// No usable answer from the API.
 InviteTransientException offline() => const InviteTransientException('offline');
 
-/// An invite sent to the viewer, `u_me`, by `u_other`, into [context].
+/// An invite into [context], sent by [inviterId]: by default `u_other`, to
+/// the viewer, `u_me`.
 PartyInvite partyInvite(
   String id, {
   required InviteContext context,
   HouseholdInviteStatus status = HouseholdInviteStatus.pending,
+  String inviterId = 'u_other',
+  String? inviteeName,
+  String? inviteeEmail,
   String? message,
 }) => PartyInvite(
   id: id,
   status: status,
-  inviter: const UserSummary(id: 'u_other', username: 'u_other'),
+  inviter: UserSummary(id: inviterId, username: inviterId),
   context: context,
+  inviteeName: inviteeName,
+  inviteeEmail: inviteeEmail,
   message: message,
   // The test machine's own midday, so the row's local date reads the same
   // in every zone. A UTC midday is the next day from UTC+12 eastward.
