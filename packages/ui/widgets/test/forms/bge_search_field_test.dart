@@ -14,6 +14,8 @@ Widget _field({
   ValueChanged<String>? onChanged,
   String initial = '',
   String label = 'Search your collection',
+  bool autocorrect = true,
+  bool enableSuggestions = true,
 }) => Scaffold(
   body: BgeSearchField(
     label: label,
@@ -22,6 +24,8 @@ Widget _field({
     initial: initial,
     fieldKey: _fieldKey,
     clearKey: _clearKey,
+    autocorrect: autocorrect,
+    enableSuggestions: enableSuggestions,
   ),
 );
 
@@ -61,6 +65,36 @@ void main() {
         TextInputAction.search,
       );
       expect(find.byIcon(Icons.search), findsOneWidget);
+    });
+
+    // Names and usernames are not prose (STYLE_GUIDE §4).
+    testWidgets('passes autocorrect and suggestions on, both on by default', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        hostAtSize(
+          tester,
+          Scaffold(
+            body: BgeSearchField(
+              label: 'Search your collection',
+              clearLabel: 'Clear search',
+              onChanged: (_) {},
+              fieldKey: _fieldKey,
+            ),
+          ),
+        ),
+      );
+      var field = tester.widget<TextField>(find.byKey(_fieldKey));
+      expect([field.autocorrect, field.enableSuggestions], [true, true]);
+
+      await tester.pumpWidget(
+        hostAtSize(
+          tester,
+          _field(autocorrect: false, enableSuggestions: false),
+        ),
+      );
+      field = tester.widget<TextField>(find.byKey(_fieldKey));
+      expect([field.autocorrect, field.enableSuggestions], [false, false]);
     });
 
     testWidgets('shows a visible label, not a hint', (tester) async {

@@ -28,10 +28,16 @@ dependencies:
     path: ../../network/network_interface
   observability:
     path: ../../core/observability
+  # The binding Find people's search field takes, as `BgeTextField` needs.
+  reactive_forms: ^18.1.1
   ui:
     path: ../../ui/widgets
   ui_tokens:
     path: ../../ui/tokens
+  # The shared user search Find people finds people with (#1212): one of the
+  # two feature packages another may depend on, with `game_filters`.
+  user_search:
+    path: ../user_search
 
 dev_dependencies:
   bge_test_support:

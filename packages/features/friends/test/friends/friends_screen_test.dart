@@ -252,6 +252,12 @@ void main() {
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
+    // Names and usernames are not prose (STYLE_GUIDE §4).
+    final filter = tester.widget<TextField>(
+      find.byKey(FriendsScreen.filterKey),
+    );
+    expect([filter.autocorrect, filter.enableSuggestions], [false, false]);
+
     await tester.enterText(find.byKey(FriendsScreen.filterKey), 'ali');
     await tester.pumpAndSettle();
     expect(shown(tester), ['u_alice']);
@@ -480,6 +486,55 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(FriendsScreen.rowKey('s_erin')), findsNothing);
+  });
+
+  // Another reason than the connection is the caller's own hint
+  // (STYLE_GUIDE §4, Online-only controls), so the row's other action says
+  // why it is disabled, and the one pressed why it ignores presses.
+  testWidgets('a busy row says why on each of its actions', (tester) async {
+    final answer = Completer<Friendship>();
+    remote
+      ..listing(_everyone)
+      ..onAccept = (_) => answer.future;
+    await tester.pumpWidget(harness(tab: FriendsTab.incoming));
+    await tester.pumpAndSettle();
+
+    final accept = action(FriendVerb.accept, 'i_dave');
+    final decline = action(FriendVerb.decline, 'i_dave');
+    final handle = tester.ensureSemantics();
+    try {
+      expect(tester.getSemantics(decline), isSemantics(hint: ''));
+
+      await tester.tap(accept);
+      await tester.pump();
+
+      expect(tester.widget<ButtonStyleButton>(decline).onPressed, isNull);
+      expect(
+        tester.getSemantics(decline),
+        isSemantics(
+          label: "Decline Dave's friend request",
+          hint: 'Updating\u{2026}',
+          isButton: true,
+          isEnabled: false,
+        ),
+      );
+      expect(
+        tester.getSemantics(accept),
+        isSemantics(
+          label: "Accept Dave's friend request",
+          hint: 'Updating\u{2026}',
+          isButton: true,
+          isEnabled: false,
+        ),
+      );
+    } finally {
+      handle.dispose();
+    }
+
+    answer.complete(
+      _incomingFrom(_dave).copyWith(status: FriendshipStatus.accepted),
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets('offline disables the actions and says why once per row', (

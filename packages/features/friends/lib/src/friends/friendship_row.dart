@@ -5,8 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:friends/l10n/friends_localizations.dart';
 import 'package:friends/src/data/friend_action_result.dart';
 import 'package:friends/src/friends/friends_cubit.dart';
-import 'package:friends/src/friends/friends_screen.dart';
 import 'package:friends/src/friends/friends_state.dart';
+import 'package:friends/src/widgets/friend_action_button.dart';
 import 'package:friends/src/widgets/person_row.dart';
 import 'package:models/domain.dart';
 import 'package:ui/ui.dart';
@@ -18,7 +18,8 @@ import 'package:ui/ui.dart';
 /// the row says why once, under them. While an action on the row is out
 /// ([busy]), the one pressed stays enabled and ignores presses, keeping its
 /// own focus, and the others are disabled, keeping the focus they had
-/// (STYLE_GUIDE §5, #607, #741).
+/// (STYLE_GUIDE §5, #607, #741). Each of them says why in its hint: another
+/// reason than the connection is the row's to give (STYLE_GUIDE §4).
 class FriendshipRow extends StatefulWidget {
   const FriendshipRow({
     required this.tab,
@@ -27,6 +28,13 @@ class FriendshipRow extends StatefulWidget {
     required this.busy,
     super.key,
   });
+
+  /// The confirming button of the Remove and Decline dialogs.
+  static const Key confirmKey = Key('friends.confirm');
+
+  /// The button for [verb] on the row for the friendship [friendshipId].
+  static Key actionKey(FriendVerb verb, String friendshipId) =>
+      Key('friends.${verb.name}_$friendshipId');
 
   final FriendsTab tab;
   final Friendship row;
@@ -84,7 +92,7 @@ class _FriendshipRowState extends State<FriendshipRow> {
             child: Text(l10n.friendsCancel),
           ),
           TextButton(
-            key: FriendsScreen.confirmKey,
+            key: FriendshipRow.confirmKey,
             style: TextButton.styleFrom(
               foregroundColor: Theme.of(dialogContext).colorScheme.error,
             ),
@@ -105,51 +113,26 @@ class _FriendshipRowState extends State<FriendshipRow> {
     final busy = widget.busy;
     final person = row.otherThan(widget.me);
     final name = person.label;
-    final offline = BgeConnectivityScope.offlineOf(context);
 
-    // One tree whether available, waiting on its own press, or unavailable,
-    // so each keeps its focus node and its semantics node.
+    // The one pressed waits on its press, and the others are disabled. Each
+    // says why while the row is busy.
     Widget action(
       FriendVerb verb, {
       required String label,
       required String semanticsLabel,
       required VoidCallback onPressed,
       bool filled = false,
-    }) {
-      final key = FriendsScreen.actionKey(verb, row.id);
-      final own = busy && _pressed == verb;
-      final available = own || !busy;
-      final style = own ? _inertStyle(context) : null;
-      return BgeOnlineOnly(
-        // Keyed by what it does: unkeyed, the park of one that leaves would
-        // be the next one's, and give it focus.
-        key: ValueKey<FriendVerb>(verb),
-        enabled: available,
-        showNote: false,
-        child: BgeInertButton(
-          inert: own,
-          // The visible word, and whose request or friendship it acts on, for
-          // a screen reader moving from button to button.
-          label: semanticsLabel,
-          onPressed: available && !offline ? onPressed : null,
-          builder: (context, focusNode, onPressed) => filled
-              ? FilledButton(
-                  key: key,
-                  focusNode: focusNode,
-                  style: style,
-                  onPressed: onPressed,
-                  child: Text(label),
-                )
-              : TextButton(
-                  key: key,
-                  focusNode: focusNode,
-                  style: style,
-                  onPressed: onPressed,
-                  child: Text(label),
-                ),
-        ),
-      );
-    }
+    }) => FriendActionButton(
+      verb: verb,
+      buttonKey: FriendshipRow.actionKey(verb, row.id),
+      label: label,
+      semanticsLabel: semanticsLabel,
+      onPressed: onPressed,
+      filled: filled,
+      waiting: busy && _pressed == verb,
+      enabled: !busy,
+      reason: busy ? l10n.friendsRowBusy : null,
+    );
 
     return PersonRow(
       person: person,
@@ -201,22 +184,6 @@ class _FriendshipRowState extends State<FriendshipRow> {
           ),
         ],
       },
-    );
-  }
-
-  /// An action waiting on its own press shows no press, hover or splash; the
-  /// row's spinner says it is waiting.
-  static ButtonStyle _inertStyle(BuildContext context) {
-    final disabled = Theme.of(context).disabledColor;
-    return ButtonStyle(
-      overlayColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.focused)
-            ? null
-            : disabled.withValues(alpha: 0),
-      ),
-      mouseCursor: const WidgetStatePropertyAll(SystemMouseCursors.basic),
-      splashFactory: NoSplash.splashFactory,
-      enableFeedback: false,
     );
   }
 }

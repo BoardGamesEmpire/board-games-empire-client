@@ -56,7 +56,7 @@
   },
   "friendsRefreshing": "Refreshing…",
   "@friendsRefreshing": {
-    "description": "Shown while a read the user asked for, from the out-of-date banner's button, runs. It replaces the banner's copy and is that button's label meanwhile. The button stays available and keeps focus, though a press does nothing until the read ends, so word it as busy, not as unavailable."
+    "description": "Shown while a read of the user's friends and friend requests that they asked for runs, from the button of the Friends screen's out-of-date banner or of the Find people page's banner saying they couldn't be read. It replaces the banner's copy and is that button's label meanwhile. The button stays available and keeps focus, though a press does nothing until the read ends, so word it as busy, not as unavailable."
   },
   "friendsFindPeople": "Find people",
   "@friendsFindPeople": {
@@ -192,7 +192,7 @@
   },
   "friendsRowBusy": "Updating…",
   "@friendsRowBusy": {
-    "description": "Announced on a person's row while an action on their friendship, such as accepting or withdrawing a friend request, waits for the server."
+    "description": "Announced on a person's row while an action on their friendship, such as accepting or withdrawing a friend request, waits for the server. Also read as the hint of each of the row's actions meanwhile, saying why they are unavailable."
   },
   "friendsDoneSend": "Friend request sent to {name}.",
   "@friendsDoneSend": {
@@ -290,7 +290,7 @@
   },
   "friendsRefusedGone": "{name} is no longer on this server.",
   "@friendsRefusedGone": {
-    "description": "Banner when the server refused an action because the person, or the friendship, no longer exists there. Names them by display name or username.",
+    "description": "Banner when the server refused a friend request because the person it was sent to no longer exists there. Names them by display name or username. Shown only for sending: a refused accept, decline, withdraw or remove means the friendship is gone, not the person, and shows friendsChanged instead.",
     "placeholders": {
       "name": {
         "type": "String",
@@ -305,5 +305,57 @@
   "friendsFailed": "Couldn't reach the server. Try again in a minute.",
   "@friendsFailed": {
     "description": "Banner when an action on a friend or a friend request got no answer that says anything, as when the server couldn't be reached or asked the user to slow down."
+  },
+  "friendsFindPeopleTitle": "Find people",
+  "@friendsFindPeopleTitle": {
+    "description": "Title of the page for finding other people on this server by name or username, to send them a friend request or answer the one they sent."
+  },
+  "friendsFindPeopleAdd": "Add friend",
+  "@friendsFindPeopleAdd": {
+    "description": "Button on a person a search found that sends them a friend request."
+  },
+  "friendsFindPeopleAddFor": "Add friend: {name}",
+  "@friendsFindPeopleAddFor": {
+    "description": "Accessible name of the Add friend button on a person a search found, naming them by display name or username, so a screen reader moving between buttons hears whom it is for. It starts with the button's visible words, so that a voice command saying them still finds it.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Alex"
+      }
+    }
+  },
+  "friendsFindPeopleRequestSent": "Friend request sent",
+  "@friendsFindPeopleRequestSent": {
+    "description": "Status under the name of a person a search found: the user sent them a friend request, and they haven't answered it."
+  },
+  "friendsFindPeopleRequestReceived": "Sent you a friend request",
+  "@friendsFindPeopleRequestReceived": {
+    "description": "Status under the name of a person a search found: they sent the user a friend request, and the user hasn't answered it."
+  },
+  "friendsFindPeopleFriends": "Friends",
+  "@friendsFindPeopleFriends": {
+    "description": "Status under the name of a person a search found: the user and they are friends."
+  },
+  "friendsFindPeopleUnavailable": "Not taking friend requests",
+  "@friendsFindPeopleUnavailable": {
+    "description": "Status under the name of a person a search found, to whom the user can't send a friend request. It must not say why: that could reveal a block."
+  },
+  "friendsFindPeopleFriendsFailed": "Couldn't check who you're already friends with.",
+  "@friendsFindPeopleFriendsFailed": {
+    "description": "Banner on the Find people page when the user's friends and friend requests couldn't be read. Until they are, the page can't say where the user stands with anyone it finds, so its actions stay unavailable until the list loads. It names no cause, since the page can't know it."
+  },
+  "friendsFindPeopleNotReady": "Available once we've checked who you're already friends with",
+  "@friendsFindPeopleNotReady": {
+    "description": "Read by a screen reader with an action on a person a search found, such as Add friend, while it is unavailable because the user's friends and friend requests haven't been read yet: until they are, the page can't tell which action to offer."
+  },
+  "friendsFindPeopleMoreMatches": "{count, plural, =1{1 more person matches. Keep typing to narrow the search.} other{{count} more people match. Keep typing to narrow the search.}}",
+  "@friendsFindPeopleMoreMatches": {
+    "description": "Under the people a search found, when more matched than the page shows, as it shows the first 20: how many more matched, and that typing more of a name or username finds fewer.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "25"
+      }
+    }
   }
 }
