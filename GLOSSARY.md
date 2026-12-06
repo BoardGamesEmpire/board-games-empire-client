@@ -123,6 +123,13 @@ The newest games a caller can see on the server, in the order `GET /games?sort=n
 returns them, including hand-made and private ones.
 _Avoid_: Recently imported, Import activity
 
+**Game image**:
+The picture that represents a game: its cover, or box art. The server picks it, as the
+backend's glossary says: an attached cover image wins over a platform's own picture,
+which wins over the DataGateway's. On native the client keeps each one it draws on the
+device, per server, for the users who fetched it (#449). Code names it `GameImage…`.
+_Avoid_: default image (say cover)
+
 ### Sync
 
 **Tombstone**:
