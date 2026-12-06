@@ -52,8 +52,11 @@ abstract interface class SyncOperationSender {
   /// the same transaction that takes it (`SyncQueueRepository.claim`), so it
   /// binds every sender. A held op is neither claimed nor counted and comes
   /// back [SyncNotClaimed]: it stays queued, and the drain sends the entry's
-  /// ops in order. This is the path for a write's immediate send; the drain
-  /// sends through [deliverEntry] and keeps the order itself.
+  /// ops in order. Once a delivery through the sender ends after it held an
+  /// op back, it may ask the drain for that pass, so the held op needn't
+  /// wait for the next connectivity edge or resume. This is the path for a
+  /// write's immediate send; the drain sends through [deliverEntry] and
+  /// keeps the order itself.
   ///
   /// Never throws for anything the send or its acknowledgement does: those
   /// all come back as a [SyncDelivery]. A queue write that records the
@@ -102,7 +105,9 @@ abstract interface class SyncOperationSender {
 /// invite, a member's approval, an RSVP, an admin setting.
 ///
 /// The household create, the event create, the collection add, edit and
-/// removal, and the add and removal of a copy (#1134) send this way.
+/// removal, the add and removal of a copy (#1134), and a member's collection
+/// sharing change, excluded games, reasons and put-backs (#493) send this
+/// way.
 extension SendQueuedOpNow on SyncOperationSender {
   /// Sends the op a write just queued under [entryId], as
   /// [SyncOperationSender.deliver] does.

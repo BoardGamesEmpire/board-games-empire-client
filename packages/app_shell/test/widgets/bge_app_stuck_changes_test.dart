@@ -5,6 +5,7 @@ import 'package:events/events.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
 import 'package:go_router/go_router.dart';
+import 'package:household/household.dart';
 import 'package:hydrated_bloc/hydrated_bloc.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
@@ -32,6 +33,10 @@ class _MockEventRepository extends Mock implements EventRepository {}
 
 class _MockDrain extends Mock implements SyncQueueDrain {}
 
+class _MockSharing extends Mock implements CollectionSharingRepository {}
+
+class _MockExcludedGamesSync extends Mock implements ExcludedGamesSync {}
+
 /// A parked add for the game [_title] names.
 final _stuckAdd = SyncQueueEntry(
   id: 'q1',
@@ -57,6 +62,19 @@ final _stuckEventCreate = SyncQueueEntry(
   createdAt: DateTime.utc(2026, 10),
 );
 
+/// A parked exclusion of an entry from the household [_householdId] (#493).
+final _stuckExclusion = SyncQueueEntry(
+  id: 'q3',
+  payload: const ExcludeGameOperation(
+    householdId: _householdId,
+    collectionEntryId: 'gc-1',
+  ).serialized,
+  status: SyncStatus.failed,
+  retryCount: SyncQueueEntry.maxRetries,
+  createdAt: DateTime.utc(2026, 10),
+);
+
+const _householdId = 'h1';
 const _title = 'Brass';
 const _noticeCopy = "1 change couldn't be sent to the server.";
 
@@ -113,6 +131,8 @@ void main() {
     bool withDrain = true,
     GameCollectionRefresher? refresher,
     EventRefresher? eventRefresher,
+    CollectionSharingRepository? sharing,
+    ExcludedGamesSync? excludedGamesSync,
   }) async {
     when(() => cubit.activeServerScope).thenReturn(
       FakeActiveServerScope(
@@ -125,6 +145,8 @@ void main() {
           eventRepository: withSession ? events : null,
           gameCollectionRefresher: refresher,
           eventRefresher: eventRefresher,
+          collectionSharingRepository: sharing,
+          excludedGamesSync: excludedGamesSync,
         ),
       ),
     );
@@ -283,5 +305,56 @@ void main() {
 
     verify(() => events.discardQueuedOp('q2')).called(1);
     expect(refreshes, 1);
+  });
+
+  group('a stuck exclusion (#493)', () {
+    late _MockSharing sharing;
+    late _MockExcludedGamesSync excludedGames;
+
+    setUp(() {
+      sharing = _MockSharing();
+      excludedGames = _MockExcludedGamesSync();
+      stuck = [_stuckExclusion];
+      when(() => queue.getEntry('q3')).thenAnswer((_) async => _stuckExclusion);
+      when(() => sharing.discardQueuedOp('q3')).thenAnswer((_) async => true);
+      when(() => households.getHousehold(_householdId))
+          .thenAnswer((_) async => null);
+      when(() => excludedGames.refreshAfterChange(any()))
+          .thenAnswer((_) async {});
+    });
+
+    Future<void> discard(WidgetTester tester) async {
+      await tester.tap(find.byKey(StuckSyncOpsNotice.reviewKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(StuckSyncOpsScreen.discardKey('q3')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(StuckSyncOpsScreen.discardConfirmKey));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("a discard undoes through the session's sharing repository "
+        "and refreshes that household's excluded games with a pass of its "
+        'own', (tester) async {
+      await pumpHome(
+        tester,
+        sharing: sharing,
+        excludedGamesSync: excludedGames,
+      );
+
+      await discard(tester);
+
+      verify(() => sharing.discardQueuedOp('q3')).called(1);
+      verify(() => excludedGames.refreshAfterChange(_householdId)).called(1);
+    });
+
+    testWidgets('a discard without an excluded games sync still discards', (
+      tester,
+    ) async {
+      await pumpHome(tester, sharing: sharing);
+
+      await discard(tester);
+
+      verify(() => sharing.discardQueuedOp('q3')).called(1);
+    });
   });
 }

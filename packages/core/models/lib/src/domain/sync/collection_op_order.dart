@@ -170,8 +170,11 @@ class CollectionOpOrder {
     UpdateCollectionOperation() ||
     RemoveFromCollectionOperation() ||
     AddCopyOperation() ||
-    RemoveCopyOperation() => true,
+    RemoveCopyOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() => true,
     AddToCollectionOperation() ||
+    SetCollectionSharingOperation() ||
     CreateHouseholdOperation() ||
     CreateEventOperation() => false,
   };
@@ -187,7 +190,34 @@ extension CollectionEntryOfOp on SyncOperation {
     RemoveFromCollectionOperation(:final collectionId) ||
     AddCopyOperation(:final collectionId) ||
     RemoveCopyOperation(:final collectionId) => collectionId,
-    CreateHouseholdOperation() || CreateEventOperation() => null,
+    ExcludeGameOperation(:final collectionEntryId) ||
+    RestoreExcludedGameOperation(:final collectionEntryId) => collectionEntryId,
+    SetCollectionSharingOperation() ||
+    CreateHouseholdOperation() ||
+    CreateEventOperation() => null,
+  };
+
+  /// Whether the op changes the collection entry it names: an add, an edit or
+  /// a removal, of the entry or of one of its copies. A switch over every op,
+  /// so that a new one has to answer it.
+  ///
+  /// An exclusion of the entry from a household, or putting one back, names
+  /// the entry and waits in its lane, but changes nothing the entry holds
+  /// (#493): only what one household's game pool shows of it. So it has no
+  /// part in what the collection repository replays over the entry, in
+  /// whether the entry is dirty, or in which of the entry's ops a discard
+  /// takes. False for an op of no entry.
+  bool get changesEntry => switch (this) {
+    AddToCollectionOperation() ||
+    UpdateCollectionOperation() ||
+    RemoveFromCollectionOperation() ||
+    AddCopyOperation() ||
+    RemoveCopyOperation() => true,
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() ||
+    SetCollectionSharingOperation() ||
+    CreateHouseholdOperation() ||
+    CreateEventOperation() => false,
   };
 
   /// The id of the copy the op made here when it was queued, or null when it
@@ -198,6 +228,9 @@ extension CollectionEntryOfOp on SyncOperation {
     UpdateCollectionOperation() ||
     RemoveFromCollectionOperation() ||
     RemoveCopyOperation() ||
+    SetCollectionSharingOperation() ||
+    ExcludeGameOperation() ||
+    RestoreExcludedGameOperation() ||
     CreateHouseholdOperation() ||
     CreateEventOperation() => null,
   };

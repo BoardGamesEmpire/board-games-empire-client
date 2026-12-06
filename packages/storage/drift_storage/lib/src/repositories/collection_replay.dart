@@ -35,7 +35,10 @@ import 'package:models/domain.dart';
 ///   another copy since. One naming a copy the entry doesn't hold or no
 ///   longer owns, and one for a removed entry, changes nothing.
 ///
-/// A household or event op is passed over.
+/// Any other op is passed over: a household, event or collection sharing op,
+/// and an exclusion of the entry from a household's game pool or putting it
+/// back (#493), which changes nothing the entry holds. The repository leaves
+/// those last two out of what it replays (`changesEntry`).
 ///
 /// ## What comes back
 ///
@@ -141,6 +144,11 @@ CollectionEntrySnapshot replayCollectionOps(
       case CreateHouseholdOperation():
       case CreateEventOperation():
         // Not an op of a collection entry.
+        break;
+      case SetCollectionSharingOperation():
+      case ExcludeGameOperation():
+      case RestoreExcludedGameOperation():
+        // Changes nothing the entry's row or copies hold.
         break;
     }
   }

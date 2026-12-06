@@ -20,6 +20,7 @@ export 'src/games/game_search_channel_impl.dart';
 export 'src/games/games_remote_data_source_impl.dart';
 
 export 'src/household/admin_household_remote_data_source_impl.dart';
+export 'src/household/collection_sharing_remote_data_source_impl.dart';
 export 'src/household/household_invite_remote_data_source_impl.dart';
 export 'src/household/household_member_remote_data_source_impl.dart';
 export 'src/household/household_remote_data_source_impl.dart';

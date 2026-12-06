@@ -19,8 +19,10 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   # The shared chips of the filters in use and their chip label, which the
-  # game pool page narrows its games with (#492): one of the two feature
-  # packages another may depend on, with `user_search`.
+  # game pool page narrows its games with (#492), and the collection's
+  # filter, sheet and chips, which the Exclude games page narrows the
+  # viewer's collection with (#493): one of the two feature packages another
+  # may depend on, with `user_search`.
   game_filters:
     path: ../game_filters
   hydration:

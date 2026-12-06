@@ -29,6 +29,15 @@ import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
+/// Builds a block of the household screen for the household [householdId],
+/// its current id, with the screen's [context]: the events section (#503),
+/// the Games entry (#492), or the "Your sharing" section (#493). The
+/// composition supplies each, or null to leave the block out.
+typedef HouseholdBlockBuilder = Widget Function(
+  BuildContext context,
+  String householdId,
+);
+
 /// One household (#270): its name, its description, who is in it, and what
 /// the current user is in it.
 ///
@@ -169,6 +178,16 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// It is left out for a household the server does not know yet, which has
 /// no game pool, and where the composition passes none.
 ///
+/// ## Your sharing (#493)
+///
+/// Where the composition passes a [sharingSection], a household the server
+/// knows shows a "Your sharing" block to every member, guests included: a
+/// heading and the section the composition builds for this household, the
+/// viewer's own collection sharing and excluded games. It comes after the
+/// Games entry and the New event row, and before the Leave row. It is left
+/// out for a household the server does not know yet, whose membership the
+/// server hasn't confirmed, and where the composition passes none.
+///
 /// ## Not-found is an answer, not an error
 ///
 /// An id the current user cannot read renders the not-found state, and it
@@ -192,6 +211,7 @@ class HouseholdDetailScreen extends StatelessWidget {
     this.onNewEvent,
     this.eventsSection,
     this.gamesEntry,
+    this.sharingSection,
     this.members,
     this.onMembershipChanged,
     super.key,
@@ -199,6 +219,9 @@ class HouseholdDetailScreen extends StatelessWidget {
 
   /// Key on the Events heading (#503).
   static const Key eventsHeadingKey = Key('household_detail.events_heading');
+
+  /// Key on the Your sharing heading (#493).
+  static const Key sharingHeadingKey = Key('household_detail.sharing_heading');
 
   /// Key on the first-read spinner.
   static const Key loadingKey = Key('household_detail.loading');
@@ -351,12 +374,15 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// Builds the household's events section, with the household's current id
   /// (#503). Null leaves the Events block out, and the New event row where it
   /// was.
-  final Widget Function(BuildContext context, String householdId)?
-  eventsSection;
+  final HouseholdBlockBuilder? eventsSection;
 
   /// Builds the household's Games entry, with the household's current id
   /// (#492). Null leaves it out.
-  final Widget Function(BuildContext context, String householdId)? gamesEntry;
+  final HouseholdBlockBuilder? gamesEntry;
+
+  /// Builds the household's "Your sharing" section, with the household's
+  /// current id (#493). Null leaves the block out.
+  final HouseholdBlockBuilder? sharingSection;
 
   /// The per-server member client, for changing a member's role, removing
   /// them or making them owner (#480, #478), and for leaving the household
@@ -548,6 +574,7 @@ class _HouseholdDetailBlocsState extends State<_HouseholdDetailBlocs> {
       onNewEvent: screen.onNewEvent,
       eventsSection: screen.eventsSection,
       gamesEntry: screen.gamesEntry,
+      sharingSection: screen.sharingSection,
       hasMemberActionsBloc: member != null,
     );
     final back = screen.onBack;
@@ -610,6 +637,7 @@ class _HouseholdDetailView extends StatelessWidget {
     this.onNewEvent,
     this.eventsSection,
     this.gamesEntry,
+    this.sharingSection,
     this.hasMemberActionsBloc = false,
   });
 
@@ -627,12 +655,15 @@ class _HouseholdDetailView extends StatelessWidget {
   /// Builds the household's events section, with the household's current id
   /// (#503). Null leaves the Events block out, and the New event row where it
   /// was.
-  final Widget Function(BuildContext context, String householdId)?
-  eventsSection;
+  final HouseholdBlockBuilder? eventsSection;
 
   /// Builds the household's Games entry, with the household's current id
   /// (#492). Null leaves it out.
-  final Widget Function(BuildContext context, String householdId)? gamesEntry;
+  final HouseholdBlockBuilder? gamesEntry;
+
+  /// Builds the household's "Your sharing" section, with the household's
+  /// current id (#493). Null leaves the block out.
+  final HouseholdBlockBuilder? sharingSection;
 
   /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
   /// provided above, which is whether the composition passed a member
@@ -685,6 +716,7 @@ class _HouseholdDetailView extends StatelessWidget {
             onNewEvent: onNewEvent,
             eventsSection: eventsSection,
             gamesEntry: gamesEntry,
+            sharingSection: sharingSection,
             hasMemberActionsBloc: hasMemberActionsBloc,
           ),
         };
@@ -799,6 +831,7 @@ class _ReadyPage extends StatefulWidget {
     this.onNewEvent,
     this.eventsSection,
     this.gamesEntry,
+    this.sharingSection,
     this.hasMemberActionsBloc = false,
   });
 
@@ -820,12 +853,15 @@ class _ReadyPage extends StatefulWidget {
   /// Builds the household's events section, with the household's current id
   /// (#503). Null leaves the Events block out, and the New event row where it
   /// was.
-  final Widget Function(BuildContext context, String householdId)?
-  eventsSection;
+  final HouseholdBlockBuilder? eventsSection;
 
   /// Builds the household's Games entry, with the household's current id
   /// (#492). Null leaves it out.
-  final Widget Function(BuildContext context, String householdId)? gamesEntry;
+  final HouseholdBlockBuilder? gamesEntry;
+
+  /// Builds the household's "Your sharing" section, with the household's
+  /// current id (#493). Null leaves the block out.
+  final HouseholdBlockBuilder? sharingSection;
 
   /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
   /// provided above.
@@ -850,10 +886,18 @@ class _ReadyPageState extends State<_ReadyPage> {
     skipTraversal: true,
   );
 
+  /// On the Your sharing heading, the last heading above the Leave row
+  /// where it shows (#493). It is no Tab stop.
+  final FocusNode _sharingHeading = FocusNode(
+    debugLabel: 'household sharing heading',
+    skipTraversal: true,
+  );
+
   @override
   void dispose() {
     _membersHeading.dispose();
     _eventsHeading.dispose();
+    _sharingHeading.dispose();
     super.dispose();
   }
 
@@ -871,9 +915,11 @@ class _ReadyPageState extends State<_ReadyPage> {
     final newEvent = widget.onNewEvent;
     final eventsSection = widget.eventsSection;
     final gamesEntry = widget.gamesEntry;
+    final sharingSection = widget.sharingSection;
     final back = widget.onBack;
     final hasMemberActionsBloc = widget.hasMemberActionsBloc;
     final showsEvents = eventsSection != null && !state.household.isLocalOnly;
+    final showsSharing = sharingSection != null && !state.household.isLocalOnly;
     // Empty for a household the server does not know yet, so none of the
     // controls below is offered for one.
     final actions = householdActionsFor(state.household, state.role);
@@ -1009,6 +1055,29 @@ class _ReadyPageState extends State<_ReadyPage> {
               ),
             ),
           ],
+          // Every member's own collection sharing with a household the
+          // server knows, guests' too (#493). Keyed on the id, which a
+          // reconcile changes (#306), and tagged, as the events block is.
+          if (sharingSection != null && showsSharing) ...[
+            const BgeGap.lg(),
+            Focus(
+              focusNode: _sharingHeading,
+              child: Semantics(
+                header: true,
+                headingLevel: 2,
+                child: Text(
+                  key: HouseholdDetailScreen.sharingHeadingKey,
+                  l10n.householdDetailSharing,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+            ),
+            const BgeGap.xs(),
+            KeyedSubtree(
+              key: ValueKey<(String, String)>(('sharing', state.household.id)),
+              child: sharingSection(context, state.household.id),
+            ),
+          ],
           // Last, after every other row: the one that ends the person's
           // place here (#479).
           if (hasMemberActionsBloc &&
@@ -1017,7 +1086,11 @@ class _ReadyPageState extends State<_ReadyPage> {
             const BgeGap.lg(),
             _LeaveRow(
               state: state,
-              lastHeading: showsEvents ? _eventsHeading : _membersHeading,
+              lastHeading: showsSharing
+                  ? _sharingHeading
+                  : showsEvents
+                  ? _eventsHeading
+                  : _membersHeading,
             ),
           ],
         ],

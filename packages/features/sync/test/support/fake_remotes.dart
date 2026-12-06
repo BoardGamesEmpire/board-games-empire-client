@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:interfaces/sync.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
@@ -394,4 +395,137 @@ class FakeCollectionRemote implements GameCollectionRemoteDataSource {
   @override
   Object? noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} is not a send');
+}
+
+/// One collection sharing request as the sender sent it (#493): its method,
+/// and the path under the household's own membership, such as
+/// `POST hh-1/excluded-games/gc-server`.
+typedef SharingRequest = ({
+  String method,
+  String path,
+  bool? collectionSharing,
+  bool sendsReason,
+  String? reason,
+});
+
+/// A collection sharing remote that answers as a server that applies every
+/// request, unless [refuse] throws for it, and records each one before it is
+/// answered (#493). A read of the excluded games is no send.
+class FakeSharingRemote implements CollectionSharingRemoteDataSource {
+  /// Called with each request before it is answered: what it throws is the
+  /// request's failure. Swappable mid-test.
+  void Function(SharingRequest request)? refuse;
+
+  /// When the server stamps what it answers, swappable mid-test.
+  DateTime stamp = DateTime.utc(2026, 10, 12, 9);
+
+  /// While set, a collection sharing change or an exclusion is answered
+  /// only once it completes, so several can be in flight at once.
+  Future<void>? until;
+
+  final List<SharingRequest> requests = [];
+
+  /// The reason the server holds for each excluded entry, by household and
+  /// entry.
+  final Map<(String, String), String?> _reasons = {};
+
+  void _send(SharingRequest request) {
+    requests.add(request);
+    refuse?.call(request);
+  }
+
+  @override
+  Future<HouseholdMember> setCollectionSharing(
+    String householdId, {
+    required bool collectionSharing,
+  }) async {
+    _send((
+      method: 'PATCH',
+      path: householdId,
+      collectionSharing: collectionSharing,
+      sendsReason: false,
+      reason: null,
+    ));
+    await until;
+    return HouseholdMember(
+      id: 'm-$householdId',
+      userId: 'user-abc',
+      householdId: householdId,
+      collectionSharing: collectionSharing,
+      role: HouseholdRole.householdMember,
+      createdAt: DateTime.utc(2026, 10),
+      updatedAt: stamp,
+    );
+  }
+
+  @override
+  Future<ExcludedGame> excludeGame(
+    String householdId,
+    String collectionEntryId, {
+    bool sendsReason = false,
+    String? reason,
+  }) async {
+    _send((
+      method: 'POST',
+      path: '$householdId/excluded-games/$collectionEntryId',
+      collectionSharing: null,
+      sendsReason: sendsReason,
+      reason: reason,
+    ));
+    await until;
+    final key = (householdId, collectionEntryId);
+    if (sendsReason) {
+      final trimmed = reason?.trim();
+      _reasons[key] = trimmed == null || trimmed.isEmpty ? null : trimmed;
+    } else {
+      _reasons.putIfAbsent(key, () => null);
+    }
+    return ExcludedGame(
+      householdId: householdId,
+      collectionEntryId: collectionEntryId,
+      gameId: 'g-1',
+      title: 'Brass',
+      platformGameId: 'pg-1',
+      reason: _reasons[key],
+      excludedAt: stamp,
+    );
+  }
+
+  @override
+  Future<void> restoreExcludedGame(
+    String householdId,
+    String collectionEntryId,
+  ) async {
+    _send((
+      method: 'DELETE',
+      path: '$householdId/excluded-games/$collectionEntryId',
+      collectionSharing: null,
+      sendsReason: false,
+      reason: null,
+    ));
+    _reasons.remove((householdId, collectionEntryId));
+  }
+
+  @override
+  Future<List<ExcludedGame>> fetchExcludedGames(String householdId) =>
+      throw UnimplementedError('fetchExcludedGames is not a send');
+}
+
+/// A [GamePoolRefresher] that records each household it is asked about, and
+/// fails with [failure] when one is set (#493), which a real one never does.
+/// With [until] set, each read ends only once it completes.
+class FakeGamePool implements GamePoolRefresher {
+  final List<String> asked = [];
+
+  Error? failure;
+
+  Future<void>? until;
+
+  @override
+  Future<void> refreshAfterChange(String householdId) async {
+    asked.add(householdId);
+    await until;
+    final failure = this.failure;
+    if (failure != null) throw failure;
+  }
 }

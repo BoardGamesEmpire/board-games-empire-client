@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:di/di.dart' show LocalClockService;
 import 'package:drift_storage/drift_storage.dart';
 import 'package:drift_storage/drift_storage_native.dart'
     show inMemoryServerDatabase;
-import 'package:interfaces/repositories.dart' show QueuedCollectionOp;
+import 'package:interfaces/repositories.dart'
+    show QueuedCollectionOp, SyncQueueRepository;
 import 'package:models/domain.dart';
+import 'package:observability/observability.dart';
 import 'package:sync_queue/sync_queue.dart';
 
 import 'fake_remotes.dart';
@@ -13,6 +17,9 @@ const kUserId = 'user-abc';
 /// The platform game every collection fixture names. Seeded by [Harness.open],
 /// because a collection row has an enforced foreign key onto it.
 const kPlatformGameId = 'pg-1';
+
+/// The household every collection sharing fixture names (#493).
+const kHouseholdId = 'hh-1';
 
 /// The day every copy removal of the harness is dated.
 final PartialDate kRemovedOn = PartialDate.tryParse('2026-10-11')!;
@@ -84,6 +91,21 @@ CollectionEntrySnapshot serverSnapshot({
     ],
   );
 }
+
+/// The user's membership of [householdId] as a server has it (#493).
+HouseholdMember serverMember({
+  String householdId = kHouseholdId,
+  bool collectionSharing = true,
+  DateTime? updatedAt,
+}) => HouseholdMember(
+  id: 'm-$householdId',
+  userId: kUserId,
+  householdId: householdId,
+  collectionSharing: collectionSharing,
+  role: HouseholdRole.householdMember,
+  createdAt: DateTime.utc(2026, 10),
+  updatedAt: updatedAt ?? DateTime.utc(2026, 10, 2),
+);
 
 /// What a person asks for when creating an event offline (#499): a Fixed
 /// event on one date, in no household.
@@ -158,6 +180,7 @@ class Harness {
   late HouseholdRepositoryImpl households = _openHouseholds();
   late GameCollectionRepositoryImpl collection = _openCollection();
   late EventRepositoryImpl events = _openEvents();
+  late CollectionSharingRepositoryImpl sharing = _openSharing();
 
   SyncQueueRepositoryImpl _openQueue() => SyncQueueRepositoryImpl(
     db,
@@ -165,6 +188,10 @@ class Harness {
     userId: kUserId,
     localNowUtc: deviceNow,
   );
+
+  /// Another queue over this session's database, for a sender built over it
+  /// to have one of its reads held ([HoldingQueue.holdNextOutstandingRead]).
+  HoldingQueue openHoldingQueue() => HoldingQueue(db, localNowUtc: deviceNow);
 
   HouseholdRepositoryImpl _openHouseholds() => HouseholdRepositoryImpl(
     db: db,
@@ -188,10 +215,19 @@ class Harness {
     clock: const LocalClockService(),
   );
 
+  CollectionSharingRepositoryImpl _openSharing() =>
+      CollectionSharingRepositoryImpl(
+        db,
+        userId: kUserId,
+        syncQueue: queue,
+        clock: const LocalClockService(),
+      );
+
   /// Ends this session's repositories, as a scope pop does, and opens a new
   /// session's over the same database: a sign-out and back in, or a switch
   /// away and back. The sender is rebuilt over the new ones.
   Future<void> newSession() async {
+    await sharing.onDispose();
     await events.onDispose();
     await collection.onDispose();
     await households.onDispose();
@@ -200,7 +236,8 @@ class Harness {
     households = _openHouseholds();
     collection = _openCollection();
     events = _openEvents();
-    sender = _openSender();
+    sharing = _openSharing();
+    sender = openSender();
   }
 
   final FakeHouseholdRemote householdRemote = FakeHouseholdRemote(
@@ -213,16 +250,37 @@ class Harness {
     (_) => (snapshot: serverEvent(), deletedAt: null),
   );
 
-  late SyncOperationSenderImpl sender = _openSender();
+  final FakeSharingRemote sharingRemote = FakeSharingRemote();
 
-  SyncOperationSenderImpl _openSender() => SyncOperationSenderImpl(
-    queue: queue,
+  /// The game pool the sender asks to refresh after a collection sharing
+  /// change lands (#493).
+  final FakeGamePool gamePool = FakeGamePool();
+
+  late SyncOperationSenderImpl sender = openSender();
+
+  /// A sender over this session's repositories and the fake remotes, as
+  /// [sender] is, logging to [logger] when one is given, with no game pool
+  /// to refresh without [withGamePool], asking [onHeldOpMayGo] for a
+  /// drain pass when one is given, and reading the queue through
+  /// [queueOverride] when one is given.
+  SyncOperationSenderImpl openSender({
+    BgeLogger? logger,
+    bool withGamePool = true,
+    void Function()? onHeldOpMayGo,
+    SyncQueueRepository? queueOverride,
+  }) => SyncOperationSenderImpl(
+    queue: queueOverride ?? queue,
     households: households,
     householdRemote: householdRemote,
     collection: collection,
     collectionRemote: collectionRemote,
     events: events,
     eventRemote: eventRemote,
+    sharing: sharing,
+    sharingRemote: sharingRemote,
+    gamePool: withGamePool ? gamePool : null,
+    onHeldOpMayGo: onHeldOpMayGo,
+    logger: logger,
   );
 
   static Future<Harness> open() async {
@@ -349,6 +407,46 @@ class Harness {
     );
   }
 
+  /// The user's membership of [householdId], as a roster read stores it
+  /// (#493).
+  Future<void> joined({
+    String householdId = kHouseholdId,
+    bool collectionSharing = true,
+  }) async {
+    await households.cacheHouseholdWithRoster(
+      serverHousehold(id: householdId, name: 'Household $householdId'),
+      [
+        serverMember(
+          householdId: householdId,
+          collectionSharing: collectionSharing,
+        ),
+      ],
+    );
+  }
+
+  /// The fixture game as the picker of excluded games offers [entry].
+  static GameCollectionListItem itemOf(GameCollection entry) =>
+      GameCollectionListItem(
+        entry: entry,
+        gameId: 'g-1',
+        title: 'Brass',
+        platformName: 'Tabletop',
+      );
+
+  /// Excludes the one live entry from [householdId]'s game pool, and returns
+  /// its queued exclusion.
+  Future<({ExcludeGameOperation op, String id})> queuedExclusion({
+    String householdId = kHouseholdId,
+  }) async {
+    final [queued] = await sharing.excludeGames(householdId, [
+      itemOf(await onlyEntry()),
+    ]);
+    return (
+      op: queued.operation as ExcludeGameOperation,
+      id: queued.syncQueueId,
+    );
+  }
+
   /// The ids of the copies [collectionId] shows as owned.
   Future<List<String>> copiesOf([String collectionId = 'gc-server']) async => [
     for (final copy in await collection.watchCopies(collectionId).first)
@@ -385,4 +483,32 @@ class _DeviceClock {
   _DeviceClock(this.now);
 
   DateTime now;
+}
+
+/// A queue whose next read of the outstanding entries, once armed, reads
+/// and then waits for the completer it was armed with: what a sender does
+/// meanwhile, another delivery ending, lands between its read and what it
+/// does with it.
+class HoldingQueue extends SyncQueueRepositoryImpl {
+  /// The user's queue over [db], on the device clock [localNowUtc].
+  HoldingQueue(ServerDatabase db, {required super.localNowUtc})
+    : super(db, const LocalClockService(), userId: kUserId);
+
+  /// Held after the next read of the outstanding entries, then disarmed.
+  Completer<void>? holdNextOutstandingRead;
+
+  /// Completes once the held read has read.
+  final Completer<void> heldRead = Completer<void>();
+
+  @override
+  Future<List<SyncQueueEntry>> getOutstandingEntries() async {
+    final read = await super.getOutstandingEntries();
+    final hold = holdNextOutstandingRead;
+    if (hold != null) {
+      holdNextOutstandingRead = null;
+      heldRead.complete();
+      await hold.future;
+    }
+    return read;
+  }
 }

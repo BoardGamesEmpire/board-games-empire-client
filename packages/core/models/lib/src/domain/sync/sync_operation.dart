@@ -32,6 +32,11 @@ sealed class SyncOperation {
       RemoveCopyOperation.type => RemoveCopyOperation.fromJson(json),
       CreateHouseholdOperation.type => CreateHouseholdOperation.fromJson(json),
       CreateEventOperation.type => CreateEventOperation.fromJson(json),
+      SetCollectionSharingOperation.type =>
+        SetCollectionSharingOperation.fromJson(json),
+      ExcludeGameOperation.type => ExcludeGameOperation.fromJson(json),
+      RestoreExcludedGameOperation.type =>
+        RestoreExcludedGameOperation.fromJson(json),
       _ => throw FormatException('Unknown SyncOperation type: "$type"'),
     };
   }
@@ -505,6 +510,169 @@ final class CreateHouseholdOperation extends SyncOperation {
     if (image != null) 'image': image,
     if (language != null) 'language': language,
     if (visibility != null) 'visibility': visibility,
+  };
+}
+
+// ── Collection sharing operations ────────────────────────────────────
+
+/// An op of the member's own say over a household's game pool (#493): their
+/// collection sharing, or one of their excluded games. The collection
+/// sharing repository settles and discards these, and no other op.
+sealed class CollectionSharingOperation extends SyncOperation {
+  const CollectionSharingOperation();
+
+  /// The household whose game pool it changes.
+  String get householdId;
+}
+
+/// Turns the member's collection sharing with a household on or off
+/// (`PATCH /api/households/:id/members/me`, #493).
+///
+/// One per household and member. Names no collection entry, so no entry's
+/// queued add holds it. It writes no `local_id` or `collection_id`, so
+/// [SyncOperation.recordIdOf] reads nothing from it and a discard never maps
+/// it to a collection row.
+final class SetCollectionSharingOperation extends CollectionSharingOperation {
+  const SetCollectionSharingOperation({
+    required this.householdId,
+    required this.collectionSharing,
+  });
+
+  factory SetCollectionSharingOperation.fromJson(Map<String, dynamic> json) =>
+      SetCollectionSharingOperation(
+        householdId: json['household_id'] as String,
+        collectionSharing: json['collection_sharing'] as bool,
+      );
+
+  static const String type = 'set_collection_sharing';
+
+  /// The [recordId] of every collection sharing change for [householdId]:
+  /// one per household, whatever the value.
+  static String recordIdFor(String householdId) =>
+      'collection-sharing:$householdId';
+
+  @override
+  final String householdId;
+
+  /// Whether the member's games join the household's game pool.
+  final bool collectionSharing;
+
+  @override
+  String get recordId => recordIdFor(householdId);
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'household_id': householdId,
+    'collection_sharing': collectionSharing,
+  };
+}
+
+/// Holds one of the member's collection entries back from a household's game
+/// pool (`POST /api/households/:id/members/me/excluded-games`, #493).
+///
+/// [collectionEntryId] is a local id until the entry's own add is confirmed,
+/// then the server's: the add's acknowledgement remaps it like any other op's
+/// entry id, and the op waits behind the add until then (`CollectionOpOrder`).
+///
+/// The server keeps a reason it already holds when the request leaves
+/// `reason` out. [sendsReason] says whether this one says anything about it:
+/// false leaves it as it is, and true with a null [reason] clears it. Neither
+/// writes `reason` into the JSON when it is null.
+///
+/// The [reason] is the member's own note: this class prints none of it.
+final class ExcludeGameOperation extends CollectionSharingOperation {
+  const ExcludeGameOperation({
+    required this.householdId,
+    required this.collectionEntryId,
+    this.sendsReason = false,
+    this.reason,
+  });
+
+  factory ExcludeGameOperation.fromJson(Map<String, dynamic> json) {
+    final sendsReason = json['sends_reason'] as bool? ?? false;
+    return ExcludeGameOperation(
+      householdId: json['household_id'] as String,
+      collectionEntryId: json['collection_entry_id'] as String,
+      sendsReason: sendsReason,
+      reason: sendsReason ? json['reason'] as String? : null,
+    );
+  }
+
+  static const String type = 'exclude_game';
+
+  /// The [recordId] of every exclusion and restore of [collectionEntryId] in
+  /// [householdId]: one per game, so a restore names the row its exclusion
+  /// does ([RestoreExcludedGameOperation.recordId]).
+  static String recordIdFor(String householdId, String collectionEntryId) =>
+      'excluded-game:$householdId:$collectionEntryId';
+
+  @override
+  final String householdId;
+
+  /// The id the op holds for the entry it excludes.
+  final String collectionEntryId;
+
+  /// Whether the request says anything about the reason.
+  final bool sendsReason;
+
+  /// The reason to store, when [sendsReason]; null then clears it.
+  final String? reason;
+
+  @override
+  String get recordId =>
+      ExcludeGameOperation.recordIdFor(householdId, collectionEntryId);
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'household_id': householdId,
+    'collection_entry_id': collectionEntryId,
+    'sends_reason': sendsReason,
+    if (sendsReason) 'reason': ?reason,
+  };
+
+  /// Names the household and the entry, not the reason.
+  @override
+  String toString() =>
+      'ExcludeGameOperation(householdId: $householdId, '
+      'collectionEntryId: $collectionEntryId, sendsReason: $sendsReason)';
+}
+
+/// Puts an excluded game back into a household's game pool
+/// (`DELETE /api/households/:id/members/me/excluded-games/:entryId`, #493).
+///
+/// Names its entry as [ExcludeGameOperation] does, and waits behind the
+/// entry's queued add the same way.
+final class RestoreExcludedGameOperation extends CollectionSharingOperation {
+  const RestoreExcludedGameOperation({
+    required this.householdId,
+    required this.collectionEntryId,
+  });
+
+  factory RestoreExcludedGameOperation.fromJson(Map<String, dynamic> json) =>
+      RestoreExcludedGameOperation(
+        householdId: json['household_id'] as String,
+        collectionEntryId: json['collection_entry_id'] as String,
+      );
+
+  static const String type = 'restore_excluded_game';
+
+  @override
+  final String householdId;
+
+  /// The id the op holds for the entry it puts back.
+  final String collectionEntryId;
+
+  @override
+  String get recordId =>
+      ExcludeGameOperation.recordIdFor(householdId, collectionEntryId);
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'household_id': householdId,
+    'collection_entry_id': collectionEntryId,
   };
 }
 

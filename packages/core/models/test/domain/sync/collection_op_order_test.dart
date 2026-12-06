@@ -14,6 +14,18 @@ const _copyAdd = AddCopyOperation(
 );
 const _update = UpdateCollectionOperation(collectionId: 'gc', rating: 4);
 const _removal = RemoveFromCollectionOperation(collectionId: 'gc');
+const _exclusion = ExcludeGameOperation(
+  householdId: 'h1',
+  collectionEntryId: 'gc',
+);
+const _restoration = RestoreExcludedGameOperation(
+  householdId: 'h1',
+  collectionEntryId: 'gc',
+);
+const _sharing = SetCollectionSharingOperation(
+  householdId: 'h1',
+  collectionSharing: false,
+);
 
 RemoveCopyOperation _copyRemoval(String copyId) => RemoveCopyOperation(
   collectionId: 'gc',
@@ -94,6 +106,74 @@ void main() {
         holdOfLast([before, _copyRemoval('other')], localOnly: false),
         CollectionOpHold.none,
       );
+    });
+  });
+
+  group('a household sharing op', () {
+    test("an exclusion waits behind its entry's queued add while the entry "
+        'is local-only', () {
+      expect(
+        holdOfLast([_entryAdd, _exclusion], localOnly: true),
+        CollectionOpHold.withLaterOps,
+      );
+    });
+
+    test('so does putting one back', () {
+      expect(
+        holdOfLast([_entryAdd, _restoration], localOnly: true),
+        CollectionOpHold.withLaterOps,
+      );
+    });
+
+    test('an exclusion of a confirmed entry does not wait', () {
+      expect(
+        holdOfLast([_entryAdd, _exclusion], localOnly: false),
+        CollectionOpHold.none,
+      );
+    });
+
+    test('an exclusion with no entry add queued does not wait', () {
+      expect(holdOfLast([_exclusion], localOnly: true), CollectionOpHold.none);
+    });
+
+    test('the sharing op names no entry, so it never waits', () {
+      expect(
+        holdOfLast([_entryAdd, _sharing], localOnly: true),
+        CollectionOpHold.none,
+      );
+      expect(_sharing.collectionEntryId, isNull);
+    });
+
+    test('they name the entry they are for, and make no copy', () {
+      expect(_exclusion.collectionEntryId, 'gc');
+      expect(_restoration.collectionEntryId, 'gc');
+      expect(_exclusion.madeCopyId, isNull);
+      expect(_restoration.madeCopyId, isNull);
+      expect(_sharing.madeCopyId, isNull);
+    });
+
+    test('none of them changes an entry, which only its own ops do', () {
+      for (final op in <SyncOperation>[
+        _entryAdd,
+        _copyAdd,
+        _update,
+        _removal,
+        _copyRemoval('made'),
+      ]) {
+        expect(op.changesEntry, isTrue, reason: '$op');
+      }
+      for (final op in <SyncOperation>[
+        _exclusion,
+        _restoration,
+        _sharing,
+        const CreateHouseholdOperation(localId: 'hh', name: 'Smiths'),
+        const CreateEventOperation(
+          localId: 'ev',
+          draft: EventDraft(title: 'Game night'),
+        ),
+      ]) {
+        expect(op.changesEntry, isFalse, reason: '$op');
+      }
     });
   });
 

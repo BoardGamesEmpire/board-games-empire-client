@@ -19,6 +19,12 @@ class _MockHouseholdRemoteDataSource extends Mock
 class _MockHouseholdGamePoolRepository extends Mock
     implements HouseholdGamePoolRepository {}
 
+class _MockCollectionSharingRepository extends Mock
+    implements CollectionSharingRepository {}
+
+class _MockCollectionSharingRemoteDataSource extends Mock
+    implements CollectionSharingRemoteDataSource {}
+
 /// Answers [confirm] with [answer], recording whom it was asked about
 /// (#432).
 class _FakeIdentityGuard implements SessionIdentityGuard {
@@ -1018,6 +1024,154 @@ void main() {
 
       expect(container.isRegistered<HouseholdGamePoolSync>(), isFalse);
       expect(container.isRegistered<GamePoolRefresher>(), isFalse);
+    });
+  });
+
+  group('the excluded games sync (#493)', () {
+    late _MockCollectionSharingRepository sharing;
+    late _MockCollectionSharingRemoteDataSource sharingRemote;
+
+    setUp(() {
+      sharing = _MockCollectionSharingRepository();
+      sharingRemote = _MockCollectionSharingRemoteDataSource();
+      when(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) async => _emptyPage());
+      when(() => sharing.excludedGamesMark()).thenAnswer((_) async => 0);
+      when(
+        () => sharing.cacheExcludedGames(
+          any(),
+          any(),
+          settledSince: any(named: 'settledSince'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => sharingRemote.fetchExcludedGames(any()),
+      ).thenAnswer((_) async => const <ExcludedGame>[]);
+    });
+
+    void registerBoth() => container
+      ..registerSingleton<CollectionSharingRepository>(sharing)
+      ..registerSingleton<CollectionSharingRemoteDataSource>(sharingRemote);
+
+    test('is registered where the repository and the client are', () async {
+      registerBoth();
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      expect(container.isRegistered<ExcludedGamesSync>(), isTrue);
+    });
+
+    test('reads nothing at install', () async {
+      registerBoth();
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      await pumpEventQueue();
+
+      verifyNever(() => sharingRemote.fetchExcludedGames(any()));
+    });
+
+    test('registers nothing without the repository', () async {
+      container.registerSingleton<CollectionSharingRemoteDataSource>(
+        sharingRemote,
+      );
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      expect(container.isRegistered<ExcludedGamesSync>(), isFalse);
+    });
+
+    test('registers nothing without the client', () async {
+      container.registerSingleton<CollectionSharingRepository>(sharing);
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      expect(container.isRegistered<ExcludedGamesSync>(), isFalse);
+    });
+
+    test('closes the sync when the scope is torn down', () async {
+      registerBoth();
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      final sync = container.get<ExcludedGamesSync>();
+
+      await container.dispose();
+
+      // A closed sync runs nothing.
+      await sync.refresh('h1');
+      verifyNever(() => sharingRemote.fetchExcludedGames(any()));
+    });
+
+    test('gives the sync the session guard, so a refused one sends no '
+        'request', () async {
+      registerBoth();
+      container.registerSingleton<SessionIdentityGuard>(
+        _FakeIdentityGuard(answer: SessionConfirmation.notThisUser),
+      );
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      await container.get<ExcludedGamesSync>().refresh('h1');
+
+      verifyNever(() => sharingRemote.fetchExcludedGames(any()));
+    });
+
+    test('gives the sync the household refresher, so a household the viewer '
+        'is not in is refreshed', () async {
+      registerBoth();
+      when(() => sharingRemote.fetchExcludedGames('h1')).thenAnswer(
+        (_) async => throw const CollectionSharingNotMemberException('gone'),
+      );
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      await pumpEventQueue();
+      clearInteractions(remote);
+
+      await container.get<ExcludedGamesSync>().refresh('h1');
+      await pumpEventQueue();
+
+      // The household pass ran again.
+      verify(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).called(1);
+      verifyNever(
+        () => sharing.cacheExcludedGames(
+          any(),
+          any(),
+          settledSince: any(named: 'settledSince'),
+        ),
+      );
     });
   });
 }

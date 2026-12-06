@@ -112,7 +112,7 @@ void main() {
     TextScaler? textScaler,
     ThemeData? theme,
     void Function(BuildContext context, String householdId)? onNewEvent,
-    Widget Function(BuildContext context, String householdId)? eventsSection,
+    HouseholdBlockBuilder? eventsSection,
     HouseholdMemberRemoteDataSource? members,
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
@@ -173,7 +173,7 @@ void main() {
     ThemeData? theme,
     ValueListenable<bool>? offline,
     void Function(BuildContext context, String householdId)? onNewEvent,
-    Widget Function(BuildContext context, String householdId)? eventsSection,
+    HouseholdBlockBuilder? eventsSection,
   }) => harness(
     onBack: (_) => backs++,
     textScaler: textScaler,
@@ -1506,7 +1506,7 @@ void main() {
     /// disabled, and focus goes to Dismiss.
     Future<void> failOfflineWithFocusOnDismiss(
       WidgetTester tester, {
-      Widget Function(BuildContext, String)? eventsSection,
+      HouseholdBlockBuilder? eventsSection,
     }) async {
       final offline = ValueNotifier(false);
       addTearDown(offline.dispose);

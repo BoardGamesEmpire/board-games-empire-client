@@ -725,6 +725,212 @@ void main() {
     });
   });
 
+  group('SetCollectionSharingOperation', () {
+    const op = SetCollectionSharingOperation(
+      householdId: 'h1',
+      collectionSharing: false,
+    );
+
+    test('type discriminator is set_collection_sharing', () {
+      expect(SetCollectionSharingOperation.type, 'set_collection_sharing');
+    });
+
+    test('round-trips', () {
+      final back = SyncOperation.deserialize(op.serialized);
+
+      expect(back, isA<SetCollectionSharingOperation>());
+      final sharing = back as SetCollectionSharingOperation;
+      expect(sharing.householdId, 'h1');
+      expect(sharing.collectionSharing, isFalse);
+    });
+
+    test('writes its keys in snake case', () {
+      expect(op.toJson(), {
+        'type': 'set_collection_sharing',
+        'household_id': 'h1',
+        'collection_sharing': false,
+      });
+    });
+
+    test('names the household as its record, and no entry', () {
+      expect(op.recordId, 'collection-sharing:h1');
+      expect(
+        SetCollectionSharingOperation.recordIdFor('h1'),
+        'collection-sharing:h1',
+      );
+      expect(op.collectionEntryId, isNull);
+    });
+
+    test('recordIdOf is null: it writes no local_id or collection_id', () {
+      expect(SyncOperation.recordIdOf(op.serialized), isNull);
+    });
+  });
+
+  group('ExcludeGameOperation', () {
+    test('type discriminator is exclude_game', () {
+      expect(ExcludeGameOperation.type, 'exclude_game');
+    });
+
+    test('round-trips with a reason', () {
+      const op = ExcludeGameOperation(
+        householdId: 'h1',
+        collectionEntryId: 'entry_1',
+        sendsReason: true,
+        reason: 'house rules',
+      );
+
+      final back = SyncOperation.deserialize(op.serialized);
+
+      expect(back, isA<ExcludeGameOperation>());
+      final exclude = back as ExcludeGameOperation;
+      expect(exclude.householdId, 'h1');
+      expect(exclude.collectionEntryId, 'entry_1');
+      expect(exclude.sendsReason, isTrue);
+      expect(exclude.reason, 'house rules');
+      expect(op.toJson(), {
+        'type': 'exclude_game',
+        'household_id': 'h1',
+        'collection_entry_id': 'entry_1',
+        'sends_reason': true,
+        'reason': 'house rules',
+      });
+    });
+
+    test('an exclude that sends no reason has no reason key', () {
+      const op = ExcludeGameOperation(
+        householdId: 'h1',
+        collectionEntryId: 'entry_1',
+      );
+
+      expect(op.toJson().containsKey('reason'), isFalse);
+      expect(op.toJson()['sends_reason'], isFalse);
+      final back = SyncOperation.deserialize(op.serialized);
+      expect((back as ExcludeGameOperation).sendsReason, isFalse);
+      expect(back.reason, isNull);
+    });
+
+    test('one that clears sends sends_reason true and no reason', () {
+      const op = ExcludeGameOperation(
+        householdId: 'h1',
+        collectionEntryId: 'entry_1',
+        sendsReason: true,
+      );
+
+      expect(op.toJson()['sends_reason'], isTrue);
+      expect(op.toJson().containsKey('reason'), isFalse);
+      final back = SyncOperation.deserialize(op.serialized);
+      expect((back as ExcludeGameOperation).sendsReason, isTrue);
+      expect(back.reason, isNull);
+    });
+
+    test('a payload without sends_reason sends no reason', () {
+      final back = SyncOperation.fromJson({
+        'type': 'exclude_game',
+        'household_id': 'h1',
+        'collection_entry_id': 'entry_1',
+      });
+
+      expect((back as ExcludeGameOperation).sendsReason, isFalse);
+    });
+
+    test('names the household and the entry as its record', () {
+      const op = ExcludeGameOperation(
+        householdId: 'h1',
+        collectionEntryId: 'entry_1',
+      );
+
+      expect(op.recordId, 'excluded-game:h1:entry_1');
+      expect(
+        ExcludeGameOperation.recordIdFor('h1', 'entry_1'),
+        'excluded-game:h1:entry_1',
+      );
+      expect(op.collectionEntryId, 'entry_1');
+    });
+
+    test('recordIdOf is null: it writes no local_id or collection_id', () {
+      const op = ExcludeGameOperation(
+        householdId: 'h1',
+        collectionEntryId: 'entry_1',
+        sendsReason: true,
+        reason: 'x',
+      );
+
+      expect(SyncOperation.recordIdOf(op.serialized), isNull);
+    });
+
+    test("toString names no reason: it is the member's own note", () {
+      const op = ExcludeGameOperation(
+        householdId: 'h1',
+        collectionEntryId: 'entry_1',
+        sendsReason: true,
+        reason: 'my secret note',
+      );
+
+      expect(op.toString(), isNot(contains('my secret note')));
+      expect(op.toString(), contains('entry_1'));
+    });
+  });
+
+  group('RestoreExcludedGameOperation', () {
+    const op = RestoreExcludedGameOperation(
+      householdId: 'h1',
+      collectionEntryId: 'entry_1',
+    );
+
+    test('type discriminator is restore_excluded_game', () {
+      expect(RestoreExcludedGameOperation.type, 'restore_excluded_game');
+    });
+
+    test('round-trips', () {
+      final back = SyncOperation.deserialize(op.serialized);
+
+      expect(back, isA<RestoreExcludedGameOperation>());
+      final restore = back as RestoreExcludedGameOperation;
+      expect(restore.householdId, 'h1');
+      expect(restore.collectionEntryId, 'entry_1');
+      expect(op.toJson(), {
+        'type': 'restore_excluded_game',
+        'household_id': 'h1',
+        'collection_entry_id': 'entry_1',
+      });
+    });
+
+    test('names the household and the entry as its record', () {
+      expect(op.recordId, 'excluded-game:h1:entry_1');
+      expect(op.collectionEntryId, 'entry_1');
+    });
+
+    test('recordIdOf is null: it writes no local_id or collection_id', () {
+      expect(SyncOperation.recordIdOf(op.serialized), isNull);
+    });
+  });
+
+  group('CollectionSharingOperation', () {
+    test('is every op of a household game pool, each naming its household; '
+        'no other op is one', () {
+      const ops = <SyncOperation>[
+        SetCollectionSharingOperation(
+          householdId: 'h1',
+          collectionSharing: true,
+        ),
+        ExcludeGameOperation(householdId: 'h2', collectionEntryId: 'e1'),
+        RestoreExcludedGameOperation(
+          householdId: 'h3',
+          collectionEntryId: 'e1',
+        ),
+        UpdateCollectionOperation(collectionId: 'e1'),
+      ];
+
+      expect(
+        [
+          for (final op in ops)
+            if (op is CollectionSharingOperation) op.householdId,
+        ],
+        ['h1', 'h2', 'h3'],
+      );
+    });
+  });
+
   group('SyncOperation.fromJson dispatch', () {
     test('dispatches create_household to CreateHouseholdOperation', () {
       final op = SyncOperation.fromJson(const {

@@ -15,6 +15,7 @@ import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
+import '../support/fake_collection_sharing.dart';
 import '../support/fake_game_pool.dart';
 import '../support/fake_household_invite_remote.dart';
 
@@ -111,8 +112,9 @@ void main() {
     void Function(BuildContext context, String householdId)? onEdit,
     void Function(BuildContext context, String householdId)? onInvite,
     void Function(BuildContext context, String householdId)? onNewEvent,
-    Widget Function(BuildContext context, String householdId)? eventsSection,
-    Widget Function(BuildContext context, String householdId)? gamesEntry,
+    HouseholdBlockBuilder? eventsSection,
+    HouseholdBlockBuilder? gamesEntry,
+    HouseholdBlockBuilder? sharingSection,
     HouseholdMemberRemoteDataSource? members,
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
@@ -156,6 +158,7 @@ void main() {
       onNewEvent: onNewEvent,
       eventsSection: eventsSection,
       gamesEntry: gamesEntry,
+      sharingSection: sharingSection,
       members: members,
       onMembershipChanged: onMembershipChanged,
     ),
@@ -1964,6 +1967,160 @@ void main() {
     });
   });
 
+  group('the "Your sharing" section (#493)', () {
+    const sectionKey = Key('sharing');
+    late List<String> built;
+
+    setUp(() => built = []);
+
+    Widget section(BuildContext context, String householdId) {
+      built.add(householdId);
+      return const Placeholder(key: sectionKey, fallbackHeight: 40);
+    }
+
+    final heading = find.byKey(HouseholdDetailScreen.sharingHeadingKey);
+
+    testWidgets('sits after the Games entry and New event, under its '
+        'heading, before Leave, and passes the household id', (tester) async {
+      const gamesKey = Key('games');
+      await tester.pumpWidget(
+        harness(
+          onBack: (_) {},
+          gamesEntry: (_, _) =>
+              const Placeholder(key: gamesKey, fallbackHeight: 40),
+          onNewEvent: (_, _) {},
+          sharingSection: section,
+          members: _MockMemberRemote(),
+          onMembershipChanged: () async {},
+        ),
+      );
+      await settleWith(tester);
+
+      expect(built, isNotEmpty);
+      expect(built, everyElement(_id));
+      double top(Finder finder) => tester.getTopLeft(finder).dy;
+      double bottom(Finder finder) => tester.getBottomLeft(finder).dy;
+      expect(top(heading), greaterThan(bottom(find.byKey(gamesKey))));
+      expect(
+        top(heading),
+        greaterThan(bottom(find.byKey(HouseholdDetailScreen.newEventKey))),
+      );
+      expect(top(find.byKey(sectionKey)), greaterThan(bottom(heading)));
+      expect(
+        top(find.byKey(HouseholdDetailScreen.leaveKey)),
+        greaterThan(bottom(find.byKey(sectionKey))),
+      );
+    });
+
+    testWidgets('its heading reads Your sharing, as a heading', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(harness(sharingSection: section));
+      await settleWith(tester);
+
+      expect(
+        tester.getSemantics(heading),
+        isSemantics(label: 'Your sharing', isHeader: true),
+      );
+      // iOS and Android read the level, not the flag (#1101).
+      expect(tester.getSemantics(heading).getSemanticsData().headingLevel, 2);
+      handle.dispose();
+    });
+
+    testWidgets('every role sees it, a guest too', (tester) async {
+      await tester.pumpWidget(harness(sharingSection: section));
+      await settleWith(
+        tester,
+        roster: [_member('u-me', role: HouseholdRole.householdGuest)],
+      );
+
+      expect(heading, findsOneWidget);
+      expect(find.byKey(sectionKey), findsOneWidget);
+    });
+
+    testWidgets("no section for a household the server doesn't know yet", (
+      tester,
+    ) async {
+      await tester.pumpWidget(harness(sharingSection: section));
+      await settleWith(
+        tester,
+        household: _household(_id).copyWith(isLocalOnly: true),
+      );
+
+      expect(heading, findsNothing);
+      expect(find.byKey(sectionKey), findsNothing);
+      expect(built, isEmpty);
+    });
+
+    testWidgets('no section where the composition passes none', (
+      tester,
+    ) async {
+      await tester.pumpWidget(harness());
+      await settleWith(tester);
+
+      expect(heading, findsNothing);
+    });
+
+    testWidgets("a reconcile builds a new section for the server's id", (
+      tester,
+    ) async {
+      String? reconciledTo;
+      when(() => repository.reconciledHouseholdId(_id))
+          .thenAnswer((_) => reconciledTo);
+      status.finished(HydrateOutcome.complete);
+      var disposed = 0;
+      await tester.pumpWidget(
+        harness(
+          sharingSection: (context, id) {
+            built.add(id);
+            return _Probe(key: sectionKey, onDispose: () => disposed++);
+          },
+        ),
+      );
+      await settleWith(tester);
+      expect(built, [_id]);
+
+      reconciledTo = 'h-srv';
+      members.add(const []);
+      await tester.pump();
+      households.add([_household('h-srv')]);
+      await tester.pump();
+      members.add([_member('u-me')]);
+      await tester.pumpAndSettle();
+
+      expect(built, contains('h-srv'));
+      expect(disposed, 1);
+    });
+
+    testWidgets("the real section shows the viewer's switch and excluded "
+        'games', (tester) async {
+      final store = FakeMemberStore()..setRoster(_id, [sharingMember(_id)]);
+      final sharing = FakeCollectionSharingRepository(members: store)
+        ..store(_id, [excludedGame(_id, 'e-1', 'Brass: Birmingham')]);
+      await tester.pumpWidget(
+        harness(
+          sharingSection: (_, id) => CollectionSharingSection(
+            householdId: id,
+            repository: sharing,
+            households: store,
+            sender: FakeSyncOperationSender(),
+            currentUserId: 'u-me',
+            onExcludeGames: () {},
+          ),
+        ),
+      );
+      await settleWith(tester);
+
+      expect(find.text('Share my games with this household'), findsOneWidget);
+      expect(find.text('Brass: Birmingham'), findsOneWidget);
+      expect(
+        find.byKey(CollectionSharingSection.excludeGamesKey),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('the Edit entry (#476)', () {
     late List<String> edited;
 
@@ -3431,6 +3588,8 @@ void main() {
     late _MockMemberRemote remote;
     late FakeHouseholdInviteRemote invites;
     late FakeGamePoolRepository gamePool;
+    late FakeMemberStore sharingMembers;
+    late FakeCollectionSharingRepository sharing;
 
     setUpAll(() {
       registerFallbackValue(_member('u-fallback'));
@@ -3446,6 +3605,25 @@ void main() {
             gameId: 'g1',
             title: 'Azul',
             owners: [gamePoolOwner('sam', 'Tabletop', name: 'Sam')],
+          ),
+        ]);
+      // The viewer shares, with one game excluded and one on its way.
+      sharingMembers = FakeMemberStore()..setRoster(_id, [sharingMember(_id)]);
+      sharing = FakeCollectionSharingRepository(members: sharingMembers)
+        ..store(_id, [
+          excludedGame(
+            _id,
+            'e-root',
+            'Root',
+            platform: 'Board Game Arena',
+            state: ExcludedGameState.waitingToExclude,
+          ),
+          excludedGame(
+            _id,
+            'e-brass',
+            'Brass: Birmingham',
+            platform: 'Tabletop',
+            reason: 'Too long for game night',
           ),
         ]);
       invites = FakeHouseholdInviteRemote()
@@ -3490,6 +3668,14 @@ void main() {
           repository: gamePool,
           onOpen: () {},
         ),
+        sharingSection: (_, id) => CollectionSharingSection(
+          householdId: id,
+          repository: sharing,
+          households: sharingMembers,
+          sender: FakeSyncOperationSender(),
+          currentUserId: 'u-me',
+          onExcludeGames: () {},
+        ),
         members: remote,
         onMembershipChanged: () async {},
         offline: notifier,
@@ -3524,6 +3710,11 @@ void main() {
         HouseholdDetailScreen.eventsHeadingKey,
         HouseholdGamesEntry.entryKey,
         HouseholdDetailScreen.newEventKey,
+        HouseholdDetailScreen.sharingHeadingKey,
+        CollectionSharingSection.switchKey,
+        CollectionSharingSection.rowKey('e-root'),
+        CollectionSharingSection.rowKey('e-brass'),
+        CollectionSharingSection.excludeGamesKey,
         HouseholdDetailScreen.leaveKey,
       ]) {
         expect(find.byKey(key), findsOneWidget, reason: '$key');
@@ -3778,6 +3969,73 @@ void main() {
               )
               .onPressed,
           isNull,
+        );
+      },
+    );
+
+    /// From the owner's page, opens the menu on Brass, an excluded game.
+    Future<void> openExcludedMenu(WidgetTester tester) async {
+      final actions = find.byKey(
+        CollectionSharingSection.rowActionsKey('e-brass'),
+      );
+      await tester.ensureVisible(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      for (final key in [
+        CollectionSharingSection.editReasonKey,
+        CollectionSharingSection.putBackKey,
+      ]) {
+        expect(find.byKey(key).hitTestable(), findsOneWidget, reason: '$key');
+        expect(
+          tester.widget<MenuItemButton>(find.byKey(key)).onPressed,
+          isNotNull,
+          reason: '$key',
+        );
+      }
+    }
+
+    // Every item is a queued write, so the menu is the same offline (#493).
+    for (final offline in [false, true]) {
+      auditScreen(
+        'excluded game menu open${offline ? ', offline' : ''}',
+        build: screen(finished: HydrateOutcome.complete, offline: offline),
+        arrange: (tester) async {
+          await settleAsOwner(tester);
+          await openExcludedMenu(tester);
+        },
+      );
+    }
+
+    auditScreen(
+      'exclusion reason popup',
+      build: screen(finished: HydrateOutcome.complete),
+      arrange: (tester) async {
+        await settleAsOwner(tester);
+        await openExcludedMenu(tester);
+        await tester.tap(find.byKey(CollectionSharingSection.editReasonKey));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Reason for excluding Brass: Birmingham'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    auditScreen(
+      'sharing switch waiting to sync',
+      build: screen(finished: HydrateOutcome.complete, offline: true),
+      arrange: (tester) async {
+        await settleAsOwner(tester);
+        final toggle = find.byKey(CollectionSharingSection.switchKey);
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: toggle, matching: find.text('Waiting to sync')),
+          findsOneWidget,
         );
       },
     );

@@ -148,6 +148,7 @@ void main() {
       AppRoutes.householdInviteSendOf('h1'),
       AppRoutes.householdEditOf('h1'),
       AppRoutes.householdGamesOf('h1'),
+      AppRoutes.householdExcludeGamesOf('h1'),
       AppRoutes.invites,
       AppRoutes.invitesSent,
       AppRoutes.notifications,

@@ -603,6 +603,53 @@ void main() {
         expect(await clockRepo.claim(updateB.id), isTrue);
       });
 
+      test('so are an exclusion and a restore of its game (#493)', () async {
+        final add = await addFor('e1');
+        final exclusion = await clockRepo.enqueue(
+          const ExcludeGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'e1',
+          ),
+        );
+        final restore = await clockRepo.enqueue(
+          const RestoreExcludedGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'e1',
+          ),
+        );
+        expect(await clockRepo.claim(add.id), isTrue);
+
+        expect(await clockRepo.claim(exclusion.id), isFalse);
+        expect(await clockRepo.claim(restore.id), isFalse);
+      });
+
+      test("a collection sharing change waits on its household's other one, "
+          'and on no other (#493)', () async {
+        Future<SyncQueueEntry> sharing(
+          String householdId, {
+          required bool on,
+        }) => clockRepo.enqueue(
+          SetCollectionSharingOperation(
+            householdId: householdId,
+            collectionSharing: on,
+          ),
+        );
+        final off = await sharing('h-1', on: false);
+        final on = await sharing('h-1', on: true);
+        final elsewhere = await sharing('h-2', on: false);
+        final add = await addFor('h-1');
+        expect(await clockRepo.claim(off.id), isTrue);
+
+        expect(await clockRepo.claim(on.id), isFalse);
+        expect(await statusOf(on.id), SyncStatus.pending);
+        expect(await clockRepo.claim(elsewhere.id), isTrue);
+        // A collection entry whose id is the household's names another lane.
+        expect(await clockRepo.claim(add.id), isTrue);
+
+        await clockRepo.markCompleted(off.id);
+        expect(await clockRepo.claim(on.id), isTrue);
+      });
+
       test('a household create is never held', () async {
         final add = await addFor('e1');
         final household = await clockRepo.enqueue(
@@ -975,6 +1022,9 @@ void main() {
                   RemoveFromCollectionOperation() => op.collectionId,
                   AddCopyOperation() => op.collectionId,
                   RemoveCopyOperation() => op.collectionId,
+                  SetCollectionSharingOperation() => op.recordId,
+                  ExcludeGameOperation() => op.recordId,
+                  RestoreExcludedGameOperation() => op.recordId,
                   CreateHouseholdOperation() => op.localId,
                   CreateEventOperation() => op.localId,
                 },
@@ -1049,6 +1099,73 @@ void main() {
         );
       });
 
+      test(
+        "rewrites the entry's queued exclusions and restores, each exactly "
+        'as it was queued, and leaves a sharing change alone (#493)',
+        () async {
+          // An exclusion waits behind its entry's add, so it must go out under
+          // the id the add lands under. Whether it sends a reason, and which,
+          // is the user's choice, kept as it was made.
+          List<SyncOperation> exclusionsOf(String id) => [
+            ExcludeGameOperation(householdId: 'h-1', collectionEntryId: id),
+            ExcludeGameOperation(
+              householdId: 'h-1',
+              collectionEntryId: id,
+              sendsReason: true,
+              reason: 'Too long for game night',
+            ),
+            // Clears the reason: sent, as null.
+            ExcludeGameOperation(
+              householdId: 'h-2',
+              collectionEntryId: id,
+              sendsReason: true,
+            ),
+            RestoreExcludedGameOperation(
+              householdId: 'h-2',
+              collectionEntryId: id,
+            ),
+          ];
+          const sharing = SetCollectionSharingOperation(
+            householdId: 'h-1',
+            collectionSharing: false,
+          );
+          const elsewhere = ExcludeGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'other-id',
+          );
+          final [first, ...rest] = exclusionsOf('local-1');
+          await repo.enqueue(first);
+          await repo.enqueue(sharing);
+          await repo.enqueue(elsewhere);
+          for (final op in rest) {
+            await repo.enqueue(op);
+          }
+
+          final remapped = await repo.remapCollectionId(
+            oldCollectionId: 'local-1',
+            newCollectionId: 'server-1',
+          );
+
+          expect(remapped, 4);
+          final [moved, ...movedRest] = exclusionsOf('server-1');
+          expect((await repo.getAllEntries()).map((entry) => entry.payload), [
+            moved.serialized,
+            sharing.serialized,
+            elsewhere.serialized,
+            for (final op in movedRest) op.serialized,
+          ]);
+          final payloads = [
+            for (final entry in await repo.getOutstandingOpsFor('server-1'))
+              entry.operation.toJson(),
+          ];
+          expect(payloads[0], isNot(contains('reason')));
+          expect(payloads[0]['sends_reason'], isFalse);
+          expect(payloads[2], containsPair('sends_reason', true));
+          expect(payloads[2], isNot(contains('reason')));
+          expect(await repo.getOutstandingOpsFor('local-1'), isEmpty);
+        },
+      );
+
       test('leaves ops that do not target oldId untouched', () async {
         // Mix of targets — only the local-1 ops should be rewritten.
         await repo.enqueue(
@@ -1076,6 +1193,9 @@ void main() {
                 RemoveFromCollectionOperation() => op.collectionId,
                 AddCopyOperation() => op.collectionId,
                 RemoveCopyOperation() => op.collectionId,
+                SetCollectionSharingOperation() => op.recordId,
+                ExcludeGameOperation() => op.recordId,
+                RestoreExcludedGameOperation() => op.recordId,
                 CreateHouseholdOperation() => op.localId,
                 CreateEventOperation() => op.localId,
               },
@@ -1566,6 +1686,47 @@ void main() {
         ]);
       });
 
+      test("returns the entry's exclusions and restores in its queue order, "
+          'and no sharing change (#493)', () async {
+        final add = await repo.enqueue(
+          const AddToCollectionOperation(
+            localId: 'gc-1',
+            platformGameId: 'pg-1',
+            medium: 'Physical',
+          ),
+        );
+        final exclusion = await repo.enqueue(
+          const ExcludeGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'gc-1',
+          ),
+        );
+        // Of a household with the entry's id, so a lookup that matched an
+        // op's lane rather than its entry would return it.
+        await repo.enqueue(
+          const SetCollectionSharingOperation(
+            householdId: 'gc-1',
+            collectionSharing: false,
+          ),
+        );
+        final remove = await repo.enqueue(
+          const RemoveFromCollectionOperation(collectionId: 'gc-1'),
+        );
+        final restore = await repo.enqueue(
+          const RestoreExcludedGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'gc-1',
+          ),
+        );
+
+        expect(idsOf(await repo.getOutstandingOpsFor('gc-1')), [
+          add.id,
+          exclusion.id,
+          remove.id,
+          restore.id,
+        ]);
+      });
+
       test('finds every op the remap moved, under the new id', () async {
         // The remap and the lookup cover the same set, so an
         // acknowledgement after a reassignment sees claimed and exhausted
@@ -1773,6 +1934,45 @@ void main() {
 
         expect((await clockRepo.lastDeliveredOpFor('gc-1'))?.id, delivered.id);
         expect(await clockRepo.lastDeliveredOpFor('gc-3'), isNull);
+      });
+
+      test(
+        'passes over an exclusion or a restore of the entry delivered '
+        'after its own op: they change nothing its row shows (#493)',
+        () async {
+          final edit = await clockRepo.enqueue(
+            const UpdateCollectionOperation(collectionId: 'gc-1', rating: 9),
+          );
+          final exclusion = await clockRepo.enqueue(
+            const ExcludeGameOperation(
+              householdId: 'h-1',
+              collectionEntryId: 'gc-1',
+            ),
+          );
+          final restore = await clockRepo.enqueue(
+            const RestoreExcludedGameOperation(
+              householdId: 'h-1',
+              collectionEntryId: 'gc-1',
+            ),
+          );
+          await deliverAt(edit, DateTime.utc(2026, 10, 18, 13));
+          await deliverAt(exclusion, DateTime.utc(2026, 10, 18, 14));
+          await deliverAt(restore, DateTime.utc(2026, 10, 18, 15));
+
+          expect((await clockRepo.lastDeliveredOpFor('gc-1'))?.id, edit.id);
+        },
+      );
+
+      test('is null with only an exclusion of the entry delivered', () async {
+        final exclusion = await clockRepo.enqueue(
+          const ExcludeGameOperation(
+            householdId: 'h-1',
+            collectionEntryId: 'gc-1',
+          ),
+        );
+        await deliverAt(exclusion, DateTime.utc(2026, 10, 18, 13));
+
+        expect(await clockRepo.lastDeliveredOpFor('gc-1'), isNull);
       });
 
       test('is null once the delivered op is purged', () async {
