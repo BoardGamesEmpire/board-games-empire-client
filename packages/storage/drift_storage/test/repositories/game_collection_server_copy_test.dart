@@ -14,6 +14,13 @@ import '../support/platform_game_fixture.dart';
 
 const String _kServerId = CollectionFixture.serverId;
 
+/// The earliest the server can stamp a copy edit made after it sent the
+/// fixture's entry: a millisecond later, as it stamps every write of an entry
+/// later, in whole milliseconds.
+final DateTime _kEditStamp = DateTime.utc(2026, 2).add(
+  const Duration(milliseconds: 1),
+);
+
 /// The copy a row records of [snapshot], as the codec reads it back: the
 /// entry neither dirty nor local-only, and its owned copies, keys included.
 CollectionServerCopy _copyOf(
@@ -899,7 +906,8 @@ void main() {
       ),
     );
 
-    test('an online copy edit on a dirty entry is in the recording', () async {
+    test('an online copy edit on a dirty entry is in the recording, stamped '
+        'as early as the server can have stamped the edit', () async {
       await f.seedConfirmed(['s1', 's2'], rating: 7);
       final edit = await f.update(rating: 8);
 
@@ -908,13 +916,59 @@ void main() {
       expect(
         await recorded(),
         _copyOf(
-          f.server(rating: 7).withCopies([
+          f.server(rating: 7, updatedAt: _kEditStamp).withCopies([
             edited.copyWith(clientRequestId: null),
             serverCopy('s2'),
           ]),
         ),
       );
       expect(await f.outstandingIds(), [edit.id]);
+    });
+
+    test('a read made before the edit leaves it recorded, for a discard to '
+        'keep', () async {
+      await f.seedConfirmed(['s1', 's2'], rating: 7);
+      final edit = await f.park(await f.update(rating: 8));
+      await f.repo.writeOwnedCopy(_kServerId, edited);
+      final before = await column();
+
+      // Stamped as the copy the edit was written into: read before it.
+      await f.hydrate(f.owning(['s1', 's2'], rating: 7));
+
+      expect(await column(), before);
+      expect(await f.repo.discardQueuedOp(edit.id), isTrue);
+      expect((await f.row()).rating, 7);
+      expect(
+        (await f.copyRows()).singleWhere((copy) => copy.id == 's1').note,
+        'Edited',
+      );
+    });
+
+    test('a read stamped as early as the edit can be is recorded', () async {
+      await f.seedConfirmed(['s1', 's2'], rating: 7);
+      await f.update(rating: 8);
+      await f.repo.writeOwnedCopy(_kServerId, edited);
+      final after = f.owning(['s1', 's2'], rating: 7, updatedAt: _kEditStamp);
+
+      await f.hydrate(after);
+
+      expect(await recorded(), _copyOf(after));
+    });
+
+    test('on a clean entry, a read made before the edit leaves the copy as '
+        'edited, and a later one is stored', () async {
+      await f.seedConfirmed(['s1']);
+      await f.repo.writeOwnedCopy(_kServerId, edited);
+
+      await f.hydrate(f.owning(['s1']));
+
+      final row = await f.row();
+      expect((row.isDirty, row.updatedAt.toUtc()), (false, _kEditStamp));
+      expect((await f.copyRows()).single.note, 'Edited');
+
+      await f.hydrate(f.owning(['s1'], updatedAt: _kEditStamp));
+
+      expect((await f.copyRows()).single.note, isNull);
     });
 
     test("keeps the recorded copy's key, and what it superseded", () async {
@@ -933,7 +987,7 @@ void main() {
       expect(
         await recorded(),
         _copyOf(
-          f.server().withCopies([
+          f.server(updatedAt: _kEditStamp).withCopies([
             serverCopy('s1'),
             _keyed('s2', f.copyIdOf(add)).copyWith(note: 'Edited'),
           ]),

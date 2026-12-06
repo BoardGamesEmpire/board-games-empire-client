@@ -712,26 +712,61 @@ class GameCollectionRepositoryImpl
         _anyRow,
       );
       if (entry == null) return;
-      await _copies.writeValues(target, copy);
+      final cached = await _copies.writeValues(target, copy);
+
+      // A read made before the edit brings the copy without it, stamped as
+      // the copy this device holds of the entry, and is stored over that
+      // when it is stamped no earlier. So what holds the server's stamp
+      // moves on to the earliest the server can have stamped the edit
+      // ([_stampedForAnEdit]): a read made before the edit is then older,
+      // and one made after it is not (#548).
+      if (!entry.isDirty && !entry.isLocalOnly) {
+        // A row a discard left with values the server never had loses to
+        // any read, the one made before the edit included. The caller reads
+        // the entry again.
+        if (!cached ||
+            entry.updatedAt.isAtSameMomentAs(_olderThanAnyServerCopy)) {
+          return;
+        }
+        await (_db.update(
+          _db.gameCollectionsTable,
+        )..where((t) => t.id.equals(target))).write(
+          GameCollectionsTableCompanion(
+            updatedAt: Value(_stampedForAnEdit(entry.updatedAt)),
+          ),
+        );
+        return;
+      }
 
       // The server has the edit, so a discard of a change still queued for
-      // the entry must not take it back (#548). A copy the recorded copy
-      // doesn't list is left to the read that follows.
+      // the entry must not take it back. A copy the recorded copy doesn't
+      // list is left to the read that follows.
       final recorded = CollectionServerCopy.decode(entry.serverCopy);
       final edited = recorded == null ? null : _withValuesOf(recorded, copy);
       if (edited == null) return;
-      final encoded = edited.encode();
-      if (encoded == entry.serverCopy) return;
-      await (_db.update(_db.gameCollectionsTable)
-            ..where((t) => t.id.equals(target)))
-          .write(GameCollectionsTableCompanion(serverCopy: Value(encoded)));
+      await (_db.update(
+        _db.gameCollectionsTable,
+      )..where((t) => t.id.equals(target))).write(
+        GameCollectionsTableCompanion(serverCopy: Value(edited.encode())),
+      );
     });
   }
+
+  /// The earliest stamp the server can give a write of an entry it last
+  /// stamped [stamp]: a millisecond later. The server stamps an entry at each
+  /// write, in whole milliseconds, by a clock that moves on between two
+  /// writes. An online copy edit is answered with the copy alone, so this is
+  /// as near as this device comes to the entry's stamp for it.
+  static DateTime _stampedForAnEdit(DateTime stamp) =>
+      stamp.add(const Duration(milliseconds: 1));
 
   /// [recorded] with the values of [copy] in the copy it lists under that id,
   /// the ones [CollectionCopiesDao.writeValues] stores: its edition,
   /// condition, acquisition, value and note. Its key, and where it stands, are
-  /// left as recorded. Null when [recorded] lists no copy under that id.
+  /// left as recorded. The entry is stamped as the server stamped the edit at
+  /// the earliest ([_stampedForAnEdit]), so a read made before the edit
+  /// doesn't take its place ([_recordServerCopy]). Null when [recorded] lists
+  /// no copy under that id.
   ///
   /// Keep the values in step with that method's: one it stores and this
   /// leaves out is an online edit a later discard takes back.
@@ -741,8 +776,10 @@ class GameCollectionRepositoryImpl
   ) {
     final copies = recorded.snapshot.copies;
     if (!copies.any((listed) => listed.id == copy.id)) return null;
+    final entry = recorded.snapshot.entry;
     return CollectionServerCopy(
       snapshot: recorded.snapshot.copyWith(
+        entry: entry.copyWith(updatedAt: _stampedForAnEdit(entry.updatedAt)),
         copies: [
           for (final listed in copies)
             if (listed.id == copy.id)
@@ -1299,12 +1336,13 @@ class GameCollectionRepositoryImpl
   /// The stamp of an entry stored as the server never sent it (#190, #548):
   /// older than any copy the server holds.
   ///
-  /// A clean row's `updatedAt` is otherwise the server's, and a merge keeps
-  /// a clean row stamped later than the copy it brings. A row a discard
-  /// settles with no copy of the server's to go back to holds values the
-  /// server never had, so it must lose that comparison. So must the removed
-  /// entry [confirmRemoved] records for a row it keeps: the server sent
-  /// none.
+  /// A clean row's `updatedAt` is otherwise the server's, or the earliest the
+  /// server can have stamped an online copy edit since ([writeOwnedCopy]),
+  /// and a merge keeps a clean row stamped later than the copy it brings. A
+  /// row a discard settles with no copy of the server's to go back to holds
+  /// values the server never had, so it must lose that comparison. So must
+  /// the removed entry [confirmRemoved] records for a row it keeps: the
+  /// server sent none.
   static final DateTime _olderThanAnyServerCopy = DateTime.utc(1970);
 
   /// Runs in a purging transaction: a discard can delete the row, or move it
@@ -2457,8 +2495,11 @@ class GameCollectionRepositoryImpl
   ///
   /// The `updatedAt` comparison is sound only for a clean row, whose
   /// stamp is the server's: [_writeServerEntry] is the one write that
-  /// clears the flags, and it stores the server's `updatedAt`. A dirty
-  /// row's stamp is the local clock's, but a dirty row is kept anyway.
+  /// clears the flags, and it stores the server's `updatedAt`. An online
+  /// copy edit moves it on to the earliest the server can have stamped the
+  /// edit ([writeOwnedCopy]), which a read made after the edit is stamped no
+  /// earlier than. A dirty row's stamp is the local clock's, but a dirty row
+  /// is kept anyway.
   static bool _localRowWins(
     GameCollection serverEntry,
     List<GameCollectionsTableData> rows,
@@ -2483,8 +2524,9 @@ class GameCollectionRepositoryImpl
   /// - on a clean row, one kept for a newer stamp: it is the server's copy;
   /// - for a live entry of a removal confirmed since the read
   ///   ([_removedSince]), which a discard would bring back;
-  /// - over a copy the server stamped later. An equal stamp records, as one
-  ///   writes over a clean row;
+  /// - over a copy the server stamped later, one an online copy edit was
+  ///   written into included ([_withValuesOf]). An equal stamp records, as
+  ///   one writes over a clean row;
   /// - over a recorded copy that won't decode, perhaps a newer build's, which
   ///   the discard falls back on;
   /// - when the copy comes back as it is recorded, since the table's

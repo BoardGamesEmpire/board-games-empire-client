@@ -1737,6 +1737,11 @@ class _Device {
         !sent.entry.updatedAt.isBefore(heard.entry.updatedAt)) {
       _hold(sent);
     } else {
+      if (sent.entry.updatedAt
+          .add(const Duration(milliseconds: 1))
+          .isAtSameMomentAs(heard.entry.updatedAt)) {
+        _tally.count('a read made before a copy edit kept out');
+      }
       _noteSent(sent);
     }
   }
@@ -1824,13 +1829,26 @@ class _Device {
   }
 
   /// A copy edit the server confirmed outside the queue, written here: a
-  /// row that holds the server's copy of [copy] holds the edit too.
+  /// row that holds the server's copy of [copy] holds the edit too, stamped
+  /// a millisecond on, the earliest the server can have stamped the edit. A
+  /// read made before the edit is then older than what the row holds. A row
+  /// that recorded nothing it can read, or holds what a discard left it with
+  /// no copy to go back to, holds no stamp of the server's to move.
   void _heardCopyEdit(GameMedium medium, CollectionCopy copy) {
     final heard = _heard[medium];
     if (heard == null || !heard.copies.any((held) => held.id == copy.id)) {
       return;
     }
+    final moved =
+        !_unrecorded.contains(medium) && !_unreadable.contains(medium);
     _heard[medium] = heard.copyWith(
+      entry: moved
+          ? heard.entry.copyWith(
+              updatedAt: heard.entry.updatedAt.add(
+                const Duration(milliseconds: 1),
+              ),
+            )
+          : heard.entry,
       copies: [
         for (final held in heard.copies)
           if (held.id == copy.id) held.copyWith(note: copy.note) else held,

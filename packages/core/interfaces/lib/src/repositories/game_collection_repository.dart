@@ -226,6 +226,15 @@ abstract class GameCollectionRepository {
   /// into it, since the server has the edit. A copy it doesn't list is left
   /// out, for the read that follows.
   ///
+  /// The server stamps the entry for the edit but answers only the copy. So
+  /// the stamp of the server's that the entry holds, its own when it is
+  /// clean or the one on that last copy, moves on to the earliest the server
+  /// can have given the edit: a millisecond later. A read fetched before the
+  /// edit is then older, and [mergeFromServer] doesn't let it take the edit
+  /// back. A clean entry moves only when the copy is cached, and not when a
+  /// discard left it with values the server never had: any read is stored
+  /// over that.
+  ///
   /// Where the copy stands on this device is left as it is: a removal of it
   /// that is queued here, whether it has been sent, its entry, and when it was
   /// recorded. A copy the server answers as removed is left for a read of its
@@ -965,7 +974,10 @@ abstract class GameCollectionRepository {
   /// stamped later than the entry's `updatedAt`, the entry also writes
   /// nothing: it is the older read. A hydrate page fetched before the
   /// drain acknowledged an edit is the case this covers. A clean row's
-  /// stamp is the server's, so the two compare on one clock. An equal
+  /// stamp is the server's, so the two compare on one clock. After an
+  /// online copy edit ([writeOwnedCopy]) it is the earliest the server can
+  /// have stamped the edit, so a page fetched before that is older too. An
+  /// equal
   /// stamp still writes, the copies included: that is how an entry cached
   /// before copies were gets its own.
   ///
