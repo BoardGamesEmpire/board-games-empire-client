@@ -18,8 +18,11 @@ share this bootstrap for the alpha scope.
   a failed attempt rolls back without masking the original error, logging any
   secondary disposal failure as a breadcrumb.
 - **`buildNativeServerContextFactory`** — wires each server context with the
-  storage installer (encrypted DB open + one-shot key recovery) followed by
-  the network installer.
+  storage installer (encrypted DB open + one-shot key recovery), then the
+  game image cache installer (the server's encrypted cache of game images,
+  #449: a cache that can't open doesn't fail the activation, but a build
+  without cipher support does, as it already has in the storage installer),
+  then the network installer.
 - **Reset** — the user-confirmed destructive recovery: deletes the meta
   encryption key *before* the database file (and its `-wal`/`-shm`/`-journal`
   companions), matching the storage layer's recovery ordering. Never invoked
@@ -30,6 +33,10 @@ share this bootstrap for the alpha scope.
 - If you inject an `executorFactory` you must also inject the `keyService` it
   was built with: the meta executor and the per-server installers must share
   one `EncryptionKeyService`, enforced by a constructor assertion.
+- Likewise, an injected `imageCacheExecutorFactory` needs the `keyService` it
+  was built with: the game image cache opens under each server's key, which
+  the storage installer's key recovery may replace (#428). Also enforced by a
+  constructor assertion.
 - Every collaborator is injectable with a production default, so the
   composition is unit-testable without a real keychain or filesystem.
 

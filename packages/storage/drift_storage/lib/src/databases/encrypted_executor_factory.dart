@@ -72,8 +72,9 @@ class EncryptedExecutorFactory {
   /// [_keyService] supplies per-database encryption keys.
   ///
   /// [baseDirectoryProvider] resolves the directory all database paths are
-  /// relative to; it defaults to [getApplicationSupportDirectory] and is
-  /// injectable only for tests, which pass a temp directory.
+  /// relative to; it defaults to [getApplicationSupportDirectory]. The game
+  /// image cache's factory passes the platform's cache directory instead
+  /// (#449), and tests pass a temp directory.
   ///
   /// [encryptionEnabled] is visible for testing the plaintext path (and the
   /// dev escape hatch) without recompiling; production wiring must not pass
