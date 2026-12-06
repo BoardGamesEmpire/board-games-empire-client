@@ -22,6 +22,7 @@ import 'package:network_interface/network_interface.dart'
         CollectionSharingRemoteDataSource,
         DataGatewayRemoteDataSource,
         EventRemoteDataSource,
+        FriendshipRemoteDataSource,
         GameCollectionRemoteDataSource,
         GamesRemoteDataSource,
         HouseholdInviteRemoteDataSource,
@@ -230,6 +231,14 @@ void registerServerNetwork({
     // stateless; the container owns the Dio.
     ..registerSingleton<UserRemoteDataSource>(
       UserRemoteDataSourceImpl(dio),
+    )
+    // #1213: the per-server friendship remote, for the Friends and Find
+    // people screens. Same convention and placement as the user remote above:
+    // it shares the per-server Dio (base URL + the BetterAuth session
+    // `/api/friendships` requires) and adds no auth of its own. Const and
+    // stateless; the container owns the Dio.
+    ..registerSingleton<FriendshipRemoteDataSource>(
+      FriendshipRemoteDataSourceImpl(dio),
     )
     // #547: the caller's own profile remote, beside the user remote and for
     // the same reason: it shares the per-server Dio (base URL + the session

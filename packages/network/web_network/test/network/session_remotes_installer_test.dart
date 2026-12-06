@@ -60,6 +60,7 @@ final Map<String, Object Function(DependencyContainer)> _remotes = {
   'CollectionSharingRemoteDataSource': (c) =>
       c.get<CollectionSharingRemoteDataSource>(),
   'UserRemoteDataSource': (c) => c.get<UserRemoteDataSource>(),
+  'FriendshipRemoteDataSource': (c) => c.get<FriendshipRemoteDataSource>(),
   'UserProfileRemoteDataSource': (c) => c.get<UserProfileRemoteDataSource>(),
   'GameCollectionRemoteDataSource': (c) =>
       c.get<GameCollectionRemoteDataSource>(),
@@ -93,6 +94,8 @@ final Map<String, Future<Object?> Function(DependencyContainer)> _calls = {
       ),
   'UserRemoteDataSource': (c) =>
       c.get<UserRemoteDataSource>().searchUsers('someone'),
+  'FriendshipRemoteDataSource': (c) =>
+      c.get<FriendshipRemoteDataSource>().fetchFriendships(),
   'UserProfileRemoteDataSource': (c) =>
       c.get<UserProfileRemoteDataSource>().fetchOwn(),
   'GameCollectionRemoteDataSource': (c) =>

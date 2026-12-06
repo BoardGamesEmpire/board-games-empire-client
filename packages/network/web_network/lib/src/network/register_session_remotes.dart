@@ -6,6 +6,7 @@ import 'package:dio_network/dio_network.dart'
         CollectionSharingRemoteDataSourceImpl,
         DataGatewayRemoteDataSourceImpl,
         EventRemoteDataSourceImpl,
+        FriendshipRemoteDataSourceImpl,
         GameCollectionRemoteDataSourceImpl,
         GamesRemoteDataSourceImpl,
         HouseholdInviteRemoteDataSourceImpl,
@@ -24,6 +25,7 @@ import 'package:network_interface/network_interface.dart'
         CollectionSharingRemoteDataSource,
         DataGatewayRemoteDataSource,
         EventRemoteDataSource,
+        FriendshipRemoteDataSource,
         GameCollectionRemoteDataSource,
         GamesRemoteDataSource,
         HouseholdInviteRemoteDataSource,
@@ -80,6 +82,10 @@ void registerSessionRemotes(DependencyContainer container, Dio dio) {
     // #499: the per-origin user remote.
     ..registerSingleton<UserRemoteDataSource>(
       UserRemoteDataSourceImpl(dio),
+    )
+    // #1213: the per-origin friendship remote.
+    ..registerSingleton<FriendshipRemoteDataSource>(
+      FriendshipRemoteDataSourceImpl(dio),
     )
     // #547: the caller's own profile remote.
     ..registerSingleton<UserProfileRemoteDataSource>(
