@@ -13,41 +13,6 @@ import 'package:interfaces/orchestration.dart';
 class DependencyContainerImpl implements DependencyContainer {
   DependencyContainerImpl() : _getIt = GetIt.asNewInstance();
 
-  /// Wraps an externally created [getIt] instance.
-  ///
-  /// The composition-root seam for injectable adoption (#61/#72):
-  /// injectable's generated `init` is an extension on [GetIt], so a
-  /// composition root creates the instance itself (always via
-  /// [GetIt.asNewInstance] — never the global [GetIt.instance]), runs the
-  /// generated init on it, and wraps it here so consumers keep the
-  /// [DependencyContainer] abstraction. Registrations are visible in both
-  /// directions across the wrapper boundary.
-  ///
-  /// The wrapper is the instance's lifecycle owner, not a view: [dispose]
-  /// resets the wrapped instance, firing every dispose callback supplied
-  /// at registration. Only registrations made through this wrapper get the
-  /// [Disposable] default: a [Disposable] registered directly on [getIt],
-  /// as injectable's generated code registers, is closed only through a
-  /// callback it supplies itself (#61).
-  ///
-  /// Throws [ArgumentError] if [getIt] is the global `GetIt.instance`.
-  /// This is a runtime check in **all** build modes, not an assert:
-  /// release strips asserts, and wrapping the global instance would
-  /// *silently* leak registrations into global state and break scope
-  /// isolation — a corruption worth failing loudly everywhere, and the
-  /// check runs once per container build, never on a hot path.
-  DependencyContainerImpl.fromGetIt(GetIt getIt) : _getIt = getIt {
-    if (identical(getIt, GetIt.instance)) {
-      throw ArgumentError.value(
-        getIt,
-        'getIt',
-        'DependencyContainerImpl.fromGetIt must wrap a GetIt.asNewInstance(); '
-            'the global GetIt.instance leaks registrations into global state '
-            'and breaks scope isolation.',
-      );
-    }
-  }
-
   final GetIt _getIt;
   bool _disposed = false;
 

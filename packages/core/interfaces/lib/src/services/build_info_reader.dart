@@ -5,8 +5,7 @@ import 'package:models/domain.dart';
 /// The implementation lives in `build_info_platform`, backed by
 /// `package_info_plus` and shared by native and web, and is consumed by
 /// the per-platform root-module registration: the value is read once during
-/// `PlatformBootstrap.createRootContainer` and registered as a singleton
-/// — the manual analog of injectable's `@preResolve` (#61).
+/// `PlatformBootstrap.createRootContainer` and registered as a singleton.
 ///
 /// **Defensive contract: [read] never throws and never hangs.** Any
 /// platform-read failure resolves to [BuildInfo.unknown], and the read

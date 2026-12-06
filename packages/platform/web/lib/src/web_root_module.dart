@@ -11,15 +11,13 @@ import 'package:observability/observability.dart';
 /// Registers the web device-global services into the root container
 /// (#72).
 ///
-/// Shaped as a module function so the #61 injectable conversion —
-/// per-package micropackage modules aggregated by the platform
-/// composition root — is a mechanical swap (the awaited
-/// [BuildInfoReader.read] maps to `@preResolve`; the lazy
-/// [ConnectivityService] maps to `@lazySingleton`).
-/// Aggregation-by-import in this web composition root (rather than
-/// injectable environments) is what keeps native modules out of web
-/// builds at compile time, and vice versa. `connectivity_platform` (#9)
-/// and `build_info_platform` (#196) are shared with native on purpose:
+/// Root registration is written by hand, not generated (#61): this
+/// function is the whole of the web root composition, and its optional
+/// parameters are the seams tests and the browser-only root supply.
+/// Each platform composing its own root module by import is what keeps
+/// native modules out of web builds at compile time, and vice versa.
+/// `connectivity_platform` (#9) and `build_info_platform` (#196) are
+/// shared with native on purpose:
 /// each wraps a federated plugin (js_interop on web), so one package
 /// serves both composition roots without dependency bleed.
 ///
