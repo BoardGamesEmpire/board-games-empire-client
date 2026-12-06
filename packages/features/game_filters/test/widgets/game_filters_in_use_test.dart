@@ -453,6 +453,278 @@ void main() {
       expect(chipFocus(tester, 'platform_console').hasFocus, isFalse);
       expect(chipFocus(tester, 'platform_pc').hasFocus, isFalse);
     });
+
+    /// The chips for [filter] and the sources a page holds and applies as
+    /// each source chip sends them (#634). Returns how often
+    /// [GameFiltersInUse.onEmptied] was called, read through the returned
+    /// getter.
+    Future<int Function()> holdSources(
+      WidgetTester tester,
+      CollectionFilter filter,
+      GameSearchSources initial,
+    ) async {
+      var emptied = 0;
+      final held = ValueNotifier(initial);
+      addTearDown(held.dispose);
+      await tester.pumpWidget(
+        gameFiltersApp(
+          Scaffold(
+            body: ValueListenableBuilder<GameSearchSources>(
+              valueListenable: held,
+              builder: (context, value, _) => GameFiltersInUse(
+                filter: filter,
+                sources: value,
+                sourceNames: const {'a': 'A'},
+                onChanged: (_) => fail('no filter chip was removed'),
+                onSourcesChanged: (next) => held.value = next,
+                onEmptied: () => emptied++,
+              ),
+            ),
+          ),
+        ),
+      );
+      return () => emptied;
+    }
+
+    testWidgets('removing the last source chip hands focus on as filter '
+        'chips do (#634)', (tester) async {
+      await holdSources(
+        tester,
+        const CollectionFilter(
+          game: GameSearchFilter(platformTypes: {PlatformType.tabletop}),
+        ),
+        const GameSearchSources(thisServer: true, gatewayIds: {'a'}),
+      );
+
+      await focusAndPress(tester, chipFocus(tester, 'source_gateway_a'));
+
+      expect(chip('source_gateway_a'), findsNothing);
+      expect(chipFocus(tester, 'platform_tabletop').hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('the only chip, a source, removed while focused, calls '
+        'onEmptied once (#634)', (tester) async {
+      final emptied = await holdSources(
+        tester,
+        const CollectionFilter(),
+        GameSearchSources.serverOnly,
+      );
+
+      await focusAndPress(tester, chipFocus(tester, 'source_server'));
+      await tester.pump();
+
+      expect(chip('source_server'), findsNothing);
+      expect(emptied(), 1);
+    });
+  });
+
+  group('sources (#634)', () {
+    /// Pumps the chips for [filter] and [sources]. Returns the sources a
+    /// source chip hands back, in order, and the filters a filter chip does.
+    Future<({List<GameSearchSources> sources, List<CollectionFilter> filters})>
+    showSources(
+      WidgetTester tester,
+      GameSearchSources sources, {
+      CollectionFilter filter = const CollectionFilter(),
+      Map<String, String> sourceNames = const {},
+    }) async {
+      final sentSources = <GameSearchSources>[];
+      final filters = <CollectionFilter>[];
+      await tester.pumpWidget(
+        gameFiltersApp(
+          Scaffold(
+            body: GameFiltersInUse(
+              filter: filter,
+              sources: sources,
+              sourceNames: sourceNames,
+              onChanged: filters.add,
+              onSourcesChanged: sentSources.add,
+            ),
+          ),
+        ),
+      );
+      return (sources: sentSources, filters: filters);
+    }
+
+    /// The ids of the chips shown, in order.
+    List<String> chipIds(WidgetTester tester) => [
+      for (final chip in tester.widgetList<InputChip>(find.byType(InputChip)))
+        (chip.key! as ValueKey<String>).value.replaceFirst(
+          'catalog_search.in_use_',
+          '',
+        ),
+    ];
+
+    testWidgets('a chip per chosen source, before the filters', (
+      tester,
+    ) async {
+      await showSources(
+        tester,
+        const GameSearchSources(thisServer: true, gatewayIds: {'a', 'gone'}),
+        filter: const CollectionFilter(
+          game: GameSearchFilter(platformTypes: {PlatformType.pc}),
+        ),
+        sourceNames: const {'a': 'Alpha'},
+      );
+
+      expect(chipIds(tester), [
+        'source_server',
+        'source_gateway_a',
+        'source_gateway_gone',
+        'platform_pc',
+      ]);
+      expect(_shown(tester, 'source_server'), 'This server');
+      expect(_shown(tester, 'source_gateway_a'), 'Alpha');
+      // A DataGateway with no name to show is named by its id.
+      expect(_shown(tester, 'source_gateway_gone'), 'gone');
+      expect(find.byTooltip('Remove This server'), findsOneWidget);
+      expect(find.byTooltip('Remove Alpha'), findsOneWidget);
+    });
+
+    testWidgets('every DataGateway chosen is one chip', (tester) async {
+      await showSources(tester, const GameSearchSources(dataGateways: true));
+
+      expect(chipIds(tester), ['source_gateways']);
+      expect(_shown(tester, 'source_gateways'), 'DataGateways');
+    });
+
+    testWidgets("a DataGateway's chip id never meets This server's or the "
+        "DataGateways'", (tester) async {
+      await showSources(
+        tester,
+        const GameSearchSources(
+          thisServer: true,
+          gatewayIds: {'server', 'gateways'},
+        ),
+      );
+
+      expect(chipIds(tester), [
+        'source_server',
+        'source_gateway_server',
+        'source_gateway_gateways',
+      ]);
+      expect(_shown(tester, 'source_server'), 'This server');
+      expect(_shown(tester, 'source_gateway_server'), 'server');
+    });
+
+    testWidgets('sources that choose any, with no onSourcesChanged, assert', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        gameFiltersApp(
+          Scaffold(
+            body: GameFiltersInUse(
+              filter: const CollectionFilter(),
+              sources: GameSearchSources.serverOnly,
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isA<AssertionError>());
+    });
+
+    testWidgets('no source chosen shows no source chip', (tester) async {
+      await showSources(tester, const GameSearchSources());
+
+      expect(find.byType(InputChip), findsNothing);
+    });
+
+    testWidgets('removing a source chip sends the sources without it', (
+      tester,
+    ) async {
+      final (:sources, :filters) = await showSources(
+        tester,
+        const GameSearchSources(thisServer: true, gatewayIds: {'a', 'b'}),
+        filter: const CollectionFilter(
+          game: GameSearchFilter(platformTypes: {PlatformType.pc}),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Remove a'));
+      await tester.pump();
+      await tester.tap(find.byKey(GameFilterKeys.inUse('source_server')));
+      await tester.pump();
+
+      expect(sources, const [
+        GameSearchSources(thisServer: true, gatewayIds: {'b'}),
+        GameSearchSources(gatewayIds: {'a', 'b'}),
+      ]);
+      expect(filters, isEmpty);
+    });
+
+    testWidgets('removing the DataGateways chip sends the sources without '
+        'any DataGateway', (tester) async {
+      final (:sources, filters: _) = await showSources(
+        tester,
+        const GameSearchSources(thisServer: true, dataGateways: true),
+      );
+
+      await tester.tap(find.byTooltip('Remove DataGateways'));
+      await tester.pump();
+
+      expect(sources.single, GameSearchSources.serverOnly);
+    });
+
+    testWidgets('a filter chip beside source chips still sends the filter', (
+      tester,
+    ) async {
+      final (:sources, :filters) = await showSources(
+        tester,
+        GameSearchSources.serverOnly,
+        filter: const CollectionFilter(
+          game: GameSearchFilter(platformTypes: {PlatformType.pc}),
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Remove PC'));
+      await tester.pump();
+
+      expect(filters.single, const CollectionFilter());
+      expect(sources, isEmpty);
+    });
+
+    test('count adds one per chosen source', () {
+      const filter = CollectionFilter(
+        game: GameSearchFilter(platformTypes: {PlatformType.pc}),
+      );
+
+      expect(
+        gameFiltersInUseCount(filter),
+        1,
+      );
+      expect(
+        gameFiltersInUseCount(
+          filter,
+          sources: const GameSearchSources(
+            thisServer: true,
+            gatewayIds: {'a', 'b'},
+          ),
+        ),
+        4,
+      );
+      expect(
+        gameFiltersInUseCount(
+          filter,
+          sources: const GameSearchSources(dataGateways: true),
+        ),
+        2,
+      );
+    });
+
+    testWidgets('the count equals the chips', (tester) async {
+      const filter = CollectionFilter(
+        game: GameSearchFilter(platformTypes: {PlatformType.pc}),
+      );
+      const sources = GameSearchSources(thisServer: true, gatewayIds: {'a'});
+      await showSources(tester, sources, filter: filter);
+
+      expect(
+        find.byType(InputChip),
+        findsNWidgets(gameFiltersInUseCount(filter, sources: sources)),
+      );
+    });
   });
 
   group('the count', () {

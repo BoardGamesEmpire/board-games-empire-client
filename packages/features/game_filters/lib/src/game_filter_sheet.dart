@@ -5,6 +5,7 @@ import 'package:game_filters/src/game_facts.dart';
 import 'package:game_filters/src/game_filter_chip_label.dart';
 import 'package:game_filters/src/game_filter_keys.dart';
 import 'package:game_filters/src/game_filter_options.dart';
+import 'package:game_filters/src/game_filter_sources.dart';
 import 'package:game_filters/src/game_length_band.dart';
 import 'package:game_filters/src/search_range_field.dart';
 import 'package:models/domain.dart';
@@ -21,6 +22,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// [GameFilterOptions.medium], a Medium section after Platform; with
 /// [GameFilterOptions.missingBaseGame], a switch, last, keeping only the
 /// expansions shown without their base game (#715).
+///
+/// With [sources], a Sources section comes first, choosing which sources a
+/// game search asks (#634): This server, then the DataGateways, as one
+/// choice or one per name. Its choice is sent to its own
+/// [GameFilterSources.onChanged], not in the filter, and Clear all clears it
+/// too. Only the game search passes one.
 ///
 /// With [GameFilterOptions.exclusion], each section ends in a switch that
 /// flips it to leave out what it matches, putting its facet in
@@ -55,6 +62,7 @@ Future<void> showGameFilterSheet(
   required CollectionFilter initial,
   required ValueChanged<CollectionFilter> onChanged,
   GameFilterOptions options = const GameFilterOptions(),
+  GameFilterSources? sources,
   ValueChanged<String>? onDropped,
 }) {
   final tell = onDropped ?? ScaffoldMessenger.of(context).replaceSnackBar;
@@ -83,6 +91,7 @@ Future<void> showGameFilterSheet(
       initial: initial,
       onChanged: onChanged,
       options: options,
+      sources: sources,
       onDropped: dropped,
     ),
   );
@@ -93,12 +102,16 @@ class _GameFilterSheet extends StatefulWidget {
     required this.initial,
     required this.onChanged,
     required this.options,
+    required this.sources,
     required this.onDropped,
   });
 
   final CollectionFilter initial;
   final ValueChanged<CollectionFilter> onChanged;
   final GameFilterOptions options;
+
+  /// The Sources section, where the caller offers one (#634).
+  final GameFilterSources? sources;
 
   /// Says why a range closing with the sheet couldn't be sent.
   final ValueChanged<String> onDropped;
@@ -122,6 +135,10 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
   /// has left the screen.
   late CollectionFilter _filter;
 
+  /// The sources as this sheet last sent them, under the same rule as
+  /// [_filter] (#634). None chosen where the sheet has no Sources section.
+  late GameSearchSources _sources;
+
   /// Whether the sheet has been taken out of the tree, as it is in the
   /// frame that disposes it.
   bool _leaving = false;
@@ -130,6 +147,7 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
   void initState() {
     super.initState();
     _filter = widget.initial;
+    _sources = widget.sources?.initial ?? const GameSearchSources();
   }
 
   @override
@@ -160,6 +178,17 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
     }
     setState(() => _filter = changed);
     widget.onChanged(changed);
+  }
+
+  /// Applies [change] to the sources and sends the result (#634). Only the
+  /// Sources section's chips and Clear all call it, never a field closing
+  /// with the sheet.
+  void _editSources(GameSearchSources Function(GameSearchSources) change) {
+    final sources = widget.sources;
+    if (sources == null) return;
+    final changed = change(_sources);
+    setState(() => _sources = changed);
+    sources.onChanged(changed);
   }
 
   /// [_edit] for the facets the game search shares.
@@ -196,10 +225,12 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
     final tokens = BgeTokens.of(context);
     final options = widget.options;
     final game = _filter.game;
+    final filterNarrows = _filter != _cleared(_filter);
 
     // One section per facet, in the order the sheet offers them; a gap
     // separates each from the next.
     final sections = <Widget>[
+      ?_sourcesSection(l10n),
       _ChipSection(
         heading: l10n.gameFiltersFilterContentType,
         chips: [
@@ -349,11 +380,17 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
                 ),
                 TextButton(
                   key: GameFilterKeys.clearAll,
-                  onPressed: _filter == _cleared(_filter)
+                  onPressed: !filterNarrows && !_sources.narrows
                       ? null
                       : () {
                           setState(() => _clears++);
-                          _edit(_cleared);
+                          // Each half is sent only where it changes, read
+                          // as it is now: a field that committed in this
+                          // turn has changed [_filter] since the build.
+                          if (_filter != _cleared(_filter)) _edit(_cleared);
+                          if (_sources.narrows) {
+                            _editSources((_) => const GameSearchSources());
+                          }
                         },
                   child: Text(l10n.gameFiltersClearAll),
                 ),
@@ -367,6 +404,86 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
           ],
         ),
       ),
+    );
+  }
+
+  /// The Sources section (#634), or null where the caller offers none.
+  ///
+  /// This server, then the DataGateways: one choice for them all, or, where
+  /// the caller names them, one per name in its order. Every DataGateway
+  /// chosen shows as every one offered chosen, and leaving one out of that
+  /// keeps the others by id. Where the caller names none, DataGateways
+  /// chosen by id show as the one DataGateways choice, chosen. Leaving out
+  /// the last choice chooses none, which asks every source.
+  Widget? _sourcesSection(GameFiltersLocalizations l10n) {
+    final named = widget.sources?.dataGateways;
+    if (named == null) return null;
+    final sources = _sources;
+
+    final note = l10n.gameFiltersSourcesNoneChosen;
+
+    // The note shows once, under the heading, and each chip carries it as
+    // its hint, merged into the chip's own node, so a user moving onto any
+    // chip hears it (docs/design/STYLE_GUIDE.md).
+    Widget chip(
+      Key key,
+      String label, {
+      required bool selected,
+      required ValueChanged<bool> onSelected,
+    }) => MergeSemantics(
+      child: Semantics(
+        hint: note,
+        child: FilterChip(
+          key: key,
+          chipAnimationStyle: BgeMotion.chipAnimationStyleOf(context),
+          label: GameFilterChipLabel(label),
+          selected: selected,
+          onSelected: onSelected,
+        ),
+      ),
+    );
+
+    return _ChipSection(
+      heading: l10n.gameFiltersSources,
+      helper: note,
+      chips: [
+        chip(
+          GameFilterKeys.sourceThisServer,
+          l10n.gameFiltersSourceThisServer,
+          selected: sources.thisServer,
+          onSelected: (on) =>
+              _editSources((sources) => sources.copyWith(thisServer: on)),
+        ),
+        if (named.isEmpty)
+          chip(
+            GameFilterKeys.sourceDataGateways,
+            l10n.gameFiltersSourceDataGateways,
+            selected: sources.dataGateways || sources.gatewayIds.isNotEmpty,
+            onSelected: (on) => _editSources(
+              (sources) =>
+                  sources.copyWith(dataGateways: on, gatewayIds: const {}),
+            ),
+          )
+        else
+          for (final (:id, :name) in named)
+            chip(
+              GameFilterKeys.sourceDataGateway(id),
+              name,
+              selected: sources.dataGateways || sources.gatewayIds.contains(id),
+              onSelected: (on) => _editSources(
+                (sources) => sources.copyWith(
+                  dataGateways: false,
+                  gatewayIds: _toggled(
+                    sources.dataGateways
+                        ? {for (final gateway in named) gateway.id}
+                        : sources.gatewayIds,
+                    id,
+                    on,
+                  ),
+                ),
+              ),
+            ),
+      ],
     );
   }
 
@@ -566,29 +683,49 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
       on ? {...set, value} : ({...set}..remove(value));
 }
 
-/// One axis's choices under its heading: any number chosen, and none
-/// chosen does not narrow. Any [exclude] switch comes last.
+/// One axis's choices under its heading, and any [helper] line under that:
+/// any number chosen, and none chosen does not narrow. Any [exclude] switch
+/// comes last.
+///
+/// A screen reader doesn't read the [helper] line where it is drawn: each
+/// chip carries it as its hint instead, so it is heard with every chip, not
+/// once more on its own.
 class _ChipSection extends StatelessWidget {
   const _ChipSection({
     required this.heading,
     required this.chips,
+    this.helper,
     this.exclude,
   });
 
   final String heading;
   final List<Widget> chips;
+  final String? helper;
   final Widget? exclude;
 
   @override
   Widget build(BuildContext context) {
     final tokens = BgeTokens.of(context);
+    final theme = Theme.of(context);
+    final helper = this.helper;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           header: true,
-          child: Text(heading, style: Theme.of(context).textTheme.labelLarge),
+          child: Text(heading, style: theme.textTheme.labelLarge),
         ),
+        if (helper != null) ...[
+          const BgeGap.xs(),
+          ExcludeSemantics(
+            child: Text(
+              helper,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
         const BgeGap.sm(),
         Wrap(
           spacing: tokens.spaceSm,

@@ -142,7 +142,7 @@
   },
   "gameFiltersButton": "{count, plural, =0{Filters} other{Filters ({count})}}",
   "@gameFiltersButton": {
-    "description": "The button beside the search field that opens the filters. It counts the filters in use, one per chip under the search field: one per chosen type or medium, one per range, and one for the missing-base-game switch.",
+    "description": "The button beside the search field that opens the filters. It counts the filters in use, one per chip under the search field: one per chosen source, type or medium, one per range, and one for the missing-base-game switch.",
     "placeholders": {
       "count": {
         "type": "int",
@@ -157,6 +157,22 @@
   "gameFiltersClearAll": "Clear all",
   "@gameFiltersClearAll": {
     "description": "Button in the filter sheet that turns every filter off at once."
+  },
+  "gameFiltersSources": "Sources",
+  "@gameFiltersSources": {
+    "description": "Heading over the game search's choice of where to search, first in the filter sheet: this server's own games, and the DataGateways, the outside catalogs the server asks for games. With none chosen, every source is searched."
+  },
+  "gameFiltersSourcesNoneChosen": "None chosen searches them all.",
+  "@gameFiltersSourcesNoneChosen": {
+    "description": "Help under the Sources heading in the filter sheet: with no source chosen, the search asks every one; choosing any searches only those."
+  },
+  "gameFiltersSourceThisServer": "This server",
+  "@gameFiltersSourceThisServer": {
+    "description": "A choice under the Sources heading, and a chip under the search field while chosen: search the games already on the server the app is connected to."
+  },
+  "gameFiltersSourceDataGateways": "DataGateways",
+  "@gameFiltersSourceDataGateways": {
+    "description": "A choice under the Sources heading, and a chip under the search field while chosen: search every DataGateway, the outside catalogs the server asks for games. A product term; keep it as one word. Users who may see the DataGateways get one choice per DataGateway, by its name, instead."
   },
   "gameFiltersFilterContentType": "Content type",
   "@gameFiltersFilterContentType": {
