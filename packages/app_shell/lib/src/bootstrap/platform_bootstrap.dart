@@ -125,13 +125,13 @@ abstract interface class PlatformBootstrap {
   /// `BuildInfo.unknown` / a no-op reporter — rather than assume presence.
   ///
   /// Registration content is owned by the per-platform root module
-  /// function (manual for now; converted to aggregated injectable
-  /// micropackage modules by #61). Widget-tree exposure of the container
-  /// is deliberately deferred (#72 decision): consumers today live on the
-  /// bootstrap path, and the first widget consumer adds a thin provider
-  /// when it actually needs one. Per-server contexts never see this
-  /// container implicitly — root services reach them by explicit
-  /// constructor injection at context construction (#38 isolation).
+  /// function, written by hand rather than generated (#61). Widget-tree
+  /// exposure of the container is deliberately deferred (#72 decision):
+  /// consumers today live on the bootstrap path, and the first widget
+  /// consumer adds a thin provider when it actually needs one. Per-server
+  /// contexts never see this container implicitly — root services reach
+  /// them by explicit constructor injection at context construction (#38
+  /// isolation).
   Future<DependencyContainer> createRootContainer();
 
   /// Creates this platform's out-of-band deep-link source (#10), or

@@ -16,12 +16,9 @@ import 'package:observability/observability.dart';
 /// Registers the shared native (mobile + desktop) device-global services
 /// into the root container (#72).
 ///
-/// Shaped as a module function so the #61 injectable conversion —
-/// per-package micropackage modules aggregated by the platform
-/// composition root — is a mechanical swap: this function's body becomes
-/// the generated init call, its registrations become annotations (the
-/// awaited [BuildInfoReader.read] maps to `@preResolve`; the lazy
-/// [ConnectivityService] maps to `@lazySingleton`).
+/// Root registration is written by hand, not generated (#61): this
+/// function is the whole of the native root composition, and its optional
+/// parameters are the seams tests and callers supply.
 ///
 /// Contract (see `PlatformBootstrap.createRootContainer`): registrations
 /// must be defensive — a recoverable platform-read failure registers a

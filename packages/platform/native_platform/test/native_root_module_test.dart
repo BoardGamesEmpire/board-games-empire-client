@@ -18,11 +18,9 @@ import 'package:observability/observability.dart';
 /// The module takes an injectable `BuildInfoReader` (defaulting to the
 /// concrete `PackageInfoBuildInfoReader`) so this test drives it with a
 /// stub instead of the real platform read. The reader is awaited and its
-/// resolved value registered as a singleton — the manual analog of
-/// injectable's `@preResolve` (#61). The connectivity factory seam is
-/// injected likewise: the production `ConnectivityPlusService`
-/// constructor touches the connectivity plugin, unavailable in the test
-/// VM.
+/// resolved value registered as a singleton. The connectivity factory seam
+/// is injected likewise: the production `ConnectivityPlusService`
+/// constructor touches the connectivity plugin, unavailable in the test VM.
 class _StubBuildInfoReader implements BuildInfoReader {
   const _StubBuildInfoReader(this._info);
   final BuildInfo _info;
