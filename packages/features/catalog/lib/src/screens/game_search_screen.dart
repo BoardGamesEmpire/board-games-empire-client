@@ -335,7 +335,7 @@ class GameSearchScreen extends StatelessWidget {
           remote: remote,
           cache: cache,
           stream: _openChannel(),
-          sourceNames: sourceNames,
+          dataGateways: _dataGateways(),
           gone: gone,
           grant: grant,
         ),
@@ -389,6 +389,14 @@ class GameSearchScreen extends StatelessWidget {
     } on StateError {
       return null;
     }
+  }
+
+  /// [sourceNames] as the bloc reads the DataGateways: their names, with
+  /// none to search by name (#634).
+  Future<DataGatewayDirectory> Function()? _dataGateways() {
+    final names = sourceNames;
+    if (names == null) return null;
+    return () async => (names: await names(), searchable: const <String>[]);
   }
 }
 

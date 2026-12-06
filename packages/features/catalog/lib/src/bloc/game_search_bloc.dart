@@ -11,6 +11,15 @@ import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
+/// The server's DataGateways, as the game search reads them (#634): each
+/// one's name, by id, and the ids of those a search can ask, in the order to
+/// offer them. One it can't ask is still named: its results may be on screen
+/// from before it was switched off.
+typedef DataGatewayDirectory = ({
+  Map<String, String> names,
+  List<String> searchable,
+});
+
 /// Drives the search screen (#42): one page of a game search, shown in two
 /// sections.
 ///
@@ -35,6 +44,10 @@ import 'package:observability/observability.dart';
 /// from one that came whole. The bloc owns the channel, and closes it with
 /// itself.
 ///
+/// A search whose sources leave out this server has no such half to wait
+/// for (#634): the channel marks it finished from the first answer, so
+/// [GameSearchLoading] lasts until a DataGateway answers.
+///
 /// Without a channel, or when the socket can't serve a search before this
 /// server's half has answered, the search goes over REST, as one finished
 /// answer, not streamed. Nothing of it is on screen by then, as a
@@ -57,19 +70,39 @@ import 'package:observability/observability.dart';
 /// stands for both. The screen keys its rows by those ids, and a keyed list
 /// needs each key once, but nothing below the bloc drops a repeat (#473).
 ///
-/// A DataGateway is named only where `sourceNames` can name it. The shell
+/// A DataGateway is named only where `dataGateways` can name it. The shell
 /// passes one only when the user may read DataGateways, which ordinary users
 /// may not (#42). Without it, a result carries no source name, and the note
 /// on DataGateways that did not answer counts them instead of naming them.
 ///
+/// ## The sources a search asks
+///
+/// The user chooses which sources a search asks (#634): this server, the
+/// DataGateways, or DataGateways by name. None chosen asks them all. Every
+/// state carries the choice ([GameSearchState.sources]), as it carries the
+/// filter, so the choice's controls read it whether or not a search is
+/// running.
+///
+/// The choice is the user's, and nothing here widens it. A search that
+/// leaves out this server is never asked of this server, by a retry or
+/// unseen, and never answered from this device. What a search goes on to
+/// ask is the choice and the session's [DataGatewaySearchGrant] together:
+/// see "When the DataGateways are refused".
+///
+/// [searchableSources] lists the DataGateways the user can choose by name.
+/// They come from the read that names them, so there are none until it
+/// lands, and none for good for a user who may not read DataGateways: the
+/// screen then offers the DataGateways as one choice.
+///
 /// ## Typing, filtering and the order of answers
 ///
 /// Query changes are debounced, and a new one cancels the handler still
-/// waiting on an older one (`restartable()`). A filter change and a retry
-/// start a search of their own, outside that ordering. A filter change that
-/// narrows the search no differently, such as keeping unknown values on a
-/// range with no bound, starts none: the state takes the new filter, for
-/// its controls, and nothing else changes. So every search
+/// waiting on an older one (`restartable()`). A filter change, a change of
+/// sources and a retry start a search of their own, outside that ordering.
+/// A filter change that narrows the search no differently, such as keeping
+/// unknown values on a range with no bound, starts none: the state takes
+/// the new filter, for its controls, and nothing else changes. The same
+/// sources again start none either. So every search
 /// takes a sequence number, and an answer that lands after a newer search
 /// started is dropped, as `DataGatewayListBloc`'s reads are.
 ///
@@ -110,8 +143,13 @@ import 'package:observability/observability.dart';
 ///
 /// A user who may read the server's games but not its DataGateways is
 /// refused (403) by a search that asks for them (#795). So a search asks
-/// them only while the session's [DataGatewaySearchGrant] says it may, and a
-/// 403 on a search that asked is retried once without them. If the retry
+/// them only while the user's sources include them and the session's
+/// [DataGatewaySearchGrant] says it may. What a refusal leads to turns on
+/// whether the sources include this server (#634).
+///
+/// Where they do, a search the grant keeps from asking asks this server
+/// alone, and a 403 on a search that asked is retried once without the
+/// DataGateways: the choice already allows that search. If the retry
 /// answers, the session remembers the refusal, the answer is shown with
 /// [GameSearchReady.dataGatewaysRefused] and the server's own
 /// [GameSearchReady.refusalMessage], and later searches skip the DataGateways
@@ -133,18 +171,33 @@ import 'package:observability/observability.dart';
 /// forgotten whoever is waiting (#557). A stream followed for it would take
 /// the newer search's place as the one the next search stops.
 ///
+/// Where the sources leave this server out, the DataGateways are all the
+/// search may ask, and it is never widened to this server (#634). A search
+/// the grant keeps from asking is not sent: it is shown refused at once,
+/// with nothing found and the grant's message. A 403 on one that asked is
+/// shown the same way, with the server's words from that 403, and is not
+/// retried. That 403 may be the catalog's, and only a search of this server
+/// would tell, so the session learns nothing from it: the grant is not
+/// refused and the catalog is not forgotten, whether or not the search was
+/// superseded before its 403 landed.
+///
 /// The refusal is each answer's own (#999). The grant decides what the next
 /// search asks, but an answer is refused only if its own search was: the
-/// retry after a 403, with the server's words from that 403, or a search the
-/// grant kept from asking, with the grant's. One that asked and answered is
+/// retry after a 403, with the server's words from that 403, a search the
+/// grant kept from asking, with the grant's, or a search of the DataGateways
+/// alone that a 403 refused them. One that asked and answered is
 /// not, so a refusal learnt after it landed, by an older search's retry,
 /// doesn't take its DataGateway rows when it is shown again for a name or a
-/// game found gone. A refused answer shows none of the DataGateways' rows,
-/// whatever it holds, so its count is the rows shown.
+/// game found gone. Nor is one whose sources left the DataGateways out: that
+/// was the user's choice, whatever the grant says (#634). A refused answer
+/// shows nothing of the DataGateways, whatever it holds: none of their rows,
+/// so its count is the rows shown, and no note on those that did not answer
+/// or that the filter skipped, as its search asked none.
 ///
 /// ## When the server refuses
 ///
-/// A 403 on a search that left the DataGateways out says this user may not
+/// A 403 on a search that asked this server and left the DataGateways out,
+/// by the grant, the retry or the user's choice, says this user may not
 /// read the server's games at all: the route checks that before it
 /// searches. So the bloc reports [GameSearchDenied]
 /// rather than searching the cache: the server's answer wins over an old
@@ -160,9 +213,15 @@ import 'package:observability/observability.dart';
 /// server's rules, and reports them as [GameSearchReady.fromCache]. Without a
 /// cache, or when that read fails too, it reports [GameSearchFailed].
 ///
+/// That is for a search whose sources include this server: the cache holds
+/// this server's games, so it stands in for that half. A search that left
+/// this server out has nothing on this device to stand in for it, so it
+/// reports [GameSearchFailed] without reading the cache (#634). The state's
+/// sources tell the screen which failure it is.
+///
 /// A stream that fails after its first answers fails the same way, and what
-/// it showed gives way to the cache's answer (#473). One that ends early
-/// has not failed: see "One page, as it arrives".
+/// it showed gives way to the cache's answer, or to the failure (#473). One
+/// that ends early has not failed: see "One page, as it arrives".
 ///
 /// The cache holds no platform types, so a search narrowed by platform type
 /// finds nothing there rather than showing games it cannot vouch for.
@@ -171,7 +230,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     required this._remote,
     this._cache,
     this._stream,
-    Future<Map<String, String>> Function()? sourceNames,
+    Future<DataGatewayDirectory> Function()? dataGateways,
     Stream<String>? gone,
     DataGatewaySearchGrant? grant,
     Duration debounce = defaultDebounce,
@@ -187,13 +246,14 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
       ),
     );
     on<GameSearchFilterChanged>(_onFilterChanged);
+    on<GameSearchSourcesChanged>(_onSourcesChanged);
     on<GameSearchRetryRequested>(_onRetryRequested);
-    on<GameSearchSourceNamesLoaded>(_onSourceNamesLoaded);
+    on<GameSearchDataGatewaysLoaded>(_onDataGatewaysLoaded);
     on<GameSearchGameGone>(_onGameGone);
     on<GameSearchGamesImported>(_onGamesImported);
     _goneSubscription = gone?.listen((id) => add(GameSearchGameGone(id)));
 
-    if (sourceNames != null) unawaited(_loadSourceNames(sourceNames));
+    if (dataGateways != null) unawaited(_loadDataGateways(dataGateways));
   }
 
   /// How long typing must pause before the text is searched for.
@@ -217,6 +277,9 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   String _query = '';
   GameSearchFilter _filter = const GameSearchFilter();
 
+  /// The sources the user chose to search (#634). None chosen asks them all.
+  GameSearchSources _sources = const GameSearchSources();
+
   /// Which search is the latest. An older one that answers late is dropped.
   int _sequence = 0;
 
@@ -226,6 +289,19 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
 
   /// Each DataGateway's name, by id, as known now: see [_names].
   Map<String, String> get sourceNames => _names;
+
+  /// The ids of the DataGateways a search can ask by name, in the order to
+  /// offer them (#634). Empty until they arrive, and for good where they
+  /// cannot be read.
+  List<String> _searchable = const [];
+
+  /// The DataGateways the user can choose to search by name (#634), each
+  /// with its name, in the order to offer them, as known now. Empty until
+  /// they arrive, and for good where DataGateways can't be read: the screen
+  /// then offers them as one choice.
+  List<GameSearchSource> get searchableSources => [
+    for (final id in _searchable) _source(id),
+  ];
 
   /// The last answer shown, the server's or this device's, with its own
   /// refusal of the DataGateways, kept so names that arrive later, and games
@@ -279,15 +355,18 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     await super.close();
   }
 
-  Future<void> _loadSourceNames(
-    Future<Map<String, String>> Function() read,
+  Future<void> _loadDataGateways(
+    Future<DataGatewayDirectory> Function() read,
   ) async {
     try {
-      final names = await read();
-      if (!isClosed) add(GameSearchSourceNamesLoaded(names));
+      final (:names, :searchable) = await read();
+      if (!isClosed) {
+        add(GameSearchDataGatewaysLoaded(names, searchable: searchable));
+      }
     } on Object catch (error, stackTrace) {
       // Unnamed results still read correctly; the note counts the
-      // DataGateways that did not answer rather than naming them.
+      // DataGateways that did not answer rather than naming them. None can
+      // be chosen by name either: they are offered as one choice (#634).
       _logger.info(
         "Could not read the DataGateways' names",
         error: error,
@@ -328,6 +407,35 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     await _search(emit);
   }
 
+  /// The user chose other sources (#634): a search of its own, as a filter
+  /// change that narrows the search differently is. The same sources again
+  /// start none, and nor do sources that ask what these ask, which are only
+  /// shown again under the new choice.
+  Future<void> _onSourcesChanged(
+    GameSearchSourcesChanged event,
+    Emitter<GameSearchState> emit,
+  ) async {
+    if (event.sources == _sources) return;
+    final same = _asAsked(event.sources) == _asAsked(_sources);
+    _sources = event.sources;
+    if (same) {
+      _keepFilter(emit);
+      return;
+    }
+    await _search(emit);
+  }
+
+  /// [sources] as a search asks them: This server and every DataGateway
+  /// ask what none chosen does, and ids beside every DataGateway are not
+  /// sent.
+  static GameSearchSources _asAsked(GameSearchSources sources) =>
+      GameSearchSources(
+        thisServer: sources.includesServer,
+        dataGateways:
+            sources.includesDataGateways && !sources.namesDataGateways,
+        gatewayIds: sources.namesDataGateways ? sources.gatewayIds : const {},
+      );
+
   /// [filter] as a search reads it: a range with no bound narrows nothing,
   /// so whether it keeps unknown values makes no difference (#565, #580).
   static GameSearchFilter _asSearched(GameSearchFilter filter) {
@@ -340,22 +448,26 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     );
   }
 
-  /// Shows the current state again under [_filter], which narrows the
-  /// search no differently, so the filter's controls read it. An answer is
+  /// Shows the current state again under [_filter] and [_sources], which
+  /// narrow the search no differently, so the filter's controls and the
+  /// source chips read them. An answer is
   /// built again by [_ready], its one maker, so it keeps all it showed.
   void _keepFilter(Emitter<GameSearchState> emit) {
     final filter = _filter;
+    final sources = _sources;
     switch (state) {
       case GameSearchReady():
         _showAgain(emit);
       case GameSearchIdle():
-        emit(GameSearchIdle(filter: filter));
+        emit(GameSearchIdle(filter: filter, sources: sources));
       case GameSearchLoading(:final query):
-        emit(GameSearchLoading(query: query, filter: filter));
+        emit(
+          GameSearchLoading(query: query, filter: filter, sources: sources),
+        );
       case GameSearchFailed(:final query):
-        emit(GameSearchFailed(query: query, filter: filter));
+        emit(GameSearchFailed(query: query, filter: filter, sources: sources));
       case GameSearchDenied(:final query):
-        emit(GameSearchDenied(query: query, filter: filter));
+        emit(GameSearchDenied(query: query, filter: filter, sources: sources));
     }
   }
 
@@ -364,11 +476,12 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     Emitter<GameSearchState> emit,
   ) => _search(emit);
 
-  void _onSourceNamesLoaded(
-    GameSearchSourceNamesLoaded event,
+  void _onDataGatewaysLoaded(
+    GameSearchDataGatewaysLoaded event,
     Emitter<GameSearchState> emit,
   ) {
     _names = Map.unmodifiable(event.names);
+    _searchable = List.unmodifiable(event.searchable);
     _showAgain(emit);
   }
 
@@ -411,16 +524,17 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     unawaited(_stopRunning());
     final query = _query;
     final filter = _filter;
+    final sources = _sources;
     _shown = null;
 
     if (query.isEmpty) {
-      emit(GameSearchIdle(filter: filter));
+      emit(GameSearchIdle(filter: filter, sources: sources));
       return;
     }
 
     final showing = _showing = _Showing(search, emit);
     try {
-      await _run(showing.show, search, query, filter);
+      await _run(showing.show, search, query, filter, sources);
     } finally {
       showing.end();
       if (identical(_showing, showing)) _showing = null;
@@ -428,14 +542,26 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   }
 
   /// Runs search number [search], showing its states through [emit].
+  ///
+  /// What it asks is [sources], the user's choice, and the session's grant
+  /// together (#634): it asks the DataGateways only where the choice
+  /// includes them and the grant says it may, and never asks this server
+  /// where the choice leaves it out.
   Future<void> _run(
     _Show emit,
     int search,
     String query,
     GameSearchFilter filter,
+    GameSearchSources sources,
   ) async {
-    emit(GameSearchLoading(query: query, filter: filter));
-    final asked = _grant.mayAsk;
+    if (!sources.includesServer) {
+      await _runWithoutServer(emit, search, query, filter, sources);
+      return;
+    }
+
+    emit(GameSearchLoading(query: query, filter: filter, sources: sources));
+    final wanted = sources.includesDataGateways;
+    final asked = wanted && _grant.mayAsk;
     try {
       try {
         await _follow(
@@ -443,12 +569,12 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
           search: search,
           query: query,
           filter: filter,
-          sources: asked
-              ? const GameSearchSources()
-              : GameSearchSources.serverOnly,
+          sources: asked ? sources : GameSearchSources.serverOnly,
           // A search the grant kept from asking is refused in the grant's
-          // words. One that asked and answered was refused nothing.
-          refusal: asked ? null : (message: _grant.serverMessage),
+          // words. One that asked and answered was refused nothing, and nor
+          // was one whose sources left the DataGateways out: that was the
+          // user's choice.
+          refusal: wanted && !asked ? (message: _grant.serverMessage) : null,
         );
       } on GamesForbiddenException catch (refusal) {
         // Only a search that asked the DataGateways can learn they are what
@@ -499,6 +625,68 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     }
   }
 
+  /// Runs search number [search], whose [sources] leave out this server
+  /// (#634): the DataGateways are all it may ask.
+  ///
+  /// The choice is never widened, so nothing here asks this server, or this
+  /// device, instead. A search the grant keeps from asking is not sent: it
+  /// is shown refused at once, in the grant's words. A 403 is shown the same
+  /// way, in the server's, and is not retried. It may be the catalog's, and
+  /// only a search of this server would tell, so it neither refuses the
+  /// grant nor forgets the catalog. Any other failure is shown as
+  /// [GameSearchFailed]: the cache holds this server's games alone.
+  Future<void> _runWithoutServer(
+    _Show emit,
+    int search,
+    String query,
+    GameSearchFilter filter,
+    GameSearchSources sources,
+  ) async {
+    if (!_grant.mayAsk) {
+      _showRefused(emit, _grant.serverMessage);
+      return;
+    }
+
+    emit(GameSearchLoading(query: query, filter: filter, sources: sources));
+    try {
+      await _follow(
+        emit,
+        search: search,
+        query: query,
+        filter: filter,
+        sources: sources,
+        refusal: null,
+      );
+    } on GamesForbiddenException catch (refusal) {
+      // Superseded, it is dropped as any answer is: there is no retry to
+      // make for it, and nothing it says of the session to remember.
+      if (search != _sequence) return;
+      _showRefused(emit, refusal.apiMessage);
+    } on Object catch (error, stackTrace) {
+      if (search != _sequence) return;
+      _logger.warn(
+        'Game search failed; its sources leave out this server, so this '
+        'device has nothing to search instead',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _failed(emit, query);
+    }
+  }
+
+  /// Shows the latest search, which asked the DataGateways alone, as refused
+  /// them in [message]: an answer that came whole, with nothing found.
+  void _showRefused(_Show emit, String? message) => _show(
+    emit,
+    const GameSearchProgress(
+      results: GameSearchResults(),
+      localDone: true,
+      done: true,
+    ),
+    streamed: false,
+    refusal: (message: message),
+  );
+
   /// Runs one search to its end, showing each answer as it comes: over the
   /// channel where there is one, and over REST, as one finished answer,
   /// where there isn't or the socket can't serve the search (#473).
@@ -514,7 +702,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     required String query,
     required GameSearchFilter filter,
     required GameSearchSources sources,
-    _Refusal? refusal,
+    required _Refusal? refusal,
     void Function()? onAnswered,
   }) async {
     final stream = _stream;
@@ -557,7 +745,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     _Show emit,
     int search,
     Stream<GameSearchProgress> answers, {
-    _Refusal? refusal,
+    required _Refusal? refusal,
     void Function()? onAnswered,
   }) async {
     var shown = false;
@@ -595,7 +783,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     _Show emit,
     GameSearchProgress progress, {
     required bool streamed,
-    _Refusal? refusal,
+    required _Refusal? refusal,
   }) {
     if (!_shows(progress)) return;
     final GameSearchProgress(:results, :done, :cutShort) = progress;
@@ -646,7 +834,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     // [_filter], not the filter searched with: one that narrows no
     // differently may have come in since, and the controls read it here,
     // as they do from [_ready].
-    emit(GameSearchDenied(query: query, filter: _filter));
+    emit(GameSearchDenied(query: query, filter: _filter, sources: _sources));
   }
 
   Future<void> _forgetCatalog() async {
@@ -671,7 +859,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
   }) async {
     final cache = _cache;
     if (cache == null) {
-      emit(GameSearchFailed(query: query, filter: _filter));
+      _failed(emit, query);
       return;
     }
 
@@ -691,7 +879,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
       // The cache never asked the DataGateways, so it has no refusal to
       // report: it stands for the server being out of reach (#795).
       _shown = (results: results, refusal: null);
-      emit(_ready(results, fromCache: true));
+      emit(_ready(results, fromCache: true, refusal: null));
     } on Object catch (error, stackTrace) {
       if (search != _sequence) return;
       _logger.warn(
@@ -699,9 +887,14 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         error: error,
         stackTrace: stackTrace,
       );
-      emit(GameSearchFailed(query: query, filter: _filter));
+      _failed(emit, query);
     }
   }
+
+  /// Shows the search for [query] as failed. [_filter], not the filter
+  /// searched with, as in [_denied].
+  void _failed(_Show emit, String query) =>
+      emit(GameSearchFailed(query: query, filter: _filter, sources: _sources));
 
   /// A cached game, as a result from this server.
   static GameSearchHit _hitOf(Game game) => GameSearchHit(
@@ -749,12 +942,13 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
 
   /// [results] as the screen shows them. [refusal] is the answer's own
   /// refusal of the DataGateways, never the grant's (#999): a refused answer
-  /// shows none of their rows, whatever [results] holds, so its count is the
-  /// rows shown.
+  /// shows nothing of them, whatever [results] holds. It has none of their
+  /// rows, so its count is the rows shown, and names none as not answering
+  /// or skipped by the filter, as its search asked none.
   GameSearchReady _ready(
     GameSearchResults results, {
     required bool fromCache,
-    _Refusal? refusal,
+    required _Refusal? refusal,
     bool streamed = false,
     bool searching = false,
     bool cutShort = false,
@@ -764,14 +958,15 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
         if (hit.gameId != null) hit.gameId,
     };
 
-    // A refused answer's DataGateway rows aren't shown, so they aren't
-    // counted either.
-    final byDataGateway = refusal == null
-        ? results.byDataGateway
-        : const <String, List<GameSearchHit>>{};
+    // A refused answer's search asked no DataGateway, so what it holds of
+    // them isn't shown: no rows, which aren't counted either, and no note.
+    final ofDataGateways = refusal == null
+        ? results
+        : const GameSearchResults();
     final fromSources = <GameSearchSourceHit>[];
     final mergedSources = <String, List<GameSearchSourceHit>>{};
-    for (final MapEntry(key: sourceId, value: hits) in byDataGateway.entries) {
+    for (final MapEntry(key: sourceId, value: hits)
+        in ofDataGateways.byDataGateway.entries) {
       for (final hit in _onceEach(hits).map(_asImported(sourceId))) {
         final gameId = hit.gameId;
         if (_gone.contains(gameId)) continue;
@@ -790,6 +985,7 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
     return GameSearchReady(
       query: _query,
       filter: _filter,
+      sources: _sources,
       fromCache: fromCache,
       dataGatewaysRefused: refusal != null,
       refusalMessage: refusal?.message,
@@ -806,14 +1002,14 @@ class GameSearchBloc extends Bloc<GameSearchEvent, GameSearchState> {
       // screen tells the user some results may be missing, not why.
       missingSources: [
         for (final id in {
-          ...results.failedDataGateways,
-          ...results.rateLimitedDataGateways,
-          ...results.unavailableDataGateways,
+          ...ofDataGateways.failedDataGateways,
+          ...ofDataGateways.rateLimitedDataGateways,
+          ...ofDataGateways.unavailableDataGateways,
         })
           _source(id),
       ],
       unfilterableSources: [
-        for (final id in results.unfilterableDataGateways) _source(id),
+        for (final id in ofDataGateways.unfilterableDataGateways) _source(id),
       ],
     );
   }
@@ -855,7 +1051,8 @@ final class _RunningSearch {
 /// An answer's own refusal of the DataGateways (#999): the server refused
 /// them to the search, or the session's grant kept it from asking. `message`
 /// is the server's words for it, null where it gave none or the session
-/// never asked. An answer that asked and was answered has none.
+/// never asked. An answer that asked and was answered has none, and nor has
+/// one whose sources left the DataGateways out by the user's choice (#634).
 typedef _Refusal = ({String? message});
 
 /// Shows one state of a search: [_Showing.show].

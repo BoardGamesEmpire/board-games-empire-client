@@ -4,31 +4,42 @@ import 'package:models/domain.dart';
 /// What the search screen is showing (#42).
 ///
 /// Every state carries the filter, so the filter's controls read the same
-/// value whether or not a search is running.
+/// value whether or not a search is running. Every state carries the
+/// [sources] the user chose to search too, for the same reason (#634).
 sealed class GameSearchState extends Equatable {
-  const GameSearchState({this.filter = const GameSearchFilter()});
+  const GameSearchState({
+    this.filter = const GameSearchFilter(),
+    this.sources = const GameSearchSources(),
+  });
 
   final GameSearchFilter filter;
 
+  /// The sources the user chose to search (#634): none chosen searches them
+  /// all. It is the choice, not what the search went on to ask: a session
+  /// refused the DataGateways still shows them as chosen.
+  final GameSearchSources sources;
+
   @override
-  List<Object?> get props => [filter];
+  List<Object?> get props => [filter, sources];
 }
 
 /// Nothing to search for yet.
 final class GameSearchIdle extends GameSearchState {
-  const GameSearchIdle({super.filter});
+  const GameSearchIdle({super.filter, super.sources});
 }
 
 /// A search is running, with nothing to show yet: over the server's socket,
-/// until this server's own half has finished (#473); over REST, until the
-/// whole answer has, which waits for the DataGateways for up to 15 seconds.
+/// until this server's own half has finished (#473), or until the first
+/// answer where the search leaves this server out (#634); over REST, until
+/// the whole answer has, which waits for the DataGateways for up to 15
+/// seconds.
 final class GameSearchLoading extends GameSearchState {
-  const GameSearchLoading({required this.query, super.filter});
+  const GameSearchLoading({required this.query, super.filter, super.sources});
 
   final String query;
 
   @override
-  List<Object?> get props => [query, filter];
+  List<Object?> get props => [query, filter, sources];
 }
 
 /// What the search found, in two sections (#42).
@@ -55,7 +66,14 @@ final class GameSearchLoading extends GameSearchState {
 /// doesn't change it (#999). [refusalMessage] is the server's own words for
 /// it, null when it gave none or the session never asked. A refused answer
 /// has no [fromSources] or [mergedSources], so [resultCount] is the rows
-/// shown. An answer from the cache is neither.
+/// shown, and no [missingSources] or [unfilterableSources], as its search
+/// asked no DataGateway. An answer from the cache is not refused, and has no
+/// message.
+///
+/// An answer whose [sources] left the DataGateways out is not refused
+/// either: leaving them out was the user's choice (#634). One whose
+/// [sources] left this server out, and that was refused the DataGateways,
+/// has nothing in it at all: the search is never widened to this server.
 ///
 /// [streamed] says the answer came over the server's socket, one answer so
 /// far at a time, as each source answered (#473). [searching] says more
@@ -78,6 +96,7 @@ final class GameSearchReady extends GameSearchState {
     this.searching = false,
     this.cutShort = false,
     super.filter,
+    super.sources,
   });
 
   final String query;
@@ -116,28 +135,30 @@ final class GameSearchReady extends GameSearchState {
     searching,
     cutShort,
     filter,
+    sources,
   ];
 }
 
 /// The search could not run, and there was nothing on this device to show
-/// instead.
+/// instead: no cache, a cache that could not be read, or a search whose
+/// [sources] leave out this server, which is all this device holds (#634).
 final class GameSearchFailed extends GameSearchState {
-  const GameSearchFailed({required this.query, super.filter});
+  const GameSearchFailed({required this.query, super.filter, super.sources});
 
   final String query;
 
   @override
-  List<Object?> get props => [query, filter];
+  List<Object?> get props => [query, filter, sources];
 }
 
 /// The server refused: this user may not read its games at all.
 final class GameSearchDenied extends GameSearchState {
-  const GameSearchDenied({required this.query, super.filter});
+  const GameSearchDenied({required this.query, super.filter, super.sources});
 
   final String query;
 
   @override
-  List<Object?> get props => [query, filter];
+  List<Object?> get props => [query, filter, sources];
 }
 
 /// A DataGateway, as a search result names it.
