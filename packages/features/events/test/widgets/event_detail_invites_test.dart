@@ -7,6 +7,7 @@ import 'package:events/l10n/events_localizations.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart' show BlocProvider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_filters/game_filters.dart' show GameFiltersLocalizations;
 import 'package:interfaces/repositories.dart';
@@ -203,6 +204,7 @@ void main() {
     _OpenInvite? onInvite,
     ThemeData? theme,
     ValueListenable<bool>? offline,
+    Future<bool> Function()? confirmSession,
   }) => MaterialApp(
     theme: theme ?? BgeTheme.light(),
     locale: const Locale('en', 'US'),
@@ -231,6 +233,7 @@ void main() {
       repository: repository,
       session: lease,
       remote: remote ?? reading(),
+      confirmSession: confirmSession,
       inviteRemote: inviteRemote ? server : null,
       partyInvites: partyInvites ? server : null,
       // Who is looking, asked for as the shell answers it: [viewer], or
@@ -272,11 +275,13 @@ void main() {
     Future<HouseholdRole?> Function(String householdId)? householdRole,
     _OpenInvite? onInvite,
     ValueListenable<bool>? offline,
+    Future<bool> Function()? confirmSession,
   }) async {
     cached = detail;
     served = detail;
     await tester.pumpWidget(
       harness(
+        confirmSession: confirmSession,
         remote: remote,
         inviteRemote: inviteRemote,
         partyInvites: partyInvites,
@@ -519,9 +524,11 @@ void main() {
     testWidgets('Invite opens the page with the roles the viewer may offer, '
         'and sends what it answers', (tester) async {
       final opened = <InviteToEventArgs>[];
-      server
-        ..onSend = ((_, _) async => _answer('i-new'))
-        ..listing([_answer('i-new')]);
+      // The list holds the invite only once it is sent.
+      server.onSend = (_, _) async {
+        server.listing([_answer('i-new')]);
+        return _answer('i-new');
+      };
       await show(
         tester,
         _viewed(),
@@ -537,6 +544,7 @@ void main() {
               as FakeEventRemote;
       final eventReads = remote.detailRequests.length;
       expect(server.reads, hasLength(1));
+      expect(rowOf('i-new'), findsNothing);
 
       await press(tester, invite());
 
@@ -667,6 +675,78 @@ void main() {
       expect(invite(), findsNothing);
     });
 
+    testWidgets('a read still running as the page closes is waited for: a '
+        'cancellation it brings sends nothing', (tester) async {
+      Completer<EventSnapshot>? held;
+      final remote = FakeEventRemote.detail(
+        (_) => held?.future ?? served.snapshot,
+        summary: (_) => const AvailabilitySummary(occurrences: []),
+        pool: (_) => const [],
+        nominations: (_) => const [],
+      );
+      final picked = Completer<EventInviteRequest?>();
+      await show(
+        tester,
+        _viewed(),
+        remote: remote,
+        onInvite: (_, _) => picked.future,
+      );
+
+      await press(tester, invite());
+      // A read starts while the page is open, and the host cancels the
+      // event on another device before it is answered.
+      held = Completer<EventSnapshot>();
+      BlocProvider.of<EventDetailBloc>(
+        tester.element(invite()),
+      ).add(const EventDetailRetryRequested());
+      await settle(tester);
+      picked.complete(_cy());
+      await animate(tester);
+      expect(server.writes, isEmpty);
+
+      held.complete(_in(EventStatus.cancelled, _viewed()).snapshot);
+      await animate(tester);
+
+      expect(server.writes, isEmpty);
+      expect(inOutcome(_noLongerCopy), findsOneWidget);
+      expect(invite(), findsNothing);
+    });
+
+    testWidgets('a send waits for a read still running, and goes once it '
+        'ends with the role still offered', (tester) async {
+      Completer<EventSnapshot>? held;
+      final remote = FakeEventRemote.detail(
+        (_) => held?.future ?? served.snapshot,
+        summary: (_) => const AvailabilitySummary(occurrences: []),
+        pool: (_) => const [],
+        nominations: (_) => const [],
+      );
+      server.onSend = (_, _) async => _answer('i-new');
+      final picked = Completer<EventInviteRequest?>();
+      await show(
+        tester,
+        _viewed(),
+        remote: remote,
+        onInvite: (_, _) => picked.future,
+      );
+
+      await press(tester, invite());
+      held = Completer<EventSnapshot>();
+      BlocProvider.of<EventDetailBloc>(
+        tester.element(invite()),
+      ).add(const EventDetailRetryRequested());
+      await settle(tester);
+      picked.complete(_cy());
+      await animate(tester);
+      expect(server.writes, isEmpty);
+
+      held.complete(served.snapshot);
+      await animate(tester);
+
+      expect(server.writes, ['send(e-1, user-cy)']);
+      expect(inOutcome('Invite sent to Cy.'), findsOneWidget);
+    });
+
     testWidgets('an event that left while the page was open sends nothing', (
       tester,
     ) async {
@@ -742,6 +822,28 @@ void main() {
       expect(inOutcome(goneCopy), findsOneWidget);
     });
 
+    testWidgets('another 403 says so and reads the event again: the '
+        "viewer's role may have gone", (tester) async {
+      server.onSend = (_, _) async => throw inviteRefused(403);
+      final remote = reading();
+      await show(
+        tester,
+        _viewed(),
+        remote: remote,
+        onInvite: (_, _) async => _cy(),
+      );
+      final eventReads = remote.detailRequests.length;
+
+      await press(tester, invite());
+
+      expect(server.writes, ['send(e-1, user-cy)']);
+      expect(inOutcome(_refusedCopy), findsOneWidget);
+      expect(toneOf(tester), BgeBannerTone.warning);
+      // Demoted on another device, say: the read brings the role.
+      expect(remote.detailRequests, hasLength(eventReads + 1));
+      expect(inOutcome(_refusedCopy), findsOneWidget);
+    });
+
     group('each other end has its copy and tone', () {
       final ends =
           <({String name, Object error, String copy, BgeBannerTone tone})>[
@@ -754,12 +856,6 @@ void main() {
               copy:
                   "You've reached today's limit on event invites. Try again "
                   'tomorrow.',
-              tone: BgeBannerTone.warning,
-            ),
-            (
-              name: 'another 403',
-              error: inviteRefused(403),
-              copy: _refusedCopy,
               tone: BgeBannerTone.warning,
             ),
             (
@@ -793,12 +889,59 @@ void main() {
 
           expect(inOutcome(end.copy), findsOneWidget);
           expect(toneOf(tester), end.tone);
-          // Only members' invites being off, or a 404, reads the event
-          // again.
+          // Only a 403 or a 404 reads the event again.
           expect(remote.detailRequests, hasLength(eventReads));
           expect(invite(), findsOneWidget);
         });
       }
+    });
+
+    testWidgets('a send still out when a sync takes the list away is still '
+        'heard: Invite stays held, and its banner shows', (tester) async {
+      final sent = Completer<PartyInvite>();
+      server
+        ..onSend = ((_, _) => sent.future)
+        ..listing([eventInviteRow('i-1', inviterId: 'user-bo')]);
+      await show(tester, _viewed(), onInvite: (_, _) async => _cy());
+      expect(section(), findsOneWidget);
+      Finder showing(String label) =>
+          find.descendant(of: invite(), matching: find.text(label));
+
+      await press(tester, invite());
+      expect(server.writes, ['send(e-1, user-cy)']);
+      // An organizer invites, but doesn't list the invites.
+      cache.add(_viewed(role: EventRole.organizer));
+      await animate(tester);
+      expect(showing('Inviting…'), findsOneWidget);
+
+      sent.complete(_answer('i-new'));
+      await animate(tester);
+
+      expect(inOutcome('Invite sent to Cy.'), findsOneWidget);
+      expect(section(), findsNothing);
+      expect(showing('Invite'), findsOneWidget);
+    });
+
+    testWidgets('a session that is no longer the viewer sends nothing, and '
+        'says it went wrong', (tester) async {
+      var holds = true;
+      server.onSend = (_, _) async => _answer('i-new');
+      await show(
+        tester,
+        _viewed(),
+        onInvite: (_, _) async => _cy(),
+        confirmSession: () async => holds,
+      );
+      // Another tab signed in as someone else.
+      holds = false;
+
+      await press(tester, invite());
+
+      expect(server.writes, isEmpty);
+      expect(
+        inOutcome('Something went wrong on the server. Try again later.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('Dismiss clears the banner', (tester) async {

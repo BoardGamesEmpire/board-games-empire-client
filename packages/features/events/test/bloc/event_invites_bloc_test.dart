@@ -37,12 +37,14 @@ void main() {
     bool listable = true,
     String? viewerUserId = _viewer,
     int pageSize = 25,
+    Future<bool> Function()? confirmSession,
   }) => EventInvitesBloc(
     eventId: inviteEventId,
     remote: server,
     invites: server,
     listable: listable,
     viewerUserId: viewerUserId,
+    confirmSession: confirmSession,
     pageSize: pageSize,
   );
 
@@ -50,10 +52,13 @@ void main() {
   Future<EventInvitesBloc> loaded(
     List<PartyInvite> rows, {
     String? viewerUserId = _viewer,
+    Future<bool> Function()? confirmSession,
   }) async {
     server.listing(rows);
-    final bloc = build(viewerUserId: viewerUserId)
-      ..add(const EventInvitesLoadRequested());
+    final bloc = build(
+      viewerUserId: viewerUserId,
+      confirmSession: confirmSession,
+    )..add(const EventInvitesLoadRequested());
     addTearDown(bloc.close);
     await _settle();
     return bloc;
@@ -63,6 +68,14 @@ void main() {
   /// end.
   EventInvitesBloc hidden() {
     final bloc = build(listable: false);
+    addTearDown(bloc.close);
+    return bloc;
+  }
+
+  /// A hidden bloc asking [confirmSession] before each write, closed at the
+  /// test's end.
+  EventInvitesBloc hiddenWith(Future<bool> Function() confirmSession) {
+    final bloc = build(listable: false, confirmSession: confirmSession);
     addTearDown(bloc.close);
     return bloc;
   }
@@ -227,6 +240,33 @@ void main() {
       ]);
       expect(ids(bloc), ['i_1', 'i_2']);
       expect(ready(bloc).hasMore, isFalse);
+    });
+
+    test('a More refused with 403 is Failed and forbidden, as a read is; '
+        'one that fails otherwise keeps the rows', () async {
+      InviteRemoteException? more;
+      server.onFetch = (_, page, limit) async {
+        if (page == 1) {
+          return invitePageOf([theirs('i_1')], limit: limit, hasMore: true);
+        }
+        throw more!;
+      };
+      final bloc = build(pageSize: 1)..add(const EventInvitesLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+
+      // Offline: the rows stay, for More to be tried again.
+      more = inviteOffline();
+      bloc.add(const EventInvitesMoreRequested());
+      await _settle();
+      expect(ids(bloc), ['i_1']);
+      expect(ready(bloc).hasMore, isTrue);
+
+      // The viewer lost the list since page one was read.
+      more = inviteRefused(403);
+      bloc.add(const EventInvitesMoreRequested());
+      await _settle();
+      expect(bloc.state, const EventInvitesFailed(forbidden: true));
     });
   });
 
@@ -529,6 +569,92 @@ void main() {
       await _settle();
       expect(bloc.state.outcome?.name, 'Avery');
       expect(bloc.state.outcome?.result, InviteAnswerResult.done);
+    });
+  });
+
+  group('whose session', () {
+    test('each write asks the session first, and one it fails sends '
+        'nothing, fails with no error, and reads nothing again', () async {
+      var asked = 0;
+      final bloc = await loaded(
+        [theirs('i_1'), mine('i_2')],
+        confirmSession: () async {
+          asked++;
+          return false;
+        },
+      );
+
+      bloc.add(sendTo('Avery'));
+      await _settle();
+      bloc.add(const EventInviteRevokeRequested('i_1'));
+      await _settle();
+      bloc.add(const EventInviteWithdrawRequested('i_2'));
+      await _settle();
+
+      expect(asked, 3);
+      expect(server.calls, [_read]);
+      expect(ids(bloc), ['i_1', 'i_2']);
+      expect(ready(bloc).busy, isEmpty);
+      expect(ready(bloc).sending, isFalse);
+      expect(
+        ready(bloc).outcome,
+        const EventInviteOutcome(
+          write: EventInviteWrite.withdraw,
+          result: InviteAnswerResult.failed,
+          name: 'Invitee i_2',
+        ),
+      );
+    });
+
+    test('a session check that throws sends nothing either', () async {
+      final bloc = hiddenWith(() async => throw StateError('no session'))
+        ..add(sendTo('Avery'));
+      await _settle();
+
+      expect(server.calls, isEmpty);
+      expect(
+        (bloc.state as EventInvitesHidden).outcome,
+        const EventInviteOutcome(
+          write: EventInviteWrite.send,
+          result: InviteAnswerResult.failed,
+          name: 'Avery',
+        ),
+      );
+    });
+
+    test('a session confirmed sends', () async {
+      server.onSend = (_, _) async => mine('i_new');
+      hiddenWith(() async => true).add(sendTo('Avery'));
+      await _settle();
+
+      expect(server.writes, ['send(e1, u_avery)']);
+    });
+  });
+
+  group('writing', () {
+    test('is true while a send or a revoke is out', () async {
+      final sent = Completer<PartyInvite>();
+      final revoked = Completer<PartyInvite>();
+      server
+        ..onSend = ((_, _) => sent.future)
+        ..onRevoke = ((_) => revoked.future);
+      final bloc = await loaded([theirs('i_1')]);
+      expect(bloc.writing, isFalse);
+
+      bloc.add(sendTo('Avery'));
+      await _settle();
+      expect(bloc.writing, isTrue);
+      server.listing([theirs('i_1')]);
+      sent.complete(mine('i_new'));
+      await _settle();
+      expect(bloc.writing, isFalse);
+
+      bloc.add(const EventInviteRevokeRequested('i_1'));
+      await _settle();
+      expect(bloc.writing, isTrue);
+      revoked.complete(theirs('i_1', status: HouseholdInviteStatus.revoked));
+      await _settle();
+      expect(bloc.writing, isFalse);
     });
   });
 

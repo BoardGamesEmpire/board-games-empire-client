@@ -42,7 +42,10 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// list, as the server's next read would leave it out. Every failed read
 /// is [EventInvitesFailed], a refusal included. One refused with 403 says
 /// so, as `forbidden`: the viewer's role may have gone since the event was
-/// read, and only a read of the event can take the list away.
+/// read, and only a read of the event can take the list away. A More
+/// refused with 403 does the same, dropping the rows shown: they are no
+/// longer the viewer's to see. Any other failed More leaves them, for More
+/// to be tried again.
 ///
 /// A send that lands reads the list again, and so does one refused with
 /// 409: the person is already coming or already invited, and an invite
@@ -52,6 +55,15 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 ///
 /// A send the screen drops before it goes out ([EventInviteSendDropped])
 /// reports as refused, with no error, and reaches no server.
+///
+/// ## Whose session
+///
+/// On web every tab shares one session cookie, and a sign-in in another tab
+/// moves it to another user under this screen (#432). So `confirmSession`
+/// is asked before each send, revoke and withdraw goes out, as the event's
+/// own writes ask it (`EventActionsBloc`). A no, or a throw, fails the
+/// write with no error, and reads nothing again: nothing reached the
+/// server. A null `confirmSession`, as on native, is always yes.
 ///
 /// ## Revoke and withdraw
 ///
@@ -69,7 +81,8 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// ## One at a time
 ///
 /// A send while one is on its way is dropped, so a double tap sends once.
-/// Revokes queue and run one after another, as do withdraws.
+/// Revokes queue and run one after another, as do withdraws. [writing] says
+/// whether any of them is out.
 class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
   EventInvitesBloc({
     required this._eventId,
@@ -77,6 +90,7 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     required this._invites,
     required this._listable,
     required this._viewerUserId,
+    this._confirmSession,
     EventInviteOutcome? outcome,
     int pageSize = EventInviteRemoteDataSource.defaultPageSize,
     BgeLogger? logger,
@@ -114,6 +128,7 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
   final PartyInviteRemoteDataSource _invites;
   final bool _listable;
   final String? _viewerUserId;
+  final Future<bool> Function()? _confirmSession;
   final BgeLogger _logger;
 
   late final InvitePages<PartyInvite> _pages;
@@ -133,6 +148,10 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
 
   /// What the last write answered, until dismissed or replaced.
   EventInviteOutcome? _outcome;
+
+  /// Whether a send, a revoke or a withdraw is out. Each one's end emits,
+  /// so a listener can wait for this to turn false.
+  bool get writing => _sending || _busy.isNotEmpty;
 
   Future<void> _load(Emitter<EventInvitesState> emit) async {
     if (!_listable) return;
@@ -163,7 +182,14 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     Emitter<EventInvitesState> emit,
   ) async {
     if (!_listable) return;
-    await _pages.more(() => _emit(emit));
+    final error = await _pages.more(() => _emit(emit));
+    if (error is InviteRefusedException && error.statusCode == 403) {
+      // As a read refused with 403: the list is no longer theirs to see.
+      _pages.clear();
+      _readFailed = true;
+      _readForbidden = true;
+      _emit(emit);
+    }
   }
 
   Future<void> _onSendRequested(
@@ -282,12 +308,17 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
     }
   }
 
-  /// Sends [request], the [write]. Answers with the invite as the server
-  /// left it, how the write ended, and what it failed with. Never throws.
+  /// Sends [request], the [write], once the session is confirmed as the
+  /// viewer's. Answers with the invite as the server left it, how the write
+  /// ended, and what it failed with: nothing, where the session wasn't
+  /// confirmed. Never throws.
   Future<(PartyInvite?, InviteAnswerResult, Object?)> _attempt(
     EventInviteWrite write,
     Future<PartyInvite> Function() request,
   ) async {
+    if (!await _confirmed(write)) {
+      return (null, InviteAnswerResult.failed, null);
+    }
     try {
       final answer = await request();
       return (answer, InviteAnswerResult.done, null);
@@ -302,6 +333,33 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
       );
       return (null, InviteAnswerResult.failed, error);
     }
+  }
+
+  /// Whether the session is still the viewer's: `confirmSession` said yes,
+  /// or there is none to ask. A no is logged, as is a throw.
+  Future<bool> _confirmed(EventInviteWrite write) async {
+    final confirm = _confirmSession;
+    if (confirm == null) return true;
+
+    final bool confirmed;
+    try {
+      confirmed = await confirm();
+    } on Object catch (error, stackTrace) {
+      _logger.warn(
+        'Event invite ${write.name} not sent: the session could not be '
+        'checked',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+    if (!confirmed) {
+      _logger.info(
+        'Event invite ${write.name} not sent: the session could not be '
+        "confirmed as the viewer's",
+      );
+    }
+    return confirmed;
   }
 
   /// Whether the server's list, open and expired invites, holds [invite].

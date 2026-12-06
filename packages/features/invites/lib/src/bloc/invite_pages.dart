@@ -167,15 +167,20 @@ class InvitePages<T extends Object> {
   /// Reads the next page into [rows], calling [changed] whenever there is
   /// something new to show: as it starts and as it ends. A failure leaves
   /// the rows shown, which are still right, for More to be tried again.
-  Future<void> more(void Function() changed) async {
+  ///
+  /// Answers what the read failed with, after [changed] has shown the rows
+  /// it left: null where it didn't fail, or wasn't sent, or a later read
+  /// replaced it. A list can tell a refusal from it, which trying again
+  /// won't mend.
+  Future<Object?> more(void Function() changed) async {
     final shown = rows;
-    if (shown == null || !_hasMore || _loadingMore) return;
+    if (shown == null || !_hasMore || _loadingMore) return null;
     if (reading) {
       if (!_moreWaiting) {
         _moreWaiting = true;
         changed();
       }
-      return;
+      return null;
     }
 
     _moreWaiting = false;
@@ -184,9 +189,10 @@ class InvitePages<T extends Object> {
     _loadingMore = true;
     _moresAsked++;
     changed();
+    Object? failure;
     try {
       final result = await _fetch(page, _pageSize);
-      if (read != _readSequence) return;
+      if (read != _readSequence) return null;
       final current = rows ?? <T>[];
       // A row shown when More was asked for and gone now was settled
       // meanwhile; this answer was read before that, so it must not bring
@@ -203,14 +209,16 @@ class InvitePages<T extends Object> {
       _hasMore = result.meta.hasMore;
       _stalled = fresh.isEmpty && _hasMore;
     } on Object catch (error, stackTrace) {
-      if (read != _readSequence) return;
+      if (read != _readSequence) return null;
       _logger.warn(
         'Invite page $page failed',
         error: error,
         stackTrace: stackTrace,
       );
+      failure = error;
     }
     _loadingMore = false;
     changed();
+    return failure;
   }
 }

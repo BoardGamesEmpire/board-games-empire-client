@@ -1370,6 +1370,7 @@ class _EventDetailBlocsState extends State<_EventDetailBlocs> {
           remote: remote,
           invites: party,
           viewerUserId: screen.viewerUserId,
+          confirmSession: screen.confirmSession,
           child: child,
         ),
       _ => null,
@@ -1471,11 +1472,13 @@ typedef _InvitesFor = ({String eventId, bool listable, String? viewer});
 /// that would subscribe one.
 ///
 /// The bloc is provided by value, so the tree under the host keeps one
-/// shape through a swap, and the page its tabs and its scroll. A swap the
-/// detail brings on the same event keeps the old bloc's last outcome, so
-/// the banner of a refusal that led to it stays up, and with it any focus
-/// on its Dismiss. Otherwise a swap drops what the old bloc had to say: a
-/// send still out goes on to the server, and its end is not shown.
+/// shape through a swap, and the page its tabs and its scroll. A swap waits
+/// while the old bloc has a write out, so a send's end, or a revoke's, is
+/// still heard, and Invite stays held while a send is out. A swap the
+/// detail brings on the same event then keeps the old bloc's last outcome,
+/// so the banner of the write, or of a refusal that led to the swap, stays
+/// up, and with it any focus on its Dismiss. A swap to another id, as a
+/// reconcile moves it, drops what the old bloc had to say.
 ///
 /// The page reaches the host through [_EventInvitesScope]: its presses go
 /// to the bloc in hand as they land, not to the one a dialog or a page was
@@ -1486,6 +1489,7 @@ class _EventInvitesHost extends StatefulWidget {
     required this.remote,
     required this.invites,
     required this.viewerUserId,
+    required this.confirmSession,
     required this.child,
   });
 
@@ -1496,6 +1500,9 @@ class _EventInvitesHost extends StatefulWidget {
 
   /// [EventDetailScreen.viewerUserId].
   final String? Function()? viewerUserId;
+
+  /// [EventDetailScreen.confirmSession], asked before each invite write.
+  final Future<bool> Function()? confirmSession;
   final Widget child;
 
   @override
@@ -1537,7 +1544,10 @@ class _EventInvitesHostState extends State<_EventInvitesHost>
     final sameClients =
         oldWidget.remote == widget.remote &&
         oldWidget.invites == widget.invites;
-    if (sameClients && (wanted == null || wanted == _madeFor)) return;
+    if (sameClients) {
+      if (wanted != null && wanted != _madeFor) _swapOnceIdle(wanted);
+      return;
+    }
     final old = _bloc;
     _madeFor =
         wanted ??
@@ -1580,6 +1590,7 @@ class _EventInvitesHostState extends State<_EventInvitesHost>
       invites: widget.invites,
       listable: made.listable,
       viewerUserId: made.viewer,
+      confirmSession: widget.confirmSession,
       outcome: outcome,
     );
     if (made.listable) {
@@ -1599,16 +1610,52 @@ class _EventInvitesHostState extends State<_EventInvitesHost>
 
   void _onDetail(BuildContext context, EventDetailState state) {
     final wanted = _wanted(state);
-    if (wanted == null || wanted == _madeFor) return;
+    if (wanted != null && wanted != _madeFor) _swapOnceIdle(wanted);
+  }
+
+  /// The bloc in hand whose writes a swap is waiting on, if any.
+  EventInvitesBloc? _waitingOn;
+
+  /// Swaps the bloc in hand for one made for [wanted], now or, while a
+  /// write of its is out, once none is ([EventInvitesBloc.writing]). Closing
+  /// it sooner would drop the write's end: its banner, and with it what
+  /// held Invite while a send was out. The swap then takes what the detail
+  /// asks for by then, which may be nothing new.
+  void _swapOnceIdle(_InvitesFor wanted) {
+    final old = _bloc;
+    if (!old.writing) {
+      setState(() => _swap(wanted));
+      return;
+    }
+    if (identical(_waitingOn, old)) return;
+    _waitingOn = old;
+    unawaited(_swapOnceWritten(old));
+  }
+
+  /// Swaps [old], once its writes have ended, for a bloc made for what the
+  /// detail asks for then. Nothing where it was swapped or closed meanwhile.
+  Future<void> _swapOnceWritten(EventInvitesBloc old) async {
+    await old.stream.firstWhere(
+      (_) => !old.writing,
+      orElse: () => old.state,
+    );
+    if (!identical(_waitingOn, old)) return;
+    _waitingOn = null;
+    if (!mounted || !identical(old, _bloc)) return;
+    final now = _wanted(context.read<EventDetailBloc>().state);
+    if (now != null && now != _madeFor) setState(() => _swap(now));
+  }
+
+  /// Puts a bloc made for [wanted] in the old one's place, and closes the
+  /// old one.
+  void _swap(_InvitesFor wanted) {
     final old = _bloc;
     // On the same event, what the last write ended in still holds.
     final outcome = wanted.eventId == _madeFor.eventId
         ? old.state.outcome
         : null;
-    setState(() {
-      _madeFor = wanted;
-      _bloc = _make(wanted, outcome: outcome);
-    });
+    _madeFor = wanted;
+    _bloc = _make(wanted, outcome: outcome);
     unawaited(old.close());
   }
 
@@ -1876,8 +1923,8 @@ class _EventDetailView extends StatelessWidget {
   /// can change whose votes count, read the lineup after a nominations write
   /// that puts a game in it, answer a pool read, a nominations read or a
   /// lineup read that finds the event gone, and read the event after an
-  /// invite the server refused because members' invites are off, or with a
-  /// 404.
+  /// invite the server refused with a 403, as when members' invites are
+  /// off, or with a 404.
   Widget _listeners(BuildContext context, Widget page) {
     return MultiBlocListener(
       listeners: [
@@ -4151,9 +4198,11 @@ Future<void> _answerFor(
 /// with. Answers whether an invite went out: not when the page answered
 /// nothing, or the send was dropped. See [EventDetailScreen].
 ///
-/// The roles are asked again once the page has closed: a sync can have
-/// narrowed them meanwhile, turned members' invites off, or cancelled or
-/// archived the event, which leaves none. A role the viewer may no longer
+/// The roles are asked again once the page has closed, and once any read
+/// running then has ended (`readEnded`), as the detail's writes are: a
+/// sync can have narrowed them meanwhile, turned members' invites off, or
+/// cancelled or archived the event, which leaves none, and the read can be
+/// bringing that. A role the viewer may no longer
 /// offer is not sent: the banner says so, naming the role while another is
 /// left, or a screen reader would hear nothing happen (#655). Nothing else
 /// is checked here.
@@ -4175,15 +4224,16 @@ Future<bool> _invite(BuildContext context, _OpenInvite open) async {
     InviteToEventArgs(roles: shown.inviteRoles),
   );
   if (request == null) return false;
-  final now = detail.state;
+  final now = await readEnded(detail);
   // Gone, or no longer read: nothing to invite to.
   if (now is! EventDetailReady) return false;
   return invites.send(request, offered: now.inviteRoles);
 }
 
 /// Whether [outcome] is a send the server refused in a way that the event,
-/// as read, may be out of date (#1119): the event no longer lets its
-/// members invite, or a 404, which is the event's or the invitee's to have
+/// as read, may be out of date (#1119): a 403, whether the event no longer
+/// lets its members invite or the viewer's role no longer reaches it or the
+/// role offered, or a 404, which is the event's or the invitee's to have
 /// gone. A revoke's or a withdraw's 404 is the invite's, and reads only the
 /// list again.
 bool _sendRereadsEvent(EventInviteOutcome? outcome) {
@@ -4192,8 +4242,7 @@ bool _sendRereadsEvent(EventInviteOutcome? outcome) {
       error is! InviteRefusedException) {
     return false;
   }
-  return error.code == InviteRefusedException.memberInvitesOff ||
-      error.statusCode == 404;
+  return error.statusCode == 403 || error.statusCode == 404;
 }
 
 /// Row [id] of the roster [state] shows, where its menu would still offer
