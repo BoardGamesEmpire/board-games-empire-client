@@ -6,9 +6,9 @@ import 'package:notifications/src/presentation/notification_target.dart';
 ///
 /// A date opens the event's lineup on that date, and a nomination its
 /// nominations, on the date too when there is one. An invite to a household
-/// opens the invite inbox. An event's invite opens nothing until #511 lists
-/// it, and neither does one that names both an event and a household, or
-/// neither. A household's invites open on the Open filter, which includes those
+/// or to an event opens the invite inbox, which lists both (#511, #1133).
+/// One that names both an event and a household, or neither, opens nothing.
+/// A household's invites open on the Open filter, which includes those
 /// awaiting approval.
 NotificationTarget? notificationTargetFor(ServerNotificationTarget target) =>
     switch (target) {
@@ -35,6 +35,11 @@ NotificationTarget? notificationTargetFor(ServerNotificationTarget target) =>
       ServerReceivedInviteTarget(
         eventId: null,
         householdId: != null,
+      ) =>
+        const InviteInboxTarget(),
+      ServerReceivedInviteTarget(
+        eventId: != null,
+        householdId: null,
       ) =>
         const InviteInboxTarget(),
       ServerReceivedInviteTarget() => null,

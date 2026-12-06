@@ -138,8 +138,8 @@ NotificationPresentation? presentEventRsvpChanged(
 }
 
 /// `EventInviteReceived`, sent to the invitee. It means an invite is waiting,
-/// not that the user is on the event, and the app can't show an event invite
-/// yet, so the row opens nothing and the user can only mark it read (#504,
+/// not that the user is on the event, so the row opens the invite inbox,
+/// where the invite can be answered, as a household invite's does (#511,
 /// #1133).
 NotificationPresentation? presentEventInviteReceived(
   NotificationsLocalizations l10n,
@@ -151,6 +151,7 @@ NotificationPresentation? presentEventInviteReceived(
   return NotificationPresentation(
     icon: Icons.mail_outline,
     title: l10n.notificationEventInviteReceivedTitle(inviterName, event.title),
+    target: const InviteInboxTarget(),
   );
 }
 

@@ -78,17 +78,16 @@ void main() {
       );
     });
 
-    test(
-      "to an event opens nothing until the app lists an event's invites",
-      () {
-        expect(
-          notificationTargetFor(
-            const ServerReceivedInviteTarget('i1', eventId: 'e1'),
-          ),
-          isNull,
-        );
-      },
-    );
+    // The inbox lists event invites beside household ones (#511), and opens
+    // at the top for either.
+    test('a received event invite target opens the invite inbox', () {
+      expect(
+        notificationTargetFor(
+          const ServerReceivedInviteTarget('i1', eventId: 'e1'),
+        ),
+        const InviteInboxTarget(),
+      );
+    });
 
     test('naming both an event and a household opens nothing', () {
       expect(

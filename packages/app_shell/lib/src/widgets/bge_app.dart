@@ -2039,6 +2039,14 @@ class _BgeAppState extends State<BgeApp> {
   /// After a household's accept, the household arrives through the hydrate:
   /// one pass, or two when one was already running (see
   /// `refreshAfterMembershipChange`, which [_afterMembershipChange] wires).
+  /// After an event's (#511), the event arrives through a pass that starts
+  /// after the accept, waiting out one already running, which may have read
+  /// the events before it (see [_afterAttending]). Either is skipped where
+  /// the session has no such pass, and the change then comes with the next
+  /// one that runs.
+  ///
+  /// Both are resolved here rather than when the accept answers, for
+  /// [_afterMembershipChange]'s reason: by then the session may have ended.
   Widget? _buildInviteInboxRoute(BuildContext context) {
     final active = widget.bootstrapCubit.activeServerScope?.active;
     if (active == null) return null;
@@ -2050,18 +2058,19 @@ class _BgeAppState extends State<BgeApp> {
     }
 
     final afterJoin = _afterMembershipChange(container);
+    final afterAttend = _afterAttending(container);
 
     return InviteInboxScreen(
       remote: invites,
-      onAccepted: afterJoin == null
+      onAccepted: afterJoin == null && afterAttend == null
           ? null
           : (accepted) => switch (accepted) {
-              JoinedHousehold() => afterJoin(),
-              // An event attended arrives with the events' next pass.
-              JoinedEvent() => Future<void>.value(),
+              JoinedHousehold() => afterJoin?.call() ?? Future<void>.value(),
+              JoinedEvent() => afterAttend?.call() ?? Future<void>.value(),
             },
       onOpenHousehold: (ctx, id) =>
           unawaited(ctx.push<void>(AppRoutes.householdDetailOf(id))),
+      onOpenEvent: _openEvent,
       onOpenSent: (ctx) => unawaited(ctx.push<void>(AppRoutes.invitesSent)),
     );
   }
@@ -2703,6 +2712,19 @@ class _BgeAppState extends State<BgeApp> {
       ? container.get<EventRefresher>().refresh
       : null;
 
+  /// What runs after an event invite's accept (#511): the session-scoped
+  /// [EventRefresher]'s pass after a change, which waits out a pass already
+  /// running and then starts its own. Joining that pass, as [_eventsRetry]
+  /// does, could miss the new event, because it may have read the events
+  /// before the accept. Null where this composition runs no event hydrate.
+  ///
+  /// Resolved when the route builds, not when the accept answers, for
+  /// [_afterMembershipChange]'s reason.
+  Future<void> Function()? _afterAttending(DependencyContainer container) =>
+      container.isRegistered<EventRefresher>()
+      ? container.get<EventRefresher>().refreshAfterChange
+      : null;
+
   /// The overview's entry trigger (#497): the session's [SessionRehydrator],
   /// through the shell's shared guard, as [_collectionEntryRefresh] does.
   /// The staleness window in the registry decides whether any work happens.
@@ -2751,7 +2773,8 @@ class _BgeAppState extends State<BgeApp> {
 
   /// Opens an event's detail (#498), pushed above the list it was opened
   /// from so that back returns there. One callback for the overview, the
-  /// group pages and home's section (#613), which all list the same rows.
+  /// group pages and home's section (#613), which all list the same rows,
+  /// and for the invite inbox's Open event after an accept (#511).
   static void _openEvent(BuildContext context, String eventId) =>
       unawaited(context.push<void>(AppRoutes.eventDetailOf(eventId)));
 

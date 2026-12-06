@@ -165,7 +165,9 @@ class EventHydrateInstaller implements UserScopeInstaller {
     )..registerRehydrate(container, 'events', staleAfter: staleAfter);
 
     container
-      ..registerSingleton<EventRefresher>(EventRefresher(pass.run))
+      ..registerSingleton<EventRefresher>(
+        EventRefresher(pass.run, afterChange: pass.runAfterSettled),
+      )
       ..registerSingleton<HouseholdEventsSync>(
         HouseholdEventsSync(
           hydrator: HouseholdEventsHydrator(

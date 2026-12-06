@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/domain.dart';
 import 'package:bloc_test/bloc_test.dart';
+import 'package:events/events.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -113,6 +114,30 @@ JoinedHousehold _joined(String id) => JoinedHousehold(
   'hh_9',
 );
 
+/// An invite to the event Game Night sent to the viewer, as the inbox reads
+/// it.
+PartyInvite _receivedToEvent(
+  String id, {
+  HouseholdInviteStatus status = HouseholdInviteStatus.pending,
+}) => PartyInvite(
+  id: id,
+  status: status,
+  inviter: const UserSummary(id: 'u-other', username: 'bo'),
+  context: const EventInviteContext(
+    eventId: 'ev_7',
+    eventTitle: 'Game Night',
+    role: EventRole.participant,
+  ),
+  expiresAt: DateTime.utc(2026, 10, 26, 12),
+  createdAt: DateTime.utc(2026, 10, 19),
+);
+
+/// What accepting [id] answers: attending Game Night.
+JoinedEvent _attending(String id) => JoinedEvent(
+  _receivedToEvent(id, status: HouseholdInviteStatus.accepted),
+  'ev_7',
+);
+
 PaginatedResult<T> _page<T>(List<T> rows) => PaginatedResult(
   items: rows,
   meta: PaginationMeta(
@@ -124,15 +149,21 @@ PaginatedResult<T> _page<T>(List<T> rows) => PaginatedResult(
   ),
 );
 
-/// #455 through the real composition: the drawer entry and its gate, the
-/// inbox, the household invite routes' builders, and the refresh after an
-/// accept.
+/// #455 and #511 through the real composition: the drawer entry and its
+/// gate, the inbox, the household invite routes' builders, and what an
+/// accept refreshes and opens.
 void main() {
   late _MockAppBootstrapCubit cubit;
   late _MockInviteRemote remote;
   late _MockPartyInviteRemote party;
   late _MockUserRemote users;
   late int refreshes;
+
+  /// Event passes started after a change, which wait out one in flight.
+  late int eventRefreshes;
+
+  /// Event passes that join one in flight, as the screens' retry does.
+  late int eventRetries;
 
   /// Tears down the session scope [pumpApp] built, as a sign-out does.
   late Future<void> Function() endSession;
@@ -148,6 +179,8 @@ void main() {
     party = _MockPartyInviteRemote();
     users = _MockUserRemote();
     refreshes = 0;
+    eventRefreshes = 0;
+    eventRetries = 0;
     final storage = _MockStorage();
     when(() => storage.read(any())).thenReturn(null);
     when(() => storage.write(any(), any<dynamic>())).thenAnswer((_) async {});
@@ -205,6 +238,10 @@ void main() {
       partyInviteRemoteDataSource: withInvites ? party : null,
       userRemoteDataSource: withUsers ? users : null,
       householdRefresher: HouseholdRefresher(() async => refreshes++),
+      eventRefresher: EventRefresher(
+        () async => eventRetries++,
+        afterChange: () async => eventRefreshes++,
+      ),
     );
     endSession = server.container.dispose;
     when(() => cubit.activeServerScope)
@@ -325,7 +362,61 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(refreshes, 1);
+    expect(eventRefreshes, 0);
+    expect(eventRetries, 0);
     expect(find.text('You joined Sunday Crew.'), findsOneWidget);
+  });
+
+  testWidgets('accepting an event invite refreshes events and Open event '
+      'goes to the event', (tester) async {
+    when(
+      () => party.fetchInbox(
+        page: any(named: 'page'),
+        limit: any(named: 'limit'),
+      ),
+    ).thenAnswer((_) async => _page([_receivedToEvent('i_e')]));
+    when(() => party.accept('i_e')).thenAnswer((_) async => _attending('i_e'));
+    final router = await pumpApp(tester);
+    router.go(AppRoutes.invites);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(InviteInboxScreen.acceptKey('i_e')));
+    await tester.pumpAndSettle();
+
+    // A pass after the accept, not one that joins a pass already running,
+    // which may have read the events before it.
+    expect(eventRefreshes, 1);
+    expect(eventRetries, 0);
+    expect(refreshes, 0);
+    expect(find.text("You're attending Game Night."), findsOneWidget);
+
+    await tester.tap(find.byKey(InviteInboxScreen.openEventKey));
+    await tester.pumpAndSettle();
+
+    expect(router.state.uri.toString(), AppRoutes.eventDetailOf('ev_7'));
+  });
+
+  testWidgets('an event accept that answers after the session ended '
+      'refreshes the session that sent it', (tester) async {
+    when(
+      () => party.fetchInbox(
+        page: any(named: 'page'),
+        limit: any(named: 'limit'),
+      ),
+    ).thenAnswer((_) async => _page([_receivedToEvent('i_e')]));
+    final accepted = Completer<InviteAcceptance>();
+    when(() => party.accept('i_e')).thenAnswer((_) => accepted.future);
+    final router = await pumpApp(tester);
+    router.go(AppRoutes.invites);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(InviteInboxScreen.acceptKey('i_e')));
+    await tester.pump();
+    await endSession();
+    accepted.complete(_attending('i_e'));
+    await tester.pumpAndSettle();
+
+    expect(eventRefreshes, 1);
   });
 
   testWidgets('an accept that answers after the session ended refreshes the '
