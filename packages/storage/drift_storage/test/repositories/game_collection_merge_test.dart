@@ -85,6 +85,13 @@ void main() {
         newCollectionId: any(named: 'newCollectionId'),
       ),
     ).thenAnswer((_) async => 0);
+    // A first local change lists what is queued for its entry (#548).
+    when(
+      () => queue.getOutstandingOpsFor(
+        any(),
+        including: any(named: 'including'),
+      ),
+    ).thenAnswer((_) async => const []);
     repo = GameCollectionRepositoryImpl(
       db: db,
       syncQueue: queue,
