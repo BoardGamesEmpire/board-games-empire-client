@@ -39,6 +39,7 @@ import 'package:app_shell/src/widgets/crash_report_prompt.dart';
 import 'package:app_shell/src/widgets/database_recovery_notice.dart';
 import 'package:app_shell/src/widgets/detached_rehydrate.dart';
 import 'package:app_shell/src/widgets/feedback_review_screen.dart';
+import 'package:app_shell/src/widgets/leave_after_save.dart';
 import 'package:app_shell/src/widgets/offline_strip_host.dart';
 import 'package:app_shell/src/widgets/ownership_once_refreshed.dart';
 import 'package:app_shell/src/widgets/router_back_interceptor.dart';
@@ -1919,13 +1920,14 @@ class _BgeAppState extends State<BgeApp> {
       return null;
     }
 
+    final session = _sessionLease(container);
     return EditHouseholdScreen(
       householdId: householdId,
       repository: container.get<HouseholdRepository>(),
       remote: remote,
-      session: _sessionLease(container),
+      session: session,
       onRefresh: _householdRetry(container),
-      onSaved: (ctx) => _leaveIfCurrent(ctx, () => ctx.pop()),
+      onSaved: (ctx) => leaveIfCurrent(ctx, session, () => ctx.pop()),
     );
   }
 
@@ -2225,10 +2227,11 @@ class _BgeAppState extends State<BgeApp> {
       return null;
     }
 
+    final session = _sessionLease(container);
     return CreateHouseholdScreen(
       repository: container.get<HouseholdRepository>(),
       sender: container.get<SyncOperationSender>(),
-      session: _sessionLease(container),
+      session: session,
       // #271: the new household's own screen takes the place of the spent
       // form, so back can never land on it again (#162).
       //
@@ -2253,11 +2256,19 @@ class _BgeAppState extends State<BgeApp> {
         // Absent on a composition that runs no drain (a container with no
         // household client): nothing to invalidate, and a create must not
         // care.
-        if (container.isRegistered<HouseholdHydrationStatus>()) {
+        //
+        // Only while the session that sent it is live (#928): the status is
+        // the session's, resolved now, so once a user switch has ended it
+        // this is the next user's, whose set the create never touched. A
+        // form the user has left still invalidates, as its session's set
+        // did change.
+        if (session.isLive &&
+            container.isRegistered<HouseholdHydrationStatus>()) {
           container.get<HouseholdHydrationStatus>().markStale();
         }
-        _leaveIfCurrent(
+        leaveIfCurrent(
           ctx,
+          session,
           () =>
               _replaceSpentForm(ctx, AppRoutes.householdDetailOf(householdId)),
         );
@@ -2959,20 +2970,22 @@ class _BgeAppState extends State<BgeApp> {
 
     final households = _eventHouseholds(container);
     final roleOf = _eventHouseholdRole(container);
+    final session = _sessionLease(container);
     return CreateEventScreen(
       // A new household is a new form, which reads its household once (#466).
       key: ValueKey<String?>(householdId),
       repository: container.get<EventRepository>(),
       sender: container.get<SyncOperationSender>(),
       users: container.get<UserRemoteDataSource>(),
-      session: _sessionLease(container),
+      session: session,
       households: households == null || roleOf == null
           ? null
           : eventCreateHouseholds(households, roleOf),
       householdId: householdId,
       onRefresh: _householdRetry(container),
-      onCreated: (ctx, eventId) => _leaveIfCurrent(
+      onCreated: (ctx, eventId) => leaveIfCurrent(
         ctx,
+        session,
         () => _replaceSpentForm(ctx, AppRoutes.eventDetailOf(eventId)),
       ),
     );
@@ -3105,14 +3118,15 @@ class _BgeAppState extends State<BgeApp> {
     final remote = _eventRemote(container);
     if (remote == null) return null;
 
+    final session = _sessionLease(container);
     return EditEventScreen(
       eventId: eventId,
       repository: container.get<EventRepository>(),
       remote: remote,
-      session: _sessionLease(container),
+      session: session,
       confirmSession: _confirmSession(container),
       householdRole: _eventHouseholdRole(container),
-      onLeave: (ctx) => _leaveIfCurrent(ctx, () => ctx.pop()),
+      onLeave: (ctx) => leaveIfCurrent(ctx, session, () => ctx.pop()),
     );
   }
 
@@ -3379,12 +3393,15 @@ class _BgeAppState extends State<BgeApp> {
     final container = active.container;
     if (!container.isRegistered<DataGatewayRemoteDataSource>()) return null;
 
+    final session = _sessionLease(container);
     return DataGatewayFormScreen(
       remote: container.get<DataGatewayRemoteDataSource>(),
-      session: _sessionLease(container),
+      session: session,
       access: _callerAccess(container),
       editingId: dataGatewayId,
-      onDone: (ctx) => ctx.pop(),
+      // Runs after the frame the save lands in, so it asks the lease then
+      // (#928).
+      onDone: (ctx) => leaveIfCurrent(ctx, session, () => ctx.pop()),
     );
   }
 
@@ -5841,11 +5858,11 @@ class _SendHouseholdInviteRouteState extends State<_SendHouseholdInviteRoute> {
       users: widget.users,
       session: widget.session,
       onRefresh: widget.onRefresh,
-      onSent: (ctx) => _leaveIfCurrent(ctx, () => ctx.pop()),
+      onSent: (ctx) => leaveIfCurrent(ctx, widget.session, () => ctx.pop()),
       // Back from Sent returns to the household, even under a form opened
       // from its invites by a viewer who has since lost them (#569). Pops,
       // rather than a `go`, keep the household and what is beneath it.
-      onMemberSent: (ctx) => _leaveIfCurrent(ctx, () {
+      onMemberSent: (ctx) => leaveIfCurrent(ctx, widget.session, () {
         final router = GoRouter.of(ctx);
         while (router.state.fullPath != AppRoutes.householdDetail &&
             router.canPop()) {
@@ -5855,19 +5872,6 @@ class _SendHouseholdInviteRouteState extends State<_SendHouseholdInviteRoute> {
       }),
     );
   }
-}
-
-/// Runs [leave], a form's way out after its save, only while [context]'s
-/// route is the current one (#465).
-///
-/// Pages animate, so a form the user has already left stays mounted for its
-/// exit transition, and its save can answer inside it. A pop or replacement
-/// from there acts on the top route, which by then is the screen beneath the
-/// form. The save happened and the form still confirms it; only the way out
-/// is dropped, since the user already took one. The DataGateway form holds
-/// itself to the same rule (#458).
-void _leaveIfCurrent(BuildContext context, VoidCallback leave) {
-  if (ModalRoute.isCurrentOf(context) ?? true) leave();
 }
 
 /// Puts [location], what a create made, in place of the spent create form

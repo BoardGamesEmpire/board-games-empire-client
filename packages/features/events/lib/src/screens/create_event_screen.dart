@@ -107,6 +107,10 @@ class CreateEventScreen extends StatefulWidget {
   /// Required, as the household create's is: a create with nowhere to go
   /// leaves the user on the spent form (#162). Not called for a create that
   /// lands once the user has left (#464).
+  ///
+  /// The one the screen had when its bloc was made is the one called: a
+  /// later build's may come from the next session, whose lease a create from
+  /// that bloc was never made under (#928).
   final void Function(BuildContext context, String eventId) onCreated;
 
   /// The households an event may join, as [eventCreateHouseholds] filters
@@ -147,6 +151,9 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   /// came from: [dispose] can't trust a later build's.
   late final SessionLease _session;
 
+  /// The way out [widget] had with [_session] (#928).
+  late final void Function(BuildContext context, String eventId) _onCreated;
+
   /// The messenger above the route, which says a bar only while [_session] is
   /// live, and this screen's strings, captured while the screen is mounted: a
   /// create that settles after it is gone is said with them, and [dispose]
@@ -160,6 +167,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   void initState() {
     super.initState();
     _session = widget.session;
+    _onCreated = widget.onCreated;
     _bloc = CreateEventBloc(
       repository: widget.repository,
       sender: widget.sender,
@@ -225,7 +233,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
       // Shown first, then handed on, while this route's context is still
       // current. No `maybePop`: where the event is shown is the caller's to
       // decide (#162).
-      widget.onCreated(context, eventId);
+      _onCreated(context, eventId);
     }
   }
 

@@ -613,6 +613,50 @@ void main() {
     expect(leaves, 1);
   });
 
+  // #928: a same-frame server round trip rebuilds the screen in place, for
+  // the session opened again, while the form keeps its bloc. Its save leaves
+  // the way it was made with, gated on its own session's lease.
+  testWidgets('a save leaves the way the page was first built with, not a '
+      "later build's", (tester) async {
+    final answer = Completer<Event>();
+    final remote = serving(event: (_) => answer.future);
+    cache(_detail());
+    var laterLeaves = 0;
+    Widget page(
+      FakeSessionLease session,
+      void Function(BuildContext) onLeave,
+    ) => MaterialApp(
+      theme: BgeTheme.light(),
+      localizationsDelegates: EventsLocalizations.localizationsDelegates,
+      supportedLocales: EventsLocalizations.supportedLocales,
+      builder: (context, child) => BgeConnectivityScope(
+        offline: false,
+        noticeShowing: false,
+        onlineOnlyReason: _onlineOnlyCopy,
+        child: child!,
+      ),
+      home: EditEventScreen(
+        eventId: 'ev_1',
+        repository: repository,
+        remote: remote,
+        session: session,
+        onLeave: onLeave,
+      ),
+    );
+    await tester.pumpWidget(page(lease, (_) => leaves++));
+    await tester.pumpAndSettle();
+    await enterText(tester, EventBasicsSection.titleKey, 'Board night');
+    await save(tester);
+
+    await tester.pumpWidget(page(FakeSessionLease(), (_) => laterLeaves++));
+    answer.complete(_event(title: 'Board night'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(leaves, 1);
+    expect(laterLeaves, 0);
+  });
+
   testWidgets("a share the host types outside the form's ranges blocks Save "
       'until it is fixed', (tester) async {
     final remote = serving(policy: (_) => _policy(thresholdValue: 60));

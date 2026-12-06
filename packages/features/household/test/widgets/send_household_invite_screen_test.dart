@@ -436,6 +436,54 @@ void main() {
       expect(memberSent, 0);
     });
 
+    // #928: a same-frame server round trip rebuilds the screen in place, for
+    // the session opened again, while the form keeps its bloc. Its send
+    // leaves the way it was made with, gated on its own session's lease.
+    for (final (label, role) in [
+      ("an owner's", HouseholdRole.householdOwner),
+      ("a member's", member),
+    ]) {
+      testWidgets('$label send leaves the way the screen was first built '
+          "with, not a later build's", (tester) async {
+        final answer = Completer<HouseholdInvite>();
+        remote.onSend = (_, _) => answer.future;
+        var later = 0;
+        Widget screen(FakeSessionLease session, void Function() onLeave) =>
+            MaterialApp(
+              theme: BgeTheme.light(),
+              localizationsDelegates: const [
+                ...HouseholdLocalizations.localizationsDelegates,
+                UserSearchLocalizations.delegate,
+              ],
+              supportedLocales: HouseholdLocalizations.supportedLocales,
+              home: SendHouseholdInviteScreen(
+                householdId: 'hh_1',
+                viewerRole: role,
+                memberInvitePolicy: MemberInvitePolicy.direct,
+                remote: remote,
+                users: users,
+                session: session,
+                onSent: (_) => onLeave(),
+                onMemberSent: (_) => onLeave(),
+              ),
+            );
+        await tester.pumpWidget(screen(lease, () => sent++));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(SendHouseholdInviteScreen.emailKey),
+          'ana@example.com',
+        );
+        await submit(tester);
+
+        await tester.pumpWidget(screen(FakeSessionLease(), () => later++));
+        answer.complete(invite('i_1'));
+        await sentAndSpinning(tester);
+
+        expect(sent, 1);
+        expect(later, 0);
+      });
+    }
+
     testWidgets('a send still on its way when the policy turns Off lands', (
       tester,
     ) async {

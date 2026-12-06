@@ -690,6 +690,54 @@ void main() {
       expect(find.byType(CreateEventScreen), findsOneWidget);
     });
 
+    // #928: a same-frame server round trip rebuilds the screen in place, for
+    // the session opened again, while the form keeps its bloc. Its save leaves
+    // the way it was made with, gated on its own session's lease.
+    testWidgets('a create hands its id to the onCreated the screen was first '
+        "built with, not a later build's", (tester) async {
+      final delivery = Completer<SyncDelivery>();
+      when(
+        () => sender.deliver(any(), any()),
+      ).thenAnswer((_) => delivery.future);
+      final later = <String>[];
+      Widget screen(
+        FakeSessionLease session,
+        void Function(String) onCreated,
+      ) => MaterialApp(
+        theme: BgeTheme.light(),
+        localizationsDelegates: const [
+          ...EventsLocalizations.localizationsDelegates,
+          UserSearchLocalizations.delegate,
+        ],
+        supportedLocales: EventsLocalizations.supportedLocales,
+        builder: (context, child) => BgeConnectivityScope(
+          offline: false,
+          noticeShowing: false,
+          onlineOnlyReason: "Available when you're online",
+          child: child!,
+        ),
+        home: CreateEventScreen(
+          repository: repo,
+          sender: sender,
+          users: users,
+          session: session,
+          now: () => now,
+          onCreated: (_, eventId) => onCreated(eventId),
+        ),
+      );
+      await tester.pumpWidget(screen(lease, created.add));
+      await tester.pumpAndSettle();
+      await fill(tester);
+      await submit(tester);
+
+      await tester.pumpWidget(screen(FakeSessionLease(), later.add));
+      delivery.complete(const SyncDelivered(eventId: 'ev_server'));
+      await landed(tester);
+
+      expect(created, ['ev_server']);
+      expect(later, isEmpty);
+    });
+
     testWidgets('a queued create says so and calls onCreated with the local '
         'id', (tester) async {
       stubDeliveries([

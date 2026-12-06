@@ -126,6 +126,11 @@ class EditEventScreen extends StatelessWidget {
   /// saved, unless it changed nothing. Not called for a save that lands
   /// once the user has left the page (#464). The feature package doesn't
   /// know the route table.
+  ///
+  /// After a save, or a save that finds the event gone, the one the page had
+  /// when its form's bloc was made is the one called: a later build's may
+  /// come from the next session, whose lease that save was never made under
+  /// (#928).
   final void Function(BuildContext context) onLeave;
 
   @override
@@ -310,6 +315,9 @@ class _EditEventViewState extends State<_EditEventView> {
   /// and remote it came from: [dispose] can't trust a later build's.
   late final SessionLease _session;
 
+  /// The way out the screen had with [_session] (#928).
+  late final void Function(BuildContext context) _onLeave;
+
   /// The messenger above the route, which says a bar only while [_session]
   /// is live, and this page's strings, captured while it is mounted: a save
   /// that settles after it is gone is said with them, and [dispose] can't
@@ -329,6 +337,7 @@ class _EditEventViewState extends State<_EditEventView> {
     final screen = widget.screen;
     final snapshot = widget.detail.snapshot;
     _session = screen.session;
+    _onLeave = screen.onLeave;
     _bloc = EditEventBloc(
       event: snapshot.event,
       policy: snapshot.policy,
@@ -405,7 +414,7 @@ class _EditEventViewState extends State<_EditEventView> {
   void _leave(BuildContext context, String? message) {
     _left = true;
     _messenger.say(message);
-    widget.screen.onLeave(context);
+    _onLeave(context);
   }
 
   @override

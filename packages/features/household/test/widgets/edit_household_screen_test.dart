@@ -305,6 +305,47 @@ void main() {
     verify(() => repository.cacheHousehold(answer)).called(1);
   });
 
+  // #928: a same-frame server round trip rebuilds the screen in place, for
+  // the session opened again, while the form keeps its bloc. Its save leaves
+  // the way it was made with, gated on its own session's lease.
+  testWidgets('a save calls the onSaved the screen was first built with, not '
+      "a later build's", (tester) async {
+    final answer = Completer<Household>();
+    remote.onUpdate = (_, _) => answer.future;
+    final later = <BuildContext>[];
+    Widget screen(
+      FakeSessionLease session,
+      void Function(BuildContext) onSaved,
+    ) => MaterialApp(
+      theme: BgeTheme.light(),
+      localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+      supportedLocales: HouseholdLocalizations.supportedLocales,
+      home: EditHouseholdScreen(
+        householdId: _id,
+        repository: repository,
+        remote: remote,
+        session: session,
+        onSaved: onSaved,
+      ),
+    );
+    await tester.pumpWidget(screen(lease, saved.add));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(EditHouseholdForm.nameFieldKey), 'Annex');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(EditHouseholdForm.submitButtonKey));
+    await tester.tap(find.byKey(EditHouseholdForm.submitButtonKey));
+    await tester.pump();
+
+    await tester.pumpWidget(screen(FakeSessionLease(), later.add));
+    answer.complete(_household(name: 'Annex'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(saved, hasLength(1));
+    expect(later, isEmpty);
+  });
+
   testWidgets('an offline save keeps the form and says so', (tester) async {
     remote.onUpdate = (_, _) async =>
         throw const HouseholdRemoteTransientException('down');
