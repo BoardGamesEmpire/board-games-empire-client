@@ -62,7 +62,7 @@ part 'server_database.g.dart';
 ///
 /// ## Migrations
 ///
-/// `schemaVersion` is **23**.
+/// `schemaVersion` is **24**.
 ///
 /// - **v1 → v2 (#39):** adds `households.is_dirty` and
 ///   `households.is_local_only`, the optimistic-write flags the household
@@ -209,6 +209,10 @@ part 'server_database.g.dart';
 ///   `households`, which exists, and each other, and no table is rebuilt.
 ///   Nothing is backfilled: no earlier version read a game pool, so each
 ///   reads as not read until its first refresh.
+/// - **v23 → v24 (#548):** adds `game_collections.server_copy`, the server's
+///   last copy of an entry that has queued changes, as encoded JSON. One
+///   nullable `addColumn`, so no table is rebuilt. Nothing is backfilled: no
+///   earlier version recorded a copy, so every entry reads as having none.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
@@ -280,7 +284,7 @@ class ServerDatabase extends _$ServerDatabase {
   // `web_storage` (#288).
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => bgeMigrationStrategy(
@@ -599,6 +603,22 @@ class ServerDatabase extends _$ServerDatabase {
         // createTable does not create a table's indexes.
         await m.createIndex(householdGamePoolReadsHouseholdIdIdx);
         await m.createIndex(householdGamePoolGamesHouseholdIdIdx);
+      }
+      if (from < 24 && to >= 24) {
+        // v23 → v24 (#548): the server's last copy of an entry that has queued
+        // changes. One nullable column: ALTER TABLE ADD COLUMN adds it in place
+        // and every entry reads null, which is right because nothing earlier
+        // recorded a copy. No table is rebuilt, so no FK-off wrapper is needed
+        // (#54 stays deferred).
+        //
+        // No earlier step reads `game_collections` through the live table,
+        // which has this column now: v5 → v6 backfills with literal SQL, v10 →
+        // v11 creates an index on `platform_game_id` and v20 → v21 drops
+        // `release_id` by name, so none needs to drop the column again.
+        await m.addColumn(
+          gameCollectionsTable,
+          gameCollectionsTable.serverCopy,
+        );
       }
     },
   );
