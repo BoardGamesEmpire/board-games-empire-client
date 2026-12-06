@@ -16,6 +16,7 @@ export 'src/game_filter_chip_label.dart';
 export 'src/game_filter_keys.dart';
 export 'src/game_filter_options.dart';
 export 'src/game_filter_sheet.dart';
+export 'src/game_filter_sources.dart';
 export 'src/game_filters_button.dart';
 export 'src/game_filters_in_use.dart';
 export 'src/game_length_band.dart';

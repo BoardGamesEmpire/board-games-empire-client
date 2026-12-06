@@ -29,7 +29,8 @@ final class GameSearchProgress {
   /// screen can show it while the DataGateways are still searching.
   ///
   /// A half that failed has finished too, having found nothing, which is how
-  /// REST reads the same failure.
+  /// REST reads the same failure. So has a half the search left out (#634),
+  /// from the search's first answer: there is nothing of it to wait for.
   final bool localDone;
 
   /// Whether this is the search's last answer.
@@ -81,9 +82,9 @@ abstract interface class GameSearchStreamSource {
 /// server's own results stop waiting on the DataGateways. The screen closes
 /// the channel when it goes.
 abstract interface class GameSearchChannel {
-  /// Searches this server and, unless [includeExternal] is false, its
-  /// DataGateways, as [GamesRemoteDataSource.search] does over REST, and
-  /// streams each answer so far.
+  /// Searches the [sources] chosen, this server and its DataGateways when
+  /// none is, as [GamesRemoteDataSource.search] does over REST, and streams
+  /// each answer so far.
   ///
   /// The arguments are checked as REST checks them, so a search the server
   /// would refuse throws [ArgumentError] here, before anything is sent.
@@ -104,7 +105,11 @@ abstract interface class GameSearchChannel {
   ///   having shown nothing yet.
   /// - [GamesForbiddenException] when the server refuses the search, with the
   ///   server's own words as [GamesForbiddenException.apiMessage]. A caller
-  ///   that asked the DataGateways asks again without them (#795).
+  ///   whose search asked this server and the DataGateways asks again
+  ///   without them (#795). One whose [sources] left this server out shows
+  ///   it refused and asks nothing more: asking again without the
+  ///   DataGateways would ask this server, which the choice left out
+  ///   (#634).
   /// - [GamesRemoteTransientException] or [GamesRemotePermanentException]
   ///   otherwise. Any other refusal is read by its status, by the rules a
   ///   failed REST request's is: a 401, 407, 408 or 429, a 409 the server
@@ -119,12 +124,23 @@ abstract interface class GameSearchChannel {
   ///   half has finished, a session found to be another's, or no one's after
   ///   a sign-out, still fails it. Only one that could not be asked about
   ///   ends it early, as above.
+  ///
+  /// A search whose [sources] leave this server out has no half of its to
+  /// wait for (#634), so every answer it gives has
+  /// [GameSearchProgress.localDone]. For it, "before this server's half has
+  /// finished" above means before its first answer. A socket that drops or
+  /// closes then fails it with [RealtimeUnavailableException], so a caller
+  /// can search over REST instead, having shown nothing. One that hears
+  /// nothing for as long as a REST search waits fails it as
+  /// [GamesRemoteTransientException] instead, as above, since REST would
+  /// wait as long. Once it has answered, it ends early cut short, keeping
+  /// what it found.
   Stream<GameSearchProgress> search(
     String query, {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   });
 
   /// Releases the channel's lease, so the namespace disconnects when nothing

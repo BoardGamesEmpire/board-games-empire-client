@@ -174,6 +174,8 @@ DataGateway gateway(
   String? description,
   String connectionUrl = 'gateway.internal',
   int connectionPort = 50051,
+  List<String> capabilities = const [],
+  List<String> disabledCapabilities = const [],
 }) => DataGateway(
   id: id,
   name: name ?? 'Gateway $id',
@@ -182,6 +184,8 @@ DataGateway gateway(
   connectionPort: connectionPort,
   enabled: enabled,
   authType: DataGatewayAuthType.none,
+  capabilities: capabilities,
+  disabledCapabilities: disabledCapabilities,
 );
 
 PaginatedResult<DataGateway> pageOf(

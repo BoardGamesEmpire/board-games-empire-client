@@ -108,7 +108,7 @@ final class _ConfirmedChannel implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) {
     late final _ConfirmedSearch search;
     search = _ConfirmedSearch(
@@ -119,7 +119,7 @@ final class _ConfirmedChannel implements GameSearchChannel {
         limit: limit,
         offset: offset,
         filter: filter,
-        includeExternal: includeExternal,
+        sources: sources,
       ),
       ask: _ask,
       closed: () => _closed,

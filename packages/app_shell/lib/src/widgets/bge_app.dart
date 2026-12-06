@@ -2635,7 +2635,7 @@ class _BgeAppState extends State<BgeApp> {
     return GameSearchScreen(
       remote: remote,
       cache: _gamesCache(container),
-      sourceNames: _dataGatewayNames(container),
+      dataGateways: _dataGatewayDirectory(container),
       grant: container.isRegistered<DataGatewaySearchGrant>()
           ? container.get<DataGatewaySearchGrant>()
           : DataGatewaySearchGrant.signedOut(),
@@ -3070,10 +3070,12 @@ class _BgeAppState extends State<BgeApp> {
     return (id) async => (await repository.getCurrentUserMember(id))?.role;
   }
 
-  /// Reads every DataGateway's name, by id, for the search screen (#42), or
-  /// null where the session's access doesn't allow read on DataGateways
-  /// (#456), including while it is unknown. Ordinary users may not read them,
-  /// and their search results then carry no DataGateway name.
+  /// Reads the DataGateways for the search screen: every one's name, by id
+  /// (#42), and the ids a search may ask by name (#634). Null where the
+  /// session's access doesn't allow read on DataGateways (#456), including
+  /// while it is unknown. Ordinary users may not read them: their search
+  /// results then carry no DataGateway name, and its Sources section offers
+  /// the DataGateways as one choice.
   ///
   /// Decided when the route is built. A user whose access answers after they
   /// opened search sees names the next time they open it.
@@ -3081,7 +3083,7 @@ class _BgeAppState extends State<BgeApp> {
   /// A refused read asks the session's access again, as every DataGateway
   /// screen's does: the answer that allowed it is out of date. The refusal
   /// still goes to the search, which shows its results unnamed.
-  static Future<Map<String, String>> Function()? _dataGatewayNames(
+  static Future<DataGatewayDirectory> Function()? _dataGatewayDirectory(
     DependencyContainer container,
   ) {
     final access = _callerAccess(container);
@@ -3093,7 +3095,7 @@ class _BgeAppState extends State<BgeApp> {
     final remote = container.get<DataGatewayRemoteDataSource>();
     return () async {
       try {
-        return await readDataGatewayNames(remote);
+        return await readDataGatewayDirectory(remote);
       } on DataGatewayForbiddenException {
         unawaited(access.refresh());
         rethrow;

@@ -40,7 +40,8 @@ Widget gameFiltersApp(
 const openSheetKey = Key('test.open_filter_sheet');
 
 /// Pumps a page whose one button opens the filter sheet on [initial] with
-/// [options], presses it, and waits for the sheet to finish opening.
+/// [options] and any [sources] section, presses it, and waits for the sheet
+/// to finish opening.
 ///
 /// With [nested], the page is on a navigator nested in the root one, as a
 /// page under the navigation shell is (#414), inside a [ScaffoldMessenger]
@@ -55,6 +56,7 @@ Future<List<CollectionFilter>> openFilterSheet(
   WidgetTester tester, {
   CollectionFilter initial = const CollectionFilter(),
   GameFilterOptions options = const GameFilterOptions(),
+  GameFilterSources? sources,
   ThemeData? theme,
   bool nested = false,
   bool reduceMotion = false,
@@ -68,6 +70,7 @@ Future<List<CollectionFilter>> openFilterSheet(
           context,
           initial: initial,
           options: options,
+          sources: sources,
           onChanged: sent.add,
         ),
         child: const Text('Open'),

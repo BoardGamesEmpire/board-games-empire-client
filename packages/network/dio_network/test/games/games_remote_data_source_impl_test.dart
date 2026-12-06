@@ -1183,17 +1183,50 @@ void main() {
       expect(adapter.sent, isEmpty);
     });
 
-    test('search sends includeExternal=false only when asked', () async {
+    test('search sends source fields only when the choice narrows', () async {
       final remote = answering(searchBody());
 
-      await remote.search('catan', includeExternal: false);
       await remote.search('catan');
+      await remote.search('catan', sources: GameSearchSources.serverOnly);
+      await remote.search(
+        'catan',
+        sources: const GameSearchSources(
+          thisServer: true,
+          gatewayIds: {'b', 'a'},
+        ),
+      );
+      await remote.search(
+        'catan',
+        sources: const GameSearchSources(gatewayIds: {'b', 'a'}),
+      );
+
+      final [none, serverOnly, serverAndNamed, named] = [
+        for (final sent in adapter.sent) sent.query,
+      ];
+      for (final key in ['includeLocal', 'includeExternal', 'gatewayIds']) {
+        expect(none, isNot(contains(key)));
+      }
+      expect(serverOnly, containsPair('includeExternal', 'false'));
+      expect(serverOnly, isNot(contains('includeLocal')));
+      expect(serverOnly, isNot(contains('gatewayIds')));
+      expect(serverAndNamed, containsPair('gatewayIds', 'a,b'));
+      expect(serverAndNamed, isNot(contains('includeLocal')));
+      expect(serverAndNamed, isNot(contains('includeExternal')));
+      expect(named, containsPair('gatewayIds', 'a,b'));
+      expect(named, containsPair('includeLocal', 'false'));
+    });
+
+    test('search refuses a blank DataGateway id before sending', () {
+      final remote = answering(searchBody());
 
       expect(
-        adapter.sent.first.query,
-        containsPair('includeExternal', 'false'),
+        () => remote.search(
+          'x',
+          sources: const GameSearchSources(gatewayIds: {''}),
+        ),
+        throwsArgumentError,
       );
-      expect(adapter.sent.last.query, isNot(contains('includeExternal')));
+      expect(adapter.sent, isEmpty);
     });
 
     test("a 403 keeps the server's message as apiMessage", () {

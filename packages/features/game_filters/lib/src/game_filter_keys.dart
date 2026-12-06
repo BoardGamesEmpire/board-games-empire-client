@@ -18,6 +18,18 @@ abstract final class GameFilterKeys {
   /// The sheet's Clear all button.
   static const Key clearAll = Key('catalog_search.filters_clear_all');
 
+  /// The Sources section's choice of this server's own games (#634).
+  static const Key sourceThisServer = Key('catalog_search.source_server');
+
+  /// The Sources section's choice of every DataGateway, offered where the
+  /// DataGateways aren't named (#634).
+  static const Key sourceDataGateways = Key('catalog_search.source_gateways');
+
+  /// The Sources section's choice of the DataGateway [id], offered by name
+  /// (#634).
+  static Key sourceDataGateway(String id) =>
+      Key('catalog_search.source_gateway_$id');
+
   /// The sheet's chip for [type].
   static Key contentType(ContentType type) =>
       Key('catalog_search.filter_${type.name}');
@@ -40,7 +52,10 @@ abstract final class GameFilterKeys {
       Key('catalog_search.exclude_${facet.name}');
 
   /// The chip for one filter in use: `content_<name>`, `platform_<name>`,
-  /// `medium_<name>`, `year`, `players`, `time` or `missing_base_game`.
+  /// `medium_<name>`, `year`, `players`, `time` or `missing_base_game`; or
+  /// for one source chosen (#634): `source_server`, `source_gateways` or
+  /// `source_gateway_<id>` for a DataGateway chosen by its id, as the
+  /// sheet's own keys name them.
   static Key inUse(String id) => Key('catalog_search.in_use_$id');
 
   /// A range's From field, or its To field when [from] is false. [range]

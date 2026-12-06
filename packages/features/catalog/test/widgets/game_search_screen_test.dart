@@ -14,6 +14,7 @@ import 'package:game_catalog/src/picks/import_picks_bar.dart';
 import 'package:game_catalog/src/picks/import_picks_cubit.dart';
 import 'package:game_catalog/src/picks/import_picks_popup.dart';
 import 'package:game_catalog/src/picks/import_picks_state.dart';
+import 'package:game_filters/game_filters.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -41,10 +42,18 @@ void main() {
     unavailableDataGateways: const {'dg_down'},
   );
 
+  /// A DataGateway read that names [names], and lets a search ask by name
+  /// the ids in [searchable] (#634).
+  Future<DataGatewayDirectory> Function() directory(
+    Map<String, String> names, {
+    List<String> searchable = const [],
+  }) =>
+      () async => (names: names, searchable: searchable);
+
   Future<void> show(
     WidgetTester tester, {
     FakeGamesCache? cache,
-    Future<Map<String, String>> Function()? sourceNames,
+    Future<DataGatewayDirectory> Function()? dataGateways,
     Stream<String>? gone,
     void Function(BuildContext context, String gameId)? onOpen,
     CallerAccessRepository? access,
@@ -63,7 +72,7 @@ void main() {
           streamSource: streamSource,
           grant: grant,
           cache: cache,
-          sourceNames: sourceNames,
+          dataGateways: dataGateways,
           gone: gone,
           onOpen: onOpen,
           access: access,
@@ -389,7 +398,7 @@ void main() {
       remote.onSearch = (_, _, _) async => results;
       await show(
         tester,
-        sourceNames: () async => {'dg_bgg': 'BoardGameGeek'},
+        dataGateways: directory({'dg_bgg': 'BoardGameGeek'}),
         access: mayImport(),
         onOpen: (_, _) {},
       );
@@ -1329,7 +1338,8 @@ void main() {
         tester,
         access: mayImport(),
         onOpen: (_, _) {},
-        sourceNames: () => names.future,
+        dataGateways: () async =>
+            (names: await names.future, searchable: const <String>[]),
       );
       await search(tester, 'catan');
       await startSelecting(tester);
@@ -2022,10 +2032,10 @@ void main() {
 
       await show(
         tester,
-        sourceNames: () async => {
+        dataGateways: directory({
           'dg_bgg': 'BoardGameGeek',
           'dg_down': 'Steam',
-        },
+        }),
       );
       await search(tester, 'catan');
       expect(find.text('BoardGameGeek'), findsNWidgets(2));
@@ -2059,7 +2069,7 @@ void main() {
         unfilterableDataGateways: {if (filter.playerCount.narrows) 'dg_bgg'},
       );
 
-      await show(tester, sourceNames: () async => {'dg_bgg': 'BoardGameGeek'});
+      await show(tester, dataGateways: directory({'dg_bgg': 'BoardGameGeek'}));
       await search(tester, 'catan');
       expect(find.byKey(GameSearchScreen.unfilterableNoteKey), findsNothing);
 
@@ -2474,7 +2484,7 @@ void main() {
     remote.onSearch = (_, _, _) async =>
         const GameSearchResults(unfilterableDataGateways: {'dg_bgg'});
 
-    await show(tester, sourceNames: () async => {'dg_bgg': 'BoardGameGeek'});
+    await show(tester, dataGateways: directory({'dg_bgg': 'BoardGameGeek'}));
     await search(tester, 'catan');
     await narrow(
       tester,
@@ -2582,7 +2592,10 @@ void main() {
       await search(tester, 'catan');
       await openFilters(tester);
       await tester.tap(
-        find.byKey(GameSearchScreen.platformFilterKey(PlatformType.console)),
+        await reveal(
+          tester,
+          find.byKey(GameSearchScreen.platformFilterKey(PlatformType.console)),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -2601,7 +2614,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(
-        find.byKey(GameSearchScreen.platformFilterKey(PlatformType.pc)),
+        await reveal(
+          tester,
+          find.byKey(GameSearchScreen.platformFilterKey(PlatformType.pc)),
+        ),
       );
       await tester.pumpAndSettle();
       await closeFilters(tester);
@@ -2616,6 +2632,247 @@ void main() {
         findsOneWidget,
       );
       expect(filtersButtonLabel(tester), 'Filters (2)');
+    });
+
+    group('the sources a search asks (#634)', () {
+      testWidgets('Filters opens a Sources section', (tester) async {
+        await show(
+          tester,
+          dataGateways: directory({'dg_bgg': 'BoardGameGeek'}),
+        );
+        await openFilters(tester);
+
+        expect(find.text('Sources'), findsOneWidget);
+        expect(find.text('This server'), findsOneWidget);
+        // No DataGateway may be asked by name, so one choice stands for them.
+        expect(find.text('DataGateways'), findsOneWidget);
+        expect(find.text('BoardGameGeek'), findsNothing);
+      });
+
+      testWidgets('a DataGateway that can search is offered by name', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          dataGateways: directory(
+            {
+              'dg_bgg': 'BoardGameGeek',
+            },
+            searchable: const ['dg_bgg'],
+          ),
+        );
+        // The directory is read as the screen opens, before the sheet is.
+        await tester.pump();
+        await openFilters(tester);
+
+        expect(
+          find.byKey(GameFilterKeys.sourceDataGateway('dg_bgg')),
+          findsOneWidget,
+        );
+        expect(find.byKey(GameFilterKeys.sourceDataGateways), findsNothing);
+      });
+
+      testWidgets('choosing This server searches it alone and shows its '
+          'chip', (tester) async {
+        await show(tester);
+        await search(tester, 'catan');
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceThisServer));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+
+        expect(remote.calls, ['search(catan)', 'search(catan -external)']);
+        expect(
+          find.byKey(GameFilterKeys.inUse('source_server')),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('removing the chip asks every source again', (tester) async {
+        await show(tester);
+        await search(tester, 'catan');
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceThisServer));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(GameFilterKeys.inUse('source_server')),
+            matching: find.text('This server'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(remote.calls.last, 'search(catan)');
+        expect(
+          find.byKey(GameFilterKeys.inUse('source_server')),
+          findsNothing,
+        );
+      });
+
+      testWidgets('Filters count includes chosen sources', (tester) async {
+        await show(tester);
+        await search(tester, 'catan');
+        expect(filtersButtonLabel(tester), 'Filters');
+
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceThisServer));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(GameSearchScreen.filterKey(ContentType.expansion)),
+        );
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+
+        expect(filtersButtonLabel(tester), 'Filters (2)');
+      });
+
+      testWidgets('Clear all with a filter and sources chosen searches once, '
+          'for both cleared', (tester) async {
+        await show(tester);
+        await search(tester, 'catan');
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceThisServer));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(GameSearchScreen.filterKey(ContentType.expansion)),
+        );
+        await tester.pumpAndSettle();
+        final searches = remote.calls.length;
+
+        await tester.tap(find.byKey(GameSearchScreen.clearAllKey));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+
+        expect(remote.calls.sublist(searches), ['search(catan)']);
+        expect(filtersButtonLabel(tester), 'Filters');
+      });
+
+      testWidgets('a DataGateway chosen by name is a chip with its name', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          dataGateways: directory(
+            {
+              'dg_bgg': 'BoardGameGeek',
+            },
+            searchable: const ['dg_bgg'],
+          ),
+        );
+        await tester.pump();
+        await search(tester, 'catan');
+        await openFilters(tester);
+        await tester.tap(
+          find.byKey(GameFilterKeys.sourceDataGateway('dg_bgg')),
+        );
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+
+        expect(remote.calls.last, 'search(catan -local gateways=dg_bgg)');
+        expect(
+          find.descendant(
+            of: find.byKey(GameFilterKeys.inUse('source_gateway_dg_bgg')),
+            matching: find.text('BoardGameGeek'),
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('a failed search that left out this server says how to '
+          "search this device's copy", (tester) async {
+        remote.onSearch = (_, _, includeExternal) async => includeExternal
+            ? throw StateError('down')
+            : const GameSearchResults();
+        await show(tester);
+        await search(tester, 'catan');
+        expect(find.byKey(GameSearchScreen.errorKey), findsOneWidget);
+        expect(
+          find.text('Check your connection and try again.'),
+          findsOneWidget,
+        );
+
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceDataGateways));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+
+        expect(find.byKey(GameSearchScreen.errorKey), findsOneWidget);
+        expect(
+          find.text(
+            "Try again. This device keeps only this server's games, so it "
+            'had nothing to search instead. To search them, choose This '
+            'server under Sources.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Check your connection and try again.'), findsNothing);
+      });
+
+      /// Chooses the DataGateways alone from Filters, so a search leaves out
+      /// this server.
+      Future<void> chooseDataGatewaysAlone(WidgetTester tester) async {
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceDataGateways));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+      }
+
+      /// Expects the refusal [words], in the list and in the footer, with no
+      /// count and no "no games match": nothing was searched. The choice
+      /// stays on screen, to be changed from Filters (#634).
+      void expectRefusedNothingSearched(WidgetTester tester, String words) {
+        expect(
+          tester
+              .widget<Text>(find.byKey(GameSearchScreen.dataGatewaysRefusedKey))
+              .data,
+          words,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(GameSearchScreen.footerDataGatewaysRefusedKey),
+            matching: find.text(words),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(GameSearchScreen.countKey), findsNothing);
+        expect(find.text('No results'), findsNothing);
+        expect(find.byKey(GameSearchScreen.noResultsKey), findsNothing);
+        expect(find.textContaining('No games match'), findsNothing);
+        expect(
+          find.byKey(GameFilterKeys.inUse('source_gateways')),
+          findsOneWidget,
+        );
+        expect(filtersButtonLabel(tester), 'Filters (1)');
+      }
+
+      testWidgets('a refused search that left out this server shows the '
+          'refusal, not that nothing matched', (tester) async {
+        const message = 'Not for you, and the server says so.';
+        remote.onSearch = (_, _, _) async =>
+            throw const GamesForbiddenException('403', apiMessage: message);
+        await show(tester);
+        await chooseDataGatewaysAlone(tester);
+        await search(tester, 'catan');
+
+        expect(remote.calls, ['search(catan -local)']);
+        expectRefusedNothingSearched(tester, message);
+      });
+
+      testWidgets('a session that never asks, leaving out this server, shows '
+          "the client's own words, not that nothing matched", (tester) async {
+        await show(tester, grant: DataGatewaySearchGrant.signedOut());
+        await chooseDataGatewaysAlone(tester);
+        await search(tester, 'catan');
+
+        expect(remote.calls, isEmpty);
+        expectRefusedNothingSearched(
+          tester,
+          'Searching beyond this server is not available to you. You can '
+          'still search the games this server knows about.',
+        );
+      });
     });
 
     testWidgets('two changes made in one turn both apply', (tester) async {
@@ -4196,13 +4453,13 @@ void main() {
       ThemeData theme, {
       FakeGamesCache? cache,
       ValueListenable<bool>? offline,
-      Future<Map<String, String>> Function()? sourceNames,
+      Future<DataGatewayDirectory> Function()? dataGateways,
       GameSearchStreamSource? streamSource,
     }) => show(
       tester,
       cache: cache,
       offline: offline,
-      sourceNames: sourceNames,
+      dataGateways: dataGateways,
       streamSource: streamSource,
       onOpen: (_, _) {},
       access: mayImport(),
@@ -4256,7 +4513,7 @@ void main() {
       'ready',
       pump: (tester, theme) async {
         remote.onSearch = (_, _, _) async => many;
-        await showAudited(tester, theme, sourceNames: () async => names);
+        await showAudited(tester, theme, dataGateways: directory(names));
       },
       arrange: (tester) async {
         await search(tester, 'game');
@@ -4275,7 +4532,7 @@ void main() {
         await showAudited(
           tester,
           theme,
-          sourceNames: () async => names,
+          dataGateways: directory(names),
           streamSource: _StreamSource(channel: streaming),
         );
       },
@@ -4298,7 +4555,7 @@ void main() {
       'ready, scrolled to the end',
       pump: (tester, theme) async {
         remote.onSearch = (_, _, _) async => many;
-        await showAudited(tester, theme, sourceNames: () async => names);
+        await showAudited(tester, theme, dataGateways: directory(names));
       },
       arrange: (tester) async {
         await search(tester, 'game');
@@ -4352,7 +4609,7 @@ void main() {
       'Select mode, three picked',
       pump: (tester, theme) async {
         remote.onSearch = (_, _, _) async => many;
-        await showAudited(tester, theme, sourceNames: () async => names);
+        await showAudited(tester, theme, dataGateways: directory(names));
       },
       arrange: (tester) async {
         await pickMany(tester, 3);
@@ -4365,7 +4622,7 @@ void main() {
       'Select mode, none picked',
       pump: (tester, theme) async {
         remote.onSearch = (_, _, _) async => many;
-        await showAudited(tester, theme, sourceNames: () async => names);
+        await showAudited(tester, theme, dataGateways: directory(names));
       },
       arrange: (tester) async {
         await pickMany(tester, 0);
@@ -4378,7 +4635,7 @@ void main() {
       'Select mode, at the limit',
       pump: (tester, theme) async {
         remote.onSearch = (_, _, _) async => many;
-        await showAudited(tester, theme, sourceNames: () async => names);
+        await showAudited(tester, theme, dataGateways: directory(names));
       },
       arrange: (tester) async {
         await pickMany(tester, ImportPicksCubit.maxPicks);
@@ -4424,6 +4681,53 @@ void main() {
       arrange: (tester) async {
         await search(tester, 'catan');
         expect(find.byKey(GameSearchScreen.errorKey), findsOneWidget);
+      },
+    );
+
+    // The failed body that says how to search offline (#634): longer than
+    // the 'failure' one, so it is audited at every size too.
+    auditScreen(
+      'failure, this server left out',
+      pump: (tester, theme) async {
+        remote.onSearch = (_, _, _) async => throw unreachable();
+        await showAudited(tester, theme);
+      },
+      arrange: (tester) async {
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceDataGateways));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+        await search(tester, 'catan');
+        expect(find.byKey(GameSearchScreen.errorKey), findsOneWidget);
+        expect(
+          find.textContaining('choose This server under Sources'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    // Refused with this server left out, nothing was searched: the refusal
+    // stands alone (#634).
+    auditScreen(
+      'refused, this server left out',
+      pump: (tester, theme) async {
+        remote.onSearch = (_, _, _) async =>
+            throw const GamesForbiddenException(
+              '403',
+              apiMessage: 'Not for you, and the server says so.',
+            );
+        await showAudited(tester, theme);
+      },
+      arrange: (tester) async {
+        await openFilters(tester);
+        await tester.tap(find.byKey(GameFilterKeys.sourceDataGateways));
+        await tester.pumpAndSettle();
+        await closeFilters(tester);
+        await search(tester, 'catan');
+        expect(
+          find.byKey(GameSearchScreen.dataGatewaysRefusedKey),
+          findsOneWidget,
+        );
       },
     );
 
@@ -4511,7 +4815,7 @@ void main() {
       remote.onSearch = (_, _, _) async => results;
       await show(
         tester,
-        sourceNames: () async => {'dg_bgg': 'BoardGameGeek'},
+        dataGateways: directory({'dg_bgg': 'BoardGameGeek'}),
         onOpen: (_, _) {},
         access: mayImport(),
       );

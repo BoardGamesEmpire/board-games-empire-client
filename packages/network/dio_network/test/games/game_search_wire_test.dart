@@ -23,4 +23,89 @@ void main() {
     });
     expect(searchFilterFields(const GameSearchFilter()), isEmpty);
   });
+
+  group('searchSourceFields', () {
+    test('sends nothing for no choice', () {
+      expect(searchSourceFields(const GameSearchSources()), isEmpty);
+    });
+
+    test('sends includeLocal false for DataGateways only', () {
+      expect(
+        searchSourceFields(const GameSearchSources(dataGateways: true)),
+        {'includeLocal': false},
+      );
+    });
+
+    test('sends includeExternal false for this server only', () {
+      expect(searchSourceFields(GameSearchSources.serverOnly), {
+        'includeExternal': false,
+      });
+    });
+
+    test('sends sorted gatewayIds for named DataGateways', () {
+      expect(
+        searchSourceFields(
+          const GameSearchSources(gatewayIds: {'b', 'a'}),
+        ),
+        {
+          'includeLocal': false,
+          'gatewayIds': ['a', 'b'],
+        },
+      );
+    });
+
+    test('keeps this server and names the DataGateways beside it', () {
+      expect(
+        searchSourceFields(
+          const GameSearchSources(thisServer: true, gatewayIds: {'a'}),
+        ),
+        {
+          'gatewayIds': ['a'],
+        },
+      );
+    });
+
+    test('leaves the ids out when every DataGateway is asked', () {
+      expect(
+        searchSourceFields(
+          const GameSearchSources(
+            thisServer: true,
+            dataGateways: true,
+            gatewayIds: {'a'},
+          ),
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  test('checkSearchArguments refuses a blank or whitespace DataGateway id', () {
+    expect(
+      () => checkSearchArguments(
+        limit: 10,
+        offset: 0,
+        filter: const GameSearchFilter(),
+        sources: const GameSearchSources(gatewayIds: {'a', ''}),
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => checkSearchArguments(
+        limit: 10,
+        offset: 0,
+        filter: const GameSearchFilter(),
+        sources: const GameSearchSources(gatewayIds: {'a', ' \t'}),
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => checkSearchArguments(
+        limit: 10,
+        offset: 0,
+        filter: const GameSearchFilter(),
+        sources: const GameSearchSources(gatewayIds: {'a'}),
+      ),
+      returnsNormally,
+    );
+  });
 }

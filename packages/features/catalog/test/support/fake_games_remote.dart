@@ -74,15 +74,15 @@ class FakeGamesRemote implements GamesRemoteDataSource {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) {
-    final described = describeSearch(
+    final described = describeSearch(query, filter, sources: sources);
+    calls.add('search($described)');
+    return _run(onSearch, 'search')(
       query,
       filter,
-      includeExternal: includeExternal,
+      sources.includesDataGateways,
     );
-    calls.add('search($described)');
-    return _run(onSearch, 'search')(query, filter, includeExternal);
   }
 
   @override
@@ -130,12 +130,13 @@ class FakeGamesRemote implements GamesRemoteDataSource {
 /// A search as the fakes record it, over REST or the socket alike: [query],
 /// then [filter] as ` [content] {platform}`, then `year(…)`, `players(…)` and
 /// `time(…)` for each range that narrows, as `min..max`, with `+?` when it
-/// keeps unknown values, and ` -external` when it leaves the DataGateways
-/// out.
+/// keeps unknown values, then ` -external` when it leaves the DataGateways
+/// out, ` -local` when it leaves this server out, and ` gateways=a,b` (ids
+/// sorted) when it names DataGateways.
 String describeSearch(
   String query,
   GameSearchFilter filter, {
-  required bool includeExternal,
+  GameSearchSources sources = const GameSearchSources(),
 }) {
   String names(Iterable<Enum> types) =>
       (types.map((t) => t.name).toList()..sort()).join(',');
@@ -152,7 +153,10 @@ String describeSearch(
     range('year', filter.publishYear),
     range('players', filter.playerCount),
     range('time', filter.playTime),
-    if (!includeExternal) ' -external',
+    if (!sources.includesDataGateways) ' -external',
+    if (!sources.includesServer) ' -local',
+    if (sources.namesDataGateways)
+      ' gateways=${(sources.gatewayIds.toList()..sort()).join(',')}',
   ].join();
 }
 

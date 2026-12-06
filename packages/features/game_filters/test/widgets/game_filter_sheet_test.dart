@@ -591,6 +591,380 @@ void main() {
     }
   });
 
+  // #634: the game search's choice of sources, offered only where the
+  // caller passes a section. The collection's sheet has none.
+  group('Sources (#634)', () {
+    const named = [(id: 'a', name: 'A'), (id: 'b', name: 'B')];
+    const helper = 'None chosen searches them all.';
+
+    /// Opens the sheet with a Sources section on [initial], offering
+    /// [dataGateways] by name. Returns the sources it sends, in order, and
+    /// the filters. What Clear all sends as one goes to [clearedAll]; with
+    /// none passed, it fails the test.
+    Future<({List<GameSearchSources> sources, List<CollectionFilter> filters})>
+    openWithSources(
+      WidgetTester tester, {
+      GameSearchSources initial = const GameSearchSources(),
+      List<({String id, String name})> dataGateways = const [],
+      CollectionFilter filter = const CollectionFilter(),
+      List<CollectionFilter>? clearedAll,
+    }) async {
+      final sources = <GameSearchSources>[];
+      final filters = await openFilterSheet(
+        tester,
+        initial: filter,
+        sources: GameFilterSources(
+          initial: initial,
+          dataGateways: dataGateways,
+          onChanged: sources.add,
+          onClearAll:
+              clearedAll?.add ?? (_) => fail('Clear all sent both as one'),
+        ),
+      );
+      return (sources: sources, filters: filters);
+    }
+
+    /// The keys of the sheet's first [count] chips, in the order they are
+    /// built.
+    List<Key?> firstChipKeys(WidgetTester tester, int count) => [
+      for (final chip in tester.widgetList<FilterChip>(
+        find.byType(FilterChip),
+      ))
+        chip.key,
+    ].take(count).toList();
+
+    bool selected(WidgetTester tester, Key key) =>
+        tester.widget<FilterChip>(find.byKey(key)).selected;
+
+    testWidgets('no sources: no Sources section', (tester) async {
+      await openFilterSheet(tester, options: everyOption);
+
+      expect(find.text('Sources'), findsNothing);
+      expect(find.text(helper), findsNothing);
+      expect(find.byKey(GameFilterKeys.sourceThisServer), findsNothing);
+      expect(find.byKey(GameFilterKeys.sourceDataGateways), findsNothing);
+    });
+
+    testWidgets('Sources comes first, with This server and DataGateways', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await openWithSources(tester);
+
+      final heading = tester.getRect(find.text('Sources'));
+      final note = tester.getRect(find.text(helper));
+      final server = tester.getRect(
+        find.byKey(GameFilterKeys.sourceThisServer),
+      );
+      final contentType = tester.getRect(find.text('Content type'));
+      expect(heading.top, lessThan(note.top));
+      expect(note.bottom, lessThanOrEqualTo(server.top));
+      expect(server.bottom, lessThan(contentType.top));
+      expect(firstChipKeys(tester, 2), [
+        GameFilterKeys.sourceThisServer,
+        GameFilterKeys.sourceDataGateways,
+      ]);
+      expect(find.text('This server'), findsOneWidget);
+      expect(find.text('DataGateways'), findsOneWidget);
+      expect(
+        tester.getSemantics(find.text('Sources')),
+        matchesSemantics(label: 'Sources', isHeader: true),
+      );
+      // Nothing chosen: the search asks every source.
+      expect(selected(tester, GameFilterKeys.sourceThisServer), isFalse);
+      expect(selected(tester, GameFilterKeys.sourceDataGateways), isFalse);
+      handle.dispose();
+    });
+
+    // Shown once under the heading, the note is read with each chip, so a
+    // keyboard or switch user moving onto one hears it (STYLE_GUIDE: the
+    // note shows once per group, and each control carries it as its hint).
+    for (final dataGateways in [const <({String id, String name})>[], named]) {
+      testWidgets('each source chip carries the note as its hint, '
+          '${dataGateways.isEmpty ? 'unnamed' : 'named'}', (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await openWithSources(
+            tester,
+            initial: GameSearchSources.serverOnly,
+            dataGateways: dataGateways,
+          );
+
+          for (final (key, label, chosen) in [
+            (GameFilterKeys.sourceThisServer, 'This server', true),
+            if (dataGateways.isEmpty)
+              (GameFilterKeys.sourceDataGateways, 'DataGateways', false)
+            else ...[
+              (GameFilterKeys.sourceDataGateway('a'), 'A', false),
+              (GameFilterKeys.sourceDataGateway('b'), 'B', false),
+            ],
+          ]) {
+            expect(
+              tester.getSemantics(find.byKey(key)),
+              isSemantics(
+                label: label,
+                hint: helper,
+                isButton: true,
+                isSelected: chosen,
+                hasTapAction: true,
+                isFocusable: true,
+              ),
+              reason: '$key',
+            );
+          }
+        } finally {
+          handle.dispose();
+        }
+      });
+    }
+
+    testWidgets('named DataGateways replace the DataGateways chip', (
+      tester,
+    ) async {
+      await openWithSources(tester, dataGateways: named);
+
+      expect(find.byKey(GameFilterKeys.sourceDataGateways), findsNothing);
+      expect(find.text('DataGateways'), findsNothing);
+      expect(firstChipKeys(tester, 3), [
+        GameFilterKeys.sourceThisServer,
+        GameFilterKeys.sourceDataGateway('a'),
+        GameFilterKeys.sourceDataGateway('b'),
+      ]);
+      expect(
+        find.descendant(
+          of: find.byKey(GameFilterKeys.sourceDataGateway('a')),
+          matching: find.text('A'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(GameFilterKeys.sourceDataGateway('b')),
+          matching: find.text('B'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('choosing chips sends the sources', (tester) async {
+      final (:sources, :filters) = await openWithSources(
+        tester,
+        dataGateways: named,
+      );
+      const server = GameFilterKeys.sourceThisServer;
+      final a = GameFilterKeys.sourceDataGateway('a');
+
+      await tapInSheet(tester, find.byKey(server));
+      await tapInSheet(tester, find.byKey(a));
+
+      expect(
+        sources.last,
+        const GameSearchSources(thisServer: true, gatewayIds: {'a'}),
+      );
+      expect(selected(tester, server), isTrue);
+      expect(selected(tester, a), isTrue);
+      expect(selected(tester, GameFilterKeys.sourceDataGateway('b')), isFalse);
+
+      await tapInSheet(tester, find.byKey(server));
+
+      expect(sources.last, const GameSearchSources(gatewayIds: {'a'}));
+      expect(selected(tester, server), isFalse);
+      // The filter is the caller's other half, and nothing changed it.
+      expect(filters, isEmpty);
+    });
+
+    testWidgets('the DataGateways chip chooses them all', (tester) async {
+      final (:sources, filters: _) = await openWithSources(tester);
+
+      await tapInSheet(
+        tester,
+        find.byKey(GameFilterKeys.sourceDataGateways),
+      );
+      expect(sources.last, const GameSearchSources(dataGateways: true));
+
+      await tapInSheet(
+        tester,
+        find.byKey(GameFilterKeys.sourceDataGateways),
+      );
+      // None chosen again, which asks every source.
+      expect(sources.last, const GameSearchSources());
+    });
+
+    testWidgets('every DataGateway chosen, shown by name, is every name '
+        'chosen; one left out keeps the others', (tester) async {
+      final (:sources, filters: _) = await openWithSources(
+        tester,
+        initial: const GameSearchSources(dataGateways: true),
+        dataGateways: named,
+      );
+
+      expect(selected(tester, GameFilterKeys.sourceDataGateway('a')), isTrue);
+      expect(selected(tester, GameFilterKeys.sourceDataGateway('b')), isTrue);
+
+      await tapInSheet(
+        tester,
+        find.byKey(GameFilterKeys.sourceDataGateway('a')),
+      );
+
+      expect(sources.last, const GameSearchSources(gatewayIds: {'b'}));
+    });
+
+    testWidgets('with none named, DataGateways chosen by id show as the '
+        'DataGateways chip chosen, and tapping it chooses none', (
+      tester,
+    ) async {
+      final (:sources, filters: _) = await openWithSources(
+        tester,
+        initial: const GameSearchSources(gatewayIds: {'gone'}),
+      );
+
+      expect(selected(tester, GameFilterKeys.sourceDataGateways), isTrue);
+
+      await tapInSheet(
+        tester,
+        find.byKey(GameFilterKeys.sourceDataGateways),
+      );
+      expect(sources.last, const GameSearchSources());
+    });
+
+    // Sent apart, each would start a search of its own.
+    testWidgets('Clear all clears the sources too, sent with the filter as '
+        'one', (tester) async {
+      final clearedAll = <CollectionFilter>[];
+      final (:sources, :filters) = await openWithSources(
+        tester,
+        initial: const GameSearchSources(thisServer: true, gatewayIds: {'a'}),
+        dataGateways: named,
+        filter: const CollectionFilter(
+          game: GameSearchFilter(platformTypes: {PlatformType.pc}),
+        ),
+        clearedAll: clearedAll,
+      );
+
+      await tapInSheet(tester, find.byKey(GameFilterKeys.clearAll));
+
+      expect(clearedAll.single, const CollectionFilter());
+      expect(sources, isEmpty);
+      expect(filters, isEmpty);
+      expect(selected(tester, GameFilterKeys.sourceThisServer), isFalse);
+      expect(selected(tester, GameFilterKeys.sourceDataGateway('a')), isFalse);
+      expect(
+        tester
+            .widget<TextButton>(find.byKey(GameFilterKeys.clearAll))
+            .onPressed,
+        isNull,
+      );
+    });
+
+    testWidgets('Clear all is enabled by sources alone, and sends no '
+        'unchanged filter', (tester) async {
+      final (:sources, :filters) = await openWithSources(
+        tester,
+        initial: GameSearchSources.serverOnly,
+      );
+
+      await tapInSheet(tester, find.byKey(GameFilterKeys.clearAll));
+
+      expect(sources.single, const GameSearchSources());
+      expect(filters, isEmpty);
+    });
+
+    // A field that commits as focus leaves it, and the Clear all whose tap
+    // took the focus, act in one turn, before the sheet builds again: Clear
+    // all reads the filter as it is then, not as it was built.
+    testWidgets('Clear all clears a range committed in the same turn', (
+      tester,
+    ) async {
+      final clearedAll = <CollectionFilter>[];
+      final (:sources, :filters) = await openWithSources(
+        tester,
+        initial: GameSearchSources.serverOnly,
+        clearedAll: clearedAll,
+      );
+      // Built with only the sources chosen: what a tap reaches before the
+      // sheet builds again.
+      final clearAll = tester
+          .widget<TextButton>(find.byKey(GameFilterKeys.clearAll))
+          .onPressed!;
+      final from = find.byKey(
+        GameFilterKeys.rangeField(CollectionFacet.playerCount, from: true),
+      );
+      await tester.ensureVisible(from);
+      await tester.pumpAndSettle();
+      await tester.enterText(from, '4');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      expect(
+        filters.single.game.playerCount,
+        const GameSearchRange(min: 4),
+        reason: 'the field committed',
+      );
+
+      clearAll();
+      await tester.pumpAndSettle();
+
+      expect(clearedAll.single, const CollectionFilter());
+      expect(filters, hasLength(1), reason: 'only the commit went alone');
+      expect(sources, isEmpty);
+    });
+
+    for (final MapEntry(key: name, value: theme) in kAuditThemes.entries) {
+      testWidgets('the section passes the accessibility audit at 320dp × 2.0, '
+          '$name', (tester) async {
+        useNarrowWindowAndLargeText(tester);
+        final handle = tester.ensureSemantics();
+        final sources = <GameSearchSources>[];
+        await openFilterSheet(
+          tester,
+          theme: theme(),
+          sources: GameFilterSources(
+            initial: const GameSearchSources(
+              thisServer: true,
+              gatewayIds: {'a'},
+            ),
+            dataGateways: const [
+              (id: 'a', name: 'A DataGateway with a very long name indeed'),
+              (id: 'b', name: 'B'),
+            ],
+            onChanged: sources.add,
+            onClearAll: (_) {},
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        for (final key in [
+          GameFilterKeys.sourceThisServer,
+          GameFilterKeys.sourceDataGateway('a'),
+          GameFilterKeys.sourceDataGateway('b'),
+        ]) {
+          final size = tester.getSize(find.byKey(key));
+          expect(size.height, greaterThanOrEqualTo(48), reason: '$key');
+          expect(size.width, lessThanOrEqualTo(320), reason: '$key');
+        }
+        // The guidelines measure only what is on screen, at its clipped
+        // size, so the section is brought into view whole first.
+        await tester.ensureVisible(find.text('Sources'));
+        await tester.pumpAndSettle();
+        final sheet = tester.getRect(find.byKey(GameFilterKeys.sheet));
+        final window = tester.view.physicalSize / tester.view.devicePixelRatio;
+        for (final part in [
+          find.text('Sources'),
+          find.text(helper),
+          find.byKey(GameFilterKeys.sourceDataGateway('b')),
+        ]) {
+          final rect = tester.getRect(part);
+          expect(rect.top, greaterThanOrEqualTo(sheet.top), reason: '$part');
+          expect(
+            rect.bottom,
+            lessThanOrEqualTo(window.height),
+            reason: '$part',
+          );
+        }
+        await expectMeetsAccessibilityGuidelines(tester);
+        handle.dispose();
+      });
+    }
+  });
+
   group('reduced motion (#772)', () {
     // The chip's select animation runs on a ticker. A tap would start an ink
     // splash ticker too and mask the result, so the chip is selected through

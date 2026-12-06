@@ -31,21 +31,51 @@ final class GameSearchFilterChanged extends GameSearchEvent {
   List<Object?> get props => [filter];
 }
 
+/// The sources to search changed (#634): this server, the DataGateways, or
+/// DataGateways by name. None chosen searches them all.
+final class GameSearchSourcesChanged extends GameSearchEvent {
+  const GameSearchSourcesChanged(this.sources);
+
+  final GameSearchSources sources;
+
+  @override
+  List<Object?> get props => [sources];
+}
+
+/// The filter and the sources changed together, as the filter sheet's
+/// Clear all changes them (#634): one search of both, where a
+/// [GameSearchFilterChanged] and a [GameSearchSourcesChanged] would each
+/// start one.
+final class GameSearchFilterAndSourcesChanged extends GameSearchEvent {
+  const GameSearchFilterAndSourcesChanged(this.filter, this.sources);
+
+  final GameSearchFilter filter;
+  final GameSearchSources sources;
+
+  @override
+  List<Object?> get props => [filter, sources];
+}
+
 /// The user asked for the current search again.
 final class GameSearchRetryRequested extends GameSearchEvent {
   const GameSearchRetryRequested();
 }
 
-/// The DataGateways' names arrived. Not a user event: how the bloc's own
-/// read of them reaches its handlers.
-final class GameSearchSourceNamesLoaded extends GameSearchEvent {
-  const GameSearchSourceNamesLoaded(this.names);
+/// The DataGateways' names arrived, with which of them a search can ask by
+/// name (#634). Not a user event: how the bloc's own read of them reaches
+/// its handlers.
+final class GameSearchDataGatewaysLoaded extends GameSearchEvent {
+  const GameSearchDataGatewaysLoaded(this.names, {this.searchable = const []});
 
   /// Each DataGateway's name, by id.
   final Map<String, String> names;
 
+  /// The ids of the DataGateways a search can ask, in the order to offer
+  /// them. Empty where none is offered by name.
+  final List<String> searchable;
+
   @override
-  List<Object?> get props => [names];
+  List<Object?> get props => [names, searchable];
 }
 
 /// A game turned out to be gone, wherever it was opened: the server has no

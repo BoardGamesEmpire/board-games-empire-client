@@ -72,7 +72,7 @@ class _ScriptedSearch {
     int limit,
     int offset,
     GameSearchFilter filter,
-    bool includeExternal,
+    GameSearchSources sources,
   })
   arguments;
 
@@ -110,14 +110,14 @@ class _ScriptedChannel implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) {
     final search = _ScriptedSearch((
       query: query,
       limit: limit,
       offset: offset,
       filter: filter,
-      includeExternal: includeExternal,
+      sources: sources,
     ));
     searches.add(search);
     onSearch?.call(search);
@@ -145,7 +145,7 @@ class _DoneThenFailingChannel extends Fake implements GameSearchChannel {
     int limit = GamesRemoteDataSource.searchPageSize,
     int offset = 0,
     GameSearchFilter filter = const GameSearchFilter(),
-    bool includeExternal = true,
+    GameSearchSources sources = const GameSearchSources(),
   }) => _DoneThenFailingStream(_failure);
 }
 
@@ -441,7 +441,7 @@ void main() {
         limit: 10,
         offset: 20,
         filter: filter,
-        includeExternal: false,
+        sources: GameSearchSources.serverOnly,
       );
 
       expect(search().arguments, (
@@ -449,7 +449,7 @@ void main() {
         limit: 10,
         offset: 20,
         filter: filter,
-        includeExternal: false,
+        sources: GameSearchSources.serverOnly,
       ));
     });
   });
@@ -1003,6 +1003,33 @@ void main() {
 
       expect(heard.events, [_second, _last, 'done']);
       expect(sent(), ['search:start'], reason: 'a finished search needs none');
+    });
+
+    test('passes the sources through to the inner channel', () async {
+      final heard = _Heard(
+        openOn(ScriptedSessionGuard([_confirmed])).search(
+          'catan',
+          sources: const GameSearchSources(gatewayIds: {'bgg'}),
+        ),
+      );
+      await pumpEventQueue();
+
+      expect(socket().sent.single.event, 'search:start');
+      expect(
+        socket().sent.single.data,
+        allOf(
+          containsPair('includeLocal', false),
+          containsPair('includeExternal', true),
+          containsPair('gatewayIds', ['bgg']),
+        ),
+      );
+
+      // This server left out, its half counts as finished from the first
+      // answer (#634), which is passed on as one.
+      hear('search:done');
+      await pumpEventQueue();
+
+      expect(heard.events, [_last, 'done']);
     });
 
     test('a refused search sends nothing', () async {

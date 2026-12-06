@@ -258,8 +258,8 @@ model reads neither, so nothing here could show or log one.
   list and the detail page.
 - `dataGatewayResourceTypes`: the resource types these screens gate their
   controls on, which both compositions hand to `CallerAccessInstaller`.
-- `readDataGatewayNames`: every DataGateway's name, by id, for the game
-  search.
+- `readDataGatewayDirectory`: for the game search, every DataGateway's name,
+  by id, and the ids a search may ask by name (#634).
 
 The remote is `DataGatewayRemoteDataSource` in `network_interface`,
 implemented in `dio_network` and registered per server on both platforms, and
