@@ -901,8 +901,8 @@ abstract class GameCollectionRepository {
   ///
   /// When a local row for an entry's `(userId, platformGameId, medium)`
   /// triplet, or with its id, is `isDirty` or `isLocalOnly`, that entry
-  /// **writes nothing**: neither values, flags nor copies. That row
-  /// holds an edit, a removal or an add the sync queue has yet to
+  /// **writes nothing the row shows**: neither values, flags nor copies.
+  /// That row holds an edit, a removal or an add the sync queue has yet to
   /// send, and the server's copy predates it. The queued operation
   /// settles the row when the drain acknowledges it through
   /// [reconcileFromServer], or through [confirmRemoved] for a removal
@@ -915,7 +915,17 @@ abstract class GameCollectionRepository {
   ///   server already holds the same game under another id. No queue
   ///   remap happens here; the drain's acknowledgement does that.
   ///
-  /// A server tombstone over such a row is skipped by the same rule.
+  /// A server tombstone over such a row purges nothing, by the same rule.
+  ///
+  /// The entry is kept as that row's record of the server's copy, though,
+  /// for a discard to go back to with no read (#548). A tombstone is kept
+  /// too, and each copy with its `clientRequestId`. It goes on the row with
+  /// the entry's id, or else on the triplet's canonical row, in place of the
+  /// copy recorded before, with that copy's list of the ops it superseded.
+  /// Not when the copy recorded is stamped later; an equal stamp records.
+  /// Not for a live entry of a removal confirmed since [removalsSince],
+  /// below. A copy that comes back as it is recorded writes nothing, and one
+  /// recorded that won't decode is left as it is.
   ///
   /// Two rows are not left to the queue alone: the one a discard left, and
   /// the removed one kept for a stuck add. Both are below.
@@ -985,9 +995,10 @@ abstract class GameCollectionRepository {
   ///
   /// While an add queued for the entry is still going to be sent, waiting its
   /// turn, out for delivery or failed with retries left, the row is the
-  /// queue's alone, as any local-only row is, and the read writes nothing.
-  /// The add's answer settles it. One that is stuck, or that waits behind one
-  /// that is, is not going to be sent by itself. If the add gets stuck after
+  /// queue's alone, as any local-only row is, and the read writes nothing
+  /// but its record of the server's copy, as above. The add's answer settles
+  /// it. One that is stuck, or that waits behind one that is, is not going to
+  /// be sent by itself. If the add gets stuck after
   /// such a read, [removalMark] moves, so that the next read is of everything
   /// and brings the entry, unchanged on the server or not.
   ///

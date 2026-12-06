@@ -744,6 +744,226 @@ void main() {
     });
   });
 
+  group('a merge that leaves the row to the queue records the copy it '
+      'brings', () {
+    test("a dirty row records another device's newer copy, and shows its "
+        'own values', () async {
+      await f.seedConfirmed(['s1'], rating: 7);
+      final edit = await f.update(comment: 'Mine');
+      final newer = f.owning(
+        ['s1', 's2'],
+        rating: 9,
+        updatedAt: DateTime.utc(2026, 4),
+      );
+
+      await f.hydrate(newer);
+
+      expect(await recorded(), _copyOf(newer));
+      final row = await f.row();
+      expect(
+        (row.isDirty, row.rating, row.comment, row.quantity),
+        (true, 7, 'Mine', 1),
+      );
+      expect(await f.owned(), {'s1'});
+      expect(await f.outstandingIds(), [edit.id]);
+    });
+
+    test('an older page is not recorded', () async {
+      await f.hydrate(
+        f.owning(['s1'], rating: 7, updatedAt: DateTime.utc(2026, 4)),
+      );
+      await f.update(comment: 'Mine');
+      final before = await column();
+
+      await f.hydrate(
+        f.owning(['s1', 's2'], rating: 9, updatedAt: DateTime.utc(2026, 3)),
+      );
+
+      expect(await column(), before);
+    });
+
+    test('an equal stamp is', () async {
+      await f.seedConfirmed(['s1'], rating: 7);
+      await f.update(comment: 'Mine');
+      // Stamped as the copy the edit recorded is.
+      final same = f.owning(['s1', 's2'], rating: 9);
+
+      await f.hydrate(same);
+
+      expect(await recorded(), _copyOf(same));
+    });
+
+    test('a tombstone is recorded', () async {
+      await f.seedConfirmed(['s1'], rating: 7);
+      await f.update(comment: 'Mine');
+      final removed = f
+          .server(
+            deletedAt: DateTime.utc(2026, 3),
+            updatedAt: DateTime.utc(2026, 3),
+          )
+          .snapshot;
+
+      await f.hydrate(removed);
+
+      expect(await recorded(), _copyOf(removed));
+      final row = await f.row();
+      expect((row.deletedAt, row.comment, row.isDirty), (null, 'Mine', true));
+      expect(await f.owned(), {'s1'});
+    });
+
+    test("a local-only row records the server's copy under its other "
+        'id', () async {
+      final added = await f.add();
+      final other = f.owning(['o1'], id: 'gc-other', rating: 5);
+
+      await f.hydrate(other);
+
+      expect(await recorded(added.id), _copyOf(other));
+      final row = await f.row();
+      expect(
+        (row.id, row.isLocalOnly, row.quantity, row.rating),
+        (added.id, true, 1, null),
+      );
+      expect(f.repo.reconciledCollectionEntryId(added.id), isNull);
+      expect(
+        (await f.ops()).map((op) => op.collectionEntryId).toSet(),
+        {added.id},
+      );
+    });
+
+    test('a row dirty before the column came records it, with nothing '
+        'superseded', () async {
+      await f.seedConfirmed(['s1'], rating: 7);
+      await f.update(rating: 8);
+      await leave(null);
+      final read = f.owning(['s1'], rating: 7);
+
+      await f.hydrate(read);
+
+      expect(await recorded(), _copyOf(read));
+    });
+
+    test('a row dirty before the column came records it with the ops the op '
+        'delivered last moved past superseded', () async {
+      await f.seedConfirmed(['s1'], rating: 7);
+      final stuck = await f.exhaust(await f.update(comment: 'Stuck'));
+      final sent = await f.update(rating: 8);
+      await f.update(favorite: true);
+      await f.ack(sent, f.owning(['s1'], rating: 8));
+      await leave(null);
+      final read = f.owning(
+        ['s1'],
+        rating: 8,
+        updatedAt: DateTime.utc(2026, 4),
+      );
+
+      await f.hydrate(read);
+
+      expect(await recorded(), _copyOf(read, superseded: {stuck.id}));
+    });
+
+    test('a live copy of a removal confirmed since the read is not recorded '
+        'on the re-add', () async {
+      await f.seedConfirmed(['s1']);
+      final removal = await f.removeEntry();
+      // The read is asked for, and finds the entry live.
+      final askedAt = await f.repo.removalMark();
+      final stale = f.owning(['s1']);
+      // Then the removal is confirmed, and the game added again.
+      await f.ack(removal, f.removed());
+      expect(await f.rows(), isEmpty);
+      await seedPlatformGame(f.db);
+      final readded = await f.add();
+
+      await f.repo.mergeFromServer([stale], removalsSince: askedAt);
+
+      expect(await column(readded.id), isNull);
+    });
+
+    test('a clean row kept for its newer stamp records nothing', () async {
+      await f.hydrate(f.owning(['s1'], updatedAt: DateTime.utc(2026, 4)));
+
+      await f.hydrate(
+        f.owning(['s1', 's2'], rating: 9, updatedAt: DateTime.utc(2026, 3)),
+      );
+
+      final row = await f.row();
+      expect((row.isDirty, row.rating, row.serverCopy), (false, null, null));
+    });
+
+    test('the list of superseded ops survives a refresh', () async {
+      await f.seedConfirmed(['s1']);
+      final stuck = await f.exhaust(await f.update(rating: 8));
+      final sent = await f.update(comment: 'Sent');
+      await f.update(favorite: true);
+      await f.ack(sent, f.owning(['s1'], comment: 'Sent'));
+      expect((await recorded())!.superseded, {stuck.id});
+      final newer = f.owning(
+        ['s1', 's2'],
+        comment: 'Sent',
+        updatedAt: DateTime.utc(2026, 4),
+      );
+
+      await f.hydrate(newer);
+
+      expect(await recorded(), _copyOf(newer, superseded: {stuck.id}));
+    });
+
+    test("a correction's read-back (PR C) records the corrected copy on an "
+        'entry with queued ops', () async {
+      await f.seedConfirmed(['s1', 's2'], rating: 7);
+      final edit = await f.update(rating: 8);
+      // Read before the correction is sent, as CopyCorrections reads it.
+      final mark = await f.repo.removalMark();
+      // The server takes s2 back, and the entry read again owns s1 alone.
+      final readBack = f.owning(
+        ['s1'],
+        rating: 7,
+        updatedAt: DateTime.utc(2026, 4),
+      );
+
+      await f.repo.mergeFromServer([readBack], removalsSince: mark);
+
+      expect(await recorded(), _copyOf(readBack));
+      expect((await f.row()).rating, 8);
+      expect(await f.outstandingIds(), [edit.id]);
+    });
+
+    test('a removed row left to an add still to be sent records the read '
+        'that finds the entry owned', () async {
+      // Removed on another device while a copy was added and removed here.
+      await f.seedConfirmed(['s1']);
+      final edit = await f.update(rating: 5);
+      final add = await f.addCopy();
+      await f.removeCopy(f.copyIdOf(add));
+      await f.ack(edit, f.removed());
+      final kept = await f.row();
+      expect((kept.deletedAt != null, kept.isLocalOnly), (true, true));
+      // Added again on another device since.
+      final owned = f.owning(['s7'], updatedAt: DateTime.utc(2026, 9));
+
+      await f.hydrate(owned);
+
+      expect(await recorded(), _copyOf(owned));
+      expect(
+        (await f.row()).copyWith(serverCopy: Value(kept.serverCopy)),
+        kept,
+      );
+    });
+
+    test("a recorded copy that won't decode is left as it is", () async {
+      await f.seedConfirmed(['s1']);
+      await f.update(rating: 8);
+      await leave('{"entry": "corrupt"}');
+
+      await f.hydrate(
+        f.owning(['s1', 's2'], updatedAt: DateTime.utc(2026, 4)),
+      );
+
+      expect(await column(), '{"entry": "corrupt"}');
+    });
+  });
+
   group('a random walk', () {
     // The seeds to walk: `--dart-define=FIRST_WALK=` and `WALKS=`.
     const first = int.fromEnvironment('FIRST_WALK');
@@ -765,6 +985,18 @@ void main() {
       );
     }
   });
+}
+
+/// A read the walk asked for: what the server answered, and the removal mark
+/// read before it was asked.
+class _Read {
+  _Read(this.answer, this.mark);
+
+  final CollectionEntrySnapshot answer;
+  final int mark;
+
+  /// Whether this device has confirmed a removal of the entry since.
+  bool removedSince = false;
 }
 
 /// A copy the walk's server holds.
@@ -949,6 +1181,7 @@ class _Walk {
       await walk.f.db
           .update(walk.f.db.gameCollectionsTable)
           .write(const GameCollectionsTableCompanion(serverCopy: Value(null)));
+      // It still shows the edit over the copy it was stored as, [_base].
       walk._expected = null;
     }
     await walk._check('the start');
@@ -974,10 +1207,22 @@ class _Walk {
   /// The server's copy the row records while it is dirty.
   CollectionServerCopy? _expected;
 
+  /// The server's copy the row was built on while it is dirty: the ops it
+  /// doesn't supersede, replayed over it, give the row. It is what the row
+  /// recorded until a merge recorded a later copy, which changes what the row
+  /// records and not what it shows (#548).
+  CollectionServerCopy? _base;
+
   /// The superseded ops of a removal the server reported done, while the row
   /// records it: a tombstone of the row's own values, which this record
   /// doesn't hold, so only its shape is checked.
+  ///
+  /// Stamped as the row was, by this device's clock, which runs months ahead
+  /// of the walk's server, so no read the server sends is later.
   Set<String>? _ownTombstone;
+
+  /// Reads asked for and not yet merged, in the order they were asked.
+  final List<_Read> _reads = [];
 
   final List<String> _steps = [];
 
@@ -1016,7 +1261,7 @@ class _Walk {
   }
 
   Future<String> _step() async {
-    final roll = _random.nextInt(100);
+    final roll = _random.nextInt(108);
     final (String what, Future<void> Function() run) = switch (roll) {
       < 12 => ('edit', _edit),
       < 22 => ('add a copy', _addCopy),
@@ -1027,8 +1272,10 @@ class _Walk {
       < 78 => ('retry a stuck op', _retry),
       < 86 => ('read', _hydrate),
       < 92 => ('another device', () async => _server.elsewhere(_random)),
-      < 96 => ('restart', () async => f.repo = f.otherTab()),
-      _ => ('prune', f.queue.purgeCompleted),
+      < 96 => ('restart', _restart),
+      < 100 => ('prune', f.queue.purgeCompleted),
+      < 104 => ('ask for a read', () async => _reads.add(await _ask())),
+      _ => ('an earlier read arrives', _lateRead),
     };
     await run();
     _steps.add(what);
@@ -1060,10 +1307,10 @@ class _Walk {
     }
     final clean = _clean;
     if (!hadRow) {
-      _expected = null;
+      _expected = _base = null;
       _ownTombstone = null;
     } else if (clean != null) {
-      _expected = CollectionServerCopy(
+      _expected = _base = CollectionServerCopy(
         snapshot: clean.copyWith(
           copies: [
             for (final copy in clean.copies)
@@ -1304,13 +1551,16 @@ class _Walk {
     if (answer.entry.deletedAt == null) {
       if (remaining.isEmpty) {
         _clean = answer;
-        _expected = null;
+        _expected = _base = null;
       } else {
-        _expected = CollectionServerCopy(snapshot: answer, superseded: before);
+        _expected = _base = CollectionServerCopy(
+          snapshot: answer,
+          superseded: before,
+        );
       }
     } else {
       // Kept for an add still queued, or else purged.
-      _expected = remaining.any(_acquires)
+      _expected = _base = remaining.any(_acquires)
           ? CollectionServerCopy(
               snapshot: answer.copyWith(
                 entry: answer.entry.copyWith(quantity: 0),
@@ -1319,6 +1569,7 @@ class _Walk {
               superseded: before,
             )
           : null;
+      _removalConfirmed();
     }
     await f.repo.reconcileFromServer(
       answer,
@@ -1334,30 +1585,86 @@ class _Walk {
     _done.add(id);
     if (hasRow) {
       _clean = null;
-      _expected = null;
+      _expected = _base = null;
       _ownTombstone = remaining.any(_acquires) ? before : null;
+      _removalConfirmed();
     }
     await f.repo.confirmRemoved(collectionId, completedSyncQueueId: id);
   }
 
-  /// Merges what the server holds, as a read asked for just now does. Not
-  /// while a removed row is kept for an add: a read that finds the entry
-  /// owned may rebuild it, which Tasks 7 and 8 change.
-  Future<void> _hydrate() async {
+  /// Notes a removal of the entry confirmed here, after every read asked for
+  /// so far.
+  void _removalConfirmed() {
+    for (final read in _reads) {
+      read.removedSince = true;
+    }
+  }
+
+  // ── Reads ──────────────────────────────────────────────────────────────
+
+  /// Asks for a read of what the server holds now, the removal mark first,
+  /// as a hydrate does.
+  Future<_Read> _ask() async {
+    final mark = await f.repo.removalMark();
+    return _Read(_server.snapshot(), mark);
+  }
+
+  /// Merges what the server holds, as a read asked for just now does.
+  Future<void> _hydrate() async => _merge(await _ask());
+
+  /// Merges a read asked for earlier: older than what the server holds since,
+  /// or made before a removal confirmed here since.
+  Future<void> _lateRead() async {
+    if (_reads.isEmpty) return;
+    await _merge(_reads.removeAt(_random.nextInt(_reads.length)));
+  }
+
+  /// The app started again: the reads it had asked for are gone with it.
+  Future<void> _restart() async {
+    f.repo = f.otherTab();
+    _reads.clear();
+  }
+
+  /// Merges [read], noting what the row records by then. Not while a removed
+  /// row is kept for an add: a read that finds the entry owned may rebuild
+  /// it, which Task 8 changes.
+  Future<void> _merge(_Read read) async {
     final rows = await f.rows();
     if (rows.any((row) => row.deletedAt != null && row.isLocalOnly)) return;
-    final answer = _server.snapshot();
+    final answer = read.answer;
+    final live = answer.entry.deletedAt == null;
+    // A live copy of an entry removed here since writes nothing: it would
+    // bring the entry back.
+    final passedOver = live && read.removedSince;
     await _recache();
-    // A dirty row is left to the queue. Another is stored as the server has
-    // it, or purged with a removed entry.
-    if (rows.isEmpty || _clean != null) {
-      _clean = answer.entry.deletedAt == null ? answer : null;
-      _expected = null;
-      _ownTombstone = null;
+    final clean = _clean;
+    if (rows.isEmpty) {
+      if (!passedOver) _storedClean(live ? answer : null);
+    } else if (clean != null) {
+      // A clean row is stored as the server has it, or purged with a removed
+      // entry, unless it holds a copy stamped later.
+      final older = clean.entry.updatedAt.isAfter(answer.entry.updatedAt);
+      if (!older && !passedOver) _storedClean(live ? answer : null);
+    } else if (!passedOver && _ownTombstone == null) {
+      // A dirty row is left to the queue, but records the copy unless the
+      // one it records is stamped later (#548).
+      final recorded = _expected;
+      if (recorded == null ||
+          !recorded.snapshot.entry.updatedAt.isAfter(answer.entry.updatedAt)) {
+        _expected = CollectionServerCopy(
+          snapshot: answer,
+          superseded: recorded?.superseded ?? const {},
+        );
+      }
     }
-    await f.repo.mergeFromServer([
-      answer,
-    ], removalsSince: await f.repo.removalMark());
+    await f.repo.mergeFromServer([answer], removalsSince: read.mark);
+  }
+
+  /// Notes the row stored clean as [snapshot], or gone with a removed entry.
+  void _storedClean(CollectionEntrySnapshot? snapshot) {
+    _clean = snapshot;
+    _expected = _base = null;
+    _ownTombstone = null;
   }
 
   // ── Checks ─────────────────────────────────────────────────────────────
@@ -1398,20 +1705,24 @@ class _Walk {
         reason: 'recorded ($after): $reason',
       );
     }
-    if (recorded != null) await _replays(row, recorded, '($after): $reason');
+    // The tombstone of a removal reported done holds the row's own values,
+    // which only the row has.
+    final base = _ownTombstone == null ? _base : recorded;
+    if (base != null) await _replays(row, base, '($after): $reason');
   }
 
-  /// Checks that the ops [recorded] doesn't supersede, replayed over it,
-  /// leave the row as it stands: what a discard of one of them will undo.
+  /// Checks that the ops [base] doesn't supersede, replayed over it, leave
+  /// the row as it stands. Until a merge records a later copy, [base] is what
+  /// the row records, and this is what a discard of one of them will undo.
   Future<void> _replays(
     GameCollectionsTableData row,
-    CollectionServerCopy recorded,
+    CollectionServerCopy base,
     String reason,
   ) async {
-    final replayed = replayCollectionOps(recorded.snapshot, [
+    final replayed = replayCollectionOps(base.snapshot, [
       for (final queued in await f.queue.getOutstandingEntries())
         if (queued.operation.collectionEntryId == row.id &&
-            !recorded.superseded.contains(queued.id))
+            !base.superseded.contains(queued.id))
           queued,
     ], now: CollectionFixture.now);
     String shown({
