@@ -149,11 +149,16 @@ final class CollectionCopiesDao {
 
   /// Writes the values of [copy] over the copy stored under its id for
   /// [entryId], if there is one: what its owner says of it, and its edition.
-  /// Not its mark, whether it has been sent, or when it was recorded.
-  Future<void> writeValues(String entryId, CollectionCopy copy) =>
-      (_db.update(_db.collectionCopiesTable)
-            ..where((t) => t.id.equals(copy.id) & t.entryId.equals(entryId)))
-          .write(_valuesOf(copy));
+  /// Not its mark, whether it has been sent, or when it was recorded. Returns
+  /// whether there was one.
+  Future<bool> writeValues(String entryId, CollectionCopy copy) async {
+    final written =
+        await (_db.update(_db.collectionCopiesTable)..where(
+              (t) => t.id.equals(copy.id) & t.entryId.equals(entryId),
+            ))
+            .write(_valuesOf(copy));
+    return written > 0;
+  }
 
   /// Marks [copyId] as being removed, at [at].
   Future<void> markRemoved(String copyId, {required DateTime at}) =>
