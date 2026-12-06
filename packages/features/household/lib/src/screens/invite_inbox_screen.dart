@@ -7,11 +7,9 @@ import 'package:household/src/bloc/household_invite_list_state.dart';
 import 'package:household/src/bloc/invite_inbox_bloc.dart';
 import 'package:household/src/bloc/invite_inbox_event.dart';
 import 'package:household/src/bloc/invite_inbox_state.dart';
-import 'package:household/src/invites/invite_expiry_line.dart';
 import 'package:household/src/invites/invite_refusal_message.dart';
-import 'package:household/src/widgets/household_invite_busy_indicator.dart';
 import 'package:household/src/widgets/household_role_label.dart';
-import 'package:household/src/widgets/invite_outcome_focus.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -273,7 +271,7 @@ class _InboxRow extends StatelessWidget {
     final tokens = BgeTokens.of(context);
     final role = invite.role;
     final message = invite.message;
-    final expiry = inviteExpiryLine(l10n, invite);
+    final expiry = inviteExpiryLine(InvitesLocalizations.of(context), invite);
     final offline = BgeConnectivityScope.offlineOf(context);
 
     return BgeOutlinedRow(
@@ -302,7 +300,7 @@ class _InboxRow extends StatelessWidget {
                 ],
               ],
             ),
-            trailing: busy ? const HouseholdInviteBusyIndicator() : null,
+            trailing: busy ? const InviteBusyIndicator() : null,
           ),
           Padding(
             padding: EdgeInsetsDirectional.only(

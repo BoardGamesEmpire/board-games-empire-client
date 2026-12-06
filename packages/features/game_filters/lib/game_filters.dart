@@ -2,11 +2,11 @@
 /// range fields, the Filters button and the chips naming the filters in use,
 /// with the labels they share with the catalog's facts.
 ///
-/// One of the two feature packages another feature may depend on, with
-/// `user_search`. It holds no bloc and reads no data: the caller keeps the
-/// `CollectionFilter`, hands it in, and applies what comes back. It exports
-/// its localizations because the catalog labels its facts with them, and
-/// `app_shell` registers the delegate.
+/// One of the three feature packages another feature may depend on, with
+/// `invites` and `user_search`. It holds no bloc and reads no data: the
+/// caller keeps the `CollectionFilter`, hands it in, and applies what comes
+/// back. It exports its localizations because the catalog labels its facts
+/// with them, and `app_shell` registers the delegate.
 library;
 
 export 'l10n/game_filters_localizations.dart';

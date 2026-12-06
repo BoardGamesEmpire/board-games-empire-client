@@ -5,15 +5,12 @@ import 'package:household/src/bloc/household_invite_list_state.dart';
 import 'package:household/src/bloc/sent_invites_bloc.dart';
 import 'package:household/src/bloc/sent_invites_event.dart';
 import 'package:household/src/bloc/sent_invites_state.dart';
-import 'package:household/src/invites/invite_expiry_line.dart';
 import 'package:household/src/invites/invite_refusal_message.dart';
 import 'package:household/src/invites/sent_invite_filter.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:household/src/widgets/household_invite_awaiting_badge.dart';
-import 'package:household/src/widgets/household_invite_busy_indicator.dart';
 import 'package:household/src/widgets/household_role_label.dart';
-import 'package:household/src/widgets/invite_filter_menu.dart';
-import 'package:household/src/widgets/invite_outcome_focus.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -242,9 +239,10 @@ class _SentRow extends StatelessWidget {
     final invitee = invite.inviteeLabel;
     final role = invite.role;
     final message = invite.message;
+    final invitesL10n = InvitesLocalizations.of(context);
     final statusLine =
-        inviteExpiryLine(l10n, invite) ??
-        inviteSettledLabel(l10n, invite.status);
+        inviteExpiryLine(invitesL10n, invite) ??
+        inviteSettledLabel(invitesL10n, invite.status);
     // As on the household list, withdrawing your own invite does not ask.
     final mayWithdraw = sentInviteRowActions(invite)
         .contains(HouseholdInviteRowAction.withdraw);
@@ -281,7 +279,7 @@ class _SentRow extends StatelessWidget {
                 ],
               ],
             ),
-            trailing: busy ? const HouseholdInviteBusyIndicator() : null,
+            trailing: busy ? const InviteBusyIndicator() : null,
           ),
           if (mayWithdraw)
             Padding(

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
 import 'package:household/l10n/household_localizations.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:invites/invites.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -65,7 +66,10 @@ void main() {
               child: child!,
             ),
           ),
-    localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+    localizationsDelegates: const [
+      ...HouseholdLocalizations.localizationsDelegates,
+      InvitesLocalizations.delegate,
+    ],
     supportedLocales: HouseholdLocalizations.supportedLocales,
     home: HouseholdInviteListScreen(
       householdId: householdId,

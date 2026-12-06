@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:household/l10n/household_localizations.dart';
-import 'package:household/src/invites/invite_expiry_line.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:household/src/widgets/household_invite_awaiting_badge.dart';
-import 'package:household/src/widgets/household_invite_busy_indicator.dart';
 import 'package:household/src/widgets/household_role_label.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
@@ -57,9 +56,10 @@ class HouseholdInviteTile extends StatelessWidget {
     final awaiting = invite.status == HouseholdInviteStatus.awaitingApproval;
     // A settled invite, such as a declined one (#475), says how it ended
     // in place of an expiry, as on the sent invites.
+    final invitesL10n = InvitesLocalizations.of(context);
     final statusLine =
-        inviteExpiryLine(l10n, invite) ??
-        inviteSettledLabel(l10n, invite.status);
+        inviteExpiryLine(invitesL10n, invite) ??
+        inviteSettledLabel(invitesL10n, invite.status);
     final offline = BgeConnectivityScope.offlineOf(context);
 
     return BgeOutlinedRow(
@@ -78,7 +78,7 @@ class HouseholdInviteTile extends StatelessWidget {
                 if (statusLine != null) Text(statusLine),
               ],
             ),
-            trailing: busy ? const HouseholdInviteBusyIndicator() : null,
+            trailing: busy ? const InviteBusyIndicator() : null,
           ),
           if (actions.isNotEmpty)
             Padding(

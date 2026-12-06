@@ -303,33 +303,9 @@
       }
     }
   },
-  "householdInviteExpires": "Expires {date}",
-  "@householdInviteExpires": {
-    "description": "When an invite expires.",
-    "placeholders": {
-      "date": {
-        "type": "DateTime",
-        "format": "yMMMd"
-      }
-    }
-  },
-  "householdInviteExpired": "Expired {date}",
-  "@householdInviteExpired": {
-    "description": "When an invite expired, on the row of an invite that ran out before it was answered.",
-    "placeholders": {
-      "date": {
-        "type": "DateTime",
-        "format": "yMMMd"
-      }
-    }
-  },
   "householdInviteStatusAwaiting": "Awaiting approval",
   "@householdInviteStatusAwaiting": {
     "description": "Badge on an invite that an owner or admin has not approved yet."
-  },
-  "householdInviteBusy": "Updating this invite",
-  "@householdInviteBusy": {
-    "description": "Announced on a row while an action on its invite is running."
   },
   "householdInviteWithdraw": "Withdraw",
   "@householdInviteWithdraw": {

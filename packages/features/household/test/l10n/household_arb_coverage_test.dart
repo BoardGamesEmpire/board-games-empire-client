@@ -145,9 +145,7 @@ void main() {
           'householdInvitesDismiss',
           'householdInviteToAccount',
           'householdInviteFrom',
-          'householdInviteExpires',
           'householdInviteStatusAwaiting',
-          'householdInviteBusy',
           'householdInviteWithdraw',
           'householdInviteRevoke',
           'householdInviteApprove',
@@ -245,7 +243,6 @@ void main() {
           'inviteStatusRevoked',
           'sentInviteFor',
           'sentInviteForAccount',
-          'householdInviteExpired',
           'inviteInboxSentLink',
         ]),
       );

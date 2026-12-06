@@ -1,4 +1,4 @@
-import 'package:household/l10n/household_localizations.dart';
+import 'package:invites/l10n/invites_localizations.dart';
 import 'package:models/domain.dart';
 
 /// The line on an invite's row that says when it runs out (#487), so every
@@ -8,11 +8,11 @@ import 'package:models/domain.dart';
 /// did, in the device's own time zone. A settled invite has none: its expiry
 /// no longer means anything, so its row says [inviteSettledLabel] instead.
 /// Neither has words for a status this client does not know.
-String? inviteExpiryLine(HouseholdLocalizations l10n, HouseholdInvite invite) =>
+String? inviteExpiryLine(InvitesLocalizations l10n, HouseholdInvite invite) =>
     switch (invite.status) {
       HouseholdInviteStatus.pending || HouseholdInviteStatus.awaitingApproval =>
-        l10n.householdInviteExpires(invite.expiresAt.toLocal()),
-      HouseholdInviteStatus.expired => l10n.householdInviteExpired(
+        l10n.inviteExpires(invite.expiresAt.toLocal()),
+      HouseholdInviteStatus.expired => l10n.inviteExpired(
         invite.expiresAt.toLocal(),
       ),
       HouseholdInviteStatus.accepted ||
@@ -26,7 +26,7 @@ String? inviteExpiryLine(HouseholdLocalizations l10n, HouseholdInvite invite) =>
 /// expiry. Null for an outstanding or expired invite, which says when it
 /// runs out instead, and for a status this client does not know.
 String? inviteSettledLabel(
-  HouseholdLocalizations l10n,
+  InvitesLocalizations l10n,
   HouseholdInviteStatus status,
 ) => switch (status) {
   HouseholdInviteStatus.accepted => l10n.inviteStatusAccepted,

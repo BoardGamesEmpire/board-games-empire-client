@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
 import 'package:household/l10n/household_localizations.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -44,7 +45,10 @@ void main() {
     ThemeData? theme,
   }) => MaterialApp(
     theme: theme ?? BgeTheme.light(),
-    localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+    localizationsDelegates: const [
+      ...HouseholdLocalizations.localizationsDelegates,
+      InvitesLocalizations.delegate,
+    ],
     supportedLocales: HouseholdLocalizations.supportedLocales,
     builder: (context, child) {
       final app = textScaler == null

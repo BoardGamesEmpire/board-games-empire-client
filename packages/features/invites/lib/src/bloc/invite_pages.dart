@@ -1,4 +1,3 @@
-import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
@@ -7,7 +6,12 @@ import 'package:observability/observability.dart';
 typedef InviteActionMark = ({int mores, int clears});
 
 /// One paged list of invites read from the server, and the reads that fill
-/// it: the household's invite list and the invite inbox (#455) share it.
+/// it: the household's invite list, the invite inbox and the sent invites
+/// (#455) share it.
+///
+/// [T] is the invite type a list holds; `idOf` reads a row's id, which is
+/// how a row is found again to settle, and how a More drops rows already
+/// shown.
 ///
 /// The DataGateway list's rules (#41). The rows live here rather than only
 /// in a bloc's emitted state, so an action that ends after a reload still
@@ -31,21 +35,22 @@ typedef InviteActionMark = ({int mores, int clears});
 /// server may have answered that read before the action's write, and left
 /// out a row the action has since brought under the filter, so [settle]
 /// asks for the list again.
-class InvitePages {
+class InvitePages<T extends Object> {
   InvitePages({
     required this._fetch,
+    required this._idOf,
     required this._pageSize,
     required this._logger,
   });
 
-  final Future<PaginatedResult<HouseholdInvite>> Function(int page, int limit)
-  _fetch;
+  final Future<PaginatedResult<T>> Function(int page, int limit) _fetch;
+  final String Function(T invite) _idOf;
   final int _pageSize;
   final BgeLogger _logger;
 
   /// The rows on screen. Null until a read succeeds, and again after one
   /// fails or is refused.
-  List<HouseholdInvite>? rows;
+  List<T>? rows;
 
   /// Whether the server has more rows past the ones shown.
   bool get hasMore => _hasMore;
@@ -114,16 +119,16 @@ class InvitePages {
   /// under a filter set after the action began.
   bool settle(
     String id,
-    HouseholdInvite? after,
+    T? after,
     InviteActionMark mark, {
-    required bool Function(HouseholdInvite invite) admits,
+    required bool Function(T invite) admits,
   }) {
     final shown = rows;
     final dropped = after != null && !admits(after);
     if (shown != null && after != null) {
       rows = [
         for (final invite in shown)
-          if (invite.id != id) invite else if (!dropped) after,
+          if (_idOf(invite) != id) invite else if (!dropped) after,
       ];
     }
     final skipped = dropped && moreSince(mark.mores);
@@ -182,16 +187,16 @@ class InvitePages {
     try {
       final result = await _fetch(page, _pageSize);
       if (read != _readSequence) return;
-      final current = rows ?? const <HouseholdInvite>[];
+      final current = rows ?? <T>[];
       // A row shown when More was asked for and gone now was settled
       // meanwhile; this answer was read before that, so it must not bring
       // the row back.
       final known = {
-        for (final invite in [...shown, ...current]) invite.id,
+        for (final invite in [...shown, ...current]) _idOf(invite),
       };
       final fresh = [
         for (final invite in result.items)
-          if (!known.contains(invite.id)) invite,
+          if (!known.contains(_idOf(invite))) invite,
       ];
       rows = [...current, ...fresh];
       _page = page;

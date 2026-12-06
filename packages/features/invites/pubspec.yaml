@@ -1,0 +1,38 @@
+name: invites
+description: "Invites — the paging and row helpers every invite list shares, household or event (#511)"
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.1"
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.20.2
+  models:
+    path: ../../core/models
+  # `PaginatedResult`, the page an invite list reads.
+  network_interface:
+    path: ../../network/network_interface
+  observability:
+    path: ../../core/observability
+  # Design system (#165). `ui` carries the focus hand-off the outcome focus
+  # uses, `ui_tokens` the scale the busy indicator sizes itself by.
+  ui:
+    path: ../../ui/widgets
+  ui_tokens:
+    path: ../../ui/tokens
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  l10n_test_support:
+    path: ../../testing/l10n
+
+flutter:
+  generate: true
+  uses-material-design: true

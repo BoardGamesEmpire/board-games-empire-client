@@ -4,8 +4,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:household/src/bloc/household_invite_list_state.dart';
 import 'package:household/src/bloc/invite_inbox_event.dart';
 import 'package:household/src/bloc/invite_inbox_state.dart';
-import 'package:household/src/bloc/invite_pages.dart';
 import 'package:household/src/invites/invite_refusal_message.dart';
+import 'package:invites/invites.dart';
+import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
@@ -29,8 +30,9 @@ class InviteInboxBloc extends Bloc<InviteInboxEvent, InviteInboxState> {
     BgeLogger? logger,
   }) : _logger = logger ?? BgeLogger('bge.household.invites.inbox'),
        super(const InviteInboxLoading()) {
-    _pages = InvitePages(
+    _pages = InvitePages<HouseholdInvite>(
       fetch: (page, limit) => _remote.fetchInbox(page: page, limit: limit),
+      idOf: (invite) => invite.id,
       pageSize: _pageSize,
       logger: _logger,
     );
@@ -45,7 +47,7 @@ class InviteInboxBloc extends Bloc<InviteInboxEvent, InviteInboxState> {
   final int _pageSize;
   final BgeLogger _logger;
 
-  late final InvitePages _pages;
+  late final InvitePages<HouseholdInvite> _pages;
   final Set<String> _busy = {};
   InviteInboxOutcome? _outcome;
 

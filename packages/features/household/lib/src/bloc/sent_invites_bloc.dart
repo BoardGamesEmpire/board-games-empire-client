@@ -1,10 +1,10 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:household/src/bloc/household_invite_list_state.dart';
-import 'package:household/src/bloc/invite_pages.dart';
 import 'package:household/src/bloc/sent_invites_event.dart';
 import 'package:household/src/bloc/sent_invites_state.dart';
 import 'package:household/src/invites/sent_invite_filter.dart';
 import 'package:household/src/permissions/household_actions.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
@@ -32,11 +32,12 @@ class SentInvitesBloc extends Bloc<SentInvitesEvent, SentInvitesState> {
   }) : _filter = initialFilter,
        _logger = logger ?? BgeLogger('bge.household.invites.sent'),
        super(SentInvitesLoading(filter: initialFilter)) {
-    _pages = InvitePages(
+    _pages = InvitePages<HouseholdInvite>(
       // Read at call time, not captured, so each read asks for the filter
       // as it is when the read begins.
       fetch: (page, limit) =>
           _remote.fetchSent(status: _filter.status, page: page, limit: limit),
+      idOf: (invite) => invite.id,
       pageSize: _pageSize,
       logger: _logger,
     );
@@ -56,7 +57,7 @@ class SentInvitesBloc extends Bloc<SentInvitesEvent, SentInvitesState> {
   /// The filter the list is under, including while its first read runs.
   SentInviteFilter get filter => _filter;
 
-  late final InvitePages _pages;
+  late final InvitePages<HouseholdInvite> _pages;
 
   /// Ids of the rows with a withdraw in flight.
   final Set<String> _busy = {};

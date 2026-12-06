@@ -70,6 +70,7 @@ import 'package:interfaces/portability.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
 import 'package:interfaces/sync.dart';
+import 'package:invites/l10n/invites_localizations.dart';
 import 'package:models/domain.dart';
 import 'package:models/dto.dart' show AuthUser;
 import 'package:network_interface/network_interface.dart';
@@ -105,6 +106,7 @@ const List<LocalizationsDelegate<dynamic>> bgeFeatureLocalizationsDelegates = [
   AuthLocalizations.delegate,
   FeedbackLocalizations.delegate,
   HouseholdLocalizations.delegate,
+  InvitesLocalizations.delegate,
   GameCollectionLocalizations.delegate,
   GameCatalogLocalizations.delegate,
   GameFiltersLocalizations.delegate,

@@ -1,0 +1,43 @@
+{
+  "@@locale": "en",
+  "inviteExpires": "Expires {date}",
+  "@inviteExpires": {
+    "description": "When an invite expires.",
+    "placeholders": {
+      "date": {
+        "type": "DateTime",
+        "format": "yMMMd"
+      }
+    }
+  },
+  "inviteExpired": "Expired {date}",
+  "@inviteExpired": {
+    "description": "When an invite expired, on the row of an invite that ran out before it was answered.",
+    "placeholders": {
+      "date": {
+        "type": "DateTime",
+        "format": "yMMMd"
+      }
+    }
+  },
+  "inviteBusy": "Updating this invite",
+  "@inviteBusy": {
+    "description": "Announced on a row while an action on its invite is running."
+  },
+  "inviteStatusAccepted": "Accepted",
+  "@inviteStatusAccepted": {
+    "description": "An invite's status: the invitee accepted it. A choice in the sent invites filter menu, and the status line on an accepted invite's row."
+  },
+  "inviteStatusDeclined": "Declined",
+  "@inviteStatusDeclined": {
+    "description": "An invite's status: the invitee declined it. A choice in the sent invites filter menu, and the status line on a declined invite's row."
+  },
+  "inviteStatusWithdrawn": "Withdrawn",
+  "@inviteStatusWithdrawn": {
+    "description": "An invite's status: its sender took it back. A choice in the sent invites filter menu, and the status line on a withdrawn invite's row."
+  },
+  "inviteStatusRevoked": "Revoked",
+  "@inviteStatusRevoked": {
+    "description": "An invite's status: it was cancelled, by an owner or admin of the household, or by the server when the household's invite policy no longer allowed it. A choice in the sent invites filter menu, and the status line on a revoked invite's row."
+  }
+}

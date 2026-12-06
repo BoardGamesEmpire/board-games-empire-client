@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:household/src/bloc/household_invite_list_event.dart';
 import 'package:household/src/bloc/household_invite_list_state.dart';
-import 'package:household/src/bloc/invite_pages.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
@@ -66,13 +66,14 @@ class HouseholdInviteListBloc
   }) : _filter = initialFilter,
        _logger = logger ?? BgeLogger('bge.household.invites'),
        super(HouseholdInviteListLoading(filter: initialFilter)) {
-    _pages = InvitePages(
+    _pages = InvitePages<HouseholdInvite>(
       fetch: (page, limit) => _remote.fetchHouseholdInvites(
         _householdId,
         status: _status,
         page: page,
         limit: limit,
       ),
+      idOf: (invite) => invite.id,
       pageSize: _pageSize,
       logger: _logger,
     );
@@ -95,7 +96,7 @@ class HouseholdInviteListBloc
   /// The filter the list is under, including while its first read runs.
   HouseholdInviteFilter get filter => _filter;
 
-  late final InvitePages _pages;
+  late final InvitePages<HouseholdInvite> _pages;
 
   String? _viewerUserId;
   HouseholdRole? _viewerRole;

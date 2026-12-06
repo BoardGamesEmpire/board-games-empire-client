@@ -18,8 +18,8 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   # The shared game filters the Offer games page narrows the collection with
-  # (#516): one of the two feature packages another may depend on, with
-  # `user_search`.
+  # (#516): one of the three feature packages another may depend on, with
+  # `invites` and `user_search`.
   game_filters:
     path: ../game_filters
   hydration:
@@ -41,7 +41,8 @@ dependencies:
   ui_tokens:
     path: ../../ui/tokens
   # The shared user search the create form picks invitees with (#499): one
-  # of the two feature packages another may depend on, with `game_filters`.
+  # of the three feature packages another may depend on, with `game_filters`
+  # and `invites`.
   user_search:
     path: ../user_search
 

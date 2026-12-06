@@ -1,14 +1,25 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household/household.dart';
-import 'package:household/l10n/household_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 
-import '../support/fake_household_invite_remote.dart';
+/// An invite in [status], expiring at the test machine's own midday, so its
+/// local date reads the same in every zone. A UTC midday is the next day
+/// from UTC+12 eastward.
+HouseholdInvite invite(String id, {required HouseholdInviteStatus status}) =>
+    HouseholdInvite(
+      id: id,
+      status: status,
+      inviter: const UserSummary(id: 'u_other', username: 'u_other'),
+      role: HouseholdRole.householdMember,
+      inviteeName: 'Invitee $id',
+      expiresAt: DateTime(2026, 10, 26, 12),
+      createdAt: DateTime.utc(2026, 10, 19),
+    );
 
 void main() {
-  final l10n = lookupHouseholdLocalizations(const Locale('en'));
+  final l10n = lookupInvitesLocalizations(const Locale('en'));
 
   // A widget test gets the date formats from the Material delegates; a
   // plain test loads them itself.
