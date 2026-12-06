@@ -5,7 +5,10 @@ import 'package:bge_test_support/network.dart';
 import 'package:di/di.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_network/dio_network.dart'
-    show HouseholdInviteRemoteDataSourceImpl, PartyInviteRemoteDataSourceImpl;
+    show
+        EventInviteRemoteDataSourceImpl,
+        HouseholdInviteRemoteDataSourceImpl,
+        PartyInviteRemoteDataSourceImpl;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:web_network/src/network/register_server_network_web.dart';
@@ -87,5 +90,23 @@ void main() {
       );
       expect(container.isRegistered<HouseholdInviteRemoteDataSource>(), isTrue);
     });
+  });
+
+  group('registerServerNetworkWeb event invite remote (#1119)', () {
+    test(
+      "registers native's implementation beside the party invite remote",
+      () {
+        expect(container.isRegistered<EventInviteRemoteDataSource>(), isTrue);
+        expect(
+          container.get<EventInviteRemoteDataSource>(),
+          isA<EventInviteRemoteDataSourceImpl>(),
+        );
+        expect(
+          container.isRegistered<EventInviteRemoteDataSourceImpl>(),
+          isFalse,
+        );
+        expect(container.isRegistered<PartyInviteRemoteDataSource>(), isTrue);
+      },
+    );
   });
 }
