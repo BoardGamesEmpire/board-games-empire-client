@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:household/household.dart';
 import 'package:hydrated_bloc/hydrated_bloc.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:invites/invites.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -26,6 +27,9 @@ class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
 
 class _MockInviteRemote extends Mock
     implements HouseholdInviteRemoteDataSource {}
+
+class _MockPartyInviteRemote extends Mock
+    implements PartyInviteRemoteDataSource {}
 
 class _MockUserRemote extends Mock implements UserRemoteDataSource {}
 
@@ -74,17 +78,39 @@ HouseholdInvite _invite(
   createdAt: DateTime.utc(2026, 10, 19),
 );
 
-PaginatedResult<HouseholdInvite> _page(List<HouseholdInvite> rows) =>
-    PaginatedResult(
-      items: rows,
-      meta: PaginationMeta(
-        page: 1,
-        limit: 25,
-        total: rows.length,
-        totalPages: 1,
-        hasMore: false,
-      ),
-    );
+/// An invite to Sunday Crew sent to the viewer, as the inbox reads it.
+PartyInvite _received(
+  String id, {
+  HouseholdInviteStatus status = HouseholdInviteStatus.pending,
+}) => PartyInvite(
+  id: id,
+  status: status,
+  inviter: const UserSummary(id: 'u-other', username: 'bo'),
+  context: const HouseholdInviteContext(
+    householdId: 'hh_9',
+    householdName: 'Sunday Crew',
+    role: HouseholdRole.householdMember,
+  ),
+  expiresAt: DateTime.utc(2026, 10, 26, 12),
+  createdAt: DateTime.utc(2026, 10, 19),
+);
+
+/// What accepting [id] answers: Sunday Crew joined.
+JoinedHousehold _joined(String id) => JoinedHousehold(
+  _received(id, status: HouseholdInviteStatus.accepted),
+  'hh_9',
+);
+
+PaginatedResult<T> _page<T>(List<T> rows) => PaginatedResult(
+  items: rows,
+  meta: PaginationMeta(
+    page: 1,
+    limit: 25,
+    total: rows.length,
+    totalPages: 1,
+    hasMore: false,
+  ),
+);
 
 /// #455 through the real composition: the drawer entry and its gate, the
 /// inbox, the household invite routes' builders, and the refresh after an
@@ -92,6 +118,7 @@ PaginatedResult<HouseholdInvite> _page(List<HouseholdInvite> rows) =>
 void main() {
   late _MockAppBootstrapCubit cubit;
   late _MockInviteRemote remote;
+  late _MockPartyInviteRemote party;
   late _MockUserRemote users;
   late int refreshes;
 
@@ -106,6 +133,7 @@ void main() {
   setUp(() {
     cubit = _MockAppBootstrapCubit();
     remote = _MockInviteRemote();
+    party = _MockPartyInviteRemote();
     users = _MockUserRemote();
     refreshes = 0;
     final storage = _MockStorage();
@@ -115,15 +143,11 @@ void main() {
     HydratedBloc.storage = storage;
 
     when(
-      () => remote.fetchInbox(
+      () => party.fetchInbox(
         page: any(named: 'page'),
         limit: any(named: 'limit'),
       ),
-    ).thenAnswer(
-      (_) async => _page([
-        _invite('i_9', householdId: 'hh_9', householdName: 'Sunday Crew'),
-      ]),
-    );
+    ).thenAnswer((_) async => _page([_received('i_9')]));
     when(
       () => remote.fetchHouseholdInvites(
         any(),
@@ -166,6 +190,7 @@ void main() {
       FakeAuthRepository(initialSession: testAuthResponse()),
       householdRepository: repository,
       householdInviteRemoteDataSource: withInvites ? remote : null,
+      partyInviteRemoteDataSource: withInvites ? party : null,
       userRemoteDataSource: withUsers ? users : null,
       householdRefresher: HouseholdRefresher(() async => refreshes++),
     );
@@ -283,12 +308,7 @@ void main() {
   testWidgets('accepting in the inbox refreshes the households', (
     tester,
   ) async {
-    when(() => remote.accept('i_9')).thenAnswer(
-      (_) async => (
-        invite: _invite('i_9', status: HouseholdInviteStatus.accepted),
-        householdId: 'hh_9',
-      ),
-    );
+    when(() => party.accept('i_9')).thenAnswer((_) async => _joined('i_9'));
     final router = await pumpApp(tester);
     router.go(AppRoutes.invites);
     await tester.pumpAndSettle();
@@ -302,8 +322,8 @@ void main() {
 
   testWidgets('an accept that answers after the session ended refreshes the '
       'session that sent it', (tester) async {
-    final accepted = Completer<AcceptedHouseholdInvite>();
-    when(() => remote.accept('i_9')).thenAnswer((_) => accepted.future);
+    final accepted = Completer<InviteAcceptance>();
+    when(() => party.accept('i_9')).thenAnswer((_) => accepted.future);
     final router = await pumpApp(tester);
     router.go(AppRoutes.invites);
     await tester.pumpAndSettle();
@@ -311,10 +331,7 @@ void main() {
     await tester.tap(find.byKey(InviteInboxScreen.acceptKey('i_9')));
     await tester.pump();
     await endSession();
-    accepted.complete((
-      invite: _invite('i_9', status: HouseholdInviteStatus.accepted),
-      householdId: 'hh_9',
-    ));
+    accepted.complete(_joined('i_9'));
     await tester.pumpAndSettle();
 
     expect(refreshes, 1);

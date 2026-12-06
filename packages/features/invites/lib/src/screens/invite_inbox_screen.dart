@@ -2,32 +2,37 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:household/l10n/household_localizations.dart';
-import 'package:household/src/bloc/household_invite_list_state.dart';
-import 'package:household/src/bloc/invite_inbox_bloc.dart';
-import 'package:household/src/bloc/invite_inbox_event.dart';
-import 'package:household/src/bloc/invite_inbox_state.dart';
-import 'package:household/src/invites/invite_refusal_message.dart';
-import 'package:household/src/widgets/household_role_label.dart';
-import 'package:invites/invites.dart';
+import 'package:invites/l10n/invites_localizations.dart';
+import 'package:invites/src/bloc/invite_inbox_bloc.dart';
+import 'package:invites/src/bloc/invite_inbox_event.dart';
+import 'package:invites/src/bloc/invite_inbox_state.dart';
+import 'package:invites/src/invite_answer.dart';
+import 'package:invites/src/invite_answer_message.dart';
+import 'package:invites/src/invite_role_label.dart';
+import 'package:invites/src/invites/invite_expiry_line.dart';
+import 'package:invites/src/widgets/invite_busy_indicator.dart';
+import 'package:invites/src/widgets/invite_outcome_focus.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// The invites sent to the current user (#455, #454): accept one to join
-/// its household, or decline it.
+/// The invites sent to the current user (#455, #454, #511): accept one to
+/// join its household or attend its event, or decline it. An invite of a
+/// kind this app doesn't know shows too, and can only be declined.
 ///
 /// Online-only, read from the server when the screen opens. Decoupled from
-/// DI like the other household screens: the caller resolves the per-server
-/// [HouseholdInviteRemoteDataSource], brings a joined household onto the
-/// device through [onJoined], and owns the routes to it through
-/// [onOpenHousehold] and to the invites the user sent through [onOpenSent].
+/// DI and from the household and event features: the caller resolves the
+/// per-server [PartyInviteRemoteDataSource], brings what an accept joined
+/// onto the device through [onAccepted], and owns the routes to a household
+/// through [onOpenHousehold], to an event through [onOpenEvent], and to the
+/// invites the user sent through [onOpenSent].
 class InviteInboxScreen extends StatelessWidget {
   const InviteInboxScreen({
     required this.remote,
-    this.onJoined,
+    this.onAccepted,
     this.onOpenHousehold,
+    this.onOpenEvent,
     this.onOpenSent,
     super.key,
   });
@@ -38,6 +43,7 @@ class InviteInboxScreen extends StatelessWidget {
   static const Key moreKey = Key('invite_inbox.more');
   static const Key outcomeKey = Key('invite_inbox.outcome');
   static const Key openHouseholdKey = Key('invite_inbox.open_household');
+  static const Key openEventKey = Key('invite_inbox.open_event');
   static const Key declineConfirmKey = Key('invite_inbox.decline_confirm');
 
   /// The app-bar action that opens the invites the user sent.
@@ -55,16 +61,20 @@ class InviteInboxScreen extends StatelessWidget {
   static Key declineKey(String inviteId) =>
       Key('invite_inbox.decline_$inviteId');
 
-  final HouseholdInviteRemoteDataSource remote;
+  final PartyInviteRemoteDataSource remote;
 
-  /// Brings the household just joined onto the device. Null where this
-  /// composition runs no hydrate; the household then arrives with the next
-  /// pass that does.
-  final Future<void> Function(String householdId)? onJoined;
+  /// Brings what an accept joined onto the device: the household, or the
+  /// event. Null where this composition runs no such pass; it then arrives
+  /// with the next pass that does.
+  final Future<void> Function(InviteAcceptance accepted)? onAccepted;
 
   /// Opens a household just joined. Null offers no such button.
   final void Function(BuildContext context, String householdId)?
   onOpenHousehold;
+
+  /// Opens an event whose invite was just accepted. Null offers no such
+  /// button.
+  final void Function(BuildContext context, String eventId)? onOpenEvent;
 
   /// Opens the invites the user sent (#487). Null offers no way there.
   final void Function(BuildContext context)? onOpenSent;
@@ -72,20 +82,37 @@ class InviteInboxScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => BlocProvider<InviteInboxBloc>(
     create: (_) =>
-        InviteInboxBloc(remote: remote, onJoined: onJoined)
+        InviteInboxBloc(remote: remote, onAccepted: onAccepted)
           ..add(const InviteInboxLoadRequested()),
     child: _InviteInboxView(
       onOpenHousehold: onOpenHousehold,
+      onOpenEvent: onOpenEvent,
       onOpenSent: onOpenSent,
     ),
   );
 }
 
+/// What [context] is to, as a row and its outcome name it: the household's
+/// name or the event's title, or the kind when the row names neither.
+String _contextName(InvitesLocalizations l10n, InviteContext context) =>
+    switch (context) {
+      HouseholdInviteContext(:final householdName) =>
+        householdName ?? l10n.inviteInboxUnknownHousehold,
+      EventInviteContext(:final eventTitle) =>
+        eventTitle ?? l10n.inviteInboxEventRowTitle,
+      UnknownInviteContext() => l10n.inviteInboxUnknownRowTitle,
+    };
+
 class _InviteInboxView extends StatefulWidget {
-  const _InviteInboxView({this.onOpenHousehold, this.onOpenSent});
+  const _InviteInboxView({
+    this.onOpenHousehold,
+    this.onOpenEvent,
+    this.onOpenSent,
+  });
 
   final void Function(BuildContext context, String householdId)?
   onOpenHousehold;
+  final void Function(BuildContext context, String eventId)? onOpenEvent;
   final void Function(BuildContext context)? onOpenSent;
 
   @override
@@ -115,7 +142,7 @@ class _InviteInboxViewState extends State<_InviteInboxView>
 
   @override
   Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
+    final l10n = InvitesLocalizations.of(context);
 
     return BlocConsumer<InviteInboxBloc, InviteInboxState>(
       listener: _onState,
@@ -151,6 +178,7 @@ class _InviteInboxViewState extends State<_InviteInboxView>
                   child: _OutcomeBanner(
                     outcome: outcome,
                     onOpenHousehold: widget.onOpenHousehold,
+                    onOpenEvent: widget.onOpenEvent,
                     dismissFocus: dismissFocus,
                     onDismiss: () => _dismissOutcome(bloc),
                   ),
@@ -168,8 +196,8 @@ class _InviteInboxViewState extends State<_InviteInboxView>
                   key: InviteInboxScreen.failedKey,
                   icon: Icons.cloud_off_outlined,
                   title: l10n.inviteInboxFailed,
-                  body: l10n.householdInvitesFailedBody,
-                  retryLabel: l10n.householdInvitesRetry,
+                  body: l10n.invitesFailedBody,
+                  retryLabel: l10n.invitesRetry,
                   onRetry: () => bloc.add(const InviteInboxLoadRequested()),
                 ),
               ),
@@ -188,15 +216,14 @@ class _InviteInboxViewState extends State<_InviteInboxView>
                           ),
                   ),
                 ),
-              final InviteInboxReady ready =>
-                BgeKeyedSliverList<HouseholdInvite>(
-                  items: ready.invites,
-                  keyOf: (invite) => InviteInboxScreen.rowKey(invite.id),
-                  itemBuilder: (context, invite) => _InboxRow(
-                    invite: invite,
-                    busy: ready.busy.contains(invite.id),
-                  ),
+              final InviteInboxReady ready => BgeKeyedSliverList<PartyInvite>(
+                items: ready.invites,
+                keyOf: (invite) => InviteInboxScreen.rowKey(invite.id),
+                itemBuilder: (context, invite) => _InboxRow(
+                  invite: invite,
+                  busy: ready.busy.contains(invite.id),
                 ),
+              ),
             },
             if (ready != null && ready.hasMore)
               SliverToBoxAdapter(
@@ -208,7 +235,7 @@ class _InviteInboxViewState extends State<_InviteInboxView>
                       onPressed: ready.loadingMore
                           ? null
                           : () => bloc.add(const InviteInboxMoreRequested()),
-                      child: Text(l10n.householdInvitesMore),
+                      child: Text(l10n.invitesMore),
                     ),
                   ),
                 ),
@@ -223,13 +250,13 @@ class _InviteInboxViewState extends State<_InviteInboxView>
 class _InboxRow extends StatelessWidget {
   const _InboxRow({required this.invite, required this.busy});
 
-  final HouseholdInvite invite;
+  final PartyInvite invite;
   final bool busy;
 
   /// Declining asks first: it cannot be taken back, and joining later takes
   /// a new invite. Accepting does not ask: it is what the invite is for.
   Future<void> _decline(BuildContext context) async {
-    final l10n = HouseholdLocalizations.of(context);
+    final l10n = InvitesLocalizations.of(context);
     // Read before the dialog opens: a reload meanwhile can take this row,
     // and its context, off the screen.
     final bloc = context.read<InviteInboxBloc>();
@@ -244,7 +271,7 @@ class _InboxRow extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(l10n.householdInviteCancel),
+            child: Text(l10n.inviteCancel),
           ),
           TextButton(
             key: InviteInboxScreen.declineConfirmKey,
@@ -258,20 +285,23 @@ class _InboxRow extends StatelessWidget {
       ),
     );
     if ((confirmed ?? false) && !bloc.isClosed) {
-      bloc.add(
-        InviteInboxAnswerRequested(HouseholdInviteAction.decline, invite.id),
-      );
+      bloc.add(InviteInboxAnswerRequested(InviteAnswer.decline, invite.id));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
+    final l10n = InvitesLocalizations.of(context);
     final theme = Theme.of(context);
     final tokens = BgeTokens.of(context);
-    final role = invite.role;
+    final role = inviteRoleLabel(l10n, invite.context);
     final message = invite.message;
-    final expiry = inviteExpiryLine(InvitesLocalizations.of(context), invite);
+    final expiry = inviteExpiryLine(
+      l10n,
+      status: invite.status,
+      expiresAt: invite.expiresAt,
+    );
+    final answers = inviteAnswersFor(invite.context);
     final offline = BgeConnectivityScope.offlineOf(context);
 
     return BgeOutlinedRow(
@@ -279,15 +309,13 @@ class _InboxRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ListTile(
-            title: Text(
-              invite.householdName ?? l10n.inviteInboxUnknownHousehold,
-            ),
+            title: Text(_contextName(l10n, invite.context)),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (role != null) Text(householdRoleLabel(l10n, role)),
-                Text(l10n.householdInviteFrom(invite.inviter.label)),
+                if (role != null) Text(role),
+                Text(l10n.inviteFrom(invite.inviter.label)),
                 if (expiry != null) Text(expiry),
                 if (message != null) ...[
                   const BgeGap.xs(),
@@ -318,22 +346,25 @@ class _InboxRow extends StatelessWidget {
                   children: [
                     // Both are direct writes, so they wait for a connection
                     // (#49). Each carries the reason; the pair shows it once.
-                    BgeOnlineOnly(
-                      enabled: !busy,
-                      showNote: false,
-                      child: FilledButton(
-                        key: InviteInboxScreen.acceptKey(invite.id),
-                        onPressed: busy || offline
-                            ? null
-                            : () => context.read<InviteInboxBloc>().add(
-                                InviteInboxAnswerRequested(
-                                  HouseholdInviteAction.accept,
-                                  invite.id,
+                    // An invite of a kind this app doesn't know offers no
+                    // Accept (#511): it is hidden, not shown disabled.
+                    if (answers.contains(InviteAnswer.accept))
+                      BgeOnlineOnly(
+                        enabled: !busy,
+                        showNote: false,
+                        child: FilledButton(
+                          key: InviteInboxScreen.acceptKey(invite.id),
+                          onPressed: busy || offline
+                              ? null
+                              : () => context.read<InviteInboxBloc>().add(
+                                  InviteInboxAnswerRequested(
+                                    InviteAnswer.accept,
+                                    invite.id,
+                                  ),
                                 ),
-                              ),
-                        child: Text(l10n.inviteInboxAccept),
+                          child: Text(l10n.inviteInboxAccept),
+                        ),
                       ),
-                    ),
                     BgeOnlineOnly(
                       enabled: !busy,
                       showNote: false,
@@ -364,6 +395,7 @@ class _OutcomeBanner extends StatelessWidget {
     required this.dismissFocus,
     required this.onDismiss,
     this.onOpenHousehold,
+    this.onOpenEvent,
   });
 
   final InviteInboxOutcome outcome;
@@ -371,30 +403,43 @@ class _OutcomeBanner extends StatelessWidget {
   final VoidCallback onDismiss;
   final void Function(BuildContext context, String householdId)?
   onOpenHousehold;
+  final void Function(BuildContext context, String eventId)? onOpenEvent;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
-    final householdName = outcome.householdName.isEmpty
-        ? l10n.inviteInboxUnknownHousehold
-        : outcome.householdName;
-    final joined = outcome.householdId;
-    final open = onOpenHousehold;
+    final l10n = InvitesLocalizations.of(context);
+    final name = _contextName(l10n, outcome.context);
+    final accepted = outcome.accepted;
+    final openHousehold = onOpenHousehold;
+    final openEvent = onOpenEvent;
 
     final (tone, message) = switch (outcome.result) {
-      HouseholdInviteActionResult.done => (
+      InviteAnswerResult.done => (
         BgeBannerTone.success,
-        outcome.action == HouseholdInviteAction.accept
-            ? l10n.inviteInboxJoined(householdName)
-            : l10n.inviteInboxDeclined,
+        switch (accepted) {
+          JoinedHousehold() => l10n.inviteInboxJoined(name),
+          JoinedEvent() => l10n.inviteInboxAttending(name),
+          // A decline: an accept that was done always says what it joined.
+          null => l10n.inviteInboxDeclined,
+        },
       ),
-      HouseholdInviteActionResult.refused => (
+      InviteAnswerResult.refused => (
         BgeBannerTone.warning,
-        inviteRefusalMessage(l10n, outcome.action, outcome.error ?? outcome),
+        inviteAnswerMessage(
+          l10n,
+          outcome.action,
+          outcome.error ?? outcome,
+          context: outcome.context,
+        ),
       ),
-      HouseholdInviteActionResult.failed => (
+      InviteAnswerResult.failed => (
         BgeBannerTone.error,
-        inviteRefusalMessage(l10n, outcome.action, outcome.error ?? outcome),
+        inviteAnswerMessage(
+          l10n,
+          outcome.action,
+          outcome.error ?? outcome,
+          context: outcome.context,
+        ),
       ),
     };
 
@@ -407,16 +452,28 @@ class _OutcomeBanner extends StatelessWidget {
         // no longer fit on one line, this keeps the second one there too.
         alignment: WrapAlignment.end,
         children: [
-          if (joined != null && open != null)
+          if ((accepted, openHousehold) case (
+            JoinedHousehold(:final householdId),
+            final open?,
+          ))
             TextButton(
               key: InviteInboxScreen.openHouseholdKey,
-              onPressed: () => open(context, joined),
+              onPressed: () => open(context, householdId),
               child: Text(l10n.inviteInboxOpenHousehold),
+            ),
+          if ((accepted, openEvent) case (
+            JoinedEvent(:final eventId),
+            final open?,
+          ))
+            TextButton(
+              key: InviteInboxScreen.openEventKey,
+              onPressed: () => open(context, eventId),
+              child: Text(l10n.inviteInboxOpenEvent),
             ),
           TextButton(
             focusNode: dismissFocus,
             onPressed: onDismiss,
-            child: Text(l10n.householdInvitesDismiss),
+            child: Text(l10n.invitesDismiss),
           ),
         ],
       ),

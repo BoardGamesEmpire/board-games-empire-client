@@ -27,9 +27,9 @@ class HouseholdInviteRemoteDataSourceImpl
   /// See `DataGatewayRemoteDataSourceImpl._plainBody`.
   static Options get _plainBody => Options(responseType: ResponseType.plain);
 
-  /// The household list, the inbox and the sent list: a list's 404 never
-  /// says a row is gone, so none is a row route; the household's list
-  /// included, for the reason on [fetchHouseholdInvites].
+  /// The household list and the sent list: a list's 404 never says a row
+  /// is gone, so neither is a row route; the household's list included, for
+  /// the reason on [fetchHouseholdInvites].
   static const _listFailures = InviteFailures<HouseholdInviteRemoteException>(
     transient: HouseholdInviteTransientException.new,
     permanent: HouseholdInvitePermanentException.new,
@@ -105,17 +105,6 @@ class HouseholdInviteRemoteDataSourceImpl
   }
 
   @override
-  Future<PaginatedResult<HouseholdInvite>> fetchInbox({
-    int page = 1,
-    int limit = HouseholdInviteRemoteDataSource.defaultPageSize,
-  }) => _fetchPage(
-    '/api/invites',
-    action: 'Invite inbox',
-    page: page,
-    limit: limit,
-  );
-
-  @override
   Future<PaginatedResult<HouseholdInvite>> fetchSent({
     HouseholdInviteStatus? status,
     int page = 1,
@@ -148,32 +137,6 @@ class HouseholdInviteRemoteDataSourceImpl
         item: _mapInvite,
       ),
     );
-  }
-
-  @override
-  Future<AcceptedHouseholdInvite> accept(String inviteId) async {
-    checkPathId(inviteId, name: 'inviteId');
-
-    const action = 'Household invite accept';
-    return sendForParsed(
-      () =>
-          _dio.post<String>('${_invite(inviteId)}/accept', options: _plainBody),
-      action: action,
-      family: _rowFailures,
-      map: (body) {
-        final member = requireObject(body['member'], 'member');
-        return (
-          invite: _mapInvite(requireObject(body['invite'], 'invite')),
-          householdId: member['householdId'] as String,
-        );
-      },
-    );
-  }
-
-  @override
-  Future<HouseholdInvite> decline(String inviteId) async {
-    checkPathId(inviteId, name: 'inviteId');
-    return _change('${_invite(inviteId)}/decline', 'Household invite decline');
   }
 
   @override
@@ -229,7 +192,7 @@ class HouseholdInviteRemoteDataSourceImpl
   ///
   /// Explicit rather than generated, so the mapping reads only what the
   /// model holds. `inviteeEmail` and `message` are absent from some rows;
-  /// `household` is present only on inbox and sent rows.
+  /// `household` is present only on sent rows.
   static HouseholdInvite _mapInvite(Map<String, dynamic> json) {
     final role = json['role'] as Map<String, dynamic>?;
     final household = json['household'] as Map<String, dynamic>?;

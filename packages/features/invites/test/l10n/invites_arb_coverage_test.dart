@@ -31,6 +31,81 @@ void main() {
       );
     });
 
+    test('the template defines the invite inbox surface (#455, #511)', () {
+      expect(
+        report.templateKeys,
+        containsAll(<String>[
+          'inviteInboxTitle',
+          'inviteInboxLoading',
+          'inviteInboxEmpty',
+          'inviteInboxFailed',
+          'invitesFailedBody',
+          'invitesRetry',
+          'invitesMore',
+          'inviteInboxUnknownHousehold',
+          'inviteInboxEventRowTitle',
+          'inviteInboxUnknownRowTitle',
+          'inviteFrom',
+          'inviteInboxAccept',
+          'inviteInboxDecline',
+          'inviteInboxDeclineConfirmTitle',
+          'inviteInboxDeclineConfirmBody',
+          'inviteCancel',
+          'inviteInboxJoined',
+          'inviteInboxAttending',
+          'inviteInboxOpenHousehold',
+          'inviteInboxOpenEvent',
+          'inviteInboxDeclined',
+          'invitesDismiss',
+          'inviteInboxSentLink',
+          'sentInvitesTitle',
+        ]),
+      );
+    });
+
+    test('the template names every role an invite offers, by its kind '
+        '(#511)', () {
+      // Listed one by one: `inviteRoleLabel`'s switches are exhaustive, and
+      // these keys are the other half of that pairing.
+      expect(
+        report.templateKeys,
+        containsAll(<String>[
+          'inviteRoleHouseholdOwner',
+          'inviteRoleHouseholdAdmin',
+          'inviteRoleHouseholdMember',
+          'inviteRoleHouseholdGuest',
+          'inviteRoleEventHost',
+          'inviteRoleEventCoHost',
+          'inviteRoleEventOrganizer',
+          'inviteRoleEventModerator',
+          'inviteRoleEventParticipant',
+          'inviteRoleEventGuest',
+          'inviteRoleEventSpectator',
+          'inviteRoleUnknown',
+        ]),
+      );
+    });
+
+    test('the template defines one message per refused answer (#455, '
+        '#511)', () {
+      expect(
+        report.templateKeys,
+        containsAll(<String>[
+          'inviteErrorOffline',
+          'inviteErrorUnexpected',
+          'inviteErrorExpired',
+          'inviteErrorGone',
+          'inviteErrorGoneHousehold',
+          'inviteErrorGoneEvent',
+          'inviteErrorHouseholdFull',
+          'inviteAnswerErrorNotYours',
+          'inviteAcceptErrorConflictHousehold',
+          'inviteAcceptErrorConflictEvent',
+          'inviteErrorAlreadySettled',
+        ]),
+      );
+    });
+
     test('every template key carries a translator description', () {
       expect(report.keysMissingDescription, isEmpty, reason: report.describe());
     });

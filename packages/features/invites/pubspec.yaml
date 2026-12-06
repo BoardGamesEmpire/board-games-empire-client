@@ -1,5 +1,5 @@
 name: invites
-description: "Invites — the paging and row helpers every invite list shares, household or event (#511)"
+description: "Invites — the invite inbox, and the paging and row helpers every invite list shares, household or event (#511)"
 publish_to: none
 
 environment:
@@ -8,14 +8,17 @@ environment:
 resolution: workspace
 
 dependencies:
+  equatable: ^2.1.0
   flutter:
     sdk: flutter
+  flutter_bloc: ^9.1.1
   flutter_localizations:
     sdk: flutter
   intl: ^0.20.2
   models:
     path: ../../core/models
-  # `PaginatedResult`, the page an invite list reads.
+  # `PartyInviteRemoteDataSource`, which the inbox reads and answers
+  # through, and `PaginatedResult`, the page an invite list reads.
   network_interface:
     path: ../../network/network_interface
   observability:
@@ -28,6 +31,11 @@ dependencies:
     path: ../../ui/tokens
 
 dev_dependencies:
+  # The inbox screen's accessibility audit and its viewport and scroll
+  # helpers.
+  bge_test_support:
+    path: ../../testing/support
+  bloc_test: ^10.0.0
   flutter_test:
     sdk: flutter
   l10n_test_support:

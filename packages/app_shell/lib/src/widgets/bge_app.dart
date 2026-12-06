@@ -70,7 +70,7 @@ import 'package:interfaces/portability.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
 import 'package:interfaces/sync.dart';
-import 'package:invites/l10n/invites_localizations.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:models/dto.dart' show AuthUser;
 import 'package:network_interface/network_interface.dart';
@@ -1112,12 +1112,12 @@ class _BgeAppState extends State<BgeApp> {
     final container = active.container;
     final canReadHouseholds = container.isRegistered<HouseholdRepository>();
 
-    // #455: the inbox needs the invite client as well, since it reads the
-    // server rather than the cache; the household gate keeps it to a live
-    // user session, as the households entry is.
+    // #455: the inbox needs the party invite client as well (#511), since
+    // it reads the server rather than the cache; the household gate keeps it
+    // to a live user session, as the households entry is.
     final canReadInvites =
         canReadHouseholds &&
-        container.isRegistered<HouseholdInviteRemoteDataSource>();
+        container.isRegistered<PartyInviteRemoteDataSource>();
 
     // #547: the profile is read from the server; the household gate keeps the
     // entry to a live user session, as invites does.
@@ -1153,7 +1153,7 @@ class _BgeAppState extends State<BgeApp> {
         HomeMenuEntry(
           id: 'invites',
           icon: Icons.mail_outline,
-          label: householdL10n.inviteInboxTitle,
+          label: InvitesLocalizations.of(context).inviteInboxTitle,
           location: AppRoutes.invites,
         ),
       HomeMenuEntry(
@@ -1812,6 +1812,15 @@ class _BgeAppState extends State<BgeApp> {
       ? container.get<HouseholdInviteRemoteDataSource>()
       : null;
 
+  /// The per-server party invite client (#511), which reads and answers the
+  /// invites sent to the user, of every kind, or null where this
+  /// composition has none.
+  PartyInviteRemoteDataSource? _partyInviteClient(
+    DependencyContainer container,
+  ) => container.isRegistered<PartyInviteRemoteDataSource>()
+      ? container.get<PartyInviteRemoteDataSource>()
+      : null;
+
   /// Whether [container] holds what the #455 send-invite form needs: the
   /// per-server invite client the invite is sent through, the user-session
   /// [HouseholdRepository] that says who is looking, and the per-server
@@ -2022,18 +2031,20 @@ class _BgeAppState extends State<BgeApp> {
     );
   }
 
-  /// The #455 invite-inbox wiring. Same null contract as
-  /// [_buildHouseholdInvitesRoute].
+  /// The #455 invite-inbox wiring. Null (→ `NotYetAvailableScreen`)
+  /// without an active server, the party invite client (#511), or the
+  /// user-session [HouseholdRepository], which keeps it to a live session
+  /// as the drawer entry's gate does.
   ///
-  /// After an accept, the household arrives through the hydrate: one pass,
-  /// or two when one was already running (see
+  /// After a household's accept, the household arrives through the hydrate:
+  /// one pass, or two when one was already running (see
   /// `refreshAfterMembershipChange`, which [_afterMembershipChange] wires).
   Widget? _buildInviteInboxRoute(BuildContext context) {
     final active = widget.bootstrapCubit.activeServerScope?.active;
     if (active == null) return null;
 
     final container = active.container;
-    final invites = _inviteClient(container);
+    final invites = _partyInviteClient(container);
     if (invites == null || !container.isRegistered<HouseholdRepository>()) {
       return null;
     }
@@ -2042,7 +2053,13 @@ class _BgeAppState extends State<BgeApp> {
 
     return InviteInboxScreen(
       remote: invites,
-      onJoined: afterJoin == null ? null : (_) => afterJoin(),
+      onAccepted: afterJoin == null
+          ? null
+          : (accepted) => switch (accepted) {
+              JoinedHousehold() => afterJoin(),
+              // An event attended arrives with the events' next pass.
+              JoinedEvent() => Future<void>.value(),
+            },
       onOpenHousehold: (ctx, id) =>
           unawaited(ctx.push<void>(AppRoutes.householdDetailOf(id))),
       onOpenSent: (ctx) => unawaited(ctx.push<void>(AppRoutes.invitesSent)),

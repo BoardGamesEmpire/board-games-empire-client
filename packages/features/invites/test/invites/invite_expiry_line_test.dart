@@ -4,19 +4,13 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 
-/// An invite in [status], expiring at the test machine's own midday, so its
-/// local date reads the same in every zone. A UTC midday is the next day
-/// from UTC+12 eastward.
-HouseholdInvite invite(String id, {required HouseholdInviteStatus status}) =>
-    HouseholdInvite(
-      id: id,
-      status: status,
-      inviter: const UserSummary(id: 'u_other', username: 'u_other'),
-      role: HouseholdRole.householdMember,
-      inviteeName: 'Invitee $id',
-      expiresAt: DateTime(2026, 10, 26, 12),
-      createdAt: DateTime.utc(2026, 10, 19),
-    );
+/// The test machine's own midday, so the local date reads the same in every
+/// zone. A UTC midday is the next day from UTC+12 eastward.
+final _expiresAt = DateTime(2026, 10, 26, 12);
+
+/// The expiry line of an invite in [status] that expires at [_expiresAt].
+String? _line(InvitesLocalizations l10n, HouseholdInviteStatus status) =>
+    inviteExpiryLine(l10n, status: status, expiresAt: _expiresAt);
 
 void main() {
   final l10n = lookupInvitesLocalizations(const Locale('en'));
@@ -27,10 +21,7 @@ void main() {
 
   test('the expiry line says Expired on an expired invite', () {
     expect(
-      inviteExpiryLine(
-        l10n,
-        invite('i_1', status: HouseholdInviteStatus.expired),
-      ),
+      _line(l10n, HouseholdInviteStatus.expired),
       'Expired Oct 26, 2026',
     );
   });
@@ -41,7 +32,7 @@ void main() {
       HouseholdInviteStatus.awaitingApproval,
     ]) {
       expect(
-        inviteExpiryLine(l10n, invite('i_1', status: status)),
+        _line(l10n, status),
         'Expires Oct 26, 2026',
         reason: '$status',
       );
@@ -58,7 +49,7 @@ void main() {
     };
     labels.forEach((status, label) {
       expect(
-        inviteExpiryLine(l10n, invite('i_1', status: status)),
+        _line(l10n, status),
         isNull,
         reason: '$status',
       );
@@ -70,10 +61,7 @@ void main() {
       'have no settled label', () {
     expect(inviteSettledLabel(l10n, HouseholdInviteStatus.expired), isNull);
     expect(
-      inviteExpiryLine(
-        l10n,
-        invite('i_1', status: HouseholdInviteStatus.unknown),
-      ),
+      _line(l10n, HouseholdInviteStatus.unknown),
       isNull,
     );
     expect(inviteSettledLabel(l10n, HouseholdInviteStatus.unknown), isNull);

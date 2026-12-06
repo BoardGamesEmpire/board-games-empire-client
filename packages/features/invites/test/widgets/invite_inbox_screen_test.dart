@@ -5,36 +5,31 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household/household.dart';
-import 'package:household/l10n/household_localizations.dart';
 import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-import '../support/fake_household_invite_remote.dart';
+import '../support/fake_party_invite_remote.dart';
 import '../support/focus_walk.dart';
 
 const _onlineOnlyCopy = "Available when you're online";
 
-HouseholdInvite _received(
+PartyInvite _received(
   String id, {
   HouseholdInviteStatus status = HouseholdInviteStatus.pending,
-}) => invite(
-  id,
-  status: status,
-  householdId: 'hh_9',
-  householdName: 'Sunday Crew',
-);
+}) => householdInvite(id, status: status);
 
 void main() {
-  late FakeHouseholdInviteRemote remote;
+  late FakePartyInviteRemote remote;
   late List<String> opened;
+  late List<String> openedEvents;
 
   setUp(() {
-    remote = FakeHouseholdInviteRemote();
+    remote = FakePartyInviteRemote();
     opened = [];
+    openedEvents = [];
   });
 
   /// [textScaler], when given, overrides the scale the view gives the app.
@@ -45,11 +40,8 @@ void main() {
     ThemeData? theme,
   }) => MaterialApp(
     theme: theme ?? BgeTheme.light(),
-    localizationsDelegates: const [
-      ...HouseholdLocalizations.localizationsDelegates,
-      InvitesLocalizations.delegate,
-    ],
-    supportedLocales: HouseholdLocalizations.supportedLocales,
+    localizationsDelegates: InvitesLocalizations.localizationsDelegates,
+    supportedLocales: InvitesLocalizations.supportedLocales,
     builder: (context, child) {
       final app = textScaler == null
           ? child!
@@ -71,8 +63,9 @@ void main() {
     },
     home: InviteInboxScreen(
       remote: remote,
-      onJoined: (_) async {},
+      onAccepted: (_) async {},
       onOpenHousehold: (_, householdId) => opened.add(householdId),
+      onOpenEvent: (_, eventId) => openedEvents.add(eventId),
       onOpenSent: onOpenSent,
     ),
   );
@@ -89,10 +82,7 @@ void main() {
         ..onFetchInbox = ((_, _) async => pageOf([
           for (final id in const ['i_1', 'i_2', 'i_3']) _received(id),
         ]))
-        ..onAccept = ((id) async => (
-          invite: _received(id, status: HouseholdInviteStatus.accepted),
-          householdId: 'hh_9',
-        ))
+        ..onAccept = ((id) async => acceptanceOf(_received(id)))
         ..onDecline = (id) async =>
             _received(id, status: HouseholdInviteStatus.declined);
       await tester.pumpWidget(harness());
@@ -149,17 +139,20 @@ void main() {
   });
 
   testWidgets('every row is outlined (#647)', (tester) async {
-    remote.onFetchInbox = (_, _) async =>
-        pageOf([_received('i_1'), _received('i_2')]);
+    remote.listing([
+      _received('i_1'),
+      eventInvite('i_2'),
+      unknownInvite('i_3'),
+    ]);
 
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
-    expect(find.byType(BgeOutlinedRow), findsNWidgets(2));
+    expect(find.byType(BgeOutlinedRow), findsNWidgets(3));
   });
 
   testWidgets("a row's buttons lie inside its outline (#647)", (tester) async {
-    remote.onFetchInbox = (_, _) async => pageOf([_received('i_1')]);
+    remote.listing([_received('i_1')]);
 
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
@@ -183,19 +176,77 @@ void main() {
   });
 
   testWidgets('a row names the household and who sent it', (tester) async {
-    remote.onFetchInbox = (_, _) async => pageOf([_received('i_1')]);
+    remote.listing([_received('i_1')]);
 
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
     expect(find.text('Sunday Crew'), findsOneWidget);
     expect(find.text('Invited by u_other'), findsOneWidget);
-    expect(find.text('Member'), findsOneWidget);
+    expect(find.text('Household member'), findsOneWidget);
+    expect(find.text('Expires Oct 26, 2026'), findsOneWidget);
+  });
+
+  testWidgets('an event row names the event, the inviter and the event role', (
+    tester,
+  ) async {
+    remote.listing([eventInvite('i_1')]);
+
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Game night'), findsOneWidget);
+    expect(find.text('Invited by u_other'), findsOneWidget);
+    expect(find.text('Event participant'), findsOneWidget);
+    expect(find.text('Expires Oct 26, 2026'), findsOneWidget);
+    expect(find.byKey(InviteInboxScreen.acceptKey('i_1')), findsOneWidget);
+    expect(find.byKey(InviteInboxScreen.declineKey('i_1')), findsOneWidget);
+  });
+
+  testWidgets('a row that does not name what it is to says what kind it is', (
+    tester,
+  ) async {
+    remote.listing([
+      partyInvite('i_1', context: const HouseholdInviteContext()),
+      partyInvite('i_2', context: const EventInviteContext(eventId: 'e2')),
+    ]);
+
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    expect(find.text('A household'), findsOneWidget);
+    expect(find.text('An event'), findsOneWidget);
+  });
+
+  testWidgets('an unknown-type row offers Decline and no Accept', (
+    tester,
+  ) async {
+    remote
+      ..listing([_received('i_1'), unknownInvite('i_x'), eventInvite('i_2')])
+      ..onDecline = (id) async => unknownInvite(id);
+
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    // It shows, and so do the rows around it.
+    expect(find.text("An invite this app can't open"), findsOneWidget);
+    expect(find.text('Sunday Crew'), findsOneWidget);
+    expect(find.text('Game night'), findsOneWidget);
+    expect(find.byKey(InviteInboxScreen.acceptKey('i_x')), findsNothing);
+    expect(find.byKey(InviteInboxScreen.declineKey('i_x')), findsOneWidget);
+
+    await tester.tap(find.byKey(InviteInboxScreen.declineKey('i_x')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(InviteInboxScreen.declineConfirmKey));
+    await tester.pumpAndSettle();
+
+    expect(remote.calls.last, 'decline(i_x)');
+    expect(find.text('Invite declined.'), findsOneWidget);
   });
 
   testWidgets('online, the buttons sit in the same padding as before the '
       'offline note', (tester) async {
-    remote.onFetchInbox = (_, _) async => pageOf([_received('i_1')]);
+    remote.listing([_received('i_1')]);
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
@@ -212,7 +263,7 @@ void main() {
   ) async {
     final offline = ValueNotifier(true);
     addTearDown(offline.dispose);
-    remote.onFetchInbox = (_, _) async => pageOf([_received('i_1')]);
+    remote.listing([_received('i_1')]);
     await tester.pumpWidget(harness(offline: offline));
     await tester.pumpAndSettle();
 
@@ -245,11 +296,8 @@ void main() {
     tester,
   ) async {
     remote
-      ..onFetchInbox = ((_, _) async => pageOf([_received('i_1')]))
-      ..onAccept = (id) async => (
-        invite: _received(id, status: HouseholdInviteStatus.accepted),
-        householdId: 'hh_9',
-      );
+      ..listing([_received('i_1')])
+      ..onAccept = (id) async => acceptanceOf(_received(id));
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
@@ -258,9 +306,54 @@ void main() {
 
     expect(remote.calls.last, 'accept(i_1)');
     expect(find.text('You joined Sunday Crew.'), findsOneWidget);
+    expect(find.byKey(InviteInboxScreen.openEventKey), findsNothing);
 
     await tester.tap(find.byKey(InviteInboxScreen.openHouseholdKey));
     expect(opened, ['hh_9']);
+    expect(openedEvents, isEmpty);
+  });
+
+  testWidgets('the outcome after accepting an event invite offers Open event, '
+      'which calls onOpenEvent with its id', (tester) async {
+    remote
+      ..listing([eventInvite('i_1')])
+      ..onAccept = (id) async => acceptanceOf(eventInvite(id));
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(InviteInboxScreen.acceptKey('i_1')));
+    await tester.pumpAndSettle();
+
+    expect(remote.calls.last, 'accept(i_1)');
+    expect(find.text("You're attending Game night."), findsOneWidget);
+    expect(find.byKey(InviteInboxScreen.openHouseholdKey), findsNothing);
+
+    await tester.tap(find.byKey(InviteInboxScreen.openEventKey));
+    expect(openedEvents, ['e1']);
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('an event invite whose event is gone says so, and opens '
+      'nothing', (tester) async {
+    var reads = 0;
+    remote
+      ..onFetchInbox = ((_, _) async =>
+          pageOf([if (++reads == 1) eventInvite('i_1'), _received('i_2')]))
+      ..onAccept = (_) async => throw refused(404);
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(InviteInboxScreen.acceptKey('i_1')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('This invite or its event no longer exists.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(InviteInboxScreen.openEventKey), findsNothing);
+    expect(find.text('Game night'), findsNothing, reason: 'read again');
+    expect(find.text('Sunday Crew'), findsOneWidget);
+    expect(openedEvents, isEmpty);
   });
 
   testWidgets("the joined outcome's two actions lay out at 320dp and 200% "
@@ -271,11 +364,8 @@ void main() {
     // it or run off the window.
     const width = 320.0;
     remote
-      ..onFetchInbox = ((_, _) async => pageOf([_received('i_1')]))
-      ..onAccept = (id) async => (
-        invite: _received(id, status: HouseholdInviteStatus.accepted),
-        householdId: 'hh_9',
-      );
+      ..listing([_received('i_1')])
+      ..onAccept = (id) async => acceptanceOf(_received(id));
     useViewSize(tester, const Size(width, 800));
     await tester.pumpWidget(
       harness(textScaler: const TextScaler.linear(BgeTextScale.maxScaleFactor)),
@@ -312,7 +402,7 @@ void main() {
 
   testWidgets('Decline asks first', (tester) async {
     remote
-      ..onFetchInbox = ((_, _) async => pageOf([_received('i_1')]))
+      ..listing([_received('i_1')])
       ..onDecline = (id) async =>
           _received(id, status: HouseholdInviteStatus.declined);
     await tester.pumpWidget(harness());
@@ -331,7 +421,7 @@ void main() {
   });
 
   testWidgets('an empty inbox says so', (tester) async {
-    remote.onFetchInbox = (_, _) async => pageOf(const []);
+    remote.listing(const []);
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
@@ -350,7 +440,7 @@ void main() {
   testWidgets('the sent action and empty link open the sent invites', (
     tester,
   ) async {
-    remote.onFetchInbox = (_, _) async => pageOf(const []);
+    remote.listing(const []);
     var opens = 0;
     await tester.pumpWidget(harness(onOpenSent: (_) => opens++));
     await tester.pumpAndSettle();
@@ -373,7 +463,7 @@ void main() {
   testWidgets('without onOpenSent there is no way to the sent invites', (
     tester,
   ) async {
-    remote.onFetchInbox = (_, _) async => pageOf(const []);
+    remote.listing(const []);
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
@@ -394,17 +484,17 @@ void main() {
       return harness(theme: theme, offline: offline, onOpenSent: onOpenSent);
     };
 
-    void rows() => remote.onFetchInbox = (_, _) async => pageOf([
+    void rows() => remote.listing([
       _received('i_1'),
-      _received('i_2'),
+      eventInvite('i_2'),
+      unknownInvite('i_x'),
       _received('i_3', status: HouseholdInviteStatus.accepted),
     ]);
 
     void accepting() {
       rows();
-      remote.onAccept = (id) async => (
-        invite: _received(id, status: HouseholdInviteStatus.accepted),
-        householdId: 'hh_9',
+      remote.onAccept = (id) async => acceptanceOf(
+        id == 'i_2' ? eventInvite(id) : _received(id),
       );
     }
 
@@ -418,12 +508,15 @@ void main() {
 
     Future<void> shown(WidgetTester tester) => tester.pumpAndSettle();
 
-    Future<void> accept(WidgetTester tester) async {
+    Future<void> Function(WidgetTester) acceptOn(String id) => (tester) async {
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(InviteInboxScreen.acceptKey('i_1')));
+      // At 320dp and 2.0 the second row starts below the view.
+      await tester.ensureVisible(find.byKey(InviteInboxScreen.acceptKey(id)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(InviteInboxScreen.acceptKey(id)));
       await tester.pumpAndSettle();
       expect(find.byKey(InviteInboxScreen.outcomeKey), findsOneWidget);
-    }
+    };
 
     Future<void> decline(WidgetTester tester) async {
       await tester.pumpAndSettle();
@@ -462,14 +555,27 @@ void main() {
       },
     );
 
-    auditScreen('joined', build: screenWith(accepting), arrange: accept);
+    auditScreen(
+      'joined',
+      build: screenWith(accepting),
+      arrange: acceptOn('i_1'),
+    );
 
     auditScreen(
       'joined, scrolled to the end',
       build: screenWith(accepting),
       arrange: (tester) async {
-        await accept(tester);
+        await acceptOn('i_1')(tester);
         await scrollPageToEnd(tester);
+      },
+    );
+
+    auditScreen(
+      'attending an event',
+      build: screenWith(accepting),
+      arrange: (tester) async {
+        await acceptOn('i_2')(tester);
+        expect(find.byKey(InviteInboxScreen.openEventKey), findsOneWidget);
       },
     );
 
@@ -489,7 +595,7 @@ void main() {
     auditScreen(
       'empty',
       build: screenWith(
-        () => remote.onFetchInbox = (_, _) async => pageOf(const []),
+        () => remote.listing(const []),
         onOpenSent: openSent,
       ),
       arrange: (tester) async {
@@ -514,8 +620,8 @@ void main() {
     auditScreen(
       'loading',
       build: screenWith(() {
-        final read = Completer<PaginatedResult<HouseholdInvite>>();
-        addTearDown(() => read.complete(pageOf(const <HouseholdInvite>[])));
+        final read = Completer<PaginatedResult<PartyInvite>>();
+        addTearDown(() => read.complete(pageOf(const <PartyInvite>[])));
         remote.onFetchInbox = (_, _) => read.future;
       }),
       arrange: (tester) async {

@@ -60,7 +60,8 @@ void main() {
       }
     });
 
-    test('a 404 is an invite or household that is gone, on any answer', () {
+    test('a 404 is an invite or household that is gone, on any action but '
+        'send', () {
       for (final action in HouseholdInviteAction.values) {
         if (action == HouseholdInviteAction.send) continue;
         expect(
@@ -80,7 +81,7 @@ void main() {
     test('a 402 on the member cap says the household is full', () {
       expect(
         message(
-          HouseholdInviteAction.accept,
+          HouseholdInviteAction.approve,
           _refused(
             402,
             quota: const InviteQuota(
@@ -146,29 +147,8 @@ void main() {
       );
     });
 
-    test('accept or decline: 403 is not yours to answer', () {
+    test('withdraw, revoke or approve: 409 is already settled', () {
       for (final action in [
-        HouseholdInviteAction.accept,
-        HouseholdInviteAction.decline,
-      ]) {
-        expect(
-          message(action, _refused(403)),
-          "This invite isn't yours to answer.",
-        );
-      }
-    });
-
-    test('accept: 409 names every state that refuses it', () {
-      expect(
-        message(HouseholdInviteAction.accept, _refused(409)),
-        "This invite can't be accepted now. It may already be answered or "
-        "still awaiting approval, or you're already a member.",
-      );
-    });
-
-    test('decline, withdraw, revoke or approve: 409 is already settled', () {
-      for (final action in [
-        HouseholdInviteAction.decline,
         HouseholdInviteAction.withdraw,
         HouseholdInviteAction.revoke,
         HouseholdInviteAction.approve,
@@ -201,7 +181,10 @@ void main() {
     });
 
     test('any other refused status is unexpected', () {
-      expect(message(HouseholdInviteAction.accept, _refused(400)), unexpected);
+      expect(
+        message(HouseholdInviteAction.withdraw, _refused(400)),
+        unexpected,
+      );
       expect(message(HouseholdInviteAction.revoke, _refused(400)), unexpected);
     });
   });

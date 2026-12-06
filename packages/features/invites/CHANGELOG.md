@@ -8,3 +8,12 @@
   `InviteOutcomeFocus` places focus as an action's outcome lands, and
   `InviteBusyIndicator` (`HouseholdInviteBusyIndicator` before) marks a row
   while its action runs. No behavior changes.
+* The invite inbox moves here from `household` (#511), and lists invites to
+  events beside invites to households (#1118). `InviteInboxScreen` reads and
+  answers them through `PartyInviteRemoteDataSource`; an accept reports the
+  household joined or the event attended through `onAccepted`, and offers
+  Open household or Open event. An invite of a kind this app doesn't know
+  shows, and offers only Decline. `inviteRoleLabel` names a role with its
+  kind, and `inviteAnswerMessage` words a refused answer by its kind.
+* `inviteExpiryLine` takes an invite's status and expiry rather than a
+  `HouseholdInvite`, so a `PartyInvite` row words it too.

@@ -177,7 +177,7 @@
   },
   "inviteErrorHouseholdFull": "This household has no room for another member.",
   "@inviteErrorHouseholdFull": {
-    "description": "Shown when an invite could not be sent, accepted or approved because the household is at its member limit."
+    "description": "Shown when an invite could not be sent or approved because the household is at its member limit."
   },
   "inviteErrorDailyLimitYou": "You've reached your daily invite limit. Try again tomorrow.",
   "@inviteErrorDailyLimitYou": {
@@ -203,17 +203,9 @@
   "@inviteSendErrorGone": {
     "description": "Shown when an invite could not be sent because the server has no such household, or the person picked from search no longer has an account. The server does not say which."
   },
-  "inviteAnswerErrorNotYours": "This invite isn't yours to answer.",
-  "@inviteAnswerErrorNotYours": {
-    "description": "Shown when accepting or declining an invite was refused as not the user's to answer, as when they sent it themselves."
-  },
-  "inviteAcceptErrorConflict": "This invite can't be accepted now. It may already be answered or still awaiting approval, or you're already a member.",
-  "@inviteAcceptErrorConflict": {
-    "description": "Shown when accepting an invite was refused because of its state or the user's membership. The server does not say which."
-  },
   "inviteErrorAlreadySettled": "This invite was already settled. The list is up to date.",
   "@inviteErrorAlreadySettled": {
-    "description": "Shown when declining, withdrawing, revoking or approving an invite failed because someone else already answered or cancelled it. The list reloads alongside."
+    "description": "Shown when withdrawing, revoking or approving an invite failed because someone else already answered or cancelled it. The list reloads alongside."
   },
   "inviteErrorRoleChanged": "You can't do this any more. Your role in the household may have changed.",
   "@inviteErrorRoleChanged": {
@@ -451,67 +443,13 @@
   "@inviteSendNotAllowedUnrecognisedRole": {
     "description": "Shown on the invite form instead of the fields when the current user's role in the household is one this version of the app doesn't know. Reading the household again won't change it, so nothing is offered to press."
   },
-  "inviteInboxTitle": "Invites",
-  "@inviteInboxTitle": {
-    "description": "Title of the screen listing the invites sent to the current user, and the label of the drawer entry that opens it."
-  },
-  "inviteInboxLoading": "Loading your invites…",
-  "@inviteInboxLoading": {
-    "description": "Announced and shown while the user's invites are first being read."
-  },
-  "inviteInboxEmpty": "You have no invites.",
-  "@inviteInboxEmpty": {
-    "description": "Shown when no open invites have been sent to the user."
-  },
-  "inviteInboxFailed": "Couldn't load your invites.",
-  "@inviteInboxFailed": {
-    "description": "Title shown when the user's invites could not be read."
-  },
   "inviteInboxUnknownHousehold": "A household",
   "@inviteInboxUnknownHousehold": {
     "description": "Shown in place of a household's name on an invite whose row did not name it."
   },
-  "inviteInboxAccept": "Accept",
-  "@inviteInboxAccept": {
-    "description": "Button that accepts an invite and joins its household."
-  },
-  "inviteInboxDecline": "Decline",
-  "@inviteInboxDecline": {
-    "description": "Button that declines an invite."
-  },
-  "inviteInboxDeclineConfirmTitle": "Decline this invite?",
-  "@inviteInboxDeclineConfirmTitle": {
-    "description": "Title of the dialog asking to confirm declining an invite."
-  },
-  "inviteInboxDeclineConfirmBody": "To join later, you'd need a new invite.",
-  "@inviteInboxDeclineConfirmBody": {
-    "description": "Body of the dialog asking to confirm declining an invite."
-  },
-  "inviteInboxJoined": "You joined {household}.",
-  "@inviteInboxJoined": {
-    "description": "Shown when the user accepted an invite and joined its household.",
-    "placeholders": {
-      "household": {
-        "type": "String",
-        "example": "Sunday Crew"
-      }
-    }
-  },
-  "inviteInboxOpenHousehold": "Open household",
-  "@inviteInboxOpenHousehold": {
-    "description": "Button on the joined banner that opens the household just joined."
-  },
-  "inviteInboxDeclined": "Invite declined.",
-  "@inviteInboxDeclined": {
-    "description": "Shown when the user declined an invite."
-  },
-  "inviteInboxSentLink": "See the invites you sent",
-  "@inviteInboxSentLink": {
-    "description": "Button under the empty invite inbox that opens the list of invites the user sent."
-  },
   "sentInvitesTitle": "Sent invites",
   "@sentInvitesTitle": {
-    "description": "Title of the screen listing the invites the current user sent, across every household, and the tooltip of the invite inbox button that opens it."
+    "description": "Title of the screen listing the invites the current user sent, across every household."
   },
   "sentInvitesLoading": "Loading the invites you sent",
   "@sentInvitesLoading": {

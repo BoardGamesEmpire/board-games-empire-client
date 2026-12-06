@@ -58,7 +58,11 @@ class HouseholdInviteTile extends StatelessWidget {
     // in place of an expiry, as on the sent invites.
     final invitesL10n = InvitesLocalizations.of(context);
     final statusLine =
-        inviteExpiryLine(invitesL10n, invite) ??
+        inviteExpiryLine(
+          invitesL10n,
+          status: invite.status,
+          expiresAt: invite.expiresAt,
+        ) ??
         inviteSettledLabel(invitesL10n, invite.status);
     final offline = BgeConnectivityScope.offlineOf(context);
 

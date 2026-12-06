@@ -39,5 +39,211 @@
   "inviteStatusRevoked": "Revoked",
   "@inviteStatusRevoked": {
     "description": "An invite's status: it was cancelled, by an owner or admin of the household, or by the server when the household's invite policy no longer allowed it. A choice in the sent invites filter menu, and the status line on a revoked invite's row."
+  },
+  "inviteInboxTitle": "Invites",
+  "@inviteInboxTitle": {
+    "description": "Title of the screen listing the invites sent to the current user, and the label of the drawer entry that opens it."
+  },
+  "inviteInboxLoading": "Loading your invites…",
+  "@inviteInboxLoading": {
+    "description": "Announced and shown while the user's invites are first being read."
+  },
+  "inviteInboxEmpty": "You have no invites.",
+  "@inviteInboxEmpty": {
+    "description": "Shown when no open invites have been sent to the user."
+  },
+  "inviteInboxFailed": "Couldn't load your invites.",
+  "@inviteInboxFailed": {
+    "description": "Title shown when the user's invites could not be read."
+  },
+  "invitesFailedBody": "Check your connection and try again.",
+  "@invitesFailedBody": {
+    "description": "Body under the title shown when a list of invites could not be read."
+  },
+  "invitesRetry": "Try again",
+  "@invitesRetry": {
+    "description": "Button that reads a list of invites again after a failure."
+  },
+  "invitesMore": "Load more",
+  "@invitesMore": {
+    "description": "Button under the list that reads the next page of invites."
+  },
+  "inviteInboxUnknownHousehold": "A household",
+  "@inviteInboxUnknownHousehold": {
+    "description": "Shown in place of a household's name on an invite whose row did not name it."
+  },
+  "inviteInboxEventRowTitle": "An event",
+  "@inviteInboxEventRowTitle": {
+    "description": "Shown in place of an event's title on an invite whose row did not name it."
+  },
+  "inviteInboxUnknownRowTitle": "An invite this app can't open",
+  "@inviteInboxUnknownRowTitle": {
+    "description": "Title of an invite of a kind this version of the app doesn't know, such as one added to the server since. It can only be declined."
+  },
+  "inviteFrom": "Invited by {name}",
+  "@inviteFrom": {
+    "description": "Who sent an invite.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ana"
+      }
+    }
+  },
+  "inviteInboxAccept": "Accept",
+  "@inviteInboxAccept": {
+    "description": "Button that accepts an invite: it joins its household, or attends its event."
+  },
+  "inviteInboxDecline": "Decline",
+  "@inviteInboxDecline": {
+    "description": "Button that declines an invite."
+  },
+  "inviteInboxDeclineConfirmTitle": "Decline this invite?",
+  "@inviteInboxDeclineConfirmTitle": {
+    "description": "Title of the dialog asking to confirm declining an invite."
+  },
+  "inviteInboxDeclineConfirmBody": "To join later, you'd need a new invite.",
+  "@inviteInboxDeclineConfirmBody": {
+    "description": "Body of the dialog asking to confirm declining an invite."
+  },
+  "inviteCancel": "Cancel",
+  "@inviteCancel": {
+    "description": "Button that closes a confirmation dialog without doing anything."
+  },
+  "inviteInboxJoined": "You joined {household}.",
+  "@inviteInboxJoined": {
+    "description": "Shown when the user accepted an invite and joined its household.",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "inviteInboxAttending": "You're attending {event}.",
+  "@inviteInboxAttending": {
+    "description": "Shown when the user accepted an invite to an event, and now attends it.",
+    "placeholders": {
+      "event": {
+        "type": "String",
+        "example": "Game night"
+      }
+    }
+  },
+  "inviteInboxOpenHousehold": "Open household",
+  "@inviteInboxOpenHousehold": {
+    "description": "Button on the joined banner that opens the household just joined."
+  },
+  "inviteInboxOpenEvent": "Open event",
+  "@inviteInboxOpenEvent": {
+    "description": "Button on the attending banner that opens the event whose invite the user just accepted."
+  },
+  "inviteInboxDeclined": "Invite declined.",
+  "@inviteInboxDeclined": {
+    "description": "Shown when the user declined an invite."
+  },
+  "invitesDismiss": "Dismiss",
+  "@invitesDismiss": {
+    "description": "Button that closes the banner reporting how an invite action went."
+  },
+  "inviteInboxSentLink": "See the invites you sent",
+  "@inviteInboxSentLink": {
+    "description": "Button under the empty invite inbox that opens the list of invites the user sent."
+  },
+  "sentInvitesTitle": "Sent invites",
+  "@sentInvitesTitle": {
+    "description": "Title of the screen listing the invites the current user sent, and the tooltip of the invite inbox button that opens it."
+  },
+  "inviteRoleHouseholdOwner": "Household owner",
+  "@inviteRoleHouseholdOwner": {
+    "description": "The role an invite to a household offers, on the invite's row: they own the household. Names the household, because the list may hold invites to events too."
+  },
+  "inviteRoleHouseholdAdmin": "Household admin",
+  "@inviteRoleHouseholdAdmin": {
+    "description": "The role an invite to a household offers, on the invite's row: they administer the household but do not own it. Names the household, because the list may hold invites to events too."
+  },
+  "inviteRoleHouseholdMember": "Household member",
+  "@inviteRoleHouseholdMember": {
+    "description": "The role an invite to a household offers, on the invite's row: an ordinary member of the household. Names the household, because the list may hold invites to events too."
+  },
+  "inviteRoleHouseholdGuest": "Household guest",
+  "@inviteRoleHouseholdGuest": {
+    "description": "The role an invite to a household offers, on the invite's row: a guest, the household's most limited role. Names the household, because the list may hold invites to events too."
+  },
+  "inviteRoleEventHost": "Event host",
+  "@inviteRoleEventHost": {
+    "description": "The role an invite to an event offers, on the invite's row: the person hosting the event. Names the event, because the list may hold invites to households too."
+  },
+  "inviteRoleEventCoHost": "Event co-host",
+  "@inviteRoleEventCoHost": {
+    "description": "The role an invite to an event offers, on the invite's row: someone hosting the event alongside its host. Names the event, because the list may hold invites to households too."
+  },
+  "inviteRoleEventOrganizer": "Event organizer",
+  "@inviteRoleEventOrganizer": {
+    "description": "The role an invite to an event offers, on the invite's row: someone helping to organize the event. Names the event, because the list may hold invites to households too."
+  },
+  "inviteRoleEventModerator": "Event moderator",
+  "@inviteRoleEventModerator": {
+    "description": "The role an invite to an event offers, on the invite's row: someone keeping order at the event. Names the event, because the list may hold invites to households too."
+  },
+  "inviteRoleEventParticipant": "Event participant",
+  "@inviteRoleEventParticipant": {
+    "description": "The role an invite to an event offers, on the invite's row: someone taking part in the event. Names the event, because the list may hold invites to households too."
+  },
+  "inviteRoleEventGuest": "Event guest",
+  "@inviteRoleEventGuest": {
+    "description": "The role an invite to an event offers, on the invite's row: someone invited to the event as a guest. Names the event, because the list may hold invites to households too."
+  },
+  "inviteRoleEventSpectator": "Event spectator",
+  "@inviteRoleEventSpectator": {
+    "description": "The role an invite to an event offers, on the invite's row: someone coming to watch rather than play. Names the event, because the list may hold invites to households too."
+  },
+  "inviteRoleUnknown": "A role this app doesn't recognise",
+  "@inviteRoleUnknown": {
+    "description": "Shown in place of the role an invite offers when the server named a role this client has no translation for. This is real data about the server, NOT a parsing failure."
+  },
+  "inviteErrorOffline": "Couldn't reach the server. Try again.",
+  "@inviteErrorOffline": {
+    "description": "Shown when an invite action got no usable answer from the server: the device is offline, the session expired, or the server is down or busy."
+  },
+  "inviteErrorUnexpected": "Something went wrong on the server. Try again later.",
+  "@inviteErrorUnexpected": {
+    "description": "Shown when the server answered an invite action in a way the app does not understand."
+  },
+  "inviteErrorExpired": "This invite has expired.",
+  "@inviteErrorExpired": {
+    "description": "Shown when an invite action failed because the invite expired."
+  },
+  "inviteErrorGone": "This invite no longer exists.",
+  "@inviteErrorGone": {
+    "description": "Shown when answering an invite of a kind this app doesn't know failed because the server has no such invite, or no longer has what it was to."
+  },
+  "inviteErrorGoneHousehold": "This invite or its household no longer exists.",
+  "@inviteErrorGoneHousehold": {
+    "description": "Shown when answering an invite to a household failed because the server has no such invite or household. The server does not say which."
+  },
+  "inviteErrorGoneEvent": "This invite or its event no longer exists.",
+  "@inviteErrorGoneEvent": {
+    "description": "Shown when answering an invite to an event failed because the server has no such invite, or the event was deleted. The server does not say which."
+  },
+  "inviteErrorHouseholdFull": "This household has no room for another member.",
+  "@inviteErrorHouseholdFull": {
+    "description": "Shown when an invite to a household could not be accepted because the household is at its member limit."
+  },
+  "inviteAnswerErrorNotYours": "This invite isn't yours to answer.",
+  "@inviteAnswerErrorNotYours": {
+    "description": "Shown when accepting or declining an invite was refused as not the user's to answer, as when they sent it themselves."
+  },
+  "inviteAcceptErrorConflictHousehold": "This invite can't be accepted now. It may already be answered or still awaiting approval, or you're already a member.",
+  "@inviteAcceptErrorConflictHousehold": {
+    "description": "Shown when accepting an invite to a household was refused because of its state or the user's membership. The server does not say which."
+  },
+  "inviteAcceptErrorConflictEvent": "This invite can't be accepted now. It may already be answered, or you're already attending this event.",
+  "@inviteAcceptErrorConflictEvent": {
+    "description": "Shown when accepting an invite to an event was refused because of its state, or because the user already attends the event. The server does not say which."
+  },
+  "inviteErrorAlreadySettled": "This invite was already settled. The list is up to date.",
+  "@inviteErrorAlreadySettled": {
+    "description": "Shown when declining an invite failed because it was already answered, withdrawn or revoked. The list reloads alongside."
   }
 }

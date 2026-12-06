@@ -2,21 +2,16 @@ import 'dart:async';
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household/household.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
-import '../support/fake_household_invite_remote.dart';
+import '../support/fake_party_invite_remote.dart';
 
-HouseholdInvite _received(
+PartyInvite _received(
   String id, {
   HouseholdInviteStatus status = HouseholdInviteStatus.pending,
-}) => invite(
-  id,
-  status: status,
-  householdId: 'hh_9',
-  householdName: 'Sunday Crew',
-);
+}) => householdInvite(id, status: status);
 
 Future<void> _settle() async {
   for (var i = 0; i < 5; i++) {
@@ -25,35 +20,34 @@ Future<void> _settle() async {
 }
 
 void main() {
-  late FakeHouseholdInviteRemote remote;
-  late List<String> joined;
+  late FakePartyInviteRemote remote;
+  late List<InviteAcceptance> accepted;
 
   setUp(() {
-    remote = FakeHouseholdInviteRemote();
-    joined = [];
+    remote = FakePartyInviteRemote();
+    accepted = [];
   });
 
   InviteInboxBloc build({int pageSize = 25}) => InviteInboxBloc(
     remote: remote,
-    onJoined: (householdId) async => joined.add(householdId),
+    onAccepted: (acceptance) async => accepted.add(acceptance),
     pageSize: pageSize,
   );
 
   InviteInboxReady ready(InviteInboxBloc bloc) =>
       bloc.state as InviteInboxReady;
 
-  void listing(List<HouseholdInvite> rows) =>
-      remote.onFetchInbox = (_, _) async => pageOf(rows);
+  void listing(List<PartyInvite> rows) => remote.listing(rows);
 
   blocTest<InviteInboxBloc, InviteInboxState>(
-    'loads the invites sent to you, each naming its household',
-    setUp: () => listing([_received('i_1')]),
+    'loads the invites sent to you, each naming what it is to',
+    setUp: () => listing([_received('i_1'), eventInvite('i_2')]),
     build: build,
     act: (bloc) => bloc.add(const InviteInboxLoadRequested()),
     expect: () => [
       const InviteInboxLoading(),
       InviteInboxReady(
-        invites: [_received('i_1')],
+        invites: [_received('i_1'), eventInvite('i_2')],
         hasMore: false,
         loadingMore: false,
       ),
@@ -82,47 +76,63 @@ void main() {
   );
 
   group('accept', () {
-    test('joins, removes the row, and refreshes the households', () async {
+    test('joins, removes the row, and reports the household joined', () async {
       listing([_received('i_1'), _received('i_2')]);
-      remote.onAccept = (id) async => (
-        invite: _received(id, status: HouseholdInviteStatus.accepted),
-        householdId: 'hh_9',
-      );
+      remote.onAccept = (id) async => acceptanceOf(_received(id));
       final bloc = build()..add(const InviteInboxLoadRequested());
       addTearDown(bloc.close);
       await _settle();
 
-      bloc.add(
-        const InviteInboxAnswerRequested(HouseholdInviteAction.accept, 'i_1'),
-      );
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.accept, 'i_1'));
       await _settle();
 
       expect(remote.calls.last, 'accept(i_1)');
       expect(ready(bloc).invites, [_received('i_2')]);
-      expect(joined, ['hh_9']);
+      final joined = acceptanceOf(_received('i_1'));
+      expect(accepted, [joined]);
       expect(
         ready(bloc).outcome,
-        const InviteInboxOutcome(
-          action: HouseholdInviteAction.accept,
-          result: HouseholdInviteActionResult.done,
-          householdName: 'Sunday Crew',
-          householdId: 'hh_9',
+        InviteInboxOutcome(
+          action: InviteAnswer.accept,
+          result: InviteAnswerResult.done,
+          context: _received('i_1').context,
+          accepted: joined,
         ),
       );
     });
 
+    test('accepting an event invite removes the row and reports '
+        'JoinedEvent', () async {
+      listing([eventInvite('i_1'), _received('i_2')]);
+      remote.onAccept = (id) async => acceptanceOf(eventInvite(id));
+      final bloc = build()..add(const InviteInboxLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.accept, 'i_1'));
+      await _settle();
+
+      expect(ready(bloc).invites, [_received('i_2')]);
+      final outcome = ready(bloc).outcome!;
+      expect(outcome.result, InviteAnswerResult.done);
+      expect(outcome.context, eventInvite('i_1').context);
+      expect(
+        outcome.accepted,
+        isA<JoinedEvent>().having((j) => j.eventId, 'eventId', 'e1'),
+      );
+      expect(accepted, hasLength(1));
+      expect(accepted.single, outcome.accepted);
+    });
+
     test('a double tap accepts once', () async {
-      final answer = Completer<AcceptedHouseholdInvite>();
+      final answer = Completer<InviteAcceptance>();
       listing([_received('i_1')]);
       remote.onAccept = (_) => answer.future;
       final bloc = build()..add(const InviteInboxLoadRequested());
       addTearDown(bloc.close);
       await _settle();
 
-      const accept = InviteInboxAnswerRequested(
-        HouseholdInviteAction.accept,
-        'i_1',
-      );
+      const accept = InviteInboxAnswerRequested(InviteAnswer.accept, 'i_1');
       bloc
         ..add(accept)
         ..add(accept);
@@ -130,12 +140,9 @@ void main() {
 
       expect(ready(bloc).busy, {'i_1'});
       expect(remote.calls.where((c) => c.startsWith('accept')), hasLength(1));
-      answer.complete((
-        invite: _received('i_1', status: HouseholdInviteStatus.accepted),
-        householdId: 'hh_9',
-      ));
+      answer.complete(acceptanceOf(_received('i_1')));
       await _settle();
-      expect(joined, ['hh_9']);
+      expect(accepted, [acceptanceOf(_received('i_1'))]);
     });
 
     test('a 409 says why and reads the inbox again', () async {
@@ -145,21 +152,16 @@ void main() {
       addTearDown(bloc.close);
       await _settle();
 
-      bloc.add(
-        const InviteInboxAnswerRequested(HouseholdInviteAction.accept, 'i_1'),
-      );
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.accept, 'i_1'));
       await _settle();
 
-      expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.refused);
-      expect(
-        ready(bloc).outcome?.error,
-        isA<HouseholdInviteRefusedException>(),
-      );
+      expect(ready(bloc).outcome?.result, InviteAnswerResult.refused);
+      expect(ready(bloc).outcome?.error, isA<InviteRefusedException>());
       expect(
         remote.calls.where((c) => c.startsWith('fetchInbox')),
         hasLength(2),
       );
-      expect(joined, isEmpty);
+      expect(accepted, isEmpty);
     });
 
     test('a 410 is refused and reads the inbox again', () async {
@@ -169,15 +171,63 @@ void main() {
       addTearDown(bloc.close);
       await _settle();
 
-      bloc.add(
-        const InviteInboxAnswerRequested(HouseholdInviteAction.accept, 'i_1'),
-      );
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.accept, 'i_1'));
       await _settle();
 
-      expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.refused);
+      expect(ready(bloc).outcome?.result, InviteAnswerResult.refused);
       expect(
         remote.calls.where((c) => c.startsWith('fetchInbox')),
         hasLength(2),
+      );
+    });
+
+    test('a 404 on accepting an event invite removes nothing, reports '
+        'refused, and reads the inbox again', () async {
+      // The event was deleted after the inbox was read. The server no
+      // longer lists the invite, so the read again is what takes the row.
+      final reread = Completer<PaginatedResult<PartyInvite>>();
+      var reads = 0;
+      remote
+        ..onFetchInbox = ((_, limit) => ++reads == 1
+            ? Future.value(
+                pageOf([eventInvite('i_1'), _received('i_2')], limit: limit),
+              )
+            : reread.future)
+        ..onAccept = (_) async => throw refused(404);
+      final bloc = build()..add(const InviteInboxLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.accept, 'i_1'));
+      await _settle();
+
+      expect(ready(bloc).invites, [eventInvite('i_1'), _received('i_2')]);
+      final outcome = ready(bloc).outcome!;
+      expect(outcome.result, InviteAnswerResult.refused);
+      expect(outcome.context, eventInvite('i_1').context);
+      expect(outcome.accepted, isNull);
+      expect(
+        outcome.error,
+        isA<InviteRefusedException>().having(
+          (e) => e.statusCode,
+          'statusCode',
+          404,
+        ),
+      );
+      expect(remote.calls.where((c) => c.startsWith('fetchInbox')), [
+        'fetchInbox(1, 25)',
+        'fetchInbox(1, 25)',
+      ]);
+      expect(accepted, isEmpty);
+
+      reread.complete(pageOf([_received('i_2')]));
+      await _settle();
+
+      expect(ready(bloc).invites, [_received('i_2')]);
+      expect(
+        ready(bloc).outcome?.result,
+        InviteAnswerResult.refused,
+        reason: 'the banner outlives the read that takes the row',
       );
     });
 
@@ -188,17 +238,15 @@ void main() {
       addTearDown(bloc.close);
       await _settle();
 
-      bloc.add(
-        const InviteInboxAnswerRequested(HouseholdInviteAction.accept, 'i_1'),
-      );
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.accept, 'i_1'));
       await _settle();
 
       expect(ready(bloc).invites, [_received('i_1')]);
-      expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.failed);
+      expect(ready(bloc).outcome?.result, InviteAnswerResult.failed);
     });
   });
 
-  test('decline removes the row', () async {
+  test('decline removes the row, telling the remote what it was to', () async {
     listing([_received('i_1')]);
     remote.onDecline = (id) async =>
         _received(id, status: HouseholdInviteStatus.declined);
@@ -206,16 +254,54 @@ void main() {
     addTearDown(bloc.close);
     await _settle();
 
-    bloc.add(
-      const InviteInboxAnswerRequested(HouseholdInviteAction.decline, 'i_1'),
-    );
+    bloc.add(const InviteInboxAnswerRequested(InviteAnswer.decline, 'i_1'));
     await _settle();
 
     expect(remote.calls.last, 'decline(i_1)');
+    expect(remote.contexts, [_received('i_1').context]);
     expect(ready(bloc).invites, isEmpty);
-    expect(ready(bloc).outcome?.result, HouseholdInviteActionResult.done);
-    expect(ready(bloc).outcome?.householdId, isNull);
-    expect(joined, isEmpty);
+    expect(ready(bloc).outcome?.result, InviteAnswerResult.done);
+    expect(ready(bloc).outcome?.accepted, isNull);
+    expect(accepted, isEmpty);
+  });
+
+  group('an unknown-type invite', () {
+    test('can be declined but not accepted', () async {
+      listing([unknownInvite('i_x'), _received('i_1')]);
+      remote.onDecline = (id) async => unknownInvite(id);
+      final bloc = build()..add(const InviteInboxLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+
+      final states = <InviteInboxState>[];
+      final sub = bloc.stream.listen(states.add);
+      addTearDown(sub.cancel);
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.accept, 'i_x'));
+      await _settle();
+
+      expect(states, isEmpty, reason: 'an accept on it emits nothing');
+      expect(remote.calls.where((c) => c.startsWith('accept')), isEmpty);
+
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.decline, 'i_x'));
+      await _settle();
+
+      expect(remote.calls.last, 'decline(i_x)');
+      expect(remote.contexts, [const UnknownInviteContext(type: 'Campaign')]);
+      expect(ready(bloc).invites, [_received('i_1')]);
+      expect(ready(bloc).outcome?.result, InviteAnswerResult.done);
+    });
+
+    test('offers Decline only, and the others both answers', () {
+      expect(inviteAnswersFor(unknownInvite('i_x').context), {
+        InviteAnswer.decline,
+      });
+      for (final invite in [_received('i_1'), eventInvite('i_2')]) {
+        expect(inviteAnswersFor(invite.context), {
+          InviteAnswer.accept,
+          InviteAnswer.decline,
+        });
+      }
+    });
   });
 
   test('more appends the next page', () async {
@@ -225,7 +311,7 @@ void main() {
             limit: limit,
             hasMore: true,
           )
-        : pageOf([_received('i_3')], page: page, limit: limit);
+        : pageOf([eventInvite('i_3')], page: page, limit: limit);
     final bloc = build(pageSize: 2)..add(const InviteInboxLoadRequested());
     addTearDown(bloc.close);
     await _settle();
@@ -244,8 +330,7 @@ void main() {
       limit: 2,
       hasMore: true,
     );
-    var reload = Completer<PaginatedResult<HouseholdInvite>>()
-      ..complete(firstPage);
+    var reload = Completer<PaginatedResult<PartyInvite>>()..complete(firstPage);
     remote.onFetchInbox = (page, limit) => page == 1
         ? reload.future
         : Future.value(pageOf([_received('i_3')], page: page, limit: limit));
@@ -268,7 +353,7 @@ void main() {
 
   test('a page that answers after an answer settled one of its rows does not '
       'bring the row back', () async {
-    final more = Completer<PaginatedResult<HouseholdInvite>>();
+    final more = Completer<PaginatedResult<PartyInvite>>();
     var reads = 0;
     remote
       ..onFetchInbox = ((page, limit) => switch (++reads) {
@@ -288,17 +373,13 @@ void main() {
     final bloc = build(pageSize: 2)..add(const InviteInboxLoadRequested());
     addTearDown(bloc.close);
     await _settle();
-    bloc.add(
-      const InviteInboxAnswerRequested(HouseholdInviteAction.decline, 'i_a'),
-    );
+    bloc.add(const InviteInboxAnswerRequested(InviteAnswer.decline, 'i_a'));
     await _settle();
     bloc.add(const InviteInboxMoreRequested());
     await _settle();
     expect(remote.calls.last, 'fetchInbox(1, 2)');
 
-    bloc.add(
-      const InviteInboxAnswerRequested(HouseholdInviteAction.decline, 'i_b'),
-    );
+    bloc.add(const InviteInboxAnswerRequested(InviteAnswer.decline, 'i_b'));
     await _settle();
     // Read before i_b was declined, so it still lists i_b as pending.
     more.complete(pageOf([_received('i_b'), _received('i_c')], limit: 2));
@@ -313,8 +394,8 @@ void main() {
         '${declineFirst ? 'first' : 'last'})', () async {
       // The server holds a, b, c, d. Declining a before the server reads
       // page 2 moves c onto page 1, so page 2 is d alone.
-      final more = Completer<PaginatedResult<HouseholdInvite>>();
-      final decline = Completer<HouseholdInvite>();
+      final more = Completer<PaginatedResult<PartyInvite>>();
+      final decline = Completer<PartyInvite>();
       var reads = 0;
       remote
         ..onFetchInbox = ((page, limit) => switch (++reads) {
@@ -340,9 +421,7 @@ void main() {
       await _settle();
       bloc.add(const InviteInboxMoreRequested());
       await _settle();
-      bloc.add(
-        const InviteInboxAnswerRequested(HouseholdInviteAction.decline, 'i_a'),
-      );
+      bloc.add(const InviteInboxAnswerRequested(InviteAnswer.decline, 'i_a'));
       await _settle();
 
       final declined = _received('i_a', status: HouseholdInviteStatus.declined);

@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
 
-import 'package:household/src/invites/invite_refusal_message.dart';
+import 'package:invites/src/invite_answer.dart';
 
-/// Input to the invite inbox (#455).
+/// Input to the invite inbox (#455, #511).
 sealed class InviteInboxEvent extends Equatable {
   const InviteInboxEvent();
 
@@ -20,12 +20,12 @@ final class InviteInboxMoreRequested extends InviteInboxEvent {
   const InviteInboxMoreRequested();
 }
 
-/// Answer the invite [inviteId]: [HouseholdInviteAction.accept] or
-/// [HouseholdInviteAction.decline]. Any other action is ignored.
+/// Answer the invite [inviteId] with [action]. An answer its invite doesn't
+/// take (see `inviteAnswersFor`) is ignored.
 final class InviteInboxAnswerRequested extends InviteInboxEvent {
   const InviteInboxAnswerRequested(this.action, this.inviteId);
 
-  final HouseholdInviteAction action;
+  final InviteAnswer action;
   final String inviteId;
 
   @override

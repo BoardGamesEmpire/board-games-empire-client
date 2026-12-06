@@ -118,8 +118,6 @@ void main() {
           'inviteSendErrorRefused',
           'inviteSendErrorConflict',
           'inviteSendErrorGone',
-          'inviteAnswerErrorNotYours',
-          'inviteAcceptErrorConflict',
           'inviteErrorAlreadySettled',
           'inviteErrorRoleChanged',
         ]),
@@ -202,29 +200,9 @@ void main() {
       );
     });
 
-    test('the template defines the invite inbox surface (#455)', () {
-      expect(
-        report.templateKeys,
-        containsAll(<String>[
-          'inviteInboxTitle',
-          'inviteInboxLoading',
-          'inviteInboxEmpty',
-          'inviteInboxFailed',
-          'inviteInboxUnknownHousehold',
-          'inviteInboxAccept',
-          'inviteInboxDecline',
-          'inviteInboxDeclineConfirmTitle',
-          'inviteInboxDeclineConfirmBody',
-          'inviteInboxJoined',
-          'inviteInboxOpenHousehold',
-          'inviteInboxDeclined',
-        ]),
-      );
-    });
-
     test('the template defines the sent invites surface (#487)', () {
-      // With the two #487 strings drawn elsewhere: the expired line every
-      // invite row shows, and the empty inbox's link to this screen.
+      // With what a sent row shows for a household it doesn't name, which
+      // began as the inbox's: the inbox moved to `package:invites` (#511).
       expect(
         report.templateKeys,
         containsAll(<String>[
@@ -243,7 +221,7 @@ void main() {
           'inviteStatusRevoked',
           'sentInviteFor',
           'sentInviteForAccount',
-          'inviteInboxSentLink',
+          'inviteInboxUnknownHousehold',
         ]),
       );
     });

@@ -241,7 +241,11 @@ class _SentRow extends StatelessWidget {
     final message = invite.message;
     final invitesL10n = InvitesLocalizations.of(context);
     final statusLine =
-        inviteExpiryLine(invitesL10n, invite) ??
+        inviteExpiryLine(
+          invitesL10n,
+          status: invite.status,
+          expiresAt: invite.expiresAt,
+        ) ??
         inviteSettledLabel(invitesL10n, invite.status);
     // As on the household list, withdrawing your own invite does not ask.
     final mayWithdraw = sentInviteRowActions(invite)

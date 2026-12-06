@@ -1,9 +1,9 @@
 import 'package:equatable/equatable.dart';
-import 'package:household/src/bloc/household_invite_list_state.dart';
-import 'package:household/src/invites/invite_refusal_message.dart';
+import 'package:invites/src/invite_answer.dart';
 import 'package:models/domain.dart';
+import 'package:network_interface/network_interface.dart';
 
-/// What the invite inbox is showing (#455).
+/// What the invite inbox is showing (#455, #511).
 sealed class InviteInboxState extends Equatable {
   const InviteInboxState();
 
@@ -21,7 +21,8 @@ final class InviteInboxFailed extends InviteInboxState {
   const InviteInboxFailed();
 }
 
-/// The open invites sent to the user, newest first. May be empty.
+/// The open invites sent to the user, of every kind, newest first. May be
+/// empty.
 final class InviteInboxReady extends InviteInboxState {
   const InviteInboxReady({
     required this.invites,
@@ -31,7 +32,7 @@ final class InviteInboxReady extends InviteInboxState {
     this.outcome,
   });
 
-  final List<HouseholdInvite> invites;
+  final List<PartyInvite> invites;
   final bool hasMore;
   final bool loadingMore;
 
@@ -50,30 +51,24 @@ final class InviteInboxOutcome extends Equatable {
   const InviteInboxOutcome({
     required this.action,
     required this.result,
-    required this.householdName,
-    this.householdId,
+    required this.context,
+    this.accepted,
     this.error,
   });
 
-  /// [HouseholdInviteAction.accept] or [HouseholdInviteAction.decline].
-  final HouseholdInviteAction action;
-  final HouseholdInviteActionResult result;
+  final InviteAnswer action;
+  final InviteAnswerResult result;
 
-  /// The household the invite was to, as its row named it.
-  final String householdName;
+  /// What the invite was to, as its row named it.
+  final InviteContext context;
 
-  /// The household joined. Set only after an accept that was done.
-  final String? householdId;
+  /// The household joined or the event now attended. Set only after an
+  /// accept that was done.
+  final InviteAcceptance? accepted;
 
-  /// What the answer failed with, for `inviteRefusalMessage`.
+  /// What the answer failed with, for `inviteAnswerMessage`.
   final Object? error;
 
   @override
-  List<Object?> get props => [
-    action,
-    result,
-    householdName,
-    householdId,
-    error,
-  ];
+  List<Object?> get props => [action, result, context, accepted, error];
 }
