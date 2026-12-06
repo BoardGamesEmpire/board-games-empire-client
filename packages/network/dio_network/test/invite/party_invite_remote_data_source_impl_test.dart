@@ -442,11 +442,29 @@ void main() {
           throwsA(
             isA<InviteRefusedException>()
                 .having((e) => e.statusCode, 'statusCode', status)
-                .having((e) => e.code, 'code', isNull),
+                .having((e) => e.code, 'code', isNull)
+                .having((e) => e.state, 'state', isNull),
           ),
         );
       });
     }
+
+    test('a 409 carrying code INVITE_NOT_OUTSTANDING keeps its state', () {
+      final remote = answering(
+        _envelope(409, {'code': 'INVITE_NOT_OUTSTANDING', 'state': 'Expired'}),
+        status: 409,
+      );
+
+      expect(
+        remote.accept('i_1'),
+        throwsA(
+          isA<InviteRefusedException>()
+              .having((e) => e.statusCode, 'statusCode', 409)
+              .having((e) => e.code, 'code', 'INVITE_NOT_OUTSTANDING')
+              .having((e) => e.state, 'state', 'Expired'),
+        ),
+      );
+    });
 
     test('an enveloped 404 from a route naming an invite is a refusal', () {
       final remote = answering(_envelope(404), status: 404);

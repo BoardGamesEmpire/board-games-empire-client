@@ -190,12 +190,17 @@ final class InviteRefusedException extends InviteRemoteException {
     super.message, {
     required int super.statusCode,
     this.code,
+    this.state,
     this.quota,
     super.cause,
   });
 
   /// The body's `code`, such as `MEMBER_INVITES_OFF`, when it carries one.
   final String? code;
+
+  /// The body's `state`, when it carries one: the invite's status, such as
+  /// `Expired`, beside a 409's `INVITE_NOT_OUTSTANDING`.
+  final String? state;
 
   /// Which limit a 402 hit, when its body says.
   final InviteQuota? quota;

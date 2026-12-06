@@ -151,7 +151,7 @@ void main() {
       }
     });
 
-    test('accept: 409 names every state that refuses it, by its kind', () {
+    test('accept: an uncoded 409 names what refuses it, by its kind', () {
       expect(
         message(InviteAnswer.accept, refused(409)),
         "This invite can't be accepted now. It may already be answered or "
@@ -162,6 +162,34 @@ void main() {
         "This invite can't be accepted now. It may already be answered, or "
         "you're already attending this event.",
       );
+    });
+
+    test('a 409 coded INVITE_NOT_OUTSTANDING says the invite is no longer '
+        'open, on either answer, whatever its kind', () {
+      for (final action in InviteAnswer.values) {
+        for (final context in contexts) {
+          expect(
+            message(
+              action,
+              refused(409, code: 'INVITE_NOT_OUTSTANDING', state: 'Expired'),
+              context: context,
+            ),
+            'This invite has expired.',
+            reason: '${action.name} $context',
+          );
+          for (final state in ['Revoked', 'Accepted', 'Withdrawn', null]) {
+            expect(
+              message(
+                action,
+                refused(409, code: 'INVITE_NOT_OUTSTANDING', state: state),
+                context: context,
+              ),
+              'This invite was already settled. The list is up to date.',
+              reason: '${action.name} $context $state',
+            );
+          }
+        }
+      }
     });
 
     test('decline: 409 is already settled', () {

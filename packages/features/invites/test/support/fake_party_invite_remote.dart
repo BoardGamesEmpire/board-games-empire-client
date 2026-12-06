@@ -99,11 +99,13 @@ PaginatedResult<T> pageOf<T>(
 InviteRefusedException refused(
   int status, {
   String? code,
+  String? state,
   InviteQuota? quota,
 }) => InviteRefusedException(
   'refused',
   statusCode: status,
   code: code,
+  state: state,
   quota: quota,
 );
 
