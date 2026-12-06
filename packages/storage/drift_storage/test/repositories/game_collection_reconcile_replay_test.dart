@@ -1246,12 +1246,35 @@ void main() {
             expect(await repo.removalMark(), mark);
           });
 
-          test('the mark moves when another tab discards the add, and the row '
-              'with it', () async {
+          test('nor when another tab discards the add: the row goes back to '
+              'the entry the read found, which it recorded', () async {
             final add = await keptForEntryAdd();
             await f.hydrate(ownedAgain());
             final mark = await repo.removalMark();
             await f.park(add);
+
+            expect(await f.otherTab().discardQueuedOp(add.id), isTrue);
+
+            final row = await f.row();
+            expect(row.deletedAt, isNull);
+            expect(row.isDirty, isFalse);
+            expect(row.isLocalOnly, isFalse);
+            expect(await f.owned(), {'s7'});
+            expect(await repo.removalMark(), mark);
+          });
+
+          test('the mark moves when another tab discards the add of a row '
+              'that recorded no copy, and the row with it', () async {
+            final add = await keptForEntryAdd();
+            await f.hydrate(ownedAgain());
+            final mark = await repo.removalMark();
+            await f.park(add);
+            // As on a row that was dirty before rows recorded one (#548).
+            await db
+                .update(db.gameCollectionsTable)
+                .write(
+                  const GameCollectionsTableCompanion(serverCopy: Value(null)),
+                );
 
             expect(await f.otherTab().discardQueuedOp(add.id), isTrue);
 

@@ -736,12 +736,12 @@ void main() {
       ]);
     });
 
-    // A discard leaves the row holding the discarded op's values for a merge
-    // to rebuild, and moves the removal mark. The server's copy did not
-    // change, so a delta would never read it.
-    test('after a stuck op is discarded, the next is a full drain that '
-        'rebuilds its row, and the one after a delta', () async {
-      // Older than the mark, so only a full drain reads it again.
+    // A discard writes the row back from the copy of the server's it
+    // recorded (#548), so no read has to bring it, and the removal mark
+    // stays where it was.
+    test('after a stuck op is discarded, its row is back as the server has '
+        'it, and the next is still a delta', () async {
+      // Older than the mark, so only a full drain would read it again.
       final rows = [
         _row(1, updatedAt: t.subtract(const Duration(hours: 1))),
         _row(2, updatedAt: t),
@@ -752,27 +752,23 @@ void main() {
       await collection.updateCollectionEntry(id: 'gc-1', rating: 4);
       final update = (await queue.getOutstandingEntries()).single;
       await queue.park(update.id, error: 'rejected: 400');
+
       expect(await collection.discardQueuedOp(update.id), isTrue);
 
-      final second = await nextPass(hydrator, remote);
-
-      expect(second.requests.single.updatedSince, isNull);
       final items = await collection.watchCollectionListItems().first;
-      expect(
-        items.firstWhere((i) => i.entry.id == 'gc-1').entry.rating,
-        isNull,
-      );
-
-      final third = await nextPass(hydrator, remote);
-
-      expect(third.requests.single.updatedSince, markAtT);
+      final entry = items.firstWhere((i) => i.entry.id == 'gc-1').entry;
+      expect(entry.rating, isNull);
+      expect(entry.isDirty, isFalse);
+      final second = await nextPass(hydrator, remote);
+      expect(second.requests.single.updatedSince, markAtT);
     });
 
     // Another tab over the same database can discard the op, and close
-    // before its own hydrate rebuilds the row.
-    test('after another tab discards a stuck op, the next is a full drain '
-        'that rebuilds its row, and the one after a delta', () async {
-      // Older than the mark, so only a full drain reads it again.
+    // before any hydrate of its own. The row it wrote back is the one this
+    // tab reads.
+    test('after another tab discards a stuck op, its row is back as the '
+        'server has it, and the next is still a delta', () async {
+      // Older than the mark, so only a full drain would read it again.
       final rows = [
         _row(1, updatedAt: t.subtract(const Duration(hours: 1))),
         _row(2, updatedAt: t),
@@ -784,22 +780,68 @@ void main() {
       await otherTab.updateCollectionEntry(id: 'gc-1', rating: 4);
       final update = (await queue.getOutstandingEntries()).single;
       await queue.park(update.id, error: 'rejected: 400');
+
       expect(await otherTab.discardQueuedOp(update.id), isTrue);
       await otherTab.onDispose();
 
-      final second = await nextPass(hydrator, remote);
-
-      expect(second.requests.single.updatedSince, isNull);
       final items = await collection.watchCollectionListItems().first;
-      expect(
-        items.firstWhere((i) => i.entry.id == 'gc-1').entry.rating,
-        isNull,
-      );
-
-      final third = await nextPass(hydrator, remote);
-
-      expect(third.requests.single.updatedSince, markAtT);
+      final entry = items.firstWhere((i) => i.entry.id == 'gc-1').entry;
+      expect(entry.rating, isNull);
+      expect(entry.isDirty, isFalse);
+      final second = await nextPass(hydrator, remote);
+      expect(second.requests.single.updatedSince, markAtT);
     });
+
+    // A delta reads the entry while its row waits on the queue. The row
+    // keeps showing the queue's values, and records the copy (#548).
+    for (final (where, discardIn) in [
+      ('here', () => collection),
+      ('in another tab', openCollection),
+    ]) {
+      test('a change the server made while an op was stuck is on the row '
+          'once the op is discarded $where, with no read', () async {
+        var rows = [_row(1, updatedAt: t)];
+        final remote = FakeCollectionRemote((r) => serverPage(rows, r));
+        final hydrator = build(remote);
+        await hydrator.hydrate();
+        await collection.updateCollectionEntry(id: 'gc-1', rating: 4);
+        final update = (await queue.getOutstandingEntries()).single;
+        await queue.park(update.id, error: 'rejected: 400');
+        // A second copy, added on another device.
+        final changedAt = t.add(const Duration(minutes: 5));
+        rows = [
+          _row(
+            1,
+            updatedAt: changedAt,
+            copies: const [
+              CollectionCopy(id: 'copy-1'),
+              CollectionCopy(id: 'copy-2'),
+            ],
+          ),
+        ];
+        final second = await nextPass(hydrator, remote);
+        expect(second.requests.single.updatedSince, markAtT);
+        final waiting = await collection.watchCollectionListItems().first;
+        expect(waiting.single.entry.rating, 4);
+        expect(waiting.single.entry.quantity, 1);
+
+        expect(await discardIn().discardQueuedOp(update.id), isTrue);
+
+        final item = (await collection.watchCollectionListItems().first).single;
+        expect(item.entry.rating, isNull);
+        expect(item.entry.quantity, 2);
+        expect(item.entry.isDirty, isFalse);
+        expect(
+          [for (final c in await collection.watchCopies('gc-1').first) c.id],
+          unorderedEquals(['gc-1-copy-1', 'gc-1-copy-2']),
+        );
+        final third = await nextPass(hydrator, remote);
+        expect(
+          third.requests.single.updatedSince,
+          changedAt.subtract(GameCollectionHydrator.deltaOverlap),
+        );
+      });
+    }
 
     // A removed entry kept for an add still to be sent is left to it (#1134).
     // The server's copy did not change when that add got stuck, so a delta

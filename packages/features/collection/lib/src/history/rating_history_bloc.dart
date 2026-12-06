@@ -22,7 +22,7 @@ import 'package:observability/observability.dart';
 /// asked. Once it has synced it has moved to the server's id
 /// ([GameCollectionRepository.reconciledCollectionEntryId], #693), which is
 /// watched and read from then on. A move is to another entry on the server, as
-/// a merge's or a rebuild's can be, so what was read under the old id goes
+/// a merge's or a discard's can be, so what was read under the old id goes
 /// with it, and the history is read afresh. An entry the store doesn't hold,
 /// as on a reload before the collection has been read, is the server's to say.
 ///

@@ -223,9 +223,11 @@ part 'server_database.g.dart';
 ///   change or read an excluded game, so every member reads with none waiting
 ///   and their excluded games as not read.
 /// - **v24 → v25 (#548):** adds `game_collections.server_copy`, the server's
-///   last copy of an entry that has queued changes, as encoded JSON. One
-///   nullable `addColumn`, so no table is rebuilt. Nothing is backfilled: no
-///   earlier version recorded a copy, so every entry reads as having none.
+///   last copy of an entry that has queued changes: an encoded
+///   `CollectionServerCopy`, which holds the entry, the copies it owns with
+///   their keys, and the ids of the queued ops it superseded. One nullable
+///   `addColumn`, so no table is rebuilt. Nothing is backfilled: no earlier
+///   version recorded a copy, so every entry reads as having none.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a

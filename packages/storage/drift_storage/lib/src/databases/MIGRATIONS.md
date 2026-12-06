@@ -221,9 +221,14 @@ Server schema history:
   row holds no waiting change, and each household's excluded games read as not
   read until their first refresh.
 - **v24 → v25 (#548):** adds a nullable `game_collections.server_copy`, the
-  server's last copy of an entry that has queued changes, as encoded JSON, by
-  one `addColumn` (`ALTER TABLE … ADD COLUMN`, in place). An entry cached
-  before it holds null, read as no copy kept. Additive (one nullable column, no
+  server's last copy of an entry that has queued changes, by one `addColumn`
+  (`ALTER TABLE … ADD COLUMN`, in place). It holds an encoded
+  `CollectionServerCopy`: the entry, the copies it owns with their keys, and
+  the ids of the queued ops it superseded. An entry cached before it holds
+  null, read as no copy kept. The JSON carries no version key, so a later
+  change to its format must leave it unreadable to older builds by
+  construction, which then read it as no copy kept and fall back, never
+  readable with a different meaning. Additive (one nullable column, no
   rebuild), so #54 stays deferred. No earlier step reads `game_collections`
   through the live table: v5 → v6 backfills the access rows with literal SQL,
   v10 → v11 creates an index by its columns and v20 → v21 drops `release_id` by
