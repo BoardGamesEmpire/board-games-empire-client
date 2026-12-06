@@ -46,6 +46,8 @@ dependencies:
   interfaces:
     path: ../core/interfaces
   intl: ^0.20.2
+  invites:
+    path: ../features/invites
   logging: ^1.3.0
   models:
     path: ../core/models

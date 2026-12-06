@@ -70,6 +70,7 @@ import 'package:interfaces/portability.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
 import 'package:interfaces/sync.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:models/dto.dart' show AuthUser;
 import 'package:network_interface/network_interface.dart';
@@ -105,6 +106,7 @@ const List<LocalizationsDelegate<dynamic>> bgeFeatureLocalizationsDelegates = [
   AuthLocalizations.delegate,
   FeedbackLocalizations.delegate,
   HouseholdLocalizations.delegate,
+  InvitesLocalizations.delegate,
   GameCollectionLocalizations.delegate,
   GameCatalogLocalizations.delegate,
   GameFiltersLocalizations.delegate,
@@ -1110,12 +1112,12 @@ class _BgeAppState extends State<BgeApp> {
     final container = active.container;
     final canReadHouseholds = container.isRegistered<HouseholdRepository>();
 
-    // #455: the inbox needs the invite client as well, since it reads the
-    // server rather than the cache; the household gate keeps it to a live
-    // user session, as the households entry is.
+    // #455: the inbox needs the party invite client as well (#511), since
+    // it reads the server rather than the cache; the household gate keeps it
+    // to a live user session, as the households entry is.
     final canReadInvites =
         canReadHouseholds &&
-        container.isRegistered<HouseholdInviteRemoteDataSource>();
+        container.isRegistered<PartyInviteRemoteDataSource>();
 
     // #547: the profile is read from the server; the household gate keeps the
     // entry to a live user session, as invites does.
@@ -1151,7 +1153,7 @@ class _BgeAppState extends State<BgeApp> {
         HomeMenuEntry(
           id: 'invites',
           icon: Icons.mail_outline,
-          label: householdL10n.inviteInboxTitle,
+          label: InvitesLocalizations.of(context).inviteInboxTitle,
           location: AppRoutes.invites,
         ),
       HomeMenuEntry(
@@ -1810,6 +1812,15 @@ class _BgeAppState extends State<BgeApp> {
       ? container.get<HouseholdInviteRemoteDataSource>()
       : null;
 
+  /// The per-server party invite client (#511), which reads and answers the
+  /// invites sent to the user, and reads and withdraws those they sent, of
+  /// every kind, or null where this composition has none.
+  PartyInviteRemoteDataSource? _partyInviteClient(
+    DependencyContainer container,
+  ) => container.isRegistered<PartyInviteRemoteDataSource>()
+      ? container.get<PartyInviteRemoteDataSource>()
+      : null;
+
   /// Whether [container] holds what the #455 send-invite form needs: the
   /// per-server invite client the invite is sent through, the user-session
   /// [HouseholdRepository] that says who is looking, and the per-server
@@ -2020,36 +2031,54 @@ class _BgeAppState extends State<BgeApp> {
     );
   }
 
-  /// The #455 invite-inbox wiring. Same null contract as
-  /// [_buildHouseholdInvitesRoute].
+  /// The #455 invite-inbox wiring. Null (→ `NotYetAvailableScreen`)
+  /// without an active server, the party invite client (#511), or the
+  /// user-session [HouseholdRepository], which keeps it to a live session
+  /// as the drawer entry's gate does.
   ///
-  /// After an accept, the household arrives through the hydrate: one pass,
-  /// or two when one was already running (see
+  /// After a household's accept, the household arrives through the hydrate:
+  /// one pass, or two when one was already running (see
   /// `refreshAfterMembershipChange`, which [_afterMembershipChange] wires).
+  /// After an event's (#511), the event arrives through a pass that starts
+  /// after the accept, waiting out one already running, which may have read
+  /// the events before it (see [_afterAttending]). Either is skipped where
+  /// the session has no such pass, and the change then comes with the next
+  /// one that runs.
+  ///
+  /// Both are resolved here rather than when the accept answers, for
+  /// [_afterMembershipChange]'s reason: by then the session may have ended.
   Widget? _buildInviteInboxRoute(BuildContext context) {
     final active = widget.bootstrapCubit.activeServerScope?.active;
     if (active == null) return null;
 
     final container = active.container;
-    final invites = _inviteClient(container);
+    final invites = _partyInviteClient(container);
     if (invites == null || !container.isRegistered<HouseholdRepository>()) {
       return null;
     }
 
     final afterJoin = _afterMembershipChange(container);
+    final afterAttend = _afterAttending(container);
 
     return InviteInboxScreen(
       remote: invites,
-      onJoined: afterJoin == null ? null : (_) => afterJoin(),
+      onAccepted: afterJoin == null && afterAttend == null
+          ? null
+          : (accepted) => switch (accepted) {
+              JoinedHousehold() => afterJoin?.call() ?? Future<void>.value(),
+              JoinedEvent() => afterAttend?.call() ?? Future<void>.value(),
+            },
       onOpenHousehold: (ctx, id) =>
           unawaited(ctx.push<void>(AppRoutes.householdDetailOf(id))),
+      onOpenEvent: _openEvent,
       onOpenSent: (ctx) => unawaited(ctx.push<void>(AppRoutes.invitesSent)),
     );
   }
 
-  /// The #487 sent invites: the same container lookups as
-  /// [_buildInviteInboxRoute], and null under the same conditions, so the
-  /// two routes are available together. The screen never reads the
+  /// The #487 sent invites, of every kind (#511): the same container
+  /// lookups as [_buildInviteInboxRoute], the party invite client and the
+  /// [HouseholdRepository], and null under the same conditions, so the two
+  /// routes are available together. The screen never reads the
   /// [HouseholdRepository]; it is asked for as the inbox's gate is, because
   /// the user tier registers it, so the route opens only in a live session.
   Widget? _buildSentInvitesRoute(
@@ -2060,7 +2089,7 @@ class _BgeAppState extends State<BgeApp> {
     if (active == null) return null;
 
     final container = active.container;
-    final invites = _inviteClient(container);
+    final invites = _partyInviteClient(container);
     if (invites == null || !container.isRegistered<HouseholdRepository>()) {
       return null;
     }
@@ -2683,6 +2712,19 @@ class _BgeAppState extends State<BgeApp> {
       ? container.get<EventRefresher>().refresh
       : null;
 
+  /// What runs after an event invite's accept (#511): the session-scoped
+  /// [EventRefresher]'s pass after a change, which waits out a pass already
+  /// running and then starts its own. Joining that pass, as [_eventsRetry]
+  /// does, could miss the new event, because it may have read the events
+  /// before the accept. Null where this composition runs no event hydrate.
+  ///
+  /// Resolved when the route builds, not when the accept answers, for
+  /// [_afterMembershipChange]'s reason.
+  Future<void> Function()? _afterAttending(DependencyContainer container) =>
+      container.isRegistered<EventRefresher>()
+      ? container.get<EventRefresher>().refreshAfterChange
+      : null;
+
   /// The overview's entry trigger (#497): the session's [SessionRehydrator],
   /// through the shell's shared guard, as [_collectionEntryRefresh] does.
   /// The staleness window in the registry decides whether any work happens.
@@ -2731,7 +2773,8 @@ class _BgeAppState extends State<BgeApp> {
 
   /// Opens an event's detail (#498), pushed above the list it was opened
   /// from so that back returns there. One callback for the overview, the
-  /// group pages and home's section (#613), which all list the same rows.
+  /// group pages and home's section (#613), which all list the same rows,
+  /// and for the invite inbox's Open event after an accept (#511).
   static void _openEvent(BuildContext context, String eventId) =>
       unawaited(context.push<void>(AppRoutes.eventDetailOf(eventId)));
 

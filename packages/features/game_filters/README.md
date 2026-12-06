@@ -22,12 +22,12 @@ for each person's chip in the sheet that chooses them.
 ## Why a shared feature package
 
 Features don't depend on each other: `app_shell` depends on features, never
-the reverse. There are two exceptions, `user_search` and this package, each a
-piece of UI more than one feature draws. To stay safe to share, this package
-may depend on `flutter`, `flutter_localizations`, `intl`, `models`, `ui` and
-`ui_tokens` and nothing else: no feature, no bloc, no `interfaces` and no
-`network_interface`. It uses all six; from `ui`, only `focusIsFree`, the
-shared rule for focus whose control has left.
+the reverse. There are three exceptions, `invites`, `user_search` and this
+package, each a piece of UI more than one feature draws. To stay safe to
+share, this package may depend on `flutter`, `flutter_localizations`,
+`intl`, `models`, `ui` and `ui_tokens` and nothing else: no feature, no
+bloc, no `interfaces` and no `network_interface`. It uses all six; from
+`ui`, only `focusIsFree`, the shared rule for focus whose control has left.
 
 So it reads no data and holds no filter of its own past the sheet's edits.
 The caller keeps a `CollectionFilter` from `models`, hands it to the sheet

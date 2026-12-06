@@ -1,3 +1,4 @@
+import 'package:bge_test_support/platform_fonts.dart';
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +9,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/fake_household_invite_remote.dart';
-import '../support/invite_filter_menu_support.dart';
 
 class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
 

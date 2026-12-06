@@ -255,120 +255,12 @@ void main() {
     });
   });
 
-  group('fetchInbox', () {
-    test("names each row's household", () async {
-      final remote = answering(
-        _list('invites', [
-          _row(
-            extra: {
-              'message': 'Come play',
-              'household': {'id': 'hh_9', 'name': 'Sunday Crew'},
-            },
-          ),
-        ], total: 1),
-      );
-
-      final page = await remote.fetchInbox();
-
-      expect(adapter.sent.single.path, '/api/invites');
-      expect(adapter.sent.single.query, {'page': 1, 'limit': 25});
-      expect(page.items.single.householdId, 'hh_9');
-      expect(page.items.single.householdName, 'Sunday Crew');
-      expect(page.items.single.message, 'Come play');
-    });
-  });
-
-  group('fetchSent', () {
-    test('asks for open and expired unless a status is given', () async {
-      final remote = answering(_list('invites', const [], total: 0));
-
-      await remote.fetchSent();
-
-      expect(adapter.sent.single.method, 'GET');
-      expect(adapter.sent.single.path, '/api/invites/sent');
-      expect(adapter.sent.single.query, {'page': 1, 'limit': 25});
-    });
-
-    test('sends the status filter when one is given', () async {
-      final remote = answering(_list('invites', const [], total: 0));
-
-      await remote.fetchSent(
-        status: HouseholdInviteStatus.revoked,
-        page: 2,
-        limit: 1,
-      );
-
-      expect(adapter.sent.single.query, {
-        'page': 2,
-        'limit': 1,
-        'status': 'Revoked',
-      });
-    });
-
-    test("names each row's household and reads its status", () async {
-      final remote = answering(
-        _list('invites', [
-          _row(
-            status: 'Expired',
-            extra: {
-              'household': {'id': 'hh_9', 'name': 'Sunday Crew'},
-            },
-          ),
-        ], total: 1),
-      );
-
-      final page = await remote.fetchSent();
-
-      expect(page.items.single.status, HouseholdInviteStatus.expired);
-      expect(page.items.single.householdId, 'hh_9');
-      expect(page.items.single.householdName, 'Sunday Crew');
-    });
-
-    test('refuses a status filter of unknown before any request', () {
-      final remote = answering(_list('invites', const [], total: 0));
-
-      expect(
-        () => remote.fetchSent(status: HouseholdInviteStatus.unknown),
-        throwsArgumentError,
-      );
-      expect(adapter.sent, isEmpty);
-    });
-  });
-
-  group('answers and actions', () {
-    test(
-      'accept returns the accepted invite and the household joined',
-      () async {
-        final remote = answering(
-          _single(_row(status: 'Accepted'), {
-            'member': {'id': 'm_1', 'householdId': 'hh_9', 'userId': 'u_2'},
-          }),
-        );
-
-        final accepted = await remote.accept('i_1');
-
-        expect(adapter.sent.single.method, 'POST');
-        expect(adapter.sent.single.path, '/api/invites/i_1/accept');
-        expect(accepted.invite.status, HouseholdInviteStatus.accepted);
-        expect(accepted.householdId, 'hh_9');
-      },
-    );
-
-    test('an accept answer without the membership is permanent', () {
-      final remote = answering(_single(_row(status: 'Accepted')));
-
-      expect(
-        remote.accept('i_1'),
-        throwsA(isA<HouseholdInvitePermanentException>()),
-      );
-    });
-
+  group('actions', () {
     final paths =
         <
           String,
           Future<HouseholdInvite> Function(HouseholdInviteRemoteDataSource)
         >{
-          '/api/invites/a%2Fb/decline': (r) => r.decline('a/b'),
           '/api/invites/a%2Fb/withdraw': (r) => r.withdraw('a/b'),
           '/api/households/h%2F1/invites/a%2Fb/revoke': (r) =>
               r.revoke('h/1', 'a/b'),
@@ -392,8 +284,10 @@ void main() {
     test('refuses page 0 before any request', () {
       final remote = answering(_list('invites', const [], total: 0));
 
-      expect(() => remote.fetchInbox(page: 0), throwsArgumentError);
-      expect(() => remote.fetchSent(page: 0), throwsArgumentError);
+      expect(
+        () => remote.fetchHouseholdInvites('hh_1', page: 0),
+        throwsArgumentError,
+      );
       expect(adapter.sent, isEmpty);
     });
 
@@ -404,7 +298,6 @@ void main() {
         () => remote.fetchHouseholdInvites('hh_1', limit: 101),
         throwsArgumentError,
       );
-      expect(() => remote.fetchSent(limit: 101), throwsArgumentError);
       expect(adapter.sent, isEmpty);
     });
   });
@@ -456,8 +349,6 @@ void main() {
     }
 
     test('an enveloped 404 from a list route is transient', () {
-      expect(answering(_envelope(404), status: 404).fetchInbox(), transient);
-      expect(answering(_envelope(404), status: 404).fetchSent(), transient);
       expect(
         answering(_envelope(404), status: 404).fetchHouseholdInvites('hh_1'),
         transient,
@@ -532,7 +423,10 @@ void main() {
     test('a 2xx that is not the contract is permanent', () {
       expect(answering('{"invite": 1}').withdraw('i_1'), permanent);
       expect(answering('not json').withdraw('i_1'), permanent);
-      expect(answering('{"invites": []}').fetchInbox(), permanent);
+      expect(
+        answering('{"invites": []}').fetchHouseholdInvites('hh_1'),
+        permanent,
+      );
     });
   });
 
@@ -550,8 +444,6 @@ void main() {
             ),
           ),
           ('householdId', () => remote.fetchHouseholdInvites(id)),
-          ('inviteId', () => remote.accept(id)),
-          ('inviteId', () => remote.decline(id)),
           ('inviteId', () => remote.withdraw(id)),
           ('householdId', () => remote.revoke(id, 'i1')),
           ('inviteId', () => remote.revoke('h1', id)),

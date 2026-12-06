@@ -24,16 +24,6 @@ class FakeHouseholdInviteRemote implements HouseholdInviteRemoteDataSource {
     int limit,
   )?
   onFetchHouseholdInvites;
-  Future<PaginatedResult<HouseholdInvite>> Function(int page, int limit)?
-  onFetchInbox;
-  Future<PaginatedResult<HouseholdInvite>> Function(
-    HouseholdInviteStatus? status,
-    int page,
-    int limit,
-  )?
-  onFetchSent;
-  Future<AcceptedHouseholdInvite> Function(String inviteId)? onAccept;
-  Future<HouseholdInvite> Function(String inviteId)? onDecline;
   Future<HouseholdInvite> Function(String inviteId)? onWithdraw;
   Future<HouseholdInvite> Function(String householdId, String inviteId)?
   onRevoke;
@@ -67,37 +57,6 @@ class FakeHouseholdInviteRemote implements HouseholdInviteRemoteDataSource {
       page,
       limit,
     );
-  }
-
-  @override
-  Future<PaginatedResult<HouseholdInvite>> fetchInbox({
-    int page = 1,
-    int limit = HouseholdInviteRemoteDataSource.defaultPageSize,
-  }) {
-    calls.add('fetchInbox($page, $limit)');
-    return _run(onFetchInbox, 'fetchInbox')(page, limit);
-  }
-
-  @override
-  Future<PaginatedResult<HouseholdInvite>> fetchSent({
-    HouseholdInviteStatus? status,
-    int page = 1,
-    int limit = HouseholdInviteRemoteDataSource.defaultPageSize,
-  }) {
-    calls.add('fetchSent(${status?.name}, $page, $limit)');
-    return _run(onFetchSent, 'fetchSent')(status, page, limit);
-  }
-
-  @override
-  Future<AcceptedHouseholdInvite> accept(String inviteId) {
-    calls.add('accept($inviteId)');
-    return _run(onAccept, 'accept')(inviteId);
-  }
-
-  @override
-  Future<HouseholdInvite> decline(String inviteId) {
-    calls.add('decline($inviteId)');
-    return _run(onDecline, 'decline')(inviteId);
   }
 
   @override

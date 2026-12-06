@@ -248,6 +248,7 @@ ActiveServer buildActiveServer(
   HouseholdRepository? householdRepository,
   HouseholdRemoteDataSource? householdRemoteDataSource,
   HouseholdInviteRemoteDataSource? householdInviteRemoteDataSource,
+  PartyInviteRemoteDataSource? partyInviteRemoteDataSource,
   UserRemoteDataSource? userRemoteDataSource,
   UserProfileRemoteDataSource? userProfileRemoteDataSource,
   HouseholdMemberRemoteDataSource? householdMemberRemoteDataSource,
@@ -305,6 +306,11 @@ ActiveServer buildActiveServer(
   if (householdInviteRemoteDataSource != null) {
     container.registerSingleton<HouseholdInviteRemoteDataSource>(
       householdInviteRemoteDataSource,
+    );
+  }
+  if (partyInviteRemoteDataSource != null) {
+    container.registerSingleton<PartyInviteRemoteDataSource>(
+      partyInviteRemoteDataSource,
     );
   }
   if (userRemoteDataSource != null) {

@@ -683,7 +683,7 @@ void main() {
         AppRoutes.householdInvitesOf(_id, declined: true),
       );
       // This harness has no invite client, so the screen is the fallback;
-      // bge_app_household_invites_test opens the list on Declined.
+      // bge_app_invites_test opens the list on Declined.
     });
 
     testWidgets('a declined invite opens the sent invites on Declined for a '

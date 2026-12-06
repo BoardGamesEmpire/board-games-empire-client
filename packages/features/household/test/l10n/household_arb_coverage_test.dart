@@ -118,8 +118,6 @@ void main() {
           'inviteSendErrorRefused',
           'inviteSendErrorConflict',
           'inviteSendErrorGone',
-          'inviteAnswerErrorNotYours',
-          'inviteAcceptErrorConflict',
           'inviteErrorAlreadySettled',
           'inviteErrorRoleChanged',
         ]),
@@ -145,9 +143,6 @@ void main() {
           'householdInvitesDismiss',
           'householdInviteToAccount',
           'householdInviteFrom',
-          'householdInviteExpires',
-          'householdInviteStatusAwaiting',
-          'householdInviteBusy',
           'householdInviteWithdraw',
           'householdInviteRevoke',
           'householdInviteApprove',
@@ -204,51 +199,24 @@ void main() {
       );
     });
 
-    test('the template defines the invite inbox surface (#455)', () {
-      expect(
-        report.templateKeys,
-        containsAll(<String>[
-          'inviteInboxTitle',
-          'inviteInboxLoading',
-          'inviteInboxEmpty',
-          'inviteInboxFailed',
-          'inviteInboxUnknownHousehold',
-          'inviteInboxAccept',
-          'inviteInboxDecline',
-          'inviteInboxDeclineConfirmTitle',
-          'inviteInboxDeclineConfirmBody',
-          'inviteInboxJoined',
-          'inviteInboxOpenHousehold',
-          'inviteInboxDeclined',
-        ]),
-      );
-    });
-
-    test('the template defines the sent invites surface (#487)', () {
-      // With the two #487 strings drawn elsewhere: the expired line every
-      // invite row shows, and the empty inbox's link to this screen.
-      expect(
-        report.templateKeys,
-        containsAll(<String>[
-          'sentInvitesTitle',
-          'sentInvitesLoading',
-          'sentInvitesFailed',
-          'sentInvitesEmpty',
-          'sentInvitesEmptyFiltered',
-          'sentInvitesFilterLabel',
-          'sentInvitesFilterOpenAndExpired',
-          'inviteStatusPending',
-          'inviteStatusExpired',
-          'inviteStatusAccepted',
-          'inviteStatusDeclined',
-          'inviteStatusWithdrawn',
-          'inviteStatusRevoked',
-          'sentInviteFor',
-          'sentInviteForAccount',
-          'householdInviteExpired',
-          'inviteInboxSentLink',
-        ]),
-      );
+    test('the sent invites, and the statuses their filter names, are '
+        "`package:invites`'s (#511)", () {
+      // Moved with the screen, so one copy of each string exists.
+      for (final key in const [
+        'sentInvitesTitle',
+        'sentInvitesFilterLabel',
+        'sentInviteFor',
+        'inviteStatusPending',
+        'inviteStatusExpired',
+        'inviteStatusAccepted',
+        'inviteStatusDeclined',
+        'inviteStatusWithdrawn',
+        'inviteStatusRevoked',
+        'householdInviteStatusAwaiting',
+        'inviteInboxUnknownHousehold',
+      ]) {
+        expect(report.templateKeys, isNot(contains(key)), reason: key);
+      }
     });
 
     test("the template defines the household screen's invites entry "

@@ -9,7 +9,8 @@ resolution: workspace
 
 # Separate entry points, one package (#354). `network.dart` needs only
 # `dio`; `widgets.dart` needs `flutter_test` and the theme; `images.dart` (#42)
-# needs `flutter_test` and `dart:io`; `domain.dart` (#409) needs only `models`.
+# needs `flutter_test` and `dart:io`, as does `platform_fonts.dart` (#475);
+# `domain.dart` (#409) needs only `models`.
 # They are separate LIBRARIES rather than separate PACKAGES because pub
 # resolves dependencies per package, not per library — a second package would
 # not have isolated anything, since both `dio_network` and `web_network`

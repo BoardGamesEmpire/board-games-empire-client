@@ -75,8 +75,10 @@ and nothing sends it again until someone retries or discards it by hand
   session can activate, so position within either list carries no
   constraint. The `HouseholdRemoteDataSource` is registered by
   `registerServerNetwork` (it shares the per-server Dio).
-- **l10n**: register `HouseholdLocalizations.delegate` in the app's
-  `localizationsDelegates`.
+- **l10n**: register `HouseholdLocalizations.delegate` and, from
+  `packages/features/invites`, `InvitesLocalizations.delegate` in the app's
+  `localizationsDelegates`. An invite's row words its expiry, or how it
+  ended, from the invites package's copy, and fails to build without it.
 
 ## Accessibility
 

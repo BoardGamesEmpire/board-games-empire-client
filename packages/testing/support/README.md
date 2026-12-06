@@ -7,16 +7,18 @@ dependency already exists.
 Created by **#354**, absorbing **#213** and **#257** — three issues that each
 resolved to this same package.
 
-## Three entry points, one package
+## Several entry points, one package
 
 ```dart
-import 'package:bge_test_support/network.dart';  // needs only dio
-import 'package:bge_test_support/widgets.dart';  // needs flutter_test + the theme
-import 'package:bge_test_support/images.dart';   // needs flutter_test + dart:io
+import 'package:bge_test_support/network.dart';         // needs only dio
+import 'package:bge_test_support/widgets.dart';         // needs flutter_test + the theme
+import 'package:bge_test_support/images.dart';          // needs flutter_test + dart:io
+import 'package:bge_test_support/platform_fonts.dart';  // needs flutter_test + dart:io
 ```
 
-`images.dart` came later (#42) and stays out of `widgets.dart` because it
-needs `dart:io`, which a browser suite can't import.
+`images.dart` came later (#42), and `platform_fonts.dart` later still (#475).
+Both stay out of `widgets.dart` because they need `dart:io`, which a browser
+suite can't import.
 
 They are separate **libraries**, not separate **packages**. pub resolves
 dependencies per package, not per library, so a second package would not have
@@ -74,6 +76,12 @@ default, which is why it is spelled out here.
 | `scrollChildCountOnScrollingNode(tester, scrollActions:)` | The "item 3 of 9" count, off the node that really scrolls |
 | `scrollViewportOf(tester)` / `pageScrollOf(tester)` | The page's scroll viewport / its state |
 | `topInViewport(tester, target)` | A widget's top edge in the viewport's own space |
+| `tabToButton(tester, control, backwards:)` | Tab, or Shift+Tab, until the button `control` holds focus |
+| `focusNodeOfButton(tester, control)` | The focus node of a button that draws a `Text` |
+| `pressKeyAndPump(tester, key)` / `pumpFocusHandOff(tester)` | A key and its frame / the frames a landed action's focus hand-off takes (#741) |
+| `tabUntilFocusWithin(tester, target)` / `focusIsWithin(target)` | Tab until focus is on or inside `target` / whether it is |
+| `pressKeyAndSettle(tester, key)` | A key, a settle, and one more frame, for a menu item that acts after a frame |
+| `expectWholeWords(tester, finder)` | A label wraps between words, never inside one (#475) |
 
 Three things worth knowing before reaching past these:
 
@@ -92,6 +100,15 @@ because a widget scrolled out of view is still in the tree with a *negative*
 top edge — invisible to `findsOneWidget`, which is the bug in #209. A
 predicate of the form "is it on screen" restates the widget's own guard and so
 cannot fail for any implementation satisfying it.
+
+## `platform_fonts.dart`
+
+| Helper | Use |
+|---|---|
+| `loadPlatformLabelFont()` | Load Roboto from the Flutter SDK's Material fonts, in `setUpAll`, so `expectWholeWords` measures a label at a phone's width |
+
+A loaded font stays for the rest of the file, so keep such tests in a file of
+their own.
 
 ## `images.dart`
 

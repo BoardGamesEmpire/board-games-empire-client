@@ -28,6 +28,7 @@ import 'package:network_interface/network_interface.dart'
         HouseholdMemberRemoteDataSource,
         HouseholdRemoteDataSource,
         NotificationRemoteDataSource,
+        PartyInviteRemoteDataSource,
         SystemSettingsRemoteDataSource,
         UserProfileRemoteDataSource,
         UserRemoteDataSource;
@@ -193,6 +194,13 @@ void registerServerNetwork({
     // container owns the Dio.
     ..registerSingleton<HouseholdInviteRemoteDataSource>(
       HouseholdInviteRemoteDataSourceImpl(dio),
+    )
+    // #1118: the per-server party invite remote, for a party's side of an
+    // invite of any kind: the inbox, the sent list, and accepting, declining
+    // or withdrawing one. Same convention and placement as the household
+    // invite remote above. Const and stateless; the container owns the Dio.
+    ..registerSingleton<PartyInviteRemoteDataSource>(
+      PartyInviteRemoteDataSourceImpl(dio),
     )
     // #1028: the per-server API key remote, for the API keys screens. Same
     // convention and placement as the remotes above: it shares the per-server

@@ -113,6 +113,10 @@ Both are registered in the user-session scope.
   shows. A press is not a trigger: it runs whether or not the cache is stale,
   and joins a pass already running rather than starting a second. It never
   throws. An absent refresher means there is no retry to offer.
+  `refreshAfterChange()` is for a change on the server the user is waiting to
+  see, such as an accepted event invite (#511). It waits out a pass already
+  running, which may have read the events before the change, then runs its
+  own.
 
 `complete`, `windowed` and `drained` all read as `refreshed`. Each cached
 every page the server sent, which is what the screens show, and they differ
@@ -128,7 +132,7 @@ trigger back for a drain that cannot do better until the list changes.
 - `EventHydrationStatus`, with its `EventHydration` readings and
   `EventHydrationState`: what the pass is doing and what earlier ones
   established.
-- `EventRefresher`: one pass on demand.
+- `EventRefresher`: one pass on demand, or one after a change.
 - `EventHydrateInstaller`: runs a pass on session activate, publishes the
   status and the refresher, and registers the pass for re-runs.
 

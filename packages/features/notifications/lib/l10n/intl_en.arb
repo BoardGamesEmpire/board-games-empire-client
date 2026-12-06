@@ -480,7 +480,7 @@
   },
   "notificationEventInviteReceivedTitle": "{inviterName} invited you to {eventTitle}",
   "@notificationEventInviteReceivedTitle": {
-    "description": "Title of a notification telling the user they were invited to an event. It opens nothing for now, since the app has no page for an invite to an event: the user can only mark it read. {inviterName} is the name of the person who invited them, as the server gives it. {eventTitle} is the event's title as the server gives it.",
+    "description": "Title of a notification telling the user they were invited to an event. Tapping it opens the user's invites, where they can accept or decline it. {inviterName} is the name of the person who invited them, as the server gives it. {eventTitle} is the event's title as the server gives it.",
     "placeholders": {
       "inviterName": {
         "type": "String",

@@ -851,7 +851,27 @@ void main() {
       expect(presentation.target, isNull);
     });
 
-    test('EventInviteReceived is a row with no destination', () {
+    test('missing required field is a plain row', () {
+      const full = <String, Object?>{
+        'eventId': 'e1',
+        'eventTitle': 'Friday Night Games',
+      };
+      expect(present('EventDeleted', full), isNot(plain));
+      expect(present('EventDeleted', {...full, 'eventId': null}), plain);
+      expect(present('EventDeleted', {...full, 'eventTitle': 7}), plain);
+      expect(present('EventDeleted', const {}), plain);
+    });
+  });
+
+  // An invite waiting in the inbox, which lists event invites beside
+  // household ones (#511, #1133).
+  group('EventInviteReceived', () {
+    const event = <String, Object?>{
+      'eventId': 'e1',
+      'eventTitle': 'Friday Night Games',
+    };
+
+    test('EventInviteReceived opens the invite inbox', () {
       final presentation = present('EventInviteReceived', {
         ...event,
         'inviteId': 'i1',
@@ -863,32 +883,22 @@ void main() {
         l10n.notificationEventInviteReceivedTitle('Ana', 'Friday Night Games'),
       );
       expect(presentation.title, contains('invited you'));
-      expect(presentation.target, isNull);
+      expect(presentation.icon, Icons.mail_outline);
+      expect(presentation.target, const InviteInboxTarget());
     });
 
     test('missing required field is a plain row', () {
-      for (final type in [
-        'EventDeleted',
-        'EventInviteReceived',
-      ]) {
-        const full = <String, Object?>{
-          'eventId': 'e1',
-          'eventTitle': 'Friday Night Games',
-          'inviterName': 'Ana',
-        };
-        expect(present(type, full), isNot(plain), reason: type);
-        expect(present(type, {...full, 'eventId': null}), plain, reason: type);
-        expect(
-          present(type, {...full, 'eventTitle': 7}),
-          plain,
-          reason: type,
-        );
-        expect(present(type, const {}), plain, reason: type);
+      const full = <String, Object?>{...event, 'inviterName': 'Ana'};
+      final cases = <String, Map<String, Object?>>{
+        'no eventId': {...full, 'eventId': null},
+        'a numeric eventTitle': {...full, 'eventTitle': 7},
+        'no inviterName': {...full, 'inviterName': null},
+        'an empty payload': const {},
+      };
+      expect(present('EventInviteReceived', full), isNot(plain));
+      for (final MapEntry(:key, :value) in cases.entries) {
+        expect(present('EventInviteReceived', value), plain, reason: key);
       }
-      expect(
-        present('EventInviteReceived', {...event, 'inviterName': null}),
-        plain,
-      );
     });
   });
 
@@ -1712,11 +1722,6 @@ void main() {
   // presenter, or a payload its presenter can't read.
   group("the server's text and target (#1159)", () {
     const created = {'eventId': 'e1', 'eventTitle': 'Friday Night Games'};
-    const invited = {
-      'eventId': 'e1',
-      'eventTitle': 'Friday Night Games',
-      'inviterName': 'Ana',
-    };
 
     test('a type the app has no wording for shows them, under the plain '
         'icon', () {
@@ -1783,7 +1788,11 @@ void main() {
           'SomethingNew',
           const {},
           message: serverMessage,
-          target: const ServerReceivedInviteTarget('i1', eventId: 'e1'),
+          target: const ServerReceivedInviteTarget(
+            'i1',
+            eventId: 'e1',
+            householdId: 'h1',
+          ),
         ),
         const NotificationPresentation(
           icon: Icons.notifications_none,
@@ -1813,12 +1822,12 @@ void main() {
     });
 
     test('a type the app words that opens nothing still opens nothing', () {
-      final worded = present('EventInviteReceived', invited);
+      final worded = present('EventDeleted', created);
       expect(worded.title, isNot(l10n.notificationUnknownTitle));
 
       final presentation = present(
-        'EventInviteReceived',
-        invited,
+        'EventDeleted',
+        created,
         message: serverMessage,
         target: const ServerEventTarget('e1'),
       );

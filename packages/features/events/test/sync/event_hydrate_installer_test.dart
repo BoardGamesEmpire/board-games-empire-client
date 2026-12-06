@@ -396,6 +396,35 @@ void main() {
         HydrationState.refreshed,
       );
     });
+
+    test('refreshAfterChange waits out a running pass, then starts one of '
+        'its own (#511)', () async {
+      register();
+      final held = hold();
+      await install();
+      await held.arrived.timeout(const Duration(seconds: 5));
+
+      var done = false;
+      final refresh = container.get<EventRefresher>().refreshAfterChange().then(
+        (_) => done = true,
+      );
+      await pumpEventQueue();
+
+      // The pass in flight may have read the page the change lands on
+      // already, so nothing is sent for it until that pass ends.
+      expect(remote.requests, hasLength(1));
+      expect(done, isFalse);
+
+      answer = (_) => _empty();
+      held.release.complete(_empty());
+      await refresh;
+
+      expect(remote.requests, hasLength(2));
+      expect(
+        container.get<EventHydrationStatus>().state,
+        HydrationState.refreshed,
+      );
+    });
   });
 
   group('re-hydrate registration', () {

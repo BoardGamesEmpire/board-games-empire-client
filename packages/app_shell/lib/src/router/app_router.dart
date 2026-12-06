@@ -800,10 +800,10 @@ typedef HouseholdDetailScreenBuilder = Widget? Function(
   String householdId,
 );
 
-/// Builds the invite inbox (#455) for the [AppRoutes.invites] route.
+/// Builds the invite inbox (#455, #511) for the [AppRoutes.invites] route.
 /// Supplied by `BgeApp`; returns null when no active server is resolvable
-/// or its container lacks the `HouseholdInviteRemoteDataSource`, in which
-/// case the route falls back to [NotYetAvailableScreen].
+/// or its container lacks the `PartyInviteRemoteDataSource`, in which case
+/// the route falls back to [NotYetAvailableScreen].
 typedef InviteInboxScreenBuilder = Widget? Function(BuildContext context);
 
 /// Builds the current user's own profile (#547) for the [AppRoutes.profile]
@@ -833,8 +833,10 @@ typedef SentInvitesScreenBuilder = Widget? Function(
 
 /// Builds one household's invites (#455) for the
 /// [AppRoutes.householdInvites] route, given the `:householdId` the path
-/// carried. Same null contract as [InviteInboxScreenBuilder], and also null
-/// without a `HouseholdRepository`, which says who is looking.
+/// carried. Supplied by `BgeApp`; returns null when no active server is
+/// resolvable, or its container lacks the `HouseholdInviteRemoteDataSource`
+/// or the `HouseholdRepository`, which says who is looking, in which case
+/// the route falls back to [NotYetAvailableScreen].
 ///
 /// [awaitingApproval] and [declined] say whether the location asked to open
 /// on that filter (#475); at most one is true, and the builder opens on Open

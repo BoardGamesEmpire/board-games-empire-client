@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:household/l10n/household_localizations.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:household/src/widgets/household_invite_tile.dart';
+import 'package:invites/invites.dart';
 import 'package:models/domain.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
@@ -16,7 +17,10 @@ void main() {
     required void Function(HouseholdInviteRowAction action) onAction,
   }) => MaterialApp(
     theme: BgeTheme.light(),
-    localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+    localizationsDelegates: const [
+      ...HouseholdLocalizations.localizationsDelegates,
+      InvitesLocalizations.delegate,
+    ],
     supportedLocales: HouseholdLocalizations.supportedLocales,
     home: Scaffold(
       body: HouseholdInviteTile(

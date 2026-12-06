@@ -1,8 +1,10 @@
 import 'package:household/l10n/household_localizations.dart';
 import 'package:network_interface/network_interface.dart';
 
-/// Something a person does with an invite, for wording its failure.
-enum HouseholdInviteAction { send, accept, decline, withdraw, revoke, approve }
+/// Something a person does with a household's invite, for wording its
+/// failure. Accepting and declining one sent to you are the invite inbox's,
+/// in `package:invites` (#511).
+enum HouseholdInviteAction { send, withdraw, revoke, approve }
 
 /// What to tell the person when [action] failed with [error] (#455).
 ///
@@ -37,9 +39,7 @@ String _refusal(
   int status,
   InviteQuota? quota,
 ) {
-  const answers = {HouseholdInviteAction.accept, HouseholdInviteAction.decline};
   const settles = {
-    HouseholdInviteAction.decline,
     HouseholdInviteAction.withdraw,
     HouseholdInviteAction.revoke,
     HouseholdInviteAction.approve,
@@ -63,9 +63,6 @@ String _refusal(
       l10n.inviteSendErrorRefused,
     409 when action == HouseholdInviteAction.send =>
       l10n.inviteSendErrorConflict,
-    403 when answers.contains(action) => l10n.inviteAnswerErrorNotYours,
-    409 when action == HouseholdInviteAction.accept =>
-      l10n.inviteAcceptErrorConflict,
     409 when settles.contains(action) => l10n.inviteErrorAlreadySettled,
     403 when manages.contains(action) => l10n.inviteErrorRoleChanged,
     _ => l10n.inviteErrorUnexpected,

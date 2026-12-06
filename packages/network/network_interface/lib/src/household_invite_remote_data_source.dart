@@ -1,6 +1,8 @@
 import 'package:models/domain.dart';
 
 import 'package:network_interface/src/paginated_result.dart';
+import 'package:network_interface/src/party_invite_remote_data_source.dart'
+    show PartyInviteRemoteDataSource;
 
 /// Who an invite is for: an existing user, or an email address.
 sealed class HouseholdInvitee {
@@ -101,20 +103,11 @@ final class HouseholdInviteDraft {
   }
 }
 
-/// The answer to an accept: the invite, now accepted, and the household the
-/// caller just joined.
-///
-/// The server's accept answer names the household only through the new
-/// membership, so `householdId` is read from there.
-typedef AcceptedHouseholdInvite = ({
-  HouseholdInvite invite,
-  String householdId,
-});
-
 /// Which limit a 402 hit, read from the refusal's own fields (#455).
 ///
-/// The values are the server's: [resource] is `household_invite_daily_count`
-/// or `household_member_count`, and [scope] is `Server`, `Household`,
+/// The values are the server's: [resource] is
+/// `household_invite_daily_count`, `household_member_count` or
+/// `event_invite_daily_count`, and [scope] is `Server`, `Household`,
 /// `HouseholdMember` or `User`. They are kept as strings, because a limit
 /// added server-side should still reach the screen as a 402 it can word
 /// generally rather than fail to parse.
@@ -132,9 +125,12 @@ final class InviteQuota {
 ///
 /// Online-only, like `DataGatewayRemoteDataSource`: nothing here is stored on
 /// the device. Each invite screen reads the server when it opens, and every
-/// action goes straight to it. Accepting an invite creates a membership,
-/// which reaches the device through the household hydrate pass, not through
-/// this interface.
+/// action goes straight to it.
+///
+/// The invitee's side, the inbox and accepting or declining an invite of any
+/// kind, is `PartyInviteRemoteDataSource`'s (#511), and so is the list of
+/// invites the caller sent, of every kind. [withdraw] stays here for the
+/// household's own invite list.
 ///
 /// It is a separate interface from `HouseholdRemoteDataSource` on purpose.
 /// That one feeds the sync drain and classifies failures by whether a
@@ -152,10 +148,6 @@ final class InviteQuota {
 /// |---|---|---|
 /// | [send] | `POST /api/households/:hid/invites` | 201 `{ message, invite }` |
 /// | [fetchHouseholdInvites] | `GET /api/households/:hid/invites` | `{ invites, pagination }` |
-/// | [fetchInbox] | `GET /api/invites` | `{ invites, pagination }`; rows add `household` |
-/// | [fetchSent] | `GET /api/invites/sent` | `{ invites, pagination }`; rows add `household` |
-/// | [accept] | `POST /api/invites/:id/accept` | `{ message, invite, member }` |
-/// | [decline] | `POST /api/invites/:id/decline` | `{ message, invite }` |
 /// | [withdraw] | `POST /api/invites/:id/withdraw` | `{ message, invite }` |
 /// | [revoke] | `POST /api/households/:hid/invites/:id/revoke` | `{ message, invite }` |
 /// | [approve] | `POST /api/households/:hid/invites/:id/approve` | `{ message, invite }` |
@@ -163,15 +155,7 @@ final class InviteQuota {
 /// The household list holds only open invites unless asked otherwise:
 /// pending or awaiting approval, and not yet expired. It takes a `status`
 /// to list one status instead, judged as it stands now, so an outstanding
-/// invite past its expiry counts as expired. The inbox holds only pending,
-/// unexpired invites into a live household the caller is not already in:
-/// one awaiting approval is the household's to decide, and is not shown to
-/// its invitee until it is approved. The sent list holds the caller's open
-/// and expired invites, or one status when asked, judged as it stands now so
-/// an outstanding invite past its expiry reads expired, into a live
-/// household only. Into a household the caller has no seat in (such as a
-/// server owner's), only their outstanding, unexpired invites are listed,
-/// whatever the status asked for.
+/// invite past its expiry counts as expired.
 ///
 /// ## Failure classification
 ///
@@ -188,11 +172,11 @@ final class InviteQuota {
 /// - [HouseholdInviteTransientException]: no response at all, 401, 407, 408,
 ///   429, every 5xx, a 409 saying `retryable: true`, a 403 or 404 without the
 ///   envelope (a proxy answered, not the API), and a 404 with the envelope
-///   from the inbox, the sent list or the household list. A list route is
-///   never absent, and Nest's unmatched-route 404 carries the same envelope,
-///   so there it may mean a server without the route. The household list
-///   names a household, and a deleted one answers it with an enveloped 404
-///   too; the two cannot be told apart, so it is read the cautious way.
+///   from the household list. A list route is never absent, and Nest's
+///   unmatched-route 404 carries the same envelope, so there it may mean a
+///   server without the route. The household list names a household, and a
+///   deleted one answers it with an enveloped 404 too; the two cannot be
+///   told apart, so it is read the cautious way.
 /// - [HouseholdInvitePermanentException]: any other 4xx, and a 2xx whose body
 ///   cannot be read as the contract above.
 ///
@@ -210,9 +194,9 @@ abstract class HouseholdInviteRemoteDataSource {
   /// The page size the screens ask for.
   static const int defaultPageSize = 25;
 
-  /// The backend's `limit` ceiling for invite lists. A larger limit is a 400,
-  /// not clamped.
-  static const int maxPageSize = 100;
+  /// The backend's `limit` ceiling for invite lists, which every invite list
+  /// shares. A larger limit is a 400, not clamped.
+  static const int maxPageSize = PartyInviteRemoteDataSource.maxPageSize;
 
   /// Invites [draft]'s invitee to the household.
   ///
@@ -229,28 +213,6 @@ abstract class HouseholdInviteRemoteDataSource {
     int page = 1,
     int limit = defaultPageSize,
   });
-
-  /// One page of the pending invites sent to the caller, by user or by a
-  /// verified address, newest first. Each row names its household.
-  Future<PaginatedResult<HouseholdInvite>> fetchInbox({
-    int page = 1,
-    int limit = defaultPageSize,
-  });
-
-  /// One page of the household invites the caller sent, newest first, across
-  /// every household: open and expired ones, or those with [status] when it
-  /// is given. Each row names its household.
-  Future<PaginatedResult<HouseholdInvite>> fetchSent({
-    HouseholdInviteStatus? status,
-    int page = 1,
-    int limit = defaultPageSize,
-  });
-
-  /// Accepts a pending invite sent to the caller, making them a member.
-  Future<AcceptedHouseholdInvite> accept(String inviteId);
-
-  /// Declines an invite sent to the caller.
-  Future<HouseholdInvite> decline(String inviteId);
 
   /// Withdraws an invite the caller sent.
   Future<HouseholdInvite> withdraw(String inviteId);

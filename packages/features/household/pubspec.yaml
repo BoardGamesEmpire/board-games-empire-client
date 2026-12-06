@@ -30,6 +30,11 @@ dependencies:
   interfaces:
     path: ../../core/interfaces
   intl: ^0.20.2
+  # The paging and row helpers its invite list shares with every other
+  # invite list (#511): one of the three feature packages another may
+  # depend on, with `game_filters` and `user_search`.
+  invites:
+    path: ../invites
   models:
     path: ../../core/models
   network_interface:
@@ -44,7 +49,8 @@ dependencies:
   ui_tokens:
     path: ../../ui/tokens
   # The shared user search the invite form searches with (#499): one of the
-  # two feature packages another may depend on, with `game_filters`.
+  # three feature packages another may depend on, with `game_filters` and
+  # `invites`.
   user_search:
     path: ../user_search
 

@@ -12,6 +12,7 @@ import 'package:dio_network/dio_network.dart'
         HouseholdMemberRemoteDataSourceImpl,
         HouseholdRemoteDataSourceImpl,
         NotificationRemoteDataSourceImpl,
+        PartyInviteRemoteDataSourceImpl,
         SystemSettingsRemoteDataSourceImpl,
         UserProfileRemoteDataSourceImpl,
         UserRemoteDataSourceImpl;
@@ -29,6 +30,7 @@ import 'package:network_interface/network_interface.dart'
         HouseholdMemberRemoteDataSource,
         HouseholdRemoteDataSource,
         NotificationRemoteDataSource,
+        PartyInviteRemoteDataSource,
         SystemSettingsRemoteDataSource,
         UserProfileRemoteDataSource,
         UserRemoteDataSource;
@@ -60,6 +62,10 @@ void registerSessionRemotes(DependencyContainer container, Dio dio) {
     // #455: the per-origin household invite remote.
     ..registerSingleton<HouseholdInviteRemoteDataSource>(
       HouseholdInviteRemoteDataSourceImpl(dio),
+    )
+    // #1118: the per-origin party invite remote.
+    ..registerSingleton<PartyInviteRemoteDataSource>(
+      PartyInviteRemoteDataSourceImpl(dio),
     )
     // #1028: the per-origin API key remote.
     ..registerSingleton<ApiKeyRemoteDataSource>(ApiKeyRemoteDataSourceImpl(dio))
