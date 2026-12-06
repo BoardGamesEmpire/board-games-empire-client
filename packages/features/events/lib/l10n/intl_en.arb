@@ -3625,6 +3625,14 @@
   "@eventCreateRulesTitle": {
     "description": "Title of the collapsed section at the end of the new-event form and the Edit event page that sets the event's rules, such as how games get added to it. Tapping it opens the section. On the Edit event page it is also the heading over a note, when the rules can't be shown there."
   },
+  "eventCreateMemberInvites": "Members can invite people",
+  "@eventCreateMemberInvites": {
+    "description": "Label of the switch at the top of the rules section of the new-event form and the Edit event page. On, the event's participants may invite other people to it; off, only those who run the event can. On by default."
+  },
+  "eventCreateMemberInvitesHint": "Participants may invite others to this event.",
+  "@eventCreateMemberInvitesHint": {
+    "description": "Second line under the Members can invite people switch of the new-event form and the Edit event page, saying what the switch allows. Those who run the event can invite whether it is on or off."
+  },
   "eventCreateGameAddition": "How games get added",
   "@eventCreateGameAddition": {
     "description": "Label of the menu in the rules section of the new-event form and the Edit event page that sets how games get onto the event's list of games to play."

@@ -525,6 +525,16 @@ void main() {
       // Read-only, not disabled (STYLE_GUIDE §4, §5).
       expect(field.enabled, isNot(isFalse), reason: '$key');
     }
+    // So is the members-invite switch: a tap toggles nothing.
+    final invites = find.byKey(EventRulesSection.memberInvitesKey);
+    await reveal(tester, invites);
+    await tester.tap(invites, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(invites).value, isTrue);
+    expect(
+      tester.widget<BgeSwitchField>(find.byType(BgeSwitchField)).readOnly,
+      isTrue,
+    );
     // The basics are theirs to change.
     expect(textField(tester, EventBasicsSection.titleKey).readOnly, isFalse);
   });
@@ -687,6 +697,33 @@ void main() {
     );
     expect(leaves, 1);
     expect(inSnackBar(_savedCopy), findsOneWidget);
+  });
+
+  testWidgets("a host turns members' invites back on, and Save sends it", (
+    tester,
+  ) async {
+    final remote = serving();
+    cache(_detail(policy: _policy().copyWith(allowMemberInvites: false)));
+    await open(tester, remote: remote);
+
+    await toggleRules(tester);
+    final row = find.byKey(EventRulesSection.memberInvitesKey);
+    await reveal(tester, row);
+    // Opened as stored: off.
+    expect(tester.widget<SwitchListTile>(row).value, isFalse);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(row).value, isTrue);
+    await save(tester);
+    await tester.pumpAndSettle();
+
+    expect(remote.eventEdits, hasLength(1));
+    expect(remote.eventEdits.single.call, 'policy');
+    expect(
+      remote.eventEdits.single.policy,
+      EventPolicyUpdate(allowMemberInvites: true),
+    );
+    expect(leaves, 1);
   });
 
   testWidgets('an organizer on a household event is told who changes the '

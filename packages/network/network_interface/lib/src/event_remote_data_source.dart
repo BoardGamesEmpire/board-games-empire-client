@@ -496,8 +496,8 @@ abstract class EventRemoteDataSource {
   /// [cancelEvent].
   Future<Event> updateEvent(String id, EventUpdate update);
 
-  /// `PATCH /api/events/:id/policy`: changes the event's game and vote rules as
-  /// [update] says, and returns the policy as the server holds it (#500).
+  /// `PATCH /api/events/:id/policy`: changes the event's rules as [update]
+  /// says, and returns the policy as the server holds it (#500).
   ///
   /// Only what [update] names is sent, and a cleared voting window goes as
   /// `null`. The answer is `{ message, policy }`. A `null` policy there is a
@@ -1071,8 +1071,9 @@ final class EventUpdate {
   }
 }
 
-/// A change to an event's game and vote rules, for
-/// [EventRemoteDataSource.updateEventPolicy] (#500).
+/// A change to an event's rules, for
+/// [EventRemoteDataSource.updateEventPolicy] (#500): whether members may
+/// invite (#1119), and how games get added and voted on.
 ///
 /// A field left out stays as it is. To clear [votingWindowHours] set
 /// [clearVotingWindowHours] instead of a value: the PATCH can't send both, so
@@ -1084,6 +1085,7 @@ final class EventUpdate {
 @immutable
 final class EventPolicyUpdate {
   EventPolicyUpdate({
+    this.allowMemberInvites,
     this.gameAdditionMode,
     this.voteThresholdType,
     this.voteThresholdValue,
@@ -1125,6 +1127,9 @@ final class EventPolicyUpdate {
     _checkAtLeastOne(votingWindowHours, 'votingWindowHours');
   }
 
+  /// Whether an attendee who holds only the participant role may invite
+  /// others. Sent either way: turned back on is as much a change as off.
+  final bool? allowMemberInvites;
   final GameAdditionMode? gameAdditionMode;
   final VoteThresholdType? voteThresholdType;
   final int? voteThresholdValue;
@@ -1136,6 +1141,7 @@ final class EventPolicyUpdate {
   @override
   bool operator ==(Object other) =>
       other is EventPolicyUpdate &&
+      other.allowMemberInvites == allowMemberInvites &&
       other.gameAdditionMode == gameAdditionMode &&
       other.voteThresholdType == voteThresholdType &&
       other.voteThresholdValue == voteThresholdValue &&
@@ -1146,6 +1152,7 @@ final class EventPolicyUpdate {
 
   @override
   int get hashCode => Object.hash(
+    allowMemberInvites,
     gameAdditionMode,
     voteThresholdType,
     voteThresholdValue,
@@ -1157,6 +1164,7 @@ final class EventPolicyUpdate {
 
   /// Whether this changes nothing, which the remote refuses to send.
   bool get isEmpty =>
+      allowMemberInvites == null &&
       gameAdditionMode == null &&
       voteThresholdType == null &&
       voteThresholdValue == null &&

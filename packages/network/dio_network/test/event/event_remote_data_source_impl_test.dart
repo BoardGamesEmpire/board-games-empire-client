@@ -1906,6 +1906,25 @@ void main() {
       });
     });
 
+    test('create sends policy.allowMemberInvites false', () async {
+      final remote = answering(_createdBody(created()), status: 201);
+
+      await remote.createEvent(
+        const EventDraft(
+          title: 'Game night',
+          policy: EventPolicyDraft(allowMemberInvites: false),
+        ),
+        clientRequestId: 'local-1',
+      );
+
+      expect(adapter.sent.single.body, {
+        'title': 'Game night',
+        'clientRequestId': 'local-1',
+        'schedulingMode': 'Fixed',
+        'policy': {'allowMemberInvites': false},
+      });
+    });
+
     test('a created event has lists but no date rules', () async {
       final remote = answering(
         _createdBody(
@@ -2667,6 +2686,32 @@ void main() {
         expect(policy?.voteThresholdValue, 75);
       },
     );
+
+    test('updateEventPolicy sends allowMemberInvites', () async {
+      final remote = answering(policyBody());
+
+      await remote.updateEventPolicy(
+        'e1',
+        EventPolicyUpdate(allowMemberInvites: false),
+      );
+      // Back on is sent as true: the PATCH has no default to fall back on.
+      await remote.updateEventPolicy(
+        'e1',
+        EventPolicyUpdate(
+          allowMemberInvites: true,
+          gameAdditionMode: GameAdditionMode.hostOnly,
+        ),
+      );
+
+      expect(adapter.sent, hasLength(2));
+      expect(adapter.sent.first.method, 'PATCH');
+      expect(adapter.sent.first.path, '/api/events/e1/policy');
+      expect(adapter.sent.first.body, {'allowMemberInvites': false});
+      expect(adapter.sent.last.body, {
+        'allowMemberInvites': true,
+        'gameAdditionMode': 'HostOnly',
+      });
+    });
 
     test('updateEventPolicy: a coded 400 carries its code', () async {
       final remote = answering(

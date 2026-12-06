@@ -683,6 +683,7 @@ Map<String, Object?> eventCreateBody(
     ],
   if (draft.policy case final policy?)
     'policy': {
+      'allowMemberInvites': ?policy.allowMemberInvites,
       'gameAdditionMode': ?policy.gameAdditionMode?.toWire(),
       'voteThresholdType': ?policy.voteThresholdType?.toWire(),
       'voteThresholdValue': ?policy.voteThresholdValue,

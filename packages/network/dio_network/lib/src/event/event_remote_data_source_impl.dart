@@ -260,6 +260,7 @@ class EventRemoteDataSourceImpl implements EventRemoteDataSource {
         '${_pathOf(id)}/policy',
         options: _plainBody,
         data: {
+          'allowMemberInvites': ?update.allowMemberInvites,
           'gameAdditionMode': ?update.gameAdditionMode?.toWire(),
           'voteThresholdType': ?update.voteThresholdType?.toWire(),
           'voteThresholdValue': ?update.voteThresholdValue,

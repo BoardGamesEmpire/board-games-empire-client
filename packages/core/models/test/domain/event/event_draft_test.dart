@@ -203,4 +203,21 @@ void main() {
       });
     });
   });
+
+  group('EventPolicyDraft', () {
+    test('policy carries allowMemberInvites false', () {
+      final draft = _draft.copyWith(
+        policy: const EventPolicyDraft(allowMemberInvites: false),
+      );
+
+      expect(draft.policy?.allowMemberInvites, isFalse);
+      expect(draft.checkSendable, returnsNormally);
+      // Untouched, it is null, and the server's default applies.
+      expect(const EventPolicyDraft().allowMemberInvites, isNull);
+      expect(
+        const EventPolicyDraft(allowMemberInvites: false),
+        isNot(const EventPolicyDraft()),
+      );
+    });
+  });
 }

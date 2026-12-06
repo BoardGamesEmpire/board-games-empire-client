@@ -15,6 +15,7 @@ abstract final class EventCreateControls {
   static const mode = 'mode';
   static const dates = 'dates';
   static const invitees = 'invitees';
+  static const memberInvites = 'memberInvites';
   static const gameAddition = 'gameAddition';
   static const threshold = 'threshold';
   static const thresholdValue = 'thresholdValue';
@@ -27,6 +28,7 @@ abstract final class EventCreateControls {
   /// them all: the section, for one with an error, and the edit form (#500),
   /// for rules the viewer may only read.
   static const List<String> rules = [
+    memberInvites,
     gameAddition,
     threshold,
     thresholdValue,
@@ -72,8 +74,9 @@ typedef WholeNumberRange = ({int min, int? max});
 
 /// The create form (#499): its basics; its mode, [EventSchedulingMode.fixed]
 /// at first, and its dates, one empty row at first, checked against each
-/// other; the people it invites, none at first; and its rules, untouched at
-/// first, so the server's own apply.
+/// other; the people it invites, none at first; and its rules, at the
+/// server's own defaults at first, members' invites on and the rest
+/// untouched, so the server's own apply.
 ///
 /// The basics:
 ///
@@ -198,22 +201,33 @@ List<String> inviteeIdsOf(FormGroup form) {
 /// The rules the form sends (#499), or null to leave them all to the
 /// server.
 ///
-/// - Null while how games get added is untouched or *Direct*, which is the
-///   server's own default.
-/// - Any other way is sent as [rulesOf] reads it: what
-///   [EventDraft.checkSendable] expects of a draft.
+/// - Members' invites go only once turned off (#1119). On is the server's
+///   own default, so it is left out.
+/// - Null while that leaves nothing to send: members may invite, and how
+///   games get added is untouched or *Direct*, the server's own default.
+/// - Otherwise the rules go as [rulesOf] reads them, members' invites left
+///   out while on: what [EventDraft.checkSendable] expects of a draft.
 ///
 /// Read it from a valid form, as [rulesOf] is.
 EventPolicyDraft? policyOf(FormGroup form) {
-  final rules = rulesOf(form);
+  final read = rulesOf(form);
+  final rules = read.allowMemberInvites == false
+      ? read
+      : read.copyWith(allowMemberInvites: null);
   final mode = rules.gameAdditionMode;
-  return mode == null || mode == GameAdditionMode.direct ? null : rules;
+  final defaults =
+      (mode == null || mode == GameAdditionMode.direct) &&
+      rules.allowMemberInvites == null;
+  return defaults ? null : rules;
 }
 
 /// The rules [form] shows, from the controls [buildEventRulesControls]
 /// built: the one place that decides which of them a form carries, for the
 /// create form's [policyOf] and the edit form's values (#500).
 ///
+/// - Whether members may invite (#1119), always, as the switch stands: on
+///   or off, never untouched, so the edit form can compare it with the
+///   stored rule. [policyOf] leaves it out while on.
 /// - How games get added, always, untouched as null.
 /// - Under a vote, and only then, its threshold and quorum types, with a
 ///   number for each type that takes one ([thresholdNumberOf],
@@ -223,12 +237,19 @@ EventPolicyDraft? policyOf(FormGroup form) {
 /// controls are read directly, since a disabled one is left out of the
 /// form's value.
 EventPolicyDraft rulesOf(FormGroup form) {
+  final memberInvites = controlOf<bool>(
+    form,
+    EventCreateControls.memberInvites,
+  ).value;
   final mode = controlOf<GameAdditionMode>(
     form,
     EventCreateControls.gameAddition,
   ).value;
   if (mode != GameAdditionMode.requiresVote) {
-    return EventPolicyDraft(gameAdditionMode: mode);
+    return EventPolicyDraft(
+      allowMemberInvites: memberInvites,
+      gameAdditionMode: mode,
+    );
   }
 
   final threshold = controlOf<VoteThresholdType>(
@@ -243,6 +264,7 @@ EventPolicyDraft rulesOf(FormGroup form) {
       _wholeNumberOf(controlOf<String>(form, name).value);
 
   return EventPolicyDraft(
+    allowMemberInvites: memberInvites,
     gameAdditionMode: mode,
     voteThresholdType: threshold,
     voteThresholdValue: thresholdNumberOf(threshold) == null
@@ -367,10 +389,11 @@ Map<String, dynamic>? _checkLink(AbstractControl<dynamic> control) {
       : const {EventCreateErrors.fullLink: true};
 }
 
-/// The rules' controls under [EventCreateControls]' names: how games get
-/// added, untouched, and the voting settings that follow it, at their
-/// types' defaults. The create form and the edit form (#500) both build
-/// theirs here.
+/// The rules' controls under [EventCreateControls]' names: whether members
+/// may invite (#1119), on, as the server's default is; how games get added,
+/// untouched; and the voting settings that follow it, at their types'
+/// defaults. The create form and the edit form (#500) both build theirs
+/// here.
 ///
 /// The rules follow how games get added, the moment it changes:
 ///
@@ -450,6 +473,7 @@ Map<String, AbstractControl<dynamic>> buildEventRulesControls() {
   };
 
   return {
+    EventCreateControls.memberInvites: FormControl<bool>(value: true),
     EventCreateControls.gameAddition: gameAddition,
     EventCreateControls.threshold: threshold,
     EventCreateControls.thresholdValue: thresholdValue,

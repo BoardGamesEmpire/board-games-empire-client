@@ -9,8 +9,9 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// *Advanced: rules*, on the create form (#499) and the edit form (#500):
-/// how games get added to the event, and while attendees vote on them, how
-/// a vote is decided and how long it stays open.
+/// whether members may invite others (#1119), how games get added to the
+/// event, and while attendees vote on them, how a vote is decided and how
+/// long it stays open.
 ///
 /// It edits the rules of the ambient [ReactiveForm], whose controls
 /// [buildEventRulesControls] built, and which keep what follows what: the
@@ -20,9 +21,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// - Collapsed at first, since most events keep the rules they have. A
 ///   [note] shows under the title all the same.
-/// - On the create form how games get added starts untouched, and reads as
-///   *Direct*, the server's own default, so an untouched form sends no
-///   rules ([policyOf]).
+/// - On the create form members may invite at first, and how games get
+///   added starts untouched, and reads as *Direct*: the server's own
+///   defaults, so an untouched form sends no rules ([policyOf]).
 /// - A rule with an error keeps the rules open, and says what is wrong.
 ///   Collapsed, its field would be gone, so a submit refused for it would
 ///   have nothing to focus or show. For the same reason, rules handed over
@@ -34,10 +35,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///   takes 200ms either way (measured).
 ///
 /// [readOnly] locks it while a write is on its way, as the household forms
-/// lock theirs, or where the viewer may not change the rules: the menus
-/// don't open and the numbers take no typing, though the rules still open
-/// and close, to be read. No control is disabled for it, since enabling one
-/// again would emit a value change.
+/// lock theirs, or where the viewer may not change the rules: the switch
+/// doesn't toggle, the menus don't open and the numbers take no typing,
+/// though the rules still open and close, to be read. No control is
+/// disabled for it, since enabling one again would emit a value change.
 class EventRulesSection extends StatefulWidget {
   const EventRulesSection({this.readOnly = false, this.note, super.key});
 
@@ -45,6 +46,9 @@ class EventRulesSection extends StatefulWidget {
 
   /// Key on the [note] under the title.
   static const Key noteKey = Key('event_create.rules_note');
+
+  /// Key on the members-invite switch's row.
+  static const Key memberInvitesKey = Key('event_create.member_invites');
   static const Key gameAdditionKey = Key('event_create.game_addition');
   static const Key thresholdKey = Key('event_create.threshold');
   static const Key thresholdValueKey = Key('event_create.threshold_value');
@@ -133,9 +137,21 @@ class _EventRulesSectionState extends State<EventRulesSection> {
       ),
       onExpansionChanged: _onExpansionChanged,
       children: [
-        // Room for the menu's label, which floats above the menu's edge:
-        // the tile clips what it opens at the bottom of its header, and cut
-        // the label's top off there, by 11.5dp at 2.0 text (measured).
+        // Inset by the ring's width: a switch row with no content padding
+        // draws its focus ring outside itself at its sides, and the tile
+        // clips what it opens to its own width.
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.focusOutlineWidth),
+          child: BgeSwitchField(
+            switchKey: EventRulesSection.memberInvitesKey,
+            formControlName: EventCreateControls.memberInvites,
+            label: l10n.eventCreateMemberInvites,
+            subtitle: l10n.eventCreateMemberInvitesHint,
+            readOnly: readOnly,
+          ),
+        ),
+        // Field to field, and room for the menu's label, which floats
+        // above the menu's edge.
         const BgeGap.md(),
         EventCreateMenu<GameAdditionMode>(
           key: EventRulesSection.gameAdditionKey,
