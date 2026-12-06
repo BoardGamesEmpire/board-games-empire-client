@@ -688,6 +688,10 @@
   "@eventsInviteEndNoLonger": {
     "description": "Banner on an event's screen when the user confirmed cancelling or taking back an invite, but the Invites section (eventsInvitesTitle) had gone while the confirmation was open: their role on the event changed, perhaps on another device, and they may no longer see the event's invites. The app sent nothing. A warning, not an error."
   },
+  "eventsInviteEndRowGone": "That invite is no longer on the list. Nothing was sent.",
+  "@eventsInviteEndRowGone": {
+    "description": "Banner on an event's screen when the user confirmed cancelling or taking back an invite, but the invite had left the Invites section (eventsInvitesTitle) while the confirmation was open: the list was read again meanwhile and no longer shows it, most often because the person answered it or someone else ended it. The app sent nothing. A warning, not an error."
+  },
   "eventsInviteEndGone": "That invite no longer exists.",
   "@eventsInviteEndGone": {
     "description": "Banner on an event's screen when a revoke or a withdraw found the invite gone from the server. The Invites section reads the invites again. A warning, not an error."

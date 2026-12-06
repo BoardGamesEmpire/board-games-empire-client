@@ -1737,12 +1737,14 @@ class _EventInvitesHostState extends State<_EventInvitesHost>
     if (mounted) _bloc.add(EventInviteWithdrawRequested(inviteId));
   }
 
-  /// Says that a revoke or a withdraw confirmed after the section went was
-  /// not sent, and hands focus to the outcome's Dismiss: the row's button
-  /// it would go back to has gone with the section.
-  void dropEnd(EventInviteWrite write, String? name) {
+  /// Says that a revoke or a withdraw confirmed after the section, or
+  /// where [rowGone] only its row, went was not sent, and hands focus to
+  /// the outcome's Dismiss: the row's button it would go back to has gone.
+  void dropEnd(EventInviteWrite write, String? name, {required bool rowGone}) {
     if (!mounted) return;
-    _bloc.add(EventInviteEndDropped(write: write, name: name));
+    _bloc.add(
+      EventInviteEndDropped(write: write, name: name, rowGone: rowGone),
+    );
     handFocusOnAfterFrame(
       context,
       to: () => (dismissFocus.context?.mounted ?? false) ? dismissFocus : null,

@@ -767,6 +767,30 @@ void main() {
           ),
         );
       });
+
+      test('${write.name}: one whose row alone went carries that to its '
+          'outcome', () async {
+        final bloc = hidden()
+          ..add(
+            EventInviteEndDropped(
+              write: write,
+              name: 'Invitee i_1',
+              rowGone: true,
+            ),
+          );
+        await _settle();
+
+        expect(server.calls, isEmpty);
+        expect(
+          (bloc.state as EventInvitesHidden).outcome,
+          EventInviteOutcome(
+            write: write,
+            result: InviteAnswerResult.refused,
+            name: 'Invitee i_1',
+            rowGone: true,
+          ),
+        );
+      });
     }
   });
 

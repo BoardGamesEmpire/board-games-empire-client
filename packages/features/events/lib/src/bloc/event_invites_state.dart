@@ -93,6 +93,7 @@ final class EventInviteOutcome extends Equatable {
     this.name,
     this.error,
     this.lostRole,
+    this.rowGone = false,
   });
 
   final EventInviteWrite write;
@@ -112,6 +113,11 @@ final class EventInviteOutcome extends Equatable {
   /// a dropped send where they may offer none, and on every other outcome.
   final EventRole? lostRole;
 
+  /// On a revoke or a withdraw the screen dropped (`EventInviteEndDropped`),
+  /// whether only the row went, not the whole list. False on every other
+  /// outcome.
+  final bool rowGone;
+
   @override
-  List<Object?> get props => [write, result, name, error, lostRole];
+  List<Object?> get props => [write, result, name, error, lostRole, rowGone];
 }

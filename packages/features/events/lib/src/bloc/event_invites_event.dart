@@ -68,18 +68,23 @@ final class EventInviteSendDropped extends EventInvitesEvent {
 
 /// The screen dropped a revoke or a withdraw the viewer confirmed, because
 /// the list it was asked from went while its dialog was open: a sync took
-/// the invites from the viewer. Nothing is sent and nothing read. The
-/// outcome says so, or a screen reader would hear nothing happen. [name]
-/// is the name the row showed, null where it showed none.
+/// the invites from the viewer. Or, where [rowGone], only the row went: a
+/// read the list took meanwhile left it out. Nothing is sent and nothing
+/// read. The outcome says so, or a screen reader would hear nothing
+/// happen. [name] is the name the row showed, null where it showed none.
 final class EventInviteEndDropped extends EventInvitesEvent {
-  const EventInviteEndDropped({required this.write, required this.name})
-    : assert(write != EventInviteWrite.send, 'a send drops as its own');
+  const EventInviteEndDropped({
+    required this.write,
+    required this.name,
+    this.rowGone = false,
+  }) : assert(write != EventInviteWrite.send, 'a send drops as its own');
 
   final EventInviteWrite write;
   final String? name;
+  final bool rowGone;
 
   @override
-  List<Object?> get props => [write, name];
+  List<Object?> get props => [write, name, rowGone];
 }
 
 /// Cancel the open invite [inviteId], which someone else sent.

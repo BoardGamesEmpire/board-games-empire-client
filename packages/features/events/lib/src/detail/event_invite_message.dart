@@ -20,7 +20,8 @@ import 'package:network_interface/network_interface.dart';
 /// may no longer invite. Both say that nothing was sent. A revoke or a
 /// withdraw the screen dropped, because the list went while its dialog was
 /// open, says the viewer can no longer see the invites, and that nothing
-/// was sent either.
+/// was sent either. One whose row alone went says the invite is no longer
+/// on the list, and that nothing was sent.
 ///
 /// A person's name appears only in the done send, mid-sentence, so the
 /// lower-case words that stand in for a missing name never start a
@@ -45,7 +46,9 @@ String _refusal(EventsLocalizations l10n, EventInviteOutcome outcome) {
   if (error is! InviteRefusedException) {
     // A revoke or a withdraw the screen dropped before it went out.
     if (outcome.write != EventInviteWrite.send) {
-      return l10n.eventsInviteEndNoLonger;
+      return outcome.rowGone
+          ? l10n.eventsInviteEndRowGone
+          : l10n.eventsInviteEndNoLonger;
     }
     // A send the screen dropped before it went out. The page offers only
     // roles that have a name, so one without reads as none.

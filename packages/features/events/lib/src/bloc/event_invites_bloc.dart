@@ -61,8 +61,8 @@ bool ownInvite(PartyInvite invite, String? viewerUserId) =>
 /// accepted an invite to a cancelled event.
 ///
 /// A revoke or a withdraw the screen drops ([EventInviteEndDropped]),
-/// because the list went while its dialog was open, reports as refused
-/// too, with no error, and reaches no server.
+/// because the list, or only its row, went while its dialog was open,
+/// reports as refused too, with no error, and reaches no server.
 ///
 /// ## Whose session
 ///
@@ -281,6 +281,7 @@ class EventInvitesBloc extends Bloc<EventInvitesEvent, EventInvitesState> {
       write: event.write,
       result: InviteAnswerResult.refused,
       name: event.name,
+      rowGone: event.rowGone,
     );
     _emit(emit);
   }

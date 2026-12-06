@@ -25,6 +25,7 @@ void main() {
     Object? error,
     String? name = 'Cy',
     EventRole? lostRole,
+    bool rowGone = false,
   }) => eventInviteMessage(
     l10n,
     EventInviteOutcome(
@@ -33,6 +34,7 @@ void main() {
       name: name,
       error: error,
       lostRole: lostRole,
+      rowGone: rowGone,
     ),
   );
 
@@ -233,6 +235,14 @@ void main() {
         expect(
           said(write, InviteAnswerResult.refused),
           "You can no longer see this event's invites. Nothing was sent.",
+        );
+      });
+
+      test('${write.name}: one dropped because its row alone went says the '
+          'invite is no longer on the list, and that nothing was sent', () {
+        expect(
+          said(write, InviteAnswerResult.refused, rowGone: true),
+          'That invite is no longer on the list. Nothing was sent.',
         );
       });
     }

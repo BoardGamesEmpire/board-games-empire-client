@@ -1655,6 +1655,61 @@ void main() {
         expect(toneOf(tester), BgeBannerTone.warning);
         expect(focusOf(tester, dismiss()).hasPrimaryFocus, isTrue);
       });
+
+      testWidgets('a $action confirmed after a read left its row out, the '
+          'section staying, sends nothing, says so, and hands focus to '
+          'Dismiss', (tester) async {
+        // The other row's write is out while this row's dialog is open, and
+        // its 409 reads the list again, which leaves this row out.
+        final held = Completer<PartyInvite>();
+        Future<PartyInvite> settled(String _) => held.future;
+        server
+          ..listing(both())
+          ..onRevoke = settled
+          ..onWithdraw = settled;
+        await show(tester, _viewed(role: EventRole.coHost));
+        final row = own ? withdrawOf('mine') : revokeOf('theirs');
+        final other = own ? revokeOf('theirs') : withdrawOf('mine');
+
+        await press(tester, other);
+        await tester.tap(
+          find.byKey(
+            own
+                ? EventDetailScreen.inviteRevokeConfirmKey
+                : EventDetailScreen.inviteWithdrawConfirmKey,
+          ),
+        );
+        await animate(tester);
+        await press(tester, row);
+        server.listing([
+          if (own)
+            eventInviteRow('theirs', inviterId: 'user-bo')
+          else
+            eventInviteRow('mine', inviterId: 'user-me'),
+        ]);
+        held.completeError(
+          inviteRefused(409, code: InviteRefusedException.inviteNotOutstanding),
+        );
+        await animate(tester);
+        expect(section(), findsOneWidget);
+        expect(row, findsNothing);
+
+        await tester.tap(
+          find.byKey(
+            own
+                ? EventDetailScreen.inviteWithdrawConfirmKey
+                : EventDetailScreen.inviteRevokeConfirmKey,
+          ),
+        );
+        await animate(tester);
+
+        expect(server.writes, hasLength(1));
+        const copy = 'That invite is no longer on the list. Nothing was sent.';
+        expect(inOutcome(copy), findsOneWidget);
+        expect(liveRegionSaying(copy), findsOne);
+        expect(toneOf(tester), BgeBannerTone.warning);
+        expect(focusOf(tester, dismiss()).hasPrimaryFocus, isTrue);
+      });
     }
 
     testWidgets('a list read refused with 403 reads the event once; where the '

@@ -87,9 +87,14 @@ class EventInvitesSection extends StatefulWidget {
   final VoidCallback onRetry;
 
   /// Says that a revoke or a withdraw the viewer confirmed was not sent:
-  /// the section went while its dialog was open. Named by the row's name,
-  /// null where it showed none.
-  final void Function(EventInviteWrite write, String? name) onDropped;
+  /// the section went while its dialog was open, or, where `rowGone`, only
+  /// its row did. Named by the row's name, null where it showed none.
+  final void Function(
+    EventInviteWrite write,
+    String? name, {
+    required bool rowGone,
+  })
+  onDropped;
 
   @override
   State<EventInvitesSection> createState() => _EventInvitesSectionState();
@@ -168,6 +173,24 @@ class _EventInvitesSectionState extends State<EventInvitesSection> {
   static bool _hasMore(EventInvitesState state) =>
       state is EventInvitesReady && state.hasMore;
 
+  /// Whether the rows shown now still offer [own]'s action on [inviteId]:
+  /// the row is there, open, with nothing in flight, as the bloc asks
+  /// before it sends.
+  bool _offers(String inviteId, {required bool own}) {
+    final state = widget.state;
+    if (state is! EventInvitesReady || state.busy.contains(inviteId)) {
+      return false;
+    }
+    final viewer = widget.viewerUserId;
+    return viewer != null &&
+        state.invites.any(
+          (row) =>
+              row.id == inviteId &&
+              row.status.isOutstanding &&
+              ownInvite(row, viewer) == own,
+        );
+  }
+
   /// Asks before [invite] is withdrawn, where it is the viewer's [own], or
   /// revoked, naming the person, and sends it once confirmed.
   Future<void> _ask(PartyInvite invite, {required bool own}) async {
@@ -188,14 +211,19 @@ class _EventInvitesSectionState extends State<EventInvitesSection> {
           : EventDetailScreen.inviteRevokeConfirmKey,
     );
     if (!confirmed) return;
+    final write = own ? EventInviteWrite.withdraw : EventInviteWrite.revoke;
     // The section can have gone while the dialog was open, as when a sync
     // took the list from the viewer. Nothing is sent, and the screen says
     // so, or a screen reader would hear nothing happen.
     if (!mounted) {
-      widget.onDropped(
-        own ? EventInviteWrite.withdraw : EventInviteWrite.revoke,
-        invite.inviteeLabel,
-      );
+      widget.onDropped(write, invite.inviteeLabel, rowGone: false);
+      return;
+    }
+    // Or only the row went, while the section stayed: a read the list took
+    // meanwhile left it out, as when the person answered it. The bloc would
+    // ignore a write on a row it no longer shows, so the same holds.
+    if (!_offers(invite.id, own: own)) {
+      widget.onDropped(write, invite.inviteeLabel, rowGone: true);
       return;
     }
     (own ? widget.onWithdraw : widget.onRevoke)(invite.id);
