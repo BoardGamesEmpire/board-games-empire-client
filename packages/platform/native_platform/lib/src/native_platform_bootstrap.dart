@@ -24,6 +24,8 @@ import 'package:native_network/native_network.dart';
 import 'package:native_platform/src/auth/flutter_web_auth_provider_sign_in_browser.dart';
 import 'package:native_platform/src/deep_links/app_links_deep_link_source.dart';
 import 'package:native_platform/src/deep_links/server_repository_known_server_lookup.dart';
+import 'package:native_platform/src/images/game_image_loader_installer.dart';
+import 'package:native_platform/src/images/game_image_log.dart';
 import 'package:native_platform/src/logging/rotating_file_log_sink.dart';
 import 'package:native_platform/src/native_root_module.dart';
 import 'package:native_platform/src/servers/server_repository_registered_servers.dart';
@@ -48,9 +50,18 @@ final ProviderSignInBrowser _providerBrowser =
     FlutterWebAuthProviderSignInBrowser();
 
 /// The per-server scope installers, in activation order: encrypted drift
-/// storage (DB open with one-shot key-recovery), then dio network. Also the
-/// seam tests use to assert the boot list's membership without opening an
-/// encrypted database.
+/// storage (DB open with one-shot key-recovery), then the game image cache
+/// (#449), then dio network. Also the seam tests use to assert the boot
+/// list's membership without opening an encrypted database.
+///
+/// [GameImageCacheScopeInstaller] opens the server's cache of game images
+/// through [imageCacheExecutorFactory], over the platform's cache directory,
+/// under the server's key. It runs after [StorageScopeInstaller] because
+/// that installer's #428 key recovery may replace the server's key, and the
+/// cache must open under the key recovery leaves. A cache that has to be
+/// replaced, and one that can't open at all and leaves the server without
+/// one, are each logged by [logGameImageError]; neither fails the server's
+/// activation.
 ///
 /// The user-session scope is **not** in this list: since #135 it is a
 /// per-*user* installer — see [buildNativeUserScopeInstallers]. Registering
@@ -63,6 +74,7 @@ final ProviderSignInBrowser _providerBrowser =
 /// tests pass their own.
 List<ServerScopeInstaller> buildNativeServerScopeInstallers({
   required EncryptedExecutorFactory executorFactory,
+  required EncryptedExecutorFactory imageCacheExecutorFactory,
   required EncryptionKeyService keyService,
   required SessionTombstoneStore sessionTombstones,
   void Function(DatabaseRecoveryEvent event)? onRecovery,
@@ -72,6 +84,19 @@ List<ServerScopeInstaller> buildNativeServerScopeInstallers({
     executorFactory: executorFactory,
     keyService: keyService,
     onRecovery: onRecovery,
+  ),
+  GameImageCacheScopeInstaller(
+    cacheExecutorFactory: imageCacheExecutorFactory,
+    onReplaced: (error, stackTrace) => logGameImageError(
+      'The game image cache could not open; it was replaced with an empty one',
+      error,
+      stackTrace,
+    ),
+    onUnavailable: (error, stackTrace) => logGameImageError(
+      'The game image cache could not open; this server runs without it',
+      error,
+      stackTrace,
+    ),
   ),
   NetworkScopeInstaller(
     sessionTombstones: sessionTombstones,
@@ -115,6 +140,15 @@ List<ServerScopeInstaller> buildNativeServerScopeInstallers({
 /// the bootstrap gate, and a throw here signs the user out, so an unreachable
 /// server must not reach this list's caller.
 ///
+/// [GameImageLoaderInstaller] runs right after [UserSessionScopeInstaller]
+/// (#449). It registers the session's `BgeImageLoader`, which the app's
+/// image source draws game images through, over the `GameImageCache` that
+/// [UserSessionScopeInstaller] registers for this user, so it has to follow
+/// it. It registers nothing when the session has no cache. It never throws
+/// or waits. [connectivity] reaches it the root's [ConnectivityService],
+/// which no server or user scope can resolve, so a stored image is not
+/// re-checked while it says offline; with none, it counts as always online.
+///
 /// [CallerAccessInstaller] runs after the rehydrator and
 /// [UserSessionScopeInstaller] too (#456). It asks the server once, unawaited,
 /// what the caller may do with the DataGateway types and registers the
@@ -138,14 +172,17 @@ List<ServerScopeInstaller> buildNativeServerScopeInstallers({
 /// rehydrator after them, so a rehydrator pass runs it after their turns.
 /// Its first pass runs alongside theirs, which [SyncQueueDrainInstaller]
 /// says is safe.
-List<UserScopeInstaller> buildNativeUserScopeInstallers() => const [
-  SessionRehydratorInstaller(),
-  RealtimeInstaller(),
-  UserSessionScopeInstaller(),
-  HouseholdHydrateInstaller(),
-  GameCollectionHydrateInstaller(),
-  EventHydrateInstaller(),
-  CallerAccessInstaller(
+List<UserScopeInstaller> buildNativeUserScopeInstallers({
+  ConnectivityService? Function()? connectivity,
+}) => [
+  const SessionRehydratorInstaller(),
+  const RealtimeInstaller(),
+  const UserSessionScopeInstaller(),
+  GameImageLoaderInstaller(connectivity: connectivity),
+  const HouseholdHydrateInstaller(),
+  const GameCollectionHydrateInstaller(),
+  const EventHydrateInstaller(),
+  const CallerAccessInstaller(
     resourceTypes: {
       ...catalogResourceTypes,
       ...dataGatewayResourceTypes,
@@ -153,30 +190,36 @@ List<UserScopeInstaller> buildNativeUserScopeInstallers() => const [
       ...serverSettingsResourceTypes,
     },
   ),
-  DataGatewaySearchGrantInstaller(),
-  SyncSenderInstaller(),
-  SyncQueueDrainInstaller(),
+  const DataGatewaySearchGrantInstaller(),
+  const SyncSenderInstaller(),
+  const SyncQueueDrainInstaller(),
 ];
 
 /// Composes the real per-server [ServerContextFactory] from
 /// [buildNativeServerScopeInstallers] + [buildNativeUserScopeInstallers].
 /// This is the composition deferred from #14/#38 to the platform bootstrap
-/// (#31); the user tier is #135's.
+/// (#31); the user tier is #135's. [connectivity] goes to
+/// [buildNativeUserScopeInstallers].
 ServerContextFactory buildNativeServerContextFactory({
   required EncryptedExecutorFactory executorFactory,
+  required EncryptedExecutorFactory imageCacheExecutorFactory,
   required EncryptionKeyService keyService,
   required SessionTombstoneStore sessionTombstones,
   void Function(DatabaseRecoveryEvent event)? onRecovery,
   ProviderSignInBrowser? providerBrowser,
+  ConnectivityService? Function()? connectivity,
 }) {
   final installers = buildNativeServerScopeInstallers(
     executorFactory: executorFactory,
+    imageCacheExecutorFactory: imageCacheExecutorFactory,
     keyService: keyService,
     sessionTombstones: sessionTombstones,
     onRecovery: onRecovery,
     providerBrowser: providerBrowser,
   );
-  final userInstallers = buildNativeUserScopeInstallers();
+  final userInstallers = buildNativeUserScopeInstallers(
+    connectivity: connectivity,
+  );
   return (ServerConfig config) => ServerContextImpl(
     config: config,
     installers: installers,
@@ -231,6 +274,7 @@ class NativePlatformBootstrap implements PlatformBootstrap {
   NativePlatformBootstrap({
     EncryptionKeyService? keyService,
     EncryptedExecutorFactory? executorFactory,
+    EncryptedExecutorFactory? imageCacheExecutorFactory,
     MetaDatabase Function(QueryExecutor executor)? metaDatabaseFactory,
     ServerRepository Function(MetaDatabase database)? serverRepositoryFactory,
     DevicePreferencesRepository Function(MetaDatabase database)?
@@ -249,6 +293,13 @@ class NativePlatformBootstrap implements PlatformBootstrap {
          'per-server storage installers must share one EncryptionKeyService, '
          'otherwise they key off different services and silently diverge.',
        ),
+       assert(
+         imageCacheExecutorFactory == null || keyService != null,
+         'When injecting imageCacheExecutorFactory you must also inject the '
+         'same keyService it was built with: the game image cache opens '
+         "under each server's key, which the storage installer may replace "
+         '(#428), so both must key off one EncryptionKeyService.',
+       ),
        _keyService = keyService ?? SecureStorageEncryptionKeyService.platform(),
        _metaDatabaseFactory = metaDatabaseFactory ?? MetaDatabase.new,
        _serverRepositoryFactory =
@@ -266,12 +317,22 @@ class NativePlatformBootstrap implements PlatformBootstrap {
            deleteStoredSessions ?? TokenStorageService.deleteAllStoredSessions {
     _executorFactory =
         executorFactory ?? EncryptedExecutorFactory(keyService: _keyService);
+    _imageCacheExecutorFactory =
+        imageCacheExecutorFactory ??
+        EncryptedExecutorFactory(
+          keyService: _keyService,
+          baseDirectoryProvider: getApplicationCacheDirectory,
+        );
   }
 
   final BgeLogger _logger;
   final EncryptionKeyService _keyService;
   final Future<void> Function() _deleteStoredSessions;
   late final EncryptedExecutorFactory _executorFactory;
+
+  /// Opens each server's game image cache (#449) beneath the platform's
+  /// cache directory, which the operating system may empty.
+  late final EncryptedExecutorFactory _imageCacheExecutorFactory;
   final MetaDatabase Function(QueryExecutor executor) _metaDatabaseFactory;
   final ServerRepository Function(MetaDatabase database)
   _serverRepositoryFactory;
@@ -281,6 +342,10 @@ class NativePlatformBootstrap implements PlatformBootstrap {
   final Future<HydratedStorageDirectory> Function() _hydratedDirectoryProvider;
   final Future<void> Function(DependencyContainer container) _rootModule;
   final DeepLinkSource Function() _deepLinkSourceFactory;
+
+  /// The root container [createRootContainer] last built, which holds the
+  /// device's [ConnectivityService] (#449). Null until it has built one.
+  DependencyContainer? _rootContainer;
 
   MetaDatabase? _metaDatabase;
   ServerOrchestrator? _orchestrator;
@@ -318,7 +383,9 @@ class NativePlatformBootstrap implements PlatformBootstrap {
   ///
   /// Fresh per call, no shared global GetIt state — see the contract on
   /// [PlatformBootstrap.createRootContainer], including the no-throw
-  /// requirement the default module honors per-registration.
+  /// requirement the default module honors per-registration. The latest one
+  /// is remembered: each session's game image loader reads the device's
+  /// [ConnectivityService] from it (#449).
   ///
   /// **Dispose-partial guard** (deferred from #74's review, landed with
   /// #69): a module that throws mid-population — a contract violation —
@@ -346,7 +413,16 @@ class NativePlatformBootstrap implements PlatformBootstrap {
       }
       rethrow;
     }
-    return container;
+    return _rootContainer = container;
+  }
+
+  /// The root's [ConnectivityService], or null when no root container is
+  /// built, or it is disposed or has none: the session's game image loader
+  /// asks it before re-checking a stored image (#449).
+  ConnectivityService? _rootConnectivity() {
+    final root = _rootContainer;
+    if (root == null || !root.isRegistered<ConnectivityService>()) return null;
+    return root.get<ConnectivityService>();
   }
 
   /// Native out-of-band deep-link channel (#10): the `app_links`-backed
@@ -412,9 +488,11 @@ class NativePlatformBootstrap implements PlatformBootstrap {
         preferencesRepository: preferencesRepository,
         contextFactory: buildNativeServerContextFactory(
           executorFactory: _executorFactory,
+          imageCacheExecutorFactory: _imageCacheExecutorFactory,
           keyService: _keyService,
           sessionTombstones: SessionTombstoneStoreImpl(meta),
           onRecovery: _onServerDatabaseRecovered,
+          connectivity: _rootConnectivity,
         ),
       );
       await orchestrator.initialize();

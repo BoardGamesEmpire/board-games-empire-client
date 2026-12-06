@@ -88,6 +88,8 @@ import 'package:sync_queue/sync_queue.dart';
 import 'package:ui/ui.dart'
     show
         BgeConnectivityScope,
+        BgeImageLoader,
+        BgeImageSource,
         BgeLoadingState,
         BgePage,
         BgeSnackBars,
@@ -3981,6 +3983,52 @@ class _BgeAppState extends State<BgeApp> {
     return platforms.length == 1;
   }
 
+  /// The provider for a game image at [url] (#449): from the active
+  /// session's [BgeImageLoader], or null, which leaves it to the network,
+  /// when no session registers one (web, a native server whose cache
+  /// couldn't open, or no one signed in).
+  ///
+  /// Reads the active server on every call, so a user or server switch
+  /// takes effect at the next resolve without a new resolver. What one user
+  /// loaded never draws for the next: the native loader's providers are
+  /// keyed by user.
+  ///
+  /// Total, because it runs during build: a server's container throws
+  /// [StateError] once its context is disposed, and the orchestrator disposes
+  /// contexts while one may still be the active server. A cover built in
+  /// that window falls back to the network rather than throwing, which would
+  /// bring up the crash prompt.
+  ImageProvider<Object>? _resolveGameImage(String url) {
+    try {
+      return _activeImageLoader()?.load(url);
+      // A disposed context's container, not a fault: see above.
+      // ignore: avoid_catching_errors
+    } on StateError {
+      return null;
+    }
+  }
+
+  /// The active session's [BgeImageLoader], or null when there is none, or
+  /// its server's container is already disposed ([_resolveGameImage]).
+  ///
+  /// The image source's `source`: a scope whose loader changes tells every
+  /// image below to resolve again, so a cover already on screen moves to
+  /// the next session's loader, or to the network, rather than keep a
+  /// provider over a cache that session has closed.
+  BgeImageLoader? _activeImageLoader() {
+    final container =
+        widget.bootstrapCubit.activeServerScope?.active?.container;
+    if (container == null) return null;
+    try {
+      if (!container.isRegistered<BgeImageLoader>()) return null;
+      return container.get<BgeImageLoader>();
+      // A disposed context's container, not a fault: see above.
+      // ignore: avoid_catching_errors
+    } on StateError {
+      return null;
+    }
+  }
+
   Widget _buildMaterialApp({required ThemeMode themeMode, Locale? locale}) {
     assert(
       _debugThemePlatformsAgree(),
@@ -4199,9 +4247,26 @@ class _BgeAppState extends State<BgeApp> {
           connectivity: _rootConnectivity(),
           child: body,
         );
-        return MediaQuery.withClampedTextScaling(
-          maxScaleFactor: BgeTextScale.maxScaleFactor,
-          child: body,
+        // #449: where every game image below comes from, the root pop-ups
+        // (quick looks, the add-to-lineup dialog) and the crash flow's
+        // overlay included, so it is the outermost thing the builder
+        // returns. The resolver is a method tear-off, equal on every
+        // rebuild, and reads the active session on each call. The scope
+        // tells its dependents to resolve again only when the session's
+        // loader changes: rebuilt on [_homeSession], which moves once a
+        // session is live or ends, and so once its loader is registered or
+        // its cache closed.
+        return ValueListenableBuilder<_HomeSession>(
+          valueListenable: _homeSession,
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: BgeTextScale.maxScaleFactor,
+            child: body,
+          ),
+          builder: (context, _, child) => BgeImageSource(
+            resolve: _resolveGameImage,
+            source: _activeImageLoader(),
+            child: child!,
+          ),
         );
       },
       localizationsDelegates: [

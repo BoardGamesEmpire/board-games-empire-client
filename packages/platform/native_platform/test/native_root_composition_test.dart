@@ -20,8 +20,10 @@ import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
 import 'package:interfaces/sync.dart';
 import 'package:native_network/native_network.dart';
+import 'package:native_platform/src/images/cached_game_image.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:sync_queue/sync_queue.dart';
+import 'package:ui/ui.dart' show BgeImageLoader;
 
 import 'support/native_root_harness.dart';
 
@@ -41,6 +43,21 @@ void main() {
       addTearDown(harness.dispose);
     });
 
+    test("a session's game images ask the root's connectivity before a "
+        're-check (#449)', () async {
+      final connectivity = _FakeConnectivity(ConnectivityState.offline);
+      harness.connectivity = connectivity;
+      await signedIn();
+
+      final image = harness.container.get<BgeImageLoader>().load(
+        'https://covers.example.com/games/1.jpg',
+      ) as CachedGameImage;
+
+      expect(image.isOnline(), isFalse);
+      connectivity.current = ConnectivityState.online;
+      expect(image.isOnline(), isTrue);
+    });
+
     group('with the default answers', () {
       setUp(signedIn);
 
@@ -48,13 +65,13 @@ void main() {
         final container = harness.container;
 
         expect(container.isRegistered<ServerDatabase>(), isTrue);
+        expect(container.isRegistered<GameImageDatabase>(), isTrue);
         expect(container.isRegistered<ClockService>(), isTrue);
         expect(container.isRegistered<HouseholdRemoteDataSource>(), isTrue);
         expect(container.get<AuthRepository>(), isA<AuthRepositoryImpl>());
       });
 
-      test('the user scope holds what each of the eight user installers '
-          'registers', () async {
+      test('the user scope holds what each user installer registers', () async {
         final container = harness.container;
         // The context's container falls through to the server scope, so
         // being registered here does not say which tier registered it.
@@ -70,6 +87,10 @@ void main() {
               container.isRegistered<GameCollectionRepository>,
           'EventRepository, by UserSessionScopeInstaller':
               container.isRegistered<EventRepository>,
+          'GameImageCache, by UserSessionScopeInstaller':
+              container.isRegistered<GameImageCache>,
+          'BgeImageLoader, by GameImageLoaderInstaller':
+              container.isRegistered<BgeImageLoader>,
           'HouseholdHydrationStatus, by HouseholdHydrateInstaller':
               container.isRegistered<HouseholdHydrationStatus>,
           'GameCollectionHydrationStatus, by GameCollectionHydrateInstaller':
@@ -203,4 +224,15 @@ void main() {
       });
     });
   });
+}
+
+/// A [ConnectivityService] whose state the test sets.
+class _FakeConnectivity implements ConnectivityService {
+  _FakeConnectivity(this.current);
+
+  @override
+  ConnectivityState current;
+
+  @override
+  Stream<ConnectivityState> watch() => Stream.value(current);
 }

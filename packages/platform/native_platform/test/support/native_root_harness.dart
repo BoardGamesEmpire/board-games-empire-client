@@ -29,7 +29,10 @@ import 'package:sync_queue/sync_queue.dart';
 /// - **The database executor.** Unencrypted drift databases in a temp
 ///   directory, one file for the meta database and one per server. They are
 ///   files, not in-memory databases, so that [shutdown] then [boot] is a
-///   restart: the second boot reads what the first one wrote.
+///   restart: the second boot reads what the first one wrote. Each server's
+///   game image cache (#449) is an unencrypted file too, beneath a `cache`
+///   folder in that directory, standing in for the platform's cache
+///   directory.
 /// - **The encryption key service.** Fixed keys; nothing asks for one while
 ///   encryption is off.
 /// - **The keychain.** `FlutterSecureStorage.setMockInitialValues`, which
@@ -51,6 +54,8 @@ import 'package:sync_queue/sync_queue.dart';
 /// No other platform channel needed faking. `initialize()` never builds the
 /// root container, the deep-link source or the hydrated-storage directory,
 /// which are what reach `package_info_plus`, `app_links` and `path_provider`.
+/// With [connectivity] set, [boot] builds a root container holding only it,
+/// as `runBgeApp` builds the root before `initialize()`.
 /// The provider sign-in browser is built, but opens only on a provider sign-in.
 class NativeRootHarness {
   NativeRootHarness._({
@@ -61,6 +66,14 @@ class NativeRootHarness {
        _executorFactory = _FileExecutorFactory(
          keyService: _keyService,
          directory: directory,
+       ),
+       // The real factory, unencrypted, so the cache's own paths are the
+       // shipped ones, beneath the temp directory.
+       _imageCacheExecutorFactory = EncryptedExecutorFactory(
+         keyService: _keyService,
+         baseDirectoryProvider: () async =>
+             Directory('${directory.path}/cache'),
+         encryptionEnabled: false,
        );
 
   /// Makes a harness over a fresh temp directory and an empty keychain, with
@@ -168,9 +181,15 @@ class NativeRootHarness {
   final HttpOverrides? _previousOverrides;
   final _EscapeRecorder _escapes;
   final _FileExecutorFactory _executorFactory;
+  final EncryptedExecutorFactory _imageCacheExecutorFactory;
 
   NativePlatformBootstrap? _bootstrap;
   ServerOrchestrator? _orchestrator;
+  DependencyContainer? _root;
+
+  /// The device's connectivity, for the root container the next [boot]
+  /// builds. Null builds none, so no session can ask it.
+  ConnectivityService? connectivity;
 
   /// Each request that reached a `Dio`'s default adapter instead of [server],
   /// as `METHOD url`, in arrival order. Each was refused before it left the
@@ -208,6 +227,7 @@ class NativeRootHarness {
     final bootstrap = NativePlatformBootstrap(
       keyService: _keyService,
       executorFactory: _executorFactory,
+      imageCacheExecutorFactory: _imageCacheExecutorFactory,
       orchestratorFactory:
           ({
             required serverRepository,
@@ -219,7 +239,13 @@ class NativeRootHarness {
             contextFactory: contextFactory,
           ),
       deleteStoredSessions: () async {},
+      rootModule: (root) async {
+        if (connectivity case final connectivity?) {
+          root.registerSingleton<ConnectivityService>(connectivity);
+        }
+      },
     );
+    if (connectivity != null) _root = await bootstrap.createRootContainer();
     try {
       await bootstrap.initialize();
     } catch (_) {
@@ -331,9 +357,12 @@ class NativeRootHarness {
   /// [boot].
   Future<void> shutdown() async {
     final bootstrap = _bootstrap;
+    final root = _root;
     _bootstrap = null;
     _orchestrator = null;
+    _root = null;
     await bootstrap?.dispose();
+    await root?.dispose();
   }
 
   /// Shuts down, restores the previous `HttpOverrides` and deletes the temp
