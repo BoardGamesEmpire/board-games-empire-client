@@ -581,8 +581,11 @@ abstract class GameCollectionRepository {
   ///   Over a live entry it sets only the rating and comment it carries: the
   ///   server makes no copy for an entry add of a game the user owns.
   /// - **A copy add** puts its copy in the entry, under the op's key, unless
-  ///   the entry holds one under it already. Over a removed entry it revives
-  ///   the entry with that copy alone, as the server does.
+  ///   the entry holds it already: a copy under that key, or one that carries
+  ///   it as its `clientRequestId` (#548). That is the copy the server made
+  ///   on an attempt whose answer was lost, and it is not counted again. Over
+  ///   a removed entry it revives the entry with that copy alone, as the
+  ///   server does.
   /// - **A copy removal** marks its copy as being removed, and removes the
   ///   entry when that leaves it no owned copy. One naming a copy the entry
   ///   doesn't hold, or doesn't own any more, changes nothing.
