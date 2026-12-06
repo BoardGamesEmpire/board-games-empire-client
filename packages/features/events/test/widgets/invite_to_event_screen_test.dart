@@ -6,6 +6,7 @@ import 'package:events/l10n/events_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
+import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 import 'package:user_search/user_search.dart';
@@ -13,6 +14,8 @@ import 'package:user_search/user_search.dart';
 import '../support/fake_user_remote.dart';
 
 const _onlineOnlyCopy = "Available when you're online";
+
+const _tooLongCopy = 'Keep the message to 1000 characters.';
 
 const _ada = UserSummary(
   id: 'u-ada',
@@ -26,17 +29,14 @@ const _cy = UserSummary(id: 'u-cy', username: 'cy', displayName: 'Cy');
 /// show.
 const _nameless = UserSummary(id: 'u-nameless', username: ' ');
 
-/// What a host's page is opened with: every role they may give, and Bo and
-/// the nameless user already on the event.
-final _hostArgs = AddAttendeeArgs(
+/// What a host's page is opened with: every role they may give.
+final _hostArgs = InviteToEventArgs(
   roles: assignableEventRoles(AttendeeReach.allRoles),
-  rosterUserIds: {_bo.id, _nameless.id},
 );
 
 /// An organizer's: those who attend.
-final _organizerArgs = AddAttendeeArgs(
+final _organizerArgs = InviteToEventArgs(
   roles: assignableEventRoles(AttendeeReach.attendingRoles),
-  rosterUserIds: {_bo.id},
 );
 
 /// Each role's label and the line under it.
@@ -69,15 +69,15 @@ const Map<EventRole, (String, String)> _roles = {
   ),
 };
 
-/// The Add people page (#510): the search and its one pick, someone already
-/// on the event, the roles the viewer may give, and Add, which pops the pick
-/// and the role for the event's screen to send.
+/// The invite page (#510, #1119): the search and its one pick, the roles the
+/// viewer may offer, an optional message the server's way of counting caps,
+/// and Send, which pops all of it for the event's screen to send.
 void main() {
   late FakeUserRemote users;
 
   /// Whether the page has popped, and what with.
   late bool popped;
-  late EventAttendeeAddition? popResult;
+  late EventInviteRequest? popResult;
 
   setUp(() {
     users = FakeUserRemote()
@@ -90,7 +90,7 @@ void main() {
   /// that what it pops with can be read. [textScaler], when given, overrides
   /// the scale the view gives the app.
   Widget harness({
-    AddAttendeeArgs? args,
+    InviteToEventArgs? args,
     bool offline = false,
     TextScaler? textScaler,
     ThemeData? theme,
@@ -115,10 +115,10 @@ void main() {
     home: Builder(
       builder: (context) {
         Future<void> open() async {
-          popResult = await Navigator.of(context).push<EventAttendeeAddition>(
+          popResult = await Navigator.of(context).push<EventInviteRequest>(
             MaterialPageRoute(
               builder: (_) =>
-                  AddAttendeeScreen(users: users, args: args ?? _hostArgs),
+                  InviteToEventScreen(users: users, args: args ?? _hostArgs),
             ),
           );
           popped = true;
@@ -137,12 +137,12 @@ void main() {
   Future<void> show(WidgetTester tester) async {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(find.byType(AddAttendeeScreen), findsOneWidget);
+    expect(find.byType(InviteToEventScreen), findsOneWidget);
   }
 
   Future<void> open(
     WidgetTester tester, {
-    AddAttendeeArgs? args,
+    InviteToEventArgs? args,
     bool offline = false,
     TextScaler? textScaler,
   }) async {
@@ -159,8 +159,8 @@ void main() {
 
   /// Types [query] into the search and waits out its pause.
   Future<void> search(WidgetTester tester, String query) async {
-    await reveal(tester, find.byKey(AddAttendeeScreen.searchKey));
-    await tester.enterText(find.byKey(AddAttendeeScreen.searchKey), query);
+    await reveal(tester, find.byKey(InviteToEventScreen.searchKey));
+    await tester.enterText(find.byKey(InviteToEventScreen.searchKey), query);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
@@ -168,49 +168,63 @@ void main() {
 
   /// Taps [user]'s row among the results.
   Future<void> pick(WidgetTester tester, UserSummary user) async {
-    final row = find.byKey(AddAttendeeScreen.resultKey(user.id));
+    final row = find.byKey(InviteToEventScreen.resultKey(user.id));
     await reveal(tester, row);
     await tester.tap(row);
     await tester.pumpAndSettle();
   }
 
   Future<void> chooseRole(WidgetTester tester, EventRole role) async {
-    final option = find.byKey(AddAttendeeScreen.roleKey(role));
+    final option = find.byKey(InviteToEventScreen.roleKey(role));
     await reveal(tester, option);
     await tester.tap(option);
     await tester.pumpAndSettle();
   }
 
-  FilledButton addButton(WidgetTester tester) => tester.widget<FilledButton>(
+  /// Types [text] into the message field.
+  Future<void> write(WidgetTester tester, String text) async {
+    final field = find.byKey(InviteToEventScreen.messageKey);
+    await reveal(tester, field);
+    await tester.enterText(
+      find.descendant(of: field, matching: find.byType(TextField)),
+      text,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  FilledButton sendButton(WidgetTester tester) => tester.widget<FilledButton>(
     find.descendant(
-      of: find.byKey(AddAttendeeScreen.addKey),
+      of: find.byKey(InviteToEventScreen.sendKey),
       matching: find.byType(FilledButton),
     ),
   );
 
-  Future<void> tapAdd(WidgetTester tester) async {
-    final add = find.byKey(AddAttendeeScreen.addKey);
-    await reveal(tester, add);
-    await tester.tap(add, warnIfMissed: false);
+  Future<void> tapSend(WidgetTester tester) async {
+    final send = find.byKey(InviteToEventScreen.sendKey);
+    await reveal(tester, send);
+    await tester.tap(send, warnIfMissed: false);
     await tester.pumpAndSettle();
   }
 
   bool selected(WidgetTester tester, UserSummary user) => tester
-      .widget<ListTile>(find.byKey(AddAttendeeScreen.resultKey(user.id)))
+      .widget<ListTile>(find.byKey(InviteToEventScreen.resultKey(user.id)))
       .selected;
 
-  Finder inAlreadyOn(String text) => find.descendant(
-    of: find.byKey(AddAttendeeScreen.alreadyOnKey),
-    matching: find.text(text),
-  );
+  testWidgets('offers only the roles in args, participant preselected', (
+    tester,
+  ) async {
+    // Participant is chosen to start wherever it stands among them.
+    await open(
+      tester,
+      args: const InviteToEventArgs(
+        roles: [EventRole.spectator, EventRole.participant],
+      ),
+    );
 
-  testWidgets('Participant is preselected', (tester) async {
-    await open(tester);
-
-    expect(find.text('Add people'), findsOneWidget);
+    expect(find.text('Invite someone'), findsOneWidget);
     expect(
       tester.getSemantics(
-        find.byKey(AddAttendeeScreen.roleKey(EventRole.participant)),
+        find.byKey(InviteToEventScreen.roleKey(EventRole.participant)),
       ),
       // Read with the line under it.
       isSemantics(
@@ -220,10 +234,57 @@ void main() {
         isInMutuallyExclusiveGroup: true,
       ),
     );
-    for (final role in _roles.keys.skip(1)) {
+    expect(
+      tester.getSemantics(
+        find.byKey(InviteToEventScreen.roleKey(EventRole.spectator)),
+      ),
+      isSemantics(isChecked: false),
+    );
+    for (final role in [
+      EventRole.guest,
+      EventRole.coHost,
+      EventRole.organizer,
+      EventRole.moderator,
+    ]) {
       expect(
-        tester.getSemantics(find.byKey(AddAttendeeScreen.roleKey(role))),
-        isSemantics(isChecked: false),
+        find.byKey(InviteToEventScreen.roleKey(role)),
+        findsNothing,
+        reason: '$role',
+      );
+    }
+    // In the order args gives them.
+    expect(
+      tester
+          .getTopLeft(
+            find.byKey(InviteToEventScreen.roleKey(EventRole.spectator)),
+          )
+          .dy,
+      lessThan(
+        tester
+            .getTopLeft(
+              find.byKey(InviteToEventScreen.roleKey(EventRole.participant)),
+            )
+            .dy,
+      ),
+    );
+
+    // A host's offers all six, each described, participant first and
+    // chosen.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open(tester);
+    for (final MapEntry(key: role, value: (label, description))
+        in _roles.entries) {
+      final option = find.byKey(InviteToEventScreen.roleKey(role));
+      for (final text in [label, description]) {
+        expect(
+          find.descendant(of: option, matching: find.text(text)),
+          findsOneWidget,
+          reason: text,
+        );
+      }
+      expect(
+        tester.getSemantics(option),
+        isSemantics(isChecked: role == EventRole.participant),
         reason: '$role',
       );
     }
@@ -236,7 +297,7 @@ void main() {
       await keyboardFocusShowsRing(
         tester,
         find.descendant(
-          of: find.byKey(AddAttendeeScreen.roleKey(EventRole.participant)),
+          of: find.byKey(InviteToEventScreen.roleKey(EventRole.participant)),
           matching: find.text('Participant'),
         ),
       ),
@@ -256,7 +317,7 @@ void main() {
     // In that order, each with its label and the line under it.
     var above = double.negativeInfinity;
     for (final role in offered) {
-      final option = find.byKey(AddAttendeeScreen.roleKey(role));
+      final option = find.byKey(InviteToEventScreen.roleKey(role));
       expect(option, findsOneWidget, reason: '$role');
       final (label, description) = _roles[role]!;
       for (final text in [label, description]) {
@@ -270,46 +331,20 @@ void main() {
       expect(top, greaterThan(above), reason: '$role');
       above = top;
     }
-    for (final role in [
-      EventRole.coHost,
-      EventRole.organizer,
-      EventRole.moderator,
-    ]) {
-      expect(
-        find.byKey(AddAttendeeScreen.roleKey(role)),
-        findsNothing,
-        reason: '$role',
-      );
-    }
     expect(find.text('Co-host'), findsNothing);
-
-    // A host's offers all six, each described.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await open(tester);
-    for (final MapEntry(key: role, value: (label, description))
-        in _roles.entries) {
-      final option = find.byKey(AddAttendeeScreen.roleKey(role));
-      for (final text in [label, description]) {
-        expect(
-          find.descendant(of: option, matching: find.text(text)),
-          findsOneWidget,
-          reason: text,
-        );
-      }
-    }
   });
 
-  testWidgets('Add is disabled until someone is picked', (tester) async {
+  testWidgets('Send is disabled until someone is picked', (tester) async {
     await open(tester);
-    expect(addButton(tester).onPressed, isNull);
+    expect(sendButton(tester).onPressed, isNull);
 
     await search(tester, 'ad');
     expect(users.calls, ['searchUsers(ad)']);
-    expect(addButton(tester).onPressed, isNull);
+    expect(sendButton(tester).onPressed, isNull);
 
     await pick(tester, _ada);
     expect(selected(tester, _ada), isTrue);
-    expect(addButton(tester).onPressed, isNotNull);
+    expect(sendButton(tester).onPressed, isNotNull);
 
     // Another pick takes its place: one person at a time.
     await pick(tester, _cy);
@@ -318,77 +353,161 @@ void main() {
 
     // A new search drops it, as it may not be among the results.
     await search(tester, 'cyr');
-    expect(addButton(tester).onPressed, isNull);
+    expect(sendButton(tester).onPressed, isNull);
     expect(selected(tester, _cy), isFalse);
   });
 
-  testWidgets("picking someone already on says so and doesn't select them", (
+  testWidgets('someone already on the event can be picked: the server says '
+      'so', (tester) async {
+    // Nothing the page has says who is on the event or invited already.
+    await open(tester);
+    await search(tester, 'bo');
+
+    await pick(tester, _bo);
+
+    expect(selected(tester, _bo), isTrue);
+    expect(sendButton(tester).onPressed, isNotNull);
+    expect(find.textContaining('already'), findsNothing);
+  });
+
+  testWidgets('the message is optional, multi-line and labelled', (
     tester,
   ) async {
     await open(tester);
-    await search(tester, 'bo');
-    await pick(tester, _ada);
+    final field = find.byKey(InviteToEventScreen.messageKey);
+    await reveal(tester, field);
 
-    await pick(tester, _bo);
-
-    expect(inAlreadyOn('bo is already on this event.'), findsOneWidget);
-    expect(selected(tester, _bo), isFalse);
-    // Nor is the pick before them kept, for Add to send instead.
-    expect(selected(tester, _ada), isFalse);
-    expect(addButton(tester).onPressed, isNull);
-    // Announced, and brought into view, between the field and the results.
-    final note = tester.widget<BgeInlineBanner>(
-      find.byKey(AddAttendeeScreen.alreadyOnKey),
+    final text = tester.widget<TextField>(
+      find.descendant(of: field, matching: find.byType(TextField)),
     );
-    expect(note.announce, isTrue);
-    expect(note.reveal, isTrue);
+    expect(text.keyboardType, TextInputType.multiline);
+    expect(text.textInputAction, TextInputAction.newline);
+    expect(text.maxLines, greaterThan(1));
+    // No length cap of the framework's, which counts graphemes, not the
+    // server's way: the validator says when it is too long.
+    expect(text.maxLength, isNull);
     expect(
-      tester.getTopLeft(find.byKey(AddAttendeeScreen.alreadyOnKey)).dy,
-      greaterThan(
-        tester.getBottomLeft(find.byKey(AddAttendeeScreen.searchKey)).dy,
-      ),
-    );
-    expect(
-      tester.getBottomLeft(find.byKey(AddAttendeeScreen.alreadyOnKey)).dy,
-      lessThan(
-        tester.getTopLeft(find.byKey(AddAttendeeScreen.resultKey(_ada.id))).dy,
-      ),
-    );
-
-    // Someone with no name to show is named for what they are.
-    await pick(tester, _nameless);
-    expect(
-      inAlreadyOn('This person is already on this event.'),
+      find.descendant(of: field, matching: find.text('Message (optional)')),
       findsOneWidget,
     );
-
-    // A pick that can be added takes the note away.
-    await pick(tester, _ada);
-    expect(find.byKey(AddAttendeeScreen.alreadyOnKey), findsNothing);
-    expect(selected(tester, _ada), isTrue);
-    expect(addButton(tester).onPressed, isNotNull);
-
-    // So does a new search.
-    await pick(tester, _bo);
-    expect(find.byKey(AddAttendeeScreen.alreadyOnKey), findsOneWidget);
-    await search(tester, 'bob');
-    expect(find.byKey(AddAttendeeScreen.alreadyOnKey), findsNothing);
+    // Between the roles and Send.
+    expect(
+      tester.getTopLeft(field).dy,
+      greaterThan(
+        tester
+            .getBottomLeft(
+              find.byKey(InviteToEventScreen.roleKey(EventRole.moderator)),
+            )
+            .dy,
+      ),
+    );
+    expect(
+      tester.getBottomLeft(field).dy,
+      lessThan(tester.getTopLeft(find.byKey(InviteToEventScreen.sendKey)).dy),
+    );
   });
 
-  testWidgets('Add pops the pick and the role', (tester) async {
+  testWidgets('a 1001-character message blocks Send and says why', (
+    tester,
+  ) async {
+    await open(tester);
+    await search(tester, 'ad');
+    await pick(tester, _ada);
+    await write(tester, 'a' * 1001);
+
+    await tapSend(tester);
+
+    expect(popped, isFalse);
+    expect(find.byType(InviteToEventScreen), findsOneWidget);
+    final field = find.byKey(InviteToEventScreen.messageKey);
+    expect(
+      find.descendant(of: field, matching: find.text(_tooLongCopy)),
+      findsOneWidget,
+    );
+    // The error is the field's own, read with it, and focus is on it.
+    expect(
+      tester
+          .widget<TextField>(
+            find.descendant(of: field, matching: find.byType(TextField)),
+          )
+          .focusNode
+          ?.hasFocus,
+      isTrue,
+    );
+
+    // A thousand, counted after trimming, is sent.
+    await write(tester, '  ${'a' * 1000}\n');
+    await tapSend(tester);
+
+    expect(popped, isTrue);
+    expect(popResult?.message, 'a' * 1000);
+  });
+
+  testWidgets('the message is counted the way the server counts it', (
+    tester,
+  ) async {
+    // An emoji is two UTF-16 units in Dart and one to the server, and a
+    // presentation selector after a symbol counts for nothing there.
+    final thousand = '\u{1F600}' * 999 + '\u{270C}\u{FE0F}';
+    expect(serverStringLength(thousand), 1000);
+    expect(thousand.length, greaterThan(1000));
+
+    await open(tester);
+    await search(tester, 'ad');
+    await pick(tester, _ada);
+    await write(tester, '$thousand\u{1F600}');
+    await tapSend(tester);
+    expect(popped, isFalse);
+    expect(find.text(_tooLongCopy), findsOneWidget);
+
+    await write(tester, thousand);
+    await tapSend(tester);
+
+    expect(popped, isTrue);
+    expect(popResult?.message, thousand);
+  });
+
+  testWidgets('Send pops an EventInviteRequest with the trimmed message', (
+    tester,
+  ) async {
     await open(tester);
     await search(tester, 'ad');
     await pick(tester, _ada);
     await chooseRole(tester, EventRole.guest);
+    await write(tester, '  Bring dice.\nAnd snacks.  \n');
 
-    await tapAdd(tester);
+    await tapSend(tester);
 
     expect(popped, isTrue);
     expect(
       popResult,
-      const EventAttendeeAddition(user: _ada, role: EventRole.guest),
+      const EventInviteRequest(
+        userId: 'u-ada',
+        name: 'Ada Lovelace',
+        role: EventRole.guest,
+        message: 'Bring dice.\nAnd snacks.',
+      ),
     );
-    expect(find.byType(AddAttendeeScreen), findsNothing);
+    expect(find.byType(InviteToEventScreen), findsNothing);
+  });
+
+  testWidgets('a message of only spaces pops none, and a nameless pick is '
+      'named for what they are', (tester) async {
+    await open(tester);
+    await search(tester, 'no');
+    await pick(tester, _nameless);
+    await write(tester, '   \n ');
+
+    await tapSend(tester);
+
+    expect(
+      popResult,
+      const EventInviteRequest(
+        userId: 'u-nameless',
+        name: 'this person',
+        role: EventRole.participant,
+      ),
+    );
   });
 
   testWidgets('back pops nothing', (tester) async {
@@ -403,13 +522,13 @@ void main() {
     expect(popResult, isNull);
   });
 
-  testWidgets('offline, Add is disabled and pops nothing', (tester) async {
+  testWidgets('offline, Send is disabled and pops nothing', (tester) async {
     await open(tester, offline: true);
     await search(tester, 'ad');
     await pick(tester, _ada);
     expect(selected(tester, _ada), isTrue);
 
-    expect(addButton(tester).onPressed, isNull);
+    expect(sendButton(tester).onPressed, isNull);
     // It says why, once under it and as its hint.
     expect(find.text(_onlineOnlyCopy), findsOneWidget);
     expect(
@@ -417,13 +536,13 @@ void main() {
       greaterThanOrEqualTo(tester.getBottomLeft(find.byType(FilledButton)).dy),
     );
     expect(
-      tester.getSemantics(find.byKey(AddAttendeeScreen.addKey)),
+      tester.getSemantics(find.byKey(InviteToEventScreen.sendKey)),
       isSemantics(hint: _onlineOnlyCopy, isEnabled: false),
     );
-    await tapAdd(tester);
+    await tapSend(tester);
 
     expect(popped, isFalse);
-    expect(find.byType(AddAttendeeScreen), findsOneWidget);
+    expect(find.byType(InviteToEventScreen), findsOneWidget);
   });
 
   testWidgets("at 320dp and 2.0 text each role's description wraps", (
@@ -440,7 +559,7 @@ void main() {
 
     for (final MapEntry(key: role, value: (label, description))
         in _roles.entries) {
-      final option = find.byKey(AddAttendeeScreen.roleKey(role));
+      final option = find.byKey(InviteToEventScreen.roleKey(role));
       await reveal(tester, option);
       final line = find.descendant(
         of: option,
@@ -465,12 +584,20 @@ void main() {
       );
     }
 
-    // Add stays within the window too.
-    final add = find.byKey(AddAttendeeScreen.addKey);
-    await reveal(tester, add);
-    final rect = tester.getRect(add);
-    expect(rect.left, greaterThanOrEqualTo(0));
-    expect(rect.right, lessThanOrEqualTo(320));
+    // The message field and its error, and Send, stay within the window.
+    await write(tester, 'a' * 1001);
+    await tapSend(tester);
+    expect(tester.takeException(), isNull);
+    for (final finder in [
+      find.byKey(InviteToEventScreen.messageKey),
+      find.text(_tooLongCopy),
+      find.byKey(InviteToEventScreen.sendKey),
+    ]) {
+      await reveal(tester, finder);
+      final rect = tester.getRect(finder);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(320));
+    }
   });
 
   group('accessibility audit', () {
@@ -486,11 +613,16 @@ void main() {
       expect(selected(tester, _ada), isTrue);
     }
 
-    Future<void> alreadyOn(WidgetTester tester) async {
-      await show(tester);
-      await search(tester, 'bo');
-      await pick(tester, _bo);
-      expect(find.byKey(AddAttendeeScreen.alreadyOnKey), findsOneWidget);
+    Future<void> written(WidgetTester tester) async {
+      await picked(tester);
+      await write(tester, 'Bring dice.\nAnd snacks.');
+    }
+
+    Future<void> tooLong(WidgetTester tester) async {
+      await picked(tester);
+      await write(tester, 'a' * 1001);
+      await tapSend(tester);
+      expect(find.text(_tooLongCopy), findsOneWidget);
     }
 
     // At 320dp × 2.0 the results and the roles run several screens tall,
@@ -510,7 +642,7 @@ void main() {
 
     auditScreen('ready', build: build, arrange: show);
 
-    // Add is on screen, disabled until someone is picked.
+    // Send is on screen, disabled until someone is picked.
     auditScreen(
       'ready, whole page',
       build: build,
@@ -524,21 +656,15 @@ void main() {
     );
 
     auditScreen(
-      'someone already on',
+      'a message written, whole page',
       build: build,
-      arrange: (tester) async {
-        await alreadyOn(tester);
-        // The note brought itself into view, which can leave the field
-        // half under the top edge.
-        await scrollPageToTop(tester);
-      },
+      arrange: (tester) => wholePage(tester, written),
     );
 
-    // As 'ready, whole page': Add is disabled, with no one picked.
     auditScreen(
-      'someone already on, whole page',
+      'message too long, whole page',
       build: build,
-      arrange: (tester) => wholePage(tester, alreadyOn),
+      arrange: (tester) => wholePage(tester, tooLong),
     );
 
     auditScreen(

@@ -898,7 +898,6 @@ count them; they are listed after the audited screens.
 
 | Screen | Test file | Status |
 |---|---|---|
-| `AddAttendeeScreen` | `packages/features/events/test/widgets/add_attendee_screen_test.dart` | audited |
 | `AuthScreen` | `packages/features/auth/test/widgets/auth_screen_test.dart` | audited |
 | `BootstrapErrorScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `CollectionEntryScreen` | `packages/features/collection/test/widgets/collection_entry_screen_test.dart`; for its Past copies, live and on the gone view, `packages/features/collection/test/history/past_copies_on_entry_test.dart` and `packages/features/collection/test/history/past_copies_section_test.dart`; for its Rating history link, `packages/features/collection/test/history/rating_history_on_entry_test.dart` (#1134) | audited |
@@ -924,6 +923,7 @@ count them; they are listed after the audited screens.
 | `HouseholdInviteListScreen` | `packages/features/household/test/widgets/household_invite_list_screen_test.dart` | audited |
 | `HouseholdListScreen` | `packages/features/household/test/widgets/household_list_screen_test.dart` | audited |
 | `InviteInboxScreen` | `packages/features/invites/test/widgets/invite_inbox_screen_test.dart` | audited |
+| `InviteToEventScreen` | `packages/features/events/test/widgets/invite_to_event_screen_test.dart` | audited |
 | `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a failed import's row with a long error, at the top and scrolled to its Copy error and Mark read, which the test finds tappable there (#1158), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |
 | `NotYetAvailableScreen` | `packages/app_shell/test/screens/shell_screens_test.dart` | audited |
 | `OfferGamesScreen` | `packages/features/events/test/widgets/offer_games_screen_test.dart` | audited |

@@ -538,7 +538,7 @@ class _BgeAppState extends State<BgeApp> {
       eventDetailBuilder: _buildEventDetailRoute,
       eventAvailabilityBuilder: _buildEventAvailabilityRoute,
       eventEditBuilder: _buildEventEditRoute,
-      eventAddAttendeeBuilder: _buildEventAddAttendeeRoute,
+      eventInviteBuilder: _buildEventInviteRoute,
       eventOfferGamesBuilder: _buildEventOfferGamesRoute,
       stuckChangesBuilder: _buildStuckChangesRoute,
       dataGatewayListBuilder: _buildDataGatewayListRoute,
@@ -2907,10 +2907,10 @@ class _BgeAppState extends State<BgeApp> {
   /// through, so a composition that can't send it is not offered a way to a
   /// placeholder.
   ///
-  /// *Add people* pushes the Add people page above it the same way (#510),
-  /// with what the page offers as the push's `extra`, and the detail sends
-  /// the add the page pops with. Offered only where the server has the user
-  /// search the page finds people through.
+  /// *Add people* pushes the invite page above it the same way (#510,
+  /// #1119), with what the page offers as the push's `extra`, and the detail
+  /// sends what the page pops with. Offered only where the server has the
+  /// user search the page finds people through.
   ///
   /// *Offer games*, on the Games tab, pushes the Offer games page above it
   /// the same way (#516), with what the page leaves out as the push's
@@ -2956,8 +2956,8 @@ class _BgeAppState extends State<BgeApp> {
           ? null
           : (ctx) => ctx.push<void>(AppRoutes.eventEditOf(eventId)),
       onAddAttendee: container.isRegistered<UserRemoteDataSource>()
-          ? (ctx, args) => ctx.push<EventAttendeeAddition>(
-              AppRoutes.eventAddAttendeeOf(eventId),
+          ? (ctx, args) => ctx.push<EventInviteRequest>(
+              AppRoutes.eventInviteOf(eventId),
               extra: args,
             )
           : null,
@@ -3015,26 +3015,26 @@ class _BgeAppState extends State<BgeApp> {
     );
   }
 
-  /// The #510 Add people page of the event [eventId], behind
+  /// The #510, #1119 invite page of the event [eventId], behind
   /// [_eventsContainer]'s gate and the user search it finds people through,
   /// as the detail's way to it is. [args] is what the detail pushed it with:
   /// anything else, which nothing pushes, falls back to the placeholder.
   ///
-  /// Back, or Add, pops it with its answer to the detail beneath it, which
-  /// sends the add.
-  Widget? _buildEventAddAttendeeRoute(
+  /// Back, or Send invite, pops it with its answer to the detail beneath it,
+  /// which sends it.
+  Widget? _buildEventInviteRoute(
     BuildContext context,
     String eventId,
     Object args,
   ) {
     final container = _eventsContainer();
     if (container == null ||
-        args is! AddAttendeeArgs ||
+        args is! InviteToEventArgs ||
         !container.isRegistered<UserRemoteDataSource>()) {
       return null;
     }
 
-    return AddAttendeeScreen(
+    return InviteToEventScreen(
       users: container.get<UserRemoteDataSource>(),
       args: args,
     );

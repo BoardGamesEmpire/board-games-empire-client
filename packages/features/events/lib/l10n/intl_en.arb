@@ -346,7 +346,7 @@
   },
   "eventsAttendeeSomeoneStart": "This person",
   "@eventsAttendeeSomeoneStart": {
-    "description": "Stands in for a person's name where a sentence on an event's screen starts with them, when the person has no name the app can show: the same as eventsAttendeeSomeone, written as a sentence's first words. It goes in place of {name} in eventsAttendeeRemoveGone, eventsAttendeeAnswerGone, eventsAttendeeAddAlreadyOn, eventsAttendeeAddRefused and eventsAddAttendeeAlreadyOn. On the Games tab it goes in place of {name} in eventsGamesTheirs and eventsLineupBrings, and names that person on their chip in the Whose games list (eventsGamesPeopleTitle) and under the search field while their games are kept. In the who-voted list of a nominated game it goes in place of {name} in eventsVoterLine and eventsVoterLineNotCounting."
+    "description": "Stands in for a person's name where a sentence on an event's screen starts with them, when the person has no name the app can show: the same as eventsAttendeeSomeone, written as a sentence's first words. It goes in place of {name} in eventsAttendeeRemoveGone, eventsAttendeeAnswerGone, eventsAttendeeAddAlreadyOn and eventsAttendeeAddRefused. On the Games tab it goes in place of {name} in eventsGamesTheirs and eventsLineupBrings, and names that person on their chip in the Whose games list (eventsGamesPeopleTitle) and under the search field while their games are kept. In the who-voted list of a nominated game it goes in place of {name} in eventsVoterLine and eventsVoterLineNotCounting."
   },
   "eventsAttendeeActions": "Actions for {name}",
   "@eventsAttendeeActions": {
@@ -476,7 +476,7 @@
   },
   "eventsAttendeeAdded": "Added {name}. They'll be asked whether they're coming.",
   "@eventsAttendeeAdded": {
-    "description": "Banner on an event's screen once the server has added the person the user picked on the Add people page. They are added as invited, and answer for themselves. {name} is that person's name, or eventsAttendeeSomeone.",
+    "description": "Banner on an event's screen once the server has added the person the user picked on the invite page (eventsInviteTitle). They are added as invited, and answer for themselves. {name} is that person's name, or eventsAttendeeSomeone.",
     "placeholders": {
       "name": {
         "type": "String",
@@ -528,57 +528,55 @@
   },
   "eventsAddAttendee": "Add people",
   "@eventsAddAttendee": {
-    "description": "Button in the who's-coming section of an event's screen, shown to someone who may add people to the event, such as its host. Opens the Add people page (eventsAddAttendeeTitle), where they find someone with an account and pick the role they'll have."
+    "description": "Button in the who's-coming section of an event's screen, shown to someone who may add people to the event, such as its host. Opens the invite page (eventsInviteTitle), where they find someone with an account and pick the role they'll have."
   },
   "eventsAddAttendeeInProgress": "Adding…",
   "@eventsAddAttendeeInProgress": {
-    "description": "Shown in place of eventsAddAttendee on that button, beside a spinner, once the user has picked someone on the Add people page and the event's screen is sending the add. The button can't be pressed until it ends, and a banner then says how it went."
+    "description": "Shown in place of eventsAddAttendee on that button, beside a spinner, once the user has picked someone on the invite page (eventsInviteTitle) and the event's screen is sending the add. The button can't be pressed until it ends, and a banner then says how it went."
   },
-  "eventsAddAttendeeTitle": "Add people",
-  "@eventsAddAttendeeTitle": {
-    "description": "Title of the page, opened from an event's screen, where the user finds someone with an account by searching for them, picks the role they'll have at the event, and adds them. One person at a time; they are added as invited, and answer for themselves."
+  "eventsInviteTitle": "Invite someone",
+  "@eventsInviteTitle": {
+    "description": "Title of the page, opened from an event's screen, where the user finds someone with an account by searching for them, picks the role they'll have at the event, can write them a message, and sends them an invite. One person at a time; they join the event only if they accept."
   },
-  "eventsAddAttendeeRole": "Role",
-  "@eventsAddAttendeeRole": {
-    "description": "Heading on the Add people page over the roles the user may give the person they add, one to pick, each with a line on what it lets them do. 'Role' is the part the person will have at the event: participant, guest, spectator and so on."
+  "eventsInviteRole": "Role",
+  "@eventsInviteRole": {
+    "description": "Heading on the invite page (eventsInviteTitle) over the roles the user may offer the person they invite, one to pick, each with a line on what it lets them do. 'Role' is the part the person will have at the event once they accept: participant, guest, spectator and so on."
   },
-  "eventsAddAttendeeAdd": "Add",
-  "@eventsAddAttendeeAdd": {
-    "description": "Last button on the Add people page. Adds the person picked from the search to the event, with the role picked under the Role heading, and goes back to the event, which says how it went. Unavailable until someone is picked, and while offline."
+  "eventsInviteMessageLabel": "Message (optional)",
+  "@eventsInviteMessageLabel": {
+    "description": "Label of the optional message field on the invite page (eventsInviteTitle): a note to the person invited, sent with the invite."
   },
-  "eventsAddAttendeeAlreadyOn": "{name} is already on this event.",
-  "@eventsAddAttendeeAlreadyOn": {
-    "description": "Note under the search field on the Add people page, announced as it appears, when the user picks someone from the search who is already on the event. They aren't picked, and the user can search for someone else. {name} is that person's name, or eventsAttendeeSomeoneStart.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Ada Lovelace"
-      }
-    }
+  "eventsInviteMessageTooLong": "Keep the message to 1000 characters.",
+  "@eventsInviteMessageTooLong": {
+    "description": "Shown under the message field on the invite page when the message is longer than the server accepts, as the user presses Send invite (eventsInviteSend). Nothing is sent until it is shorter."
+  },
+  "eventsInviteSend": "Send invite",
+  "@eventsInviteSend": {
+    "description": "Last button on the invite page. Sends the person picked from the search an invite to the event, with the role picked under the Role heading and the message if any, and goes back to the event, which says how it went. Unavailable until someone is picked, and while offline."
   },
   "eventsRoleDescriptionParticipant": "Answers, votes on dates and games, and brings games.",
   "@eventsRoleDescriptionParticipant": {
-    "description": "On the Add people page, the line under the Participant role (eventsRoleLabelParticipant) saying what the person added may do: answer the invitation, vote on the proposed dates and on the games, and bring games of their own."
+    "description": "On the invite page (eventsInviteTitle), the line under the Participant role (eventsRoleLabelParticipant) saying what the person invited may do once they accept: answer the invitation, vote on the proposed dates and on the games, and bring games of their own."
   },
   "eventsRoleDescriptionGuest": "Answers and votes on dates. Can't nominate or vote on games.",
   "@eventsRoleDescriptionGuest": {
-    "description": "On the Add people page, the line under the Guest role (eventsRoleLabelGuest) saying what the person added may do: answer the invitation and vote on the proposed dates, but not put a game forward for the event or vote on one."
+    "description": "On the invite page (eventsInviteTitle), the line under the Guest role (eventsRoleLabelGuest) saying what the person invited may do once they accept: answer the invitation and vote on the proposed dates, but not put a game forward for the event or vote on one."
   },
   "eventsRoleDescriptionSpectator": "Comes to watch. Answers whether they're coming, and has no vote.",
   "@eventsRoleDescriptionSpectator": {
-    "description": "On the Add people page, the line under the Spectator role (eventsRoleLabelSpectator) saying what the person added may do: come to watch rather than play, and answer whether they're coming, with no vote on the dates or the games."
+    "description": "On the invite page (eventsInviteTitle), the line under the Spectator role (eventsRoleLabelSpectator) saying what the person invited may do once they accept: come to watch rather than play, and answer whether they're coming, with no vote on the dates or the games."
   },
   "eventsRoleDescriptionCoHost": "Runs the event with you: its dates, people and games. Can't delete it.",
   "@eventsRoleDescriptionCoHost": {
-    "description": "On the Add people page, the line under the Co-host role (eventsRoleLabelCoHost) saying what the person added may do: run the event alongside the user, its dates, who's on it and its games, everything but delete it. 'You' is the user adding them."
+    "description": "On the invite page (eventsInviteTitle), the line under the Co-host role (eventsRoleLabelCoHost) saying what the person invited may do once they accept: run the event alongside the user, its dates, who's on it and its games, everything but delete it. 'You' is the user inviting them."
   },
   "eventsRoleDescriptionOrganizer": "Edits the event, proposes dates, and adds or removes participants, guests and spectators.",
   "@eventsRoleDescriptionOrganizer": {
-    "description": "On the Add people page, the line under the Organizer role (eventsRoleLabelOrganizer) saying what the person added may do: change the event's details, propose dates, and add people to it or take them off, but only participants, guests and spectators."
+    "description": "On the invite page (eventsInviteTitle), the line under the Organizer role (eventsRoleLabelOrganizer) saying what the person invited may do once they accept: change the event's details, propose dates, and add people to it or take them off, but only participants, guests and spectators."
   },
   "eventsRoleDescriptionModerator": "Edits the event and its dates, settles nominations, and adds or removes participants, guests and spectators.",
   "@eventsRoleDescriptionModerator": {
-    "description": "On the Add people page, the line under the Moderator role (eventsRoleLabelModerator) saying what the person added may do: change the event's details and its dates, decide on the games put forward for it, and add people to it or take them off, but only participants, guests and spectators."
+    "description": "On the invite page (eventsInviteTitle), the line under the Moderator role (eventsRoleLabelModerator) saying what the person invited may do once they accept: change the event's details and its dates, decide on the games put forward for it, and add people to it or take them off, but only participants, guests and spectators."
   },
   "eventsDetailTabDetails": "Details",
   "@eventsDetailTabDetails": {

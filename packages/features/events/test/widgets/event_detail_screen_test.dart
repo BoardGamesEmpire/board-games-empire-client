@@ -266,9 +266,9 @@ void main() {
     Future<HouseholdRole?> Function(String householdId)? householdRole,
     void Function(BuildContext context)? onBack,
     void Function(BuildContext context)? onWhoAnswered,
-    Future<EventAttendeeAddition?> Function(
+    Future<EventInviteRequest?> Function(
       BuildContext context,
-      AddAttendeeArgs args,
+      InviteToEventArgs args,
     )?
     onAddAttendee,
     Future<void> Function(BuildContext context)? onEdit,
@@ -342,9 +342,9 @@ void main() {
     Future<HouseholdRole?> Function(String householdId)? householdRole,
     void Function(BuildContext context)? onBack,
     void Function(BuildContext context)? onWhoAnswered,
-    Future<EventAttendeeAddition?> Function(
+    Future<EventInviteRequest?> Function(
       BuildContext context,
-      AddAttendeeArgs args,
+      InviteToEventArgs args,
     )?
     onAddAttendee,
     Future<void> Function(BuildContext context)? onEdit,
@@ -8916,15 +8916,15 @@ void main() {
     );
 
     /// Shows [detail] from [remote], with a way back, and with
-    /// [onAddAttendee] as the way to the Add people page.
+    /// [onAddAttendee] as the way to the invite page.
     Future<void> showRoster(
       WidgetTester tester,
       EventDetail detail,
       FakeEventRemote remote, {
       TextScaler? textScaler,
-      Future<EventAttendeeAddition?> Function(
+      Future<EventInviteRequest?> Function(
         BuildContext context,
-        AddAttendeeArgs args,
+        InviteToEventArgs args,
       )?
       onAddAttendee,
     }) async {
@@ -9485,8 +9485,9 @@ void main() {
     });
 
     group('Add people', () {
-      /// Whom the page answers with in these tests.
-      const cy = UserSummary(id: 'user-cy', username: 'cy', displayName: 'Cy');
+      /// Whom the page answers with in these tests, invited with [role].
+      EventInviteRequest cyAs(EventRole role) =>
+          EventInviteRequest(userId: 'user-cy', name: 'Cy', role: role);
 
       /// Cy's row once added with [role]: invited, as every add is.
       EventAttendee cysRow(EventRole role) => _member(
@@ -9494,7 +9495,7 @@ void main() {
         displayName: 'Cy',
         role: role,
         status: invited,
-      ).copyWith(userId: cy.id);
+      ).copyWith(userId: 'user-cy');
 
       Finder addPeople() => find.byKey(EventDetailScreen.addAttendeeKey);
 
@@ -9516,12 +9517,12 @@ void main() {
         await animate(tester);
       }
 
-      testWidgets("Add people opens the page with the roles and the roster's "
-          'user ids', (tester) async {
-        final opened = <AddAttendeeArgs>[];
-        Future<EventAttendeeAddition?> open(
+      testWidgets('Add people opens the page with the roles the viewer may '
+          'give', (tester) async {
+        final opened = <InviteToEventArgs>[];
+        Future<EventInviteRequest?> open(
           BuildContext _,
-          AddAttendeeArgs args,
+          InviteToEventArgs args,
         ) async {
           opened.add(args);
           // Back, from the page.
@@ -9529,7 +9530,6 @@ void main() {
         }
 
         final remote = adding();
-        // Dee, a guest without an account, has no user id to leave out.
         await showRoster(
           tester,
           viewed(others: [ada, bo, _guest('att-4', 'Dee')]),
@@ -9570,9 +9570,8 @@ void main() {
         await pressAddPeople(tester);
 
         expect(opened, [
-          AddAttendeeArgs(
+          InviteToEventArgs(
             roles: assignableEventRoles(AttendeeReach.allRoles),
-            rosterUserIds: const {'user-me', 'user-att-2', 'user-att-3'},
           ),
         ]);
         // Back from the page sends nothing, and says nothing.
@@ -9602,8 +9601,7 @@ void main() {
           tester,
           viewed(),
           remote,
-          onAddAttendee: (_, _) async =>
-              const EventAttendeeAddition(user: cy, role: EventRole.guest),
+          onAddAttendee: (_, _) async => cyAs(EventRole.guest),
         );
         final reads = remote.detailRequests.length;
 
@@ -9657,7 +9655,7 @@ void main() {
             false,
           ),
         ]) {
-          final page = Completer<EventAttendeeAddition?>();
+          final page = Completer<EventInviteRequest?>();
           final remote = adding();
           await showRoster(
             tester,
@@ -9677,7 +9675,7 @@ void main() {
             stillOffered ? findsOneWidget : findsNothing,
             reason: name,
           );
-          page.complete(EventAttendeeAddition(user: cy, role: role));
+          page.complete(cyAs(role));
           await animate(tester);
 
           expect(remote.adds, isEmpty, reason: name);
@@ -9694,7 +9692,7 @@ void main() {
 
       testWidgets('someone added by a sync while the page was open drops the '
           'add with the roster-changed banner', (tester) async {
-        final page = Completer<EventAttendeeAddition?>();
+        final page = Completer<EventInviteRequest?>();
         final remote = adding();
         await showRoster(
           tester,
@@ -9710,7 +9708,7 @@ void main() {
         cache.add(cached);
         await settle(tester);
         page.complete(
-          const EventAttendeeAddition(user: cy, role: EventRole.participant),
+          cyAs(EventRole.participant),
         );
         await animate(tester);
 
@@ -9728,7 +9726,7 @@ void main() {
           ('hidden', const <EventAttendee>[]),
           ('not read', null),
         ]) {
-          final page = Completer<EventAttendeeAddition?>();
+          final page = Completer<EventInviteRequest?>();
           final remote = adding();
           await showRoster(
             tester,
@@ -9749,7 +9747,7 @@ void main() {
           await settle(tester);
           expect(addPeople(), findsNothing, reason: name);
           page.complete(
-            const EventAttendeeAddition(user: cy, role: EventRole.participant),
+            cyAs(EventRole.participant),
           );
           await animate(tester);
 
@@ -9764,7 +9762,7 @@ void main() {
       testWidgets('a press that finds no role left to give opens nothing', (
         tester,
       ) async {
-        final opened = <AddAttendeeArgs>[];
+        final opened = <InviteToEventArgs>[];
         final remote = adding();
         await showRoster(
           tester,
@@ -9805,7 +9803,7 @@ void main() {
         // Nor archived: the host keeps the grant, and the event takes no
         // such write.
         for (final status in [EventStatus.cancelled, EventStatus.archived]) {
-          final opened = <AddAttendeeArgs>[];
+          final opened = <InviteToEventArgs>[];
           final remote = adding();
           cached = viewed();
           await showRoster(
@@ -9852,10 +9850,7 @@ void main() {
           tester,
           viewed(),
           remote,
-          onAddAttendee: (_, _) async => const EventAttendeeAddition(
-            user: cy,
-            role: EventRole.participant,
-          ),
+          onAddAttendee: (_, _) async => cyAs(EventRole.participant),
         );
         final reads = remote.detailRequests.length;
 
@@ -9901,9 +9896,9 @@ void main() {
 
       testWidgets('no Add people for a participant, or with no roster to add '
           'to', (tester) async {
-        Future<EventAttendeeAddition?> open(
+        Future<EventInviteRequest?> open(
           BuildContext _,
-          AddAttendeeArgs _,
+          InviteToEventArgs _,
         ) => Future.value();
         final unread = _detail(
           event: _event(),
@@ -9976,10 +9971,7 @@ void main() {
           tester,
           viewed(),
           remote,
-          onAddAttendee: (_, _) async => const EventAttendeeAddition(
-            user: cy,
-            role: EventRole.participant,
-          ),
+          onAddAttendee: (_, _) async => cyAs(EventRole.participant),
         );
         TextButton button() => tester.widget<TextButton>(addPeople());
         Finder showing(String label) =>

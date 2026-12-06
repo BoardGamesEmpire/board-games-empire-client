@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:events/l10n/events_localizations.dart';
-import 'package:events/src/detail/event_attendee_addition.dart';
+import 'package:events/src/detail/event_invite_request.dart';
 import 'package:events/src/widgets/event_labels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -12,93 +12,109 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 import 'package:user_search/user_search.dart';
 
-/// The Add people page (#510): finds someone with an account through the
-/// shared user search, takes the role they'll have, and pops its route with
-/// both as an [EventAttendeeAddition]. Back pops nothing.
+/// The invite page (#510, #1119): finds someone with an account through the
+/// shared user search, takes the role they'll have and an optional message,
+/// and pops its route with all of it as an [EventInviteRequest]. Back pops
+/// nothing.
 ///
 /// The page sends nothing. The event's screen beneath it opened it with
-/// [args], and sends the add once it is back on top, checked against the
-/// event as it shows it then; its banner says how the add went. So Add is a
-/// choice made, not a request in flight.
+/// [args], and sends the invite once it is back on top, checked against the
+/// event as it shows it then; its banner says how it went. So Send invite is
+/// a choice made, not a request in flight.
 ///
-/// - One person at a time, as the server takes one per add. A tap on a
+/// - One person at a time, as the server takes one per invite. A tap on a
 ///   result picks that person in place of any other, and a new search drops
 ///   the pick, which may not be among its results.
-/// - Someone the roster already holds ([AddAttendeeArgs.rosterUserIds])
-///   isn't picked. A note under the search field says they're on the event,
-///   announced and brought into view, since the tap was likely made further
-///   down the results. The next pick or search takes it away.
-/// - The roles are the ones the viewer may give, each with a line on what it
-///   lets the person do, as the household change-role dialog has them.
-///   Participant, the server's default, is chosen to start.
-/// - Add waits for a pick, and for a connection: the event's screen sends it
-///   straight to the server (#49).
+/// - Anyone found can be picked. Nothing the page has says who is on the
+///   event or invited already, and the server's refusal says so instead.
+/// - The roles are the ones in [args], each with a line on what it lets the
+///   person do, as the household change-role dialog has them. Participant,
+///   the server's default, is chosen to start.
+/// - The message is optional, as the household invite's is. It is trimmed,
+///   and counted the server's way ([serverStringLength]) against
+///   [EventInviteDraft.maxMessageLength]. Longer, Send invite is refused on
+///   the field, which says why and takes the focus.
+/// - Send invite waits for a pick, and for a connection: the event's screen
+///   sends it straight to the server (#49).
 ///
 /// The search's label and hint are the shared search's, from
 /// `UserSearchLocalizations`, so the caller registers that delegate beside
 /// this package's.
-class AddAttendeeScreen extends StatefulWidget {
-  const AddAttendeeScreen({required this.users, required this.args, super.key});
+class InviteToEventScreen extends StatefulWidget {
+  const InviteToEventScreen({
+    required this.users,
+    required this.args,
+    super.key,
+  });
 
   /// Key on the search field.
-  static const Key searchKey = Key('add_attendee.search');
+  static const Key searchKey = Key('invite_to_event.search');
 
-  /// Key on the Add button.
-  static const Key addKey = Key('add_attendee.add');
+  /// Key on the message field.
+  static const Key messageKey = Key('invite_to_event.message');
 
-  /// Key on the note that someone picked is already on the event.
-  static const Key alreadyOnKey = Key('add_attendee.already_on');
+  /// Key on the Send invite button.
+  static const Key sendKey = Key('invite_to_event.send');
 
   /// Key on [role]'s option.
-  static Key roleKey(EventRole role) => Key('add_attendee.role_${role.name}');
+  static Key roleKey(EventRole role) =>
+      Key('invite_to_event.role_${role.name}');
 
   /// Key on the search result for the user with [userId].
-  static Key resultKey(String userId) => Key('add_attendee.result_$userId');
+  static Key resultKey(String userId) => Key('invite_to_event.result_$userId');
 
   /// The per-server user search the page finds people through.
   final UserRemoteDataSource users;
 
-  /// The roles the viewer may give, and who the roster holds.
-  final AddAttendeeArgs args;
+  /// The roles the viewer may offer.
+  final InviteToEventArgs args;
 
   @override
-  State<AddAttendeeScreen> createState() => _AddAttendeeScreenState();
+  State<InviteToEventScreen> createState() => _InviteToEventScreenState();
 }
 
 /// The search field's control. Not part of anything sent: the query typed so
 /// far, in a group only because `BgeTextField` binds to one.
 const _searchControl = 'search';
 
-class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
+/// The message field's control.
+const _messageControl = 'message';
+
+class _InviteToEventScreenState extends State<InviteToEventScreen> {
   late final UserSearchBloc _search = UserSearchBloc(remote: widget.users);
-  final FormGroup _form = FormGroup({_searchControl: FormControl<String>()});
+  final FormGroup _form = FormGroup({
+    _searchControl: FormControl<String>(),
+    _messageControl: FormControl<String>(
+      validators: [Validators.delegate(_messageFits)],
+    ),
+  });
   StreamSubscription<Object?>? _queries;
 
-  /// The person picked, whom Add answers with.
+  /// The person picked, whom Send invite answers with.
   UserSummary? _picked;
-
-  /// The person last tapped who is on the event already, whom the note
-  /// names.
-  UserSummary? _alreadyOn;
 
   /// The role the person will have.
   late EventRole _role = widget.args.roles.contains(EventRole.participant)
       ? EventRole.participant
       : widget.args.roles.first;
 
+  /// At most the draft's limit once trimmed, as the draft trims it, counted
+  /// the server's way, so the page refuses exactly what the draft would.
+  static Map<String, dynamic>? _messageFits(AbstractControl<dynamic> control) {
+    final value = control.value;
+    final trimmed = value is String ? value.trim() : '';
+    return serverStringLength(trimmed) > EventInviteDraft.maxMessageLength
+        ? {ValidationMessage.maxLength: true}
+        : null;
+  }
+
   @override
   void initState() {
     super.initState();
     _queries = _form.control(_searchControl).valueChanges.listen((query) {
       if (!mounted) return;
-      // A new search drops the pick, which may not be among its results,
-      // and the note about the last tap, which may not be either.
-      if (_picked != null || _alreadyOn != null) {
-        setState(() {
-          _picked = null;
-          _alreadyOn = null;
-        });
-      }
+      // A new search drops the pick, which may not be among its results.
+      if (_picked != null) setState(() => _picked = null);
       _search.add(UserSearchQueryChanged(query as String? ?? ''));
     });
   }
@@ -111,21 +127,32 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
     super.dispose();
   }
 
-  void _pick(UserSummary user) {
-    final alreadyOn = widget.args.rosterUserIds.contains(user.id);
-    setState(() {
-      // The tap was for someone else, so whoever was picked before isn't
-      // left picked for Add to send instead.
-      _picked = alreadyOn ? null : user;
-      _alreadyOn = alreadyOn ? user : null;
-    });
-  }
+  void _pick(UserSummary user) => setState(() => _picked = user);
 
-  void _add() {
+  void _send() {
     final picked = _picked;
     // A press that lands as the connection drops.
     if (picked == null || BgeConnectivityScope.offlineOf(context)) return;
-    Navigator.of(context).pop(EventAttendeeAddition(user: picked, role: _role));
+    if (!_form.valid) {
+      _form.rejectSubmit();
+      setState(() {});
+      return;
+    }
+    final message = (_form.control(_messageControl).value as String?)?.trim();
+    Navigator.of(context).pop(
+      EventInviteRequest(
+        userId: picked.id,
+        // Mid-sentence in the banner that says how it went.
+        name:
+            personName(
+              displayName: picked.displayName,
+              username: picked.username,
+            ) ??
+            EventsLocalizations.of(context).eventsAttendeeSomeone,
+        role: _role,
+        message: message == null || message.isEmpty ? null : message,
+      ),
+    );
   }
 
   @override
@@ -133,13 +160,12 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
     final l10n = EventsLocalizations.of(context);
     final searchL10n = UserSearchLocalizations.of(context);
     final theme = Theme.of(context);
-    final alreadyOn = _alreadyOn;
     final offline = BgeConnectivityScope.offlineOf(context);
 
     return BlocProvider.value(
       value: _search,
       child: BgePage(
-        title: Text(l10n.eventsAddAttendeeTitle),
+        title: Text(l10n.eventsInviteTitle),
         child: ReactiveForm(
           formGroup: _form,
           child: Column(
@@ -147,7 +173,7 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               BgeTextField(
-                key: AddAttendeeScreen.searchKey,
+                key: InviteToEventScreen.searchKey,
                 formControlName: _searchControl,
                 label: searchL10n.userSearchLabel,
                 helper: searchL10n.userSearchHint,
@@ -155,33 +181,17 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
                 autocorrect: false,
                 enableSuggestions: false,
               ),
-              if (alreadyOn != null) ...[
-                const BgeGap.sm(),
-                // An answer to the tap, which a long list of results can
-                // have taken far below here: announced, and brought into
-                // view.
-                BgeInlineBanner(
-                  key: AddAttendeeScreen.alreadyOnKey,
-                  message: l10n.eventsAddAttendeeAlreadyOn(
-                    personName(
-                          displayName: alreadyOn.displayName,
-                          username: alreadyOn.username,
-                        ) ??
-                        l10n.eventsAttendeeSomeoneStart,
-                  ),
-                ),
-              ],
               const BgeGap.sm(),
               UserSearchResultList(
                 isPicked: (user) => user.id == _picked?.id,
                 onPick: _pick,
-                resultKey: AddAttendeeScreen.resultKey,
+                resultKey: InviteToEventScreen.resultKey,
               ),
               const BgeGap.lg(),
               Semantics(
                 header: true,
                 child: Text(
-                  l10n.eventsAddAttendeeRole,
+                  l10n.eventsInviteRole,
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -199,7 +209,7 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
                         BgeRowFocusRing(
                           outsideSides: true,
                           builder: (context, tile) => RadioListTile<EventRole>(
-                            key: AddAttendeeScreen.roleKey(role),
+                            key: InviteToEventScreen.roleKey(role),
                             focusNode: tile.focusNode,
                             onFocusChange: tile.onFocusChange,
                             value: role,
@@ -214,13 +224,27 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
                   ],
                 ),
               ),
+              const BgeGap.md(),
+              BgeTextField(
+                key: InviteToEventScreen.messageKey,
+                formControlName: _messageControl,
+                label: l10n.eventsInviteMessageLabel,
+                textInputAction: TextInputAction.newline,
+                keyboardType: TextInputType.multiline,
+                minLines: 2,
+                maxLines: 5,
+                validationMessages: {
+                  ValidationMessage.maxLength: (_) =>
+                      l10n.eventsInviteMessageTooLong,
+                },
+              ),
               const BgeGap.lg(),
               BgeOnlineOnly(
                 enabled: _picked != null,
                 child: BgeSubmitButton(
-                  key: AddAttendeeScreen.addKey,
-                  label: l10n.eventsAddAttendeeAdd,
-                  onPressed: _picked == null || offline ? null : _add,
+                  key: InviteToEventScreen.sendKey,
+                  label: l10n.eventsInviteSend,
+                  onPressed: _picked == null || offline ? null : _send,
                 ),
               ),
             ],
@@ -231,10 +255,11 @@ class _AddAttendeeScreenState extends State<AddAttendeeScreen> {
   }
 }
 
-/// What [role] lets the person added do, under its option.
+/// What [role] lets the person invited do once they accept, under its
+/// option.
 ///
-/// `assignableEventRoles` never offers the host, nor a role this app does
-/// not recognise, so neither has one.
+/// An invite never offers the host, nor a role this app does not recognise,
+/// so neither has one.
 String? _roleDescription(EventsLocalizations l10n, EventRole role) =>
     switch (role) {
       EventRole.participant => l10n.eventsRoleDescriptionParticipant,

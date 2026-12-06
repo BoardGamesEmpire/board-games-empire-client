@@ -20,11 +20,11 @@ import 'package:events/src/bloc/event_poll_bloc.dart';
 import 'package:events/src/bloc/event_poll_event.dart';
 import 'package:events/src/bloc/event_poll_state.dart';
 import 'package:events/src/detail/event_actions.dart';
-import 'package:events/src/detail/event_attendee_addition.dart';
 import 'package:events/src/detail/event_date_actions.dart';
 import 'package:events/src/detail/event_detail_write.dart';
 import 'package:events/src/detail/event_game_offers.dart';
 import 'package:events/src/detail/event_games_pool.dart';
+import 'package:events/src/detail/event_invite_request.dart';
 import 'package:events/src/detail/event_lineup.dart';
 import 'package:events/src/detail/event_nominations.dart';
 import 'package:events/src/detail/event_poll.dart';
@@ -457,10 +457,10 @@ typedef OpenEventGame = void Function(BuildContext context, String gameId);
 /// they'll have, from the roles the role table lets the viewer give, and
 /// the screen sends the add as it does the menus' writes, once any read has
 /// ended. Not at all if the event was cancelled meanwhile, the viewer may no
-/// longer give that role, or a sync put the person on the roster, which the
-/// page couldn't have offered: the banner says the roster changed. The
-/// button keeps its focus through the add it sent, which the page hands it
-/// back as it closes, and through the read the add's end starts (#607).
+/// longer give that role, or the person is on the roster: the banner says
+/// the roster changed. The button keeps its focus through the add it sent,
+/// which the page hands it back as it closes, and through the read the
+/// add's end starts (#607).
 ///
 /// ## The clock
 ///
@@ -1087,13 +1087,13 @@ class EventDetailScreen extends StatelessWidget {
   /// offers no Edit.
   final Future<void> Function(BuildContext context)? onEdit;
 
-  /// Opens the Add people page (#510) with [AddAttendeeArgs], with this
-  /// screen's context, and completes with whom it picked and their role, or
-  /// null on back: the feature package doesn't know the route table. Null
-  /// offers no *Add people*.
-  final Future<EventAttendeeAddition?> Function(
+  /// Opens the invite page (#510, #1119) with [InviteToEventArgs], with
+  /// this screen's context, and completes with whom it picked, their role
+  /// and a message, or null on back: the feature package doesn't know the
+  /// route table. Null offers no *Add people*.
+  final Future<EventInviteRequest?> Function(
     BuildContext context,
-    AddAttendeeArgs args,
+    InviteToEventArgs args,
   )?
   onAddAttendee;
 
@@ -2665,7 +2665,7 @@ class _ReadyPage extends StatelessWidget {
   }
 }
 
-/// *Add people* (#510). Opens the Add people page, and is held through the
+/// *Add people* (#510). Opens the invite page, and is held through the
 /// add the page answers with, as the RSVP's note button is through its note
 /// ([EventRsvpControls]).
 ///
@@ -2752,11 +2752,11 @@ class _HeldSpinner extends StatelessWidget {
   );
 }
 
-/// How the screen opens the Add people page:
+/// How the screen opens the invite page:
 /// [EventDetailScreen.onAddAttendee].
-typedef _OpenAddAttendee = Future<EventAttendeeAddition?> Function(
+typedef _OpenAddAttendee = Future<EventInviteRequest?> Function(
   BuildContext context,
-  AddAttendeeArgs args,
+  InviteToEventArgs args,
 );
 
 /// Builds the page again at its next time boundary (#502, #655): the
@@ -3634,13 +3634,12 @@ Future<void> _answerFor(
   );
 }
 
-/// Opens the Add people page through [open] (#510), with the roles the
-/// viewer may give and the people the roster holds, as the detail shows
-/// them now, and adds whom it answers with. Answers whether it sent the add:
-/// not when the page answered nothing, or the add was dropped. See
-/// [EventDetailScreen].
+/// Opens the invite page through [open] (#510, #1119), with the roles the
+/// viewer may give as the detail shows them now, and adds whom it answers
+/// with. Answers whether it sent the add: not when the page answered
+/// nothing, or the add was dropped. See [EventDetailScreen].
 Future<bool> _addAttendee(BuildContext context, _OpenAddAttendee open) =>
-    sendDetailWrite<EventAttendeeAddition>(
+    sendDetailWrite<EventInviteRequest>(
       context,
       ask: () async {
         final shown = context.read<EventDetailBloc>().state;
@@ -3651,44 +3650,27 @@ Future<bool> _addAttendee(BuildContext context, _OpenAddAttendee open) =>
         // The page needs a role to offer.
         final roles = assignableEventRoles(_rosterReach(shown));
         if (roles.isEmpty) return null;
-        return open(
-          context,
-          AddAttendeeArgs(
-            roles: roles,
-            // A guest without an account has no user id, and the page finds
-            // only people with one.
-            rosterUserIds: {
-              for (final row
-                  in shown.detail.snapshot.attendees ?? const <EventAttendee>[])
-                ?row.userId,
-            },
-          ),
-        );
+        return open(context, InviteToEventArgs(roles: roles));
       },
       // A read can have started while the page was open, and the add waits
       // for it to end, as the menus' writes do (#589). The event is the
       // detail's as it is then, whose id a reconcile can have moved (#499).
-      check: (state, addition) {
-        final user = addition.user;
-        // What the banner calls them.
-        final name = personName(
-          displayName: user.displayName,
-          username: user.username,
-        );
+      check: (state, request) {
+        // What the banner calls them. The page's message isn't sent yet.
+        final name = request.name;
         final snapshot = state.detail.snapshot;
         final roster = snapshot.attendees;
         // A sync can have cancelled or archived the event while the page was
         // open, taken the roster from the viewer, or narrowed the roles they
         // may give: the page beneath shows it, without Add people or with
-        // fewer roles to give. Or a sync put the person on the roster, whom
-        // the page couldn't have offered. Either way nothing is sent, and the
-        // banner says the roster changed, or a screen reader would hear
-        // nothing happen (#655).
-        if (!assignableEventRoles(_rosterReach(state))
-                .contains(addition.role) ||
+        // fewer roles to give. Or the person is on the roster, put there by a
+        // sync or already. Either way nothing is sent, and the banner says
+        // the roster changed, or a screen reader would hear nothing happen
+        // (#655).
+        if (!assignableEventRoles(_rosterReach(state)).contains(request.role) ||
             roster == null ||
             roster.isEmpty ||
-            roster.any((row) => row.userId == user.id)) {
+            roster.any((row) => row.userId == request.userId)) {
           return DropWrite(
             EventWriteDropped.attendee(EventAttendeeWrite.add, name: name),
           );
@@ -3696,8 +3678,8 @@ Future<bool> _addAttendee(BuildContext context, _OpenAddAttendee open) =>
         return SendWrite(
           EventAttendeeAddRequested(
             snapshot.event.id,
-            user.id,
-            addition.role,
+            request.userId,
+            request.role,
             name: name,
           ),
         );

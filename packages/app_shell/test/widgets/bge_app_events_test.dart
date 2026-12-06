@@ -1478,7 +1478,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      testWidgets("the detail's Add people opens /events/:id/attendees/add", (
+      testWidgets("the detail's Add people opens /events/:id/invite", (
         tester,
       ) async {
         final history = FakeBrowserHistory.install(tester);
@@ -1487,20 +1487,20 @@ void main() {
 
         await tapShown(tester, find.byKey(EventDetailScreen.addAttendeeKey));
 
-        expect(find.byType(AddAttendeeScreen), findsOneWidget);
+        expect(find.byType(InviteToEventScreen), findsOneWidget);
         // On web it has an address of its own (#321).
-        expect(history.locations.last, AppRoutes.eventAddAttendeeOf('e-0'));
+        expect(history.locations.last, AppRoutes.eventInviteOf('e-0'));
 
         // The session's user search finds Cy, and the page answers with
         // them, as a participant.
-        await tester.enterText(find.byKey(AddAttendeeScreen.searchKey), 'cy');
+        await tester.enterText(find.byKey(InviteToEventScreen.searchKey), 'cy');
         await tester.pump(const Duration(milliseconds: 350));
         await tester.pumpAndSettle();
-        await tapShown(tester, find.byKey(AddAttendeeScreen.resultKey('u3')));
-        await tapShown(tester, find.byKey(AddAttendeeScreen.addKey));
+        await tapShown(tester, find.byKey(InviteToEventScreen.resultKey('u3')));
+        await tapShown(tester, find.byKey(InviteToEventScreen.sendKey));
 
         // Back on the event, which sends the add.
-        expect(find.byType(AddAttendeeScreen), findsNothing);
+        expect(find.byType(InviteToEventScreen), findsNothing);
         expect(find.byType(EventDetailScreen), findsOneWidget);
         expect(history.locations.last, AppRoutes.eventDetailOf('e-0'));
         verify(
@@ -1516,18 +1516,18 @@ void main() {
         );
       });
 
-      testWidgets('a deep link to the add page lands on the detail', (
+      testWidgets('a deep link to the invite page lands on the detail', (
         tester,
       ) async {
-        // The page's roles and roster come from the open detail, which a
-        // link, a refresh or a history entry doesn't carry.
+        // The page's roles come from the open detail, which a link, a
+        // refresh or a history entry doesn't carry.
         final history = FakeBrowserHistory.install(tester);
         await openHosted(tester, remote: hosting(), users: finding());
 
-        routerOf(tester).go(AppRoutes.eventAddAttendeeOf('e-0'));
+        routerOf(tester).go(AppRoutes.eventInviteOf('e-0'));
         await tester.pumpAndSettle();
 
-        expect(find.byType(AddAttendeeScreen), findsNothing);
+        expect(find.byType(InviteToEventScreen), findsNothing);
         expect(find.byType(NotYetAvailableScreen), findsNothing);
         expect(
           tester
@@ -1548,18 +1548,18 @@ void main() {
         final history = FakeBrowserHistory.install(tester);
         await openHosted(tester, remote: hosting(), users: finding());
         await tapShown(tester, find.byKey(EventDetailScreen.addAttendeeKey));
-        expect(find.byType(AddAttendeeScreen), findsOneWidget);
+        expect(find.byType(InviteToEventScreen), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
         final detail = AppRoutes.eventDetailOf('e-0');
-        final page = AppRoutes.eventAddAttendeeOf('e-0');
+        final page = AppRoutes.eventInviteOf('e-0');
         // The page's entry, between the event's before it and after it.
         final before = history.allLocations;
         expect(before.sublist(before.length - 3), [detail, page, detail]);
         expect(history.locations, before);
 
         Future<void> expectTheEvent() async {
-          expect(find.byType(AddAttendeeScreen), findsNothing);
+          expect(find.byType(InviteToEventScreen), findsNothing);
           expect(find.byType(NotYetAvailableScreen), findsNothing);
           expect(find.byType(EventDetailScreen), findsOneWidget);
         }
@@ -1602,7 +1602,7 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
         final detail = AppRoutes.eventDetailOf('e-0');
-        final page = AppRoutes.eventAddAttendeeOf('e-0');
+        final page = AppRoutes.eventInviteOf('e-0');
         final before = history.allLocations;
         expect(before.sublist(before.length - 3), [detail, page, detail]);
 
@@ -1618,7 +1618,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('probe'), findsOneWidget);
-        expect(find.byType(AddAttendeeScreen), findsNothing);
+        expect(find.byType(InviteToEventScreen), findsNothing);
         expect(find.byType(EventDetailScreen), findsOneWidget);
         expect(history.locations.last, detail);
       });
