@@ -21,12 +21,21 @@ final class UserSearchLoading extends UserSearchState {
 
 /// Who matched. May be empty.
 final class UserSearchResults extends UserSearchState {
-  const UserSearchResults(this.users);
+  const UserSearchResults(this.users, {this.total});
 
+  /// The first page of matches: all of them, or the first few of many.
   final List<UserSummary> users;
 
+  /// How many people the server says matched, which can be more than [users]
+  /// holds (#1212). Null when whoever built this state didn't give one;
+  /// [matched] then counts [users].
+  final int? total;
+
+  /// How many people matched, whether or not [users] holds them all.
+  int get matched => total ?? users.length;
+
   @override
-  List<Object?> get props => [users];
+  List<Object?> get props => [users, total];
 }
 
 /// The search got no usable answer. Typing again tries again.

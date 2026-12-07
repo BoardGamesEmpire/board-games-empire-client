@@ -630,7 +630,10 @@ The pages that pin, and this list is where a new one is added:
 - the Friends page, whose footer says how an action on a row of one of its
   tabs went: a friend removed, or a friend request accepted, declined or
   withdrawn, on a list of any length (#1213). Its refresh banner answers
-  the whole screen, so it stays above the tabs, in the header (Tabs).
+  the whole screen, so it stays above the tabs, in the header (Tabs);
+- the Find people page, whose footer says how an action on a person the
+  search found went: a friend request sent, withdrawn or accepted, on a
+  list of up to 20 people (#1212).
 
 A pop-up has no `BgePage`, so the quick look pins through
 `QuickLookLayout.footer`, not `BgePage.footer`, and keeps its rules, save

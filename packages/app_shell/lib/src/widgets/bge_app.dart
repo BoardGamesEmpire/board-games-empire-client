@@ -524,6 +524,7 @@ class _BgeAppState extends State<BgeApp> {
       householdExcludeGamesBuilder: _buildHouseholdExcludeGamesRoute,
       inviteInboxBuilder: _buildInviteInboxRoute,
       friendsBuilder: _buildFriendsRoute,
+      findPeopleBuilder: _buildFindPeopleRoute,
       profileBuilder: _buildProfileRoute,
       notificationsBuilder: _buildNotificationsRoute,
       sentInvitesBuilder: _buildSentInvitesRoute,
@@ -1249,6 +1250,18 @@ class _BgeAppState extends State<BgeApp> {
   /// stand on it.
   static bool _canReadFriends(DependencyContainer container) =>
       container.isRegistered<FriendshipStore>();
+
+  /// Whether [container]'s session can find people (#1212): the
+  /// [FriendshipStore] that says where the user stands with each, and the
+  /// [UserRemoteDataSource] the search reads, which the server tier installs
+  /// on native and the session tier on web.
+  ///
+  /// The one gate for the route and both ways in to it on Friends, its app
+  /// bar's action and its empty state's, so nothing offers a way to a
+  /// placeholder.
+  static bool _canFindPeople(DependencyContainer container) =>
+      _canReadFriends(container) &&
+      container.isRegistered<UserRemoteDataSource>();
 
   /// [container]'s [NotificationRemoteDataSource] where its session can read
   /// its notifications ([_canReadNotifications]), or null.
@@ -2111,6 +2124,9 @@ class _BgeAppState extends State<BgeApp> {
   /// [AppRoutes.friendsTabParam], and on Friends where it names none. Each
   /// tab the user chooses replaces the location: see
   /// [_replaceFriendsLocation].
+  ///
+  /// Find people (#1212) is pushed above it where [_canFindPeople] holds,
+  /// so Back returns to the tab it was opened from.
   Widget? _buildFriendsRoute(BuildContext context, String? tab) {
     final active = widget.bootstrapCubit.activeServerScope?.active;
     if (active == null) return null;
@@ -2122,6 +2138,26 @@ class _BgeAppState extends State<BgeApp> {
       store: container.get<FriendshipStore>(),
       tab: FriendsTab.values.asNameMap()[tab] ?? FriendsTab.friends,
       onTabChanged: _replaceFriendsLocation,
+      onFindPeople: _canFindPeople(container)
+          ? (ctx) => unawaited(ctx.push<void>(AppRoutes.friendsFind))
+          : null,
+    );
+  }
+
+  /// The #1212 Find people wiring, behind [_canFindPeople]: null where no
+  /// active server is resolvable or its session lacks either half. It
+  /// shares the session's [FriendshipStore] with Friends, so what is done
+  /// here is on Friends when Back returns there, with no read of its own.
+  Widget? _buildFindPeopleRoute(BuildContext context) {
+    final active = widget.bootstrapCubit.activeServerScope?.active;
+    if (active == null) return null;
+
+    final container = active.container;
+    if (!_canFindPeople(container)) return null;
+
+    return FindPeopleScreen(
+      store: container.get<FriendshipStore>(),
+      users: container.get<UserRemoteDataSource>(),
     );
   }
 

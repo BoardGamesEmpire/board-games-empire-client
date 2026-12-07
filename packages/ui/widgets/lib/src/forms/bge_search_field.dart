@@ -37,6 +37,8 @@ class BgeSearchField extends StatefulWidget {
     this.initial = '',
     this.fieldKey,
     this.clearKey,
+    this.autocorrect = true,
+    this.enableSuggestions = true,
     super.key,
   });
 
@@ -58,6 +60,13 @@ class BgeSearchField extends StatefulWidget {
 
   /// The key of the clear [IconButton], for a caller's tests to find it by.
   final Key? clearKey;
+
+  /// Passed to the [TextField]. A field that searches what is not prose,
+  /// such as names and usernames, turns both off (STYLE_GUIDE §4).
+  final bool autocorrect;
+
+  /// Passed to the [TextField]; see [autocorrect].
+  final bool enableSuggestions;
 
   @override
   State<BgeSearchField> createState() => _BgeSearchFieldState();
@@ -101,6 +110,8 @@ class _BgeSearchFieldState extends State<BgeSearchField> {
         controller: _controller,
         focusNode: _focus,
         textInputAction: TextInputAction.search,
+        autocorrect: widget.autocorrect,
+        enableSuggestions: widget.enableSuggestions,
         onChanged: widget.onChanged,
         decoration: InputDecoration(
           // Label, not hint-only. The border comes from the theme. A widget

@@ -8,8 +8,9 @@ import 'package:friends/src/data/friendship_store.dart';
 import 'package:friends/src/friends/friends_cubit.dart';
 import 'package:friends/src/friends/friends_state.dart';
 import 'package:friends/src/friends/friendship_row.dart';
+import 'package:friends/src/widgets/friend_outcome_banner.dart';
 import 'package:friends/src/widgets/friend_outcome_focus.dart';
-import 'package:friends/src/widgets/friend_outcome_message.dart';
+import 'package:friends/src/widgets/friends_read_banner.dart';
 import 'package:friends/src/widgets/person_row.dart';
 import 'package:models/domain.dart';
 import 'package:ui/ui.dart';
@@ -51,7 +52,7 @@ class FriendsScreen extends StatelessWidget {
   static const Key retryKey = Key('friends.retry');
 
   /// The confirming button of the Remove and Decline dialogs.
-  static const Key confirmKey = Key('friends.confirm');
+  static const Key confirmKey = FriendshipRow.confirmKey;
 
   static Key tabKey(FriendsTab tab) => Key('friends.tab_${tab.name}');
 
@@ -61,7 +62,7 @@ class FriendsScreen extends StatelessWidget {
   /// row, not by the row, so a finder by it reaches the whole row (#549).
   static Key rowKey(String friendshipId) => Key('friends.row_$friendshipId');
   static Key actionKey(FriendVerb verb, String friendshipId) =>
-      Key('friends.${verb.name}_$friendshipId');
+      FriendshipRow.actionKey(verb, friendshipId);
 
   final FriendshipStore store;
 
@@ -236,7 +237,10 @@ class _FriendsViewState extends State<_FriendsView> with FriendOutcomeFocus {
       // is: it answers the whole screen, not a row of one tab. Passed on
       // every build, empty while there is nothing to say, so the call site
       // keeps one shape (STYLE_GUIDE §4, Tabs).
-      header: _StaleBanner(
+      header: FriendsReadBanner(
+        bannerKey: FriendsScreen.staleKey,
+        retryKey: FriendsScreen.retryKey,
+        message: l10n.friendsStale,
         // A retry the user asked for keeps it, busy, until it answers, so
         // its button keeps focus through the read (#607).
         shows: rows != null && (state.staleAfterFailure || _retrying),
@@ -261,8 +265,11 @@ class _FriendsViewState extends State<_FriendsView> with FriendOutcomeFocus {
               top: tokens.spaceSm,
               bottom: tokens.spaceLg,
             ),
-            child: _OutcomeBanner(
-              outcome: outcome,
+            child: FriendOutcomeBanner(
+              bannerKey: FriendsScreen.outcomeKey,
+              verb: outcome.verb,
+              person: outcome.person,
+              result: outcome.result,
               me: state.me,
               dismissFocus: dismissFocus,
               onDismiss: () => _dismissOutcome(cubit),
@@ -429,6 +436,9 @@ class _FriendsControls extends StatelessWidget {
             // the Friends tab comes back.
             initial: query,
             onChanged: cubit.queryChanged,
+            // Names and usernames are not prose.
+            autocorrect: false,
+            enableSuggestions: false,
           ),
           Wrap(
             spacing: tokens.spaceSm,
@@ -458,107 +468,6 @@ class _FriendsControls extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// The banner that says the list may be out of date, with its retry, while
-/// [shows].
-///
-/// Its retry stays, busy, through a read the user asked for (#607). Once the
-/// banner goes, as such a read lands, focus on that retry goes to the
-/// page's heading, which is no Tab stop: left to the framework, it is lost,
-/// or lands on whatever the page focused before, such as a row's action,
-/// where a second Enter would press it.
-class _StaleBanner extends StatefulWidget {
-  const _StaleBanner({
-    required this.shows,
-    required this.retrying,
-    required this.onRetry,
-    required this.heading,
-  });
-
-  final bool shows;
-  final bool retrying;
-  final VoidCallback onRetry;
-  final FocusNode heading;
-
-  @override
-  State<_StaleBanner> createState() => _StaleBannerState();
-}
-
-class _StaleBannerState extends State<_StaleBanner> {
-  @override
-  void didUpdateWidget(_StaleBanner oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!oldWidget.shows || widget.shows) return;
-    // Still built: this build takes it away.
-    final control = FocusManager.instance.primaryFocus?.context;
-    if (control == null ||
-        !control.mounted ||
-        control.findAncestorWidgetOfExactType<BgeRefreshBanner>() == null) {
-      return;
-    }
-    handFocusOnAfterFrame(context, to: () => widget.heading);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.shows) return const SizedBox.shrink();
-    final l10n = FriendsLocalizations.of(context);
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: BgeTokens.of(context).spaceMd),
-      child: BgeRefreshBanner(
-        key: FriendsScreen.staleKey,
-        retryKey: FriendsScreen.retryKey,
-        failedMessage: l10n.friendsStale,
-        inProgressLabel: l10n.friendsRefreshing,
-        retryLabel: l10n.friendsRetry,
-        refreshing: widget.retrying,
-        onRetry: widget.onRetry,
-      ),
-    );
-  }
-}
-
-/// How the latest action went, with its Dismiss.
-class _OutcomeBanner extends StatelessWidget {
-  const _OutcomeBanner({
-    required this.outcome,
-    required this.me,
-    required this.dismissFocus,
-    required this.onDismiss,
-  });
-
-  final FriendsOutcome outcome;
-  final String me;
-  final FocusNode dismissFocus;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = FriendsLocalizations.of(context);
-
-    return BgeInlineBanner(
-      key: FriendsScreen.outcomeKey,
-      tone: switch (outcome.result) {
-        FriendActionDone() => BgeBannerTone.success,
-        FriendActionRefused() => BgeBannerTone.warning,
-        FriendActionUnclear() || FriendActionFailed() => BgeBannerTone.error,
-      },
-      message: friendOutcomeMessage(
-        l10n,
-        verb: outcome.verb,
-        result: outcome.result,
-        me: me,
-        person: outcome.person,
-      ),
-      action: TextButton(
-        focusNode: dismissFocus,
-        onPressed: onDismiss,
-        child: Text(l10n.friendsDismiss),
       ),
     );
   }

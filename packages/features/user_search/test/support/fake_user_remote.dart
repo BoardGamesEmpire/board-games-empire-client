@@ -44,15 +44,16 @@ class FakeUserRemote implements UserRemoteDataSource {
   }
 }
 
-/// One page holding [items].
-PaginatedResult<T> pageOf<T>(List<T> items) => PaginatedResult(
+/// One page holding [items]. [total] is how many the server says matched; it
+/// is [items]'s length unless a test says more matched than this page holds.
+PaginatedResult<T> pageOf<T>(List<T> items, {int? total}) => PaginatedResult(
   items: items,
   meta: PaginationMeta(
     page: 1,
     limit: UserRemoteDataSource.maxSearchPageSize,
-    total: items.length,
+    total: total ?? items.length,
     totalPages: 1,
-    hasMore: false,
+    hasMore: (total ?? items.length) > items.length,
   ),
 );
 

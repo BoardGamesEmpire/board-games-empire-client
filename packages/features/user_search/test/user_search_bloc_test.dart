@@ -39,9 +39,23 @@ void main() {
     wait: _debounce * 3,
     expect: () => [
       const UserSearchLoading(),
-      const UserSearchResults([_ana]),
+      const UserSearchResults([_ana], total: 1),
     ],
     verify: (_) => expect(remote.calls, ['searchUsers(ana)']),
+  );
+
+  blocTest<UserSearchBloc, UserSearchState>(
+    'a page that holds fewer than matched carries how many matched',
+    setUp: () =>
+        remote.onSearchUsers = (_, _, _) async => pageOf([_ana], total: 45),
+    build: build,
+    act: (bloc) => bloc.add(const UserSearchQueryChanged('ana')),
+    wait: _debounce * 3,
+    expect: () => [
+      const UserSearchLoading(),
+      const UserSearchResults([_ana], total: 45),
+    ],
+    verify: (bloc) => expect((bloc.state as UserSearchResults).matched, 45),
   );
 
   blocTest<UserSearchBloc, UserSearchState>(
@@ -53,7 +67,7 @@ void main() {
     wait: _debounce * 3,
     expect: () => [
       const UserSearchLoading(),
-      const UserSearchResults([_ana]),
+      const UserSearchResults([_ana], total: 1),
     ],
     verify: (_) => expect(remote.calls, ['searchUsers(ana)']),
   );
@@ -71,9 +85,9 @@ void main() {
     wait: _debounce * 3,
     expect: () => [
       const UserSearchLoading(),
-      const UserSearchResults([_ana]),
+      const UserSearchResults([_ana], total: 1),
       const UserSearchLoading(),
-      const UserSearchResults([_ana]),
+      const UserSearchResults([_ana], total: 1),
     ],
   );
 
