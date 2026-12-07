@@ -246,6 +246,7 @@ class _GameDetailBody extends StatelessWidget {
         CoverBesideTitle(
           cover: BgeThumbnail(
             url: game.image ?? game.thumbnail,
+            fallbackUrl: game.thumbnail,
             extent: _imageExtent,
             placeholderIcon: Icons.casino_outlined,
             whole: true,

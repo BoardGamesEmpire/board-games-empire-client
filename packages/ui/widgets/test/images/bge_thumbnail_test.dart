@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:bge_test_support/images.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -240,6 +242,124 @@ void main() {
 
       expect(find.bySemanticsLabel(RegExp('.')), findsNothing);
       handle.dispose();
+    });
+  });
+
+  group('BgeThumbnail image source', () {
+    const failingUrl = 'https://example.com/failing.png';
+    const servedUrl = 'https://example.com/served.png';
+
+    /// A scope that answers [served] with [png] and everything else with a
+    /// network image, which the test binding fails. Counts each URL asked.
+    Widget scoped(
+      Uint8List png,
+      Widget child, {
+      Map<String, int>? asked,
+      Set<String> served = const {servedUrl},
+    }) => BgeImageSource(
+      resolve: (url) {
+        asked?.update(url, (n) => n + 1, ifAbsent: () => 1);
+        return served.contains(url) ? MemoryImage(png) : null;
+      },
+      child: child,
+    );
+
+    Future<Uint8List> png(WidgetTester tester) async =>
+        (await tester.runAsync(() => solidPng(8, 8)))!;
+
+    testWidgets('draws the provider the scope resolves', (tester) async {
+      final bytes = await png(tester);
+      await tester.pumpWidget(
+        _host(
+          scoped(
+            bytes,
+            const BgeThumbnail(
+              url: servedUrl,
+              placeholderKey: _placeholderKey,
+            ),
+          ),
+        ),
+      );
+      await pumpUntilDecoded(tester, find.byType(BgeThumbnail));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_placeholderKey), findsNothing);
+      final image = tester.widget<Image>(find.byType(Image));
+      expect(image.image, isA<ResizeImage>());
+      expect(
+        (image.image as ResizeImage).imageProvider,
+        isA<MemoryImage>().having((m) => m.bytes, 'bytes', bytes),
+      );
+    });
+
+    testWidgets('a failing image falls back to fallbackUrl', (tester) async {
+      final bytes = await png(tester);
+      await tester.pumpWidget(
+        _host(
+          scoped(
+            bytes,
+            const BgeThumbnail(
+              url: failingUrl,
+              fallbackUrl: servedUrl,
+              placeholderKey: _placeholderKey,
+            ),
+          ),
+        ),
+      );
+      await pumpUntilDecoded(tester, find.byType(BgeThumbnail));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_placeholderKey), findsNothing);
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('with both failing, shows the placeholder', (tester) async {
+      const alsoFailingUrl = 'https://example.com/also_failing.png';
+      final bytes = await png(tester);
+      final asked = <String, int>{};
+      await tester.pumpWidget(
+        _host(
+          scoped(
+            bytes,
+            asked: asked,
+            const BgeThumbnail(
+              url: failingUrl,
+              fallbackUrl: alsoFailingUrl,
+              placeholderKey: _placeholderKey,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_placeholderKey), findsOneWidget);
+      expect(asked, {failingUrl: 1, alsoFailingUrl: 1});
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a fallbackUrl equal to url is not tried twice', (
+      tester,
+    ) async {
+      final bytes = await png(tester);
+      final asked = <String, int>{};
+      await tester.pumpWidget(
+        _host(
+          scoped(
+            bytes,
+            asked: asked,
+            const BgeThumbnail(
+              url: failingUrl,
+              fallbackUrl: failingUrl,
+              placeholderKey: _placeholderKey,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_placeholderKey), findsOneWidget);
+      expect(asked, {failingUrl: 1});
     });
   });
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:app_shell/app_shell.dart';
 import 'package:auth/auth.dart';
@@ -14,6 +15,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:models/dto.dart';
 import 'package:network_interface/network_interface.dart';
+import 'package:ui/ui.dart' show BgeImageLoader, BgeImageSource;
 import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/active_server_fakes.dart';
@@ -81,6 +83,31 @@ class _DataGateways implements DataGatewayRemoteDataSource {
   @override
   Object? noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} is not faked');
+}
+
+/// One user's game image loader (#449): one provider for every address.
+class _ImageLoader implements BgeImageLoader {
+  final ImageProvider<Object> provider = MemoryImage(Uint8List(1));
+
+  @override
+  ImageProvider<Object> load(String url) => provider;
+}
+
+/// Reports what [BgeImageSource.of] gives it for a cover's address. One
+/// instance is mounted, so it rebuilds only when the image source tells it
+/// to.
+class _ImageProbe extends StatelessWidget {
+  const _ImageProbe(this.onResolved);
+
+  final void Function(ImageProvider<Object> provider) onResolved;
+
+  @override
+  Widget build(BuildContext context) {
+    onResolved(
+      BgeImageSource.of(context, 'https://covers.example.com/games/1.jpg'),
+    );
+    return const SizedBox.shrink();
+  }
 }
 
 AuthResponse _sessionOf(String id, String username) => testAuthResponse()
@@ -285,6 +312,39 @@ void main() {
 
     expect(first.watches, 1);
     expect(second.watches, 1);
+  });
+
+  // A cover drawn before the switch and still on screen after it, such as
+  // one above the pages, must not keep the first user's provider: that
+  // provider reads a cache the first session closed.
+  testWidgets('an image already on screen resolves again through the second '
+      "user's loader (#449)", (tester) async {
+    final loaders = {'u1': _ImageLoader(), 'u2': _ImageLoader()};
+    var current = loaders['u1']!;
+    await signedInAsFirstUser(
+      tester,
+      onActivate: (container, userId) {
+        current = loaders[userId]!;
+        if (!container.isRegistered<BgeImageLoader>()) {
+          container.registerFactory<BgeImageLoader>(() => current);
+        }
+      },
+    );
+    ImageProvider<Object>? resolved;
+    final probe = _ImageProbe((provider) => resolved = provider);
+    final entry = OverlayEntry(builder: (_) => probe);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .overlay!
+        .insert(entry);
+    addTearDown(entry.remove);
+    await tester.pump();
+    expect(resolved, same(loaders['u1']!.provider));
+
+    switchToSecondUser();
+    await tester.pumpAndSettle();
+
+    expect(resolved, same(loaders['u2']!.provider));
   });
 
   testWidgets('a new session for the same user is not a switch', (
