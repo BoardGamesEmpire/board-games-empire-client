@@ -344,6 +344,10 @@
   "@friendsFindPeopleFriendsFailed": {
     "description": "Banner on the Find people page when the user's friends and friend requests couldn't be read. Until they are, the page can't say where the user stands with anyone it finds, so its actions stay unavailable until the list loads. It names no cause, since the page can't know it."
   },
+  "friendsFindPeopleStale": "Who you're friends with may be out of date — we couldn't check again.",
+  "@friendsFindPeopleStale": {
+    "description": "Banner on the Find people page when the user's friends and friend requests were read before, but reading them again failed, for any reason. Where the page says the user stands with each person is as the earlier read found it. It names no cause, since the page can't know it."
+  },
   "friendsFindPeopleNotReady": "Available once we've checked who you're already friends with",
   "@friendsFindPeopleNotReady": {
     "description": "Read by a screen reader with an action on a person a search found, such as Add friend, while it is unavailable because the user's friends and friend requests haven't been read yet: until they are, the page can't tell which action to offer."

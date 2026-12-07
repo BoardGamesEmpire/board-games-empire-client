@@ -197,6 +197,32 @@ void main() {
       );
     });
 
+    test('staleAfterFailure is a failed read, no retry out, over a list '
+        'read before', () {
+      FindPeopleState over(FriendshipSnapshot snapshot) =>
+          FindPeopleState(me: me, snapshot: snapshot);
+
+      expect(
+        over(FriendshipSnapshot(rows: [annFriends], failed: true))
+            .staleAfterFailure,
+        isTrue,
+      );
+      expect(
+        over(
+          FriendshipSnapshot(rows: [annFriends], failed: true, reading: true),
+        ).staleAfterFailure,
+        isFalse,
+      );
+      expect(
+        over(FriendshipSnapshot(rows: [annFriends])).staleAfterFailure,
+        isFalse,
+      );
+      expect(
+        over(const FriendshipSnapshot(failed: true)).staleAfterFailure,
+        isFalse,
+      );
+    });
+
     blocTest<FindPeopleCubit, FindPeopleState>(
       'after a failed read, act sends nothing, and a retry that lands makes '
       'it ready',

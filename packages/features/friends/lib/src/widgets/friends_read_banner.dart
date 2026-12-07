@@ -6,7 +6,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// The banner that says the session's friendships couldn't be read, with its
 /// retry, while [shows] (#1213, #1212). [message] says what that leaves the
 /// screen without: the Friends screen's list may be out of date, and Find
-/// people can't say where the user stands with anyone.
+/// people can't say where the user stands with anyone, or, once it could,
+/// may be saying it out of date.
 ///
 /// Its retry stays, busy, through a read the user asked for ([retrying],
 /// #607). Once the banner goes, as such a read lands, focus on that retry

@@ -71,6 +71,12 @@ final class FindPeopleState extends Equatable {
   bool get friendsLoadFailed =>
       snapshot.rows == null && snapshot.failed && !snapshot.reading;
 
+  /// The latest read failed and no retry is out, so where the user stands
+  /// with each person is as the read before it found, which may be out of
+  /// date.
+  bool get staleAfterFailure =>
+      snapshot.rows != null && snapshot.failed && !snapshot.reading;
+
   /// Where the user stands with [userId]. [FriendRelation.none] until the
   /// list has loaded, so check [ready] first.
   FriendRelation relationTo(String userId) {

@@ -552,6 +552,57 @@ void main() {
     });
   });
 
+  group('when a read fails after the friendships were read', () {
+    /// The page, open over a store that read the friendships once and
+    /// fails every read since, with "an" searched.
+    Future<void> openStale(WidgetTester tester) async {
+      await store.refresh();
+      friendships.onFetchFriendships = (_, _) async => throw transient();
+      await open(tester);
+      await search(tester, 'an');
+    }
+
+    testWidgets('a banner says where you stand may be out of date, and the '
+        'rows still say it and offer its action', (tester) async {
+      await openStale(tester);
+
+      expect(find.byKey(FindPeopleScreen.friendsErrorKey), findsOneWidget);
+      expect(
+        find.text(
+          "Who you're friends with may be out of date \u{2014} we couldn't "
+          'check again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(FindPeopleScreen.retryKey), findsOneWidget);
+      expect(inRow('u_jana', find.text('Friends')), findsOneWidget);
+      expect(onPressed(tester, action(FriendVerb.send, 'u_ana')), isNotNull);
+    });
+
+    testWidgets('its retry stays, busy, through the read, and goes when the '
+        'read lands', (tester) async {
+      await openStale(tester);
+      final read = Completer<PaginatedResult<Friendship>>();
+      friendships.onFetchFriendships = (_, _) => read.future;
+
+      await tester.tap(find.byKey(FindPeopleScreen.retryKey));
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byKey(FindPeopleScreen.friendsErrorKey),
+          matching: find.text('Refreshing\u{2026}'),
+        ),
+        findsWidgets,
+      );
+
+      read.complete(pageOf(_friendships));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(FindPeopleScreen.friendsErrorKey), findsNothing);
+    });
+  });
+
   testWidgets('no banner while the friendships are still being read, and '
       'the actions wait for them', (tester) async {
     final read = Completer<PaginatedResult<Friendship>>();

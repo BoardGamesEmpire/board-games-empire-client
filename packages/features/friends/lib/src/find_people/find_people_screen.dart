@@ -182,11 +182,18 @@ class _FindPeopleViewState extends State<_FindPeopleView>
       header: FriendsReadBanner(
         bannerKey: FindPeopleScreen.friendsErrorKey,
         retryKey: FindPeopleScreen.retryKey,
-        message: l10n.friendsFindPeopleFriendsFailed,
+        // Once the friendships have loaded, a read that fails leaves the
+        // relations as they were, which may no longer be how things stand.
+        message: friendships.ready
+            ? l10n.friendsFindPeopleStale
+            : l10n.friendsFindPeopleFriendsFailed,
         // A retry the user asked for keeps it, busy, until it answers, so
-        // its button keeps focus through the read (#607).
+        // its button keeps focus through the read (#607). A read that lands
+        // clears the failure, and the banner goes with it.
         shows:
-            !friendships.ready && (friendships.friendsLoadFailed || _retrying),
+            friendships.friendsLoadFailed ||
+            friendships.staleAfterFailure ||
+            (_retrying && friendships.snapshot.failed),
         retrying: _retrying,
         onRetry: () => _retry(cubit),
         heading: headingFocus,
