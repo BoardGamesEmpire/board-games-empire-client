@@ -2207,10 +2207,7 @@ void main() {
     final semantics = tester.ensureSemantics();
     await show(tester);
 
-    expect(
-      find.semantics.byLabel('Wingspan').evaluate().single,
-      isSemantics(isHeader: true),
-    );
+    headingNode(tester, 'Wingspan', level: 1);
     // Named by their label, not a tooltip, which VoiceOver doesn't read as a
     // name.
     for (final label in ['Edit', 'Remove']) {
@@ -2245,11 +2242,13 @@ void main() {
     final semantics = tester.ensureSemantics();
     await show(tester);
 
-    final headers = find.semantics.byFlag(SemanticsFlag.isHeader).evaluate();
-    expect(headers.map((node) => node.getSemanticsData().label), [
-      'Wingspan',
-      'Copies (2)',
-    ]);
+    expect(
+      [
+        for (final data in headingNodes(tester))
+          if (data.headingLevel > 0) (data.label, data.headingLevel),
+      ],
+      [('Wingspan', 1), ('Copies (2)', 2)],
+    );
     semantics.dispose();
   });
 

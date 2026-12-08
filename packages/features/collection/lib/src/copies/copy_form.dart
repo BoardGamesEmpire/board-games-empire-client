@@ -316,9 +316,10 @@ class CopyFormState extends State<CopyForm> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Semantics(
-                header: true,
-                child: Text(widget.title, style: theme.textTheme.titleLarge),
+              BgeHeading(
+                widget.title,
+                headingLevel: 1,
+                style: theme.textTheme.titleLarge,
               ),
               if (intro != null) ...[const BgeGap.xs(), Text(intro)],
               const BgeGap.md(),

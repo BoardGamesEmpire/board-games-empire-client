@@ -164,13 +164,11 @@ class _Card extends StatelessWidget {
                 children: [
                   Padding(
                     padding: side,
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        l10n.collectionStatsHeading,
-                        key: StatsCard.headingKey,
-                        style: textTheme.titleLarge,
-                      ),
+                    child: BgeHeading(
+                      key: StatsCard.headingKey,
+                      l10n.collectionStatsHeading,
+                      headingLevel: 2,
+                      style: textTheme.titleLarge,
                     ),
                   ),
                   if (state.collectionGames case final games?) ...[

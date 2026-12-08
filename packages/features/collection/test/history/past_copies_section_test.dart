@@ -168,14 +168,8 @@ void main() {
 
     verify(() => corrections.copiesOf('gc_1')).called(1);
     expect(find.text('Past copies'), findsOneWidget);
-    expect(
-      tester
-          .getSemantics(find.byKey(PastCopiesSection.headingKey))
-          .getSemanticsData()
-          .flagsCollection
-          .isHeader,
-      isTrue,
-    );
+    expect(find.byKey(PastCopiesSection.headingKey), findsOneWidget);
+    headingNode(tester, 'Past copies', level: 2);
   });
 
   testWidgets('a removed copy says why it left', (tester) async {

@@ -283,10 +283,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await tester.pumpWidget(app(section([_copy('a'), _copy('b')])));
 
-      expect(
-        tester.getSemantics(find.text('Copies (2)')),
-        isSemantics(label: 'Copies (2)', isHeader: true),
-      );
+      headingNode(tester, 'Copies (2)', level: 2);
       semantics.dispose();
     });
 

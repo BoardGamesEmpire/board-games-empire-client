@@ -103,8 +103,16 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  String textOf(WidgetTester tester, Key key) =>
-      tester.widget<Text>(find.byKey(key)).data!;
+  // The heading's key is on its `BgeHeading`, the counts' on their `Text`.
+  String textOf(WidgetTester tester, Key key) => tester
+      .widget<Text>(
+        find.descendant(
+          of: find.byKey(key),
+          matching: find.byType(Text),
+          matchRoot: true,
+        ),
+      )
+      .data!;
 
   Finder byKey(Key key) => find.byKey(key);
 
@@ -184,6 +192,7 @@ void main() {
       final owned = tester.getSemantics(byKey(StatsCard.ownedKey));
       final households = tester.getSemantics(byKey(StatsCard.householdsKey));
       expect(heading, isSemantics(label: 'Your stats', isHeader: true));
+      headingNode(tester, 'Your stats', level: 2);
       expect(
         owned,
         isSemantics(label: '1 game in your collection', isHeader: false),
@@ -206,6 +215,7 @@ void main() {
       final owned = tester.getSemantics(byKey(StatsCard.ownedKey));
       final prompt = tester.getSemantics(byKey(StatsCard.promptKey));
       expect(heading, isSemantics(label: 'Your stats', isHeader: true));
+      headingNode(tester, 'Your stats', level: 2);
       expect(
         owned,
         isSemantics(label: '1 game in your collection', isHeader: false),

@@ -1055,13 +1055,11 @@ class _GoneState extends State<_Gone> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (title != null) ...[
-          Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: theme.textTheme.headlineSmall,
-              textAlign: TextAlign.center,
-            ),
+          BgeHeading(
+            title,
+            headingLevel: 2,
+            style: theme.textTheme.headlineSmall,
+            textAlign: TextAlign.center,
           ),
           const BgeGap.md(),
         ],
@@ -1248,9 +1246,10 @@ class _Copy extends StatelessWidget {
       // The whole measure, or the page would centre a copy of short values.
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          header: true,
-          child: Text(shown.title, style: theme.textTheme.headlineSmall),
+        BgeHeading(
+          shown.title,
+          headingLevel: 2,
+          style: theme.textTheme.headlineSmall,
         ),
         Text(
           shown.platformName,

@@ -336,14 +336,7 @@ void main() {
     expect(find.text(_heading), findsOneWidget);
     expect(find.text('Add Wingspan (Switch)'), findsNothing);
     // The pop-up's own node carries the heading too, as its name (#762).
-    expect(
-      find.semantics
-          .byLabel(_heading)
-          .evaluate()
-          .where((node) => !node.getSemanticsData().flagsCollection.namesRoute)
-          .single,
-      isSemantics(isHeader: true),
-    );
+    headingNode(tester, _heading, level: 1);
     expect(shows(AddToCollectionSheet.platformKey, 'Platform'), findsOneWidget);
     expect(shows(AddToCollectionSheet.mediumKey, 'Medium'), findsOneWidget);
     expect(find.text('Physical or digital'), findsNothing);

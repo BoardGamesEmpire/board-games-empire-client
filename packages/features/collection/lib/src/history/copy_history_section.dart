@@ -139,13 +139,11 @@ class CopyHistorySection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const BgeGap.lg(),
-              Semantics(
+              BgeHeading(
                 key: CopyHistorySection.headingKey,
-                header: true,
-                child: Text(
-                  l10n.collectionCopyVersionsHeading,
-                  style: theme.textTheme.titleMedium,
-                ),
+                l10n.collectionCopyVersionsHeading,
+                headingLevel: 2,
+                style: theme.textTheme.titleMedium,
               ),
               const BgeGap.sm(),
               ...above,
