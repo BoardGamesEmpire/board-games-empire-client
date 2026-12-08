@@ -130,7 +130,14 @@ void main() {
     await show(tester);
 
     expect(
-      tester.widget<Text>(find.byKey(SomethingToPlaySection.headingKey)).data,
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(SomethingToPlaySection.headingKey),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
       'Something to play',
     );
     expect(cover('g-1'), findsOneWidget);

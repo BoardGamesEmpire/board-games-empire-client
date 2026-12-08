@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:ui/src/buttons/bge_inert_button.dart';
+import 'package:ui/src/layout/bge_heading.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// A headed row that moves side to side by swipe or by click (#615).
@@ -58,6 +59,7 @@ class BgeShelf extends StatefulWidget {
     this.equalHeights = false,
     this.resetToken,
     this.headingKey,
+    this.headingLevel = 2,
     super.key,
   });
 
@@ -67,7 +69,7 @@ class BgeShelf extends StatefulWidget {
   /// The next button.
   static const Key nextKey = Key('bge_shelf.next');
 
-  /// The section's name, spoken as a header.
+  /// The section's name, spoken as a heading at [headingLevel].
   final String heading;
 
   /// Says what the previous button brings into view, such as "Previous games".
@@ -99,8 +101,14 @@ class BgeShelf extends StatefulWidget {
   /// A change jumps the row back to its start, as for a new set of [children].
   final Object? resetToken;
 
-  /// Put on the heading's text, for a test or to reach it.
+  /// Put on the heading, for a test or to reach it.
   final Key? headingKey;
+
+  /// The [heading]'s level in the page outline, from 1 to 6 (#1101).
+  ///
+  /// 2 by default, a section of a screen whose app bar title is 1. A shelf
+  /// inside another section is one deeper.
+  final int headingLevel;
 
   @override
   State<BgeShelf> createState() => _BgeShelfState();
@@ -259,13 +267,11 @@ class _BgeShelfState extends State<BgeShelf> {
     alignment: WrapAlignment.spaceBetween,
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
-      Semantics(
-        header: true,
-        child: Text(
-          widget.heading,
-          key: widget.headingKey,
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
+      BgeHeading(
+        widget.heading,
+        key: widget.headingKey,
+        headingLevel: widget.headingLevel,
+        style: Theme.of(context).textTheme.titleLarge,
       ),
       Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,

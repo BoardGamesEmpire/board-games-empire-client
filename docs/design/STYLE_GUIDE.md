@@ -1102,8 +1102,11 @@ These are not aspirations; each is enforced somewhere.
 - **No meaning by color alone.**
 - **Every heading has a level**, from `BgeHeading`, `BgePage` or `BgeShelf`,
   and the level follows the page outline in #1101: the app bar's title is 1,
-  the body is 2 and deeper, and a pop-up's title is 1. `header: true` alone
-  isn't a heading on iOS or Android.
+  the body is 2 and deeper, and a pop-up's title is 1. `BgePage` sets its
+  title's level, and an empty `SizedBox` title adds no heading. A
+  `BgeShelf`'s heading is 2 unless its `headingLevel:` says otherwise.
+  On Android (checked with TalkBack) and, per the engine source, on iOS, a
+  node is a heading only with a level; `header: true` alone isn't one.
 - **Live regions, not `SemanticsService.announce`** — announcement events are
   deprecated on Android because they force TalkBack to clear its speech queue.
 - **Disable, don't hide**, in-flight controls, and keep their accessible name. A

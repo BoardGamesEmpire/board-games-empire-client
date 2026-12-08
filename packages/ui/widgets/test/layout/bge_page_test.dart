@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show SemanticsRole;
+import 'dart:ui' show SemanticsRole, Tristate;
 
 import 'package:bge_test_support/widgets.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
@@ -897,6 +898,130 @@ void main() {
       expect(center.dy, greaterThan(200));
       expect(tester.takeException(), isNull);
     });
+  });
+
+  // iOS and Android read a node as a heading only when it has a level, so a
+  // title with the header flag alone was skipped by a screen reader's heading
+  // navigation (#1101).
+  group('BgePage title heading (#1101)', () {
+    /// Whether AppBar names the route by its title: where the platform reads
+    /// a route's name from it.
+    bool namesRoute() => switch (defaultTargetPlatform) {
+      TargetPlatform.android ||
+      TargetPlatform.fuchsia ||
+      TargetPlatform.linux ||
+      TargetPlatform.windows => true,
+      TargetPlatform.iOS || TargetPlatform.macOS => false,
+    };
+
+    testWidgets(
+      "its title is the page's level-1 heading",
+      (tester) async {
+        await tester.pumpWidget(
+          hostAtSize(
+            tester,
+            const BgePage(title: Text('Settings'), child: Text('b')),
+          ),
+        );
+
+        final title = headingNode(tester, 'Settings');
+        expect(title.headingLevel, 1);
+        expect(title.flagsCollection.isHeader, isTrue);
+        expect(title.flagsCollection.namesRoute, namesRoute());
+      },
+      variant: TargetPlatformVariant.all(),
+    );
+
+    testWidgets(
+      'a SizedBox with a title in it is still the level-1 heading',
+      (tester) async {
+        await tester.pumpWidget(
+          hostAtSize(
+            tester,
+            const BgePage(
+              title: SizedBox(width: 200, child: Text('Settings')),
+              child: Text('b'),
+            ),
+          ),
+        );
+
+        final title = headingNode(tester, 'Settings');
+        expect(title.headingLevel, 1);
+        expect(title.flagsCollection.isHeader, isTrue);
+        expect(title.flagsCollection.namesRoute, namesRoute());
+      },
+      variant: TargetPlatformVariant.all(),
+    );
+
+    testWidgets(
+      'a title that parks focus stays one level-1 node',
+      (tester) async {
+        final node = FocusNode(debugLabel: 'title');
+        addTearDown(node.dispose);
+        await tester.pumpWidget(
+          hostAtSize(
+            tester,
+            BgePage(
+              title: Focus(focusNode: node, child: const Text('API keys')),
+              child: const Text('b'),
+            ),
+          ),
+        );
+        node.requestFocus();
+        await tester.pump();
+
+        // One node carries the level, the header flag and the focus, so the
+        // focus and the heading are the same node.
+        final title = headingNode(tester, 'API keys');
+        expect(title.headingLevel, 1);
+        expect(title.flagsCollection.isHeader, isTrue);
+        expect(title.flagsCollection.isFocused, Tristate.isTrue);
+        expect(title.flagsCollection.namesRoute, namesRoute());
+      },
+      variant: TargetPlatformVariant.all(),
+    );
+
+    testWidgets(
+      'an empty title adds no heading',
+      (tester) async {
+        useViewSize(tester, const Size(400, 800));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: BgeTheme.light(),
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const BgePage(
+                      title: SizedBox.shrink(),
+                      child: Text('b'),
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(BackButton), findsOneWidget);
+        final headings = [
+          for (final data in headingNodes(tester))
+            '"${data.label}" (level ${data.headingLevel})',
+        ];
+        expect(headings, isEmpty);
+        // The tree alone can't tell: the framework leaves an empty box's
+        // header flag out of the tree, as it is zero-sized. So the app bar
+        // is asked, too, not to make the title a heading at all.
+        expect(
+          tester.widget<AppBar>(find.byType(AppBar)).excludeHeaderSemantics,
+          isTrue,
+        );
+      },
+      variant: TargetPlatformVariant.all(),
+    );
   });
 
   // Flutter orders Tab stops by where they are on screen. Content scrolled up

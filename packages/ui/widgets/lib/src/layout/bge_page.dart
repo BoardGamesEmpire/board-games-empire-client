@@ -241,6 +241,14 @@ class BgePage extends StatelessWidget {
 
   /// [AppBar.title]. When null, no app bar is shown — for screens that own
   /// their full surface, like splash and the auth screen.
+  ///
+  /// The title is the screen's level-1 heading, so headings in the body start
+  /// at 2 (#1101).
+  ///
+  /// An empty [SizedBox], one with no child such as `SizedBox.shrink()`, is no
+  /// title: the app bar stays, with its back button, but adds no heading, and
+  /// the screen's body gives its own title level 1. A [SizedBox] around a
+  /// title is still the heading.
   final Widget? title;
 
   /// [AppBar.actions].
@@ -458,8 +466,18 @@ class BgePage extends StatelessWidget {
 
   AppBar _appBar(BuildContext context) {
     final control = _leadingControl(context);
+    // An empty `SizedBox` keeps the app bar, and so its back button, without
+    // a title: the body carries the screen's level-1 heading (#1101).
+    final empty = switch (title) {
+      SizedBox(child: null) => true,
+      _ => false,
+    };
     return AppBar(
-      title: title,
+      // The level merges into the app bar's own title node, which has the
+      // header flag and, on Android, names the route, so the title stays one
+      // node (#1101).
+      title: empty ? title : Semantics(headingLevel: 1, child: title),
+      excludeHeaderSemantics: empty,
       actions: actions,
       leading: control.leading,
       automaticallyImplyLeading: control.imply,
