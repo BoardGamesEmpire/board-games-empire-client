@@ -2430,6 +2430,7 @@ void main() {
           matchesSemantics(label: title, isHeader: true),
           reason: title,
         );
+        expect(headingNode(tester, title, level: 2), isNotNull);
       }
       handle.dispose();
     });

@@ -324,9 +324,10 @@ class _GroupHeader extends StatelessWidget {
         top: first ? 0 : tokens.spaceLg,
         bottom: tokens.spaceXs,
       ),
-      child: Semantics(
-        header: true,
-        child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+      child: BgeHeading(
+        title,
+        headingLevel: 2,
+        style: Theme.of(context).textTheme.titleSmall,
       ),
     );
   }

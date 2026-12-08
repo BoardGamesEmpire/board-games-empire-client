@@ -74,7 +74,7 @@ class EventBasicsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        EventCreateHeading(l10n.eventCreateBasicsTitle),
+        BgeHeading(l10n.eventCreateBasicsTitle, headingLevel: 2),
         const BgeGap.sm(),
         BgeTextField(
           key: titleKey,

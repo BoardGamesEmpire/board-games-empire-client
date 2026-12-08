@@ -218,7 +218,7 @@ class _RulesNotShown extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        EventCreateHeading(l10n.eventCreateRulesTitle),
+        BgeHeading(l10n.eventCreateRulesTitle, headingLevel: 2),
         const BgeGap.sm(),
         Text(
           key: EditEventScreen.rulesNoteKey,

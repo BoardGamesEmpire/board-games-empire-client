@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:models/domain.dart';
 import 'package:reactive_forms/reactive_forms.dart';
+import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 import 'package:user_search/user_search.dart';
 
@@ -62,7 +63,7 @@ class EventInviteesSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        EventCreateHeading(l10n.eventCreateInviteesTitle),
+        BgeHeading(l10n.eventCreateInviteesTitle, headingLevel: 2),
         const BgeGap.sm(),
         Text(
           key: hintKey,

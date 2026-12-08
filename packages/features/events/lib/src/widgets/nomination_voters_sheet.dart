@@ -84,14 +84,12 @@ class _VotersSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Semantics(
-              header: true,
-              child: Text(
-                l10n.eventsVotersTitle(
-                  gameName(l10n, nomination.title, nomination.subtitle),
-                ),
-                style: theme.textTheme.titleLarge,
+            BgeHeading(
+              l10n.eventsVotersTitle(
+                gameName(l10n, nomination.title, nomination.subtitle),
               ),
+              headingLevel: 1,
+              style: theme.textTheme.titleLarge,
             ),
             const BgeGap.sm(),
             Text(

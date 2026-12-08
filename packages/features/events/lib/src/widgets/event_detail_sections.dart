@@ -86,9 +86,10 @@ class EventDetailHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: tokens.spaceSm,
       children: [
-        Semantics(
-          header: true,
-          child: Text(event.title, style: theme.textTheme.headlineSmall),
+        BgeHeading(
+          event.title,
+          headingLevel: 2,
+          style: theme.textTheme.headlineSmall,
         ),
         if (kind.isNotEmpty)
           // Joined differently for the eye and the ear, as the row's detail
@@ -735,9 +736,10 @@ class _AttendeeGroup extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          header: true,
-          child: Text(heading, style: Theme.of(context).textTheme.titleSmall),
+        BgeHeading(
+          heading,
+          headingLevel: 3,
+          style: Theme.of(context).textTheme.titleSmall,
         ),
         for (final attendee in attendees)
           // By id, so a row keeps its menu, and the focus on it, when a row
@@ -952,9 +954,10 @@ class EventDetailSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final headingFocus = this.headingFocus;
-    final heading = Semantics(
-      header: true,
-      child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+    final heading = BgeHeading(
+      title,
+      headingLevel: 2,
+      style: Theme.of(context).textTheme.titleMedium,
     );
 
     return Column(

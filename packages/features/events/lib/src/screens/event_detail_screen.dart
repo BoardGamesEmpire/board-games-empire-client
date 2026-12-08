@@ -2923,7 +2923,8 @@ class _ReadyPage extends StatelessWidget {
 
     return BgePage.slivers(
       // The section name, not the event's: the title is the page's heading
-      // below, where a long one wraps rather than being cut short. With
+      // below, where a long one wraps rather than being cut short. The app
+      // bar's title is level 1 and the body's title level 2 (#1101). With
       // invites it takes the focus an invite's dismissed banner had, and
       // Tab skips it.
       title: invites == null
@@ -4669,13 +4670,11 @@ class _NotFoundPage extends StatelessWidget {
         key: EventDetailScreen.notFoundKey,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              l10n.eventsDetailNotFoundTitle,
-              style: theme.textTheme.titleMedium,
-              textAlign: TextAlign.center,
-            ),
+          BgeHeading(
+            l10n.eventsDetailNotFoundTitle,
+            headingLevel: 2,
+            style: theme.textTheme.titleMedium,
+            textAlign: TextAlign.center,
           ),
           const BgeGap.sm(),
           Text(

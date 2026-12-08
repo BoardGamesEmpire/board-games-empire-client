@@ -55,12 +55,10 @@ class _PeopleSheet extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  l10n.eventsGamesPeopleTitle,
-                  style: theme.textTheme.titleLarge,
-                ),
+              BgeHeading(
+                l10n.eventsGamesPeopleTitle,
+                headingLevel: 1,
+                style: theme.textTheme.titleLarge,
               ),
               const BgeGap.md(),
               Wrap(

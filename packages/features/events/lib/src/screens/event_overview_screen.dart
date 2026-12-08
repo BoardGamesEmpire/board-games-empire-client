@@ -396,9 +396,10 @@ class _GroupHeader extends StatelessWidget {
       child: OverflowBar(
         alignment: seeAll ? MainAxisAlignment.spaceBetween : null,
         children: [
-          Semantics(
-            header: true,
-            child: Text(name, style: Theme.of(context).textTheme.titleLarge),
+          BgeHeading(
+            name,
+            headingLevel: 2,
+            style: Theme.of(context).textTheme.titleLarge,
           ),
           if (seeAll)
             TextButton(

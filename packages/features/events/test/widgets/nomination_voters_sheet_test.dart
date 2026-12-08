@@ -465,6 +465,7 @@ void main() {
         tester.getSemantics(inSheet('Who voted on Catan')),
         isSemantics(label: 'Who voted on Catan', isHeader: true),
       );
+      expect(headingNode(tester, 'Who voted on Catan', level: 1), isNotNull);
 
       await tester.tapAt(const Offset(10, 10));
       await animate(tester);

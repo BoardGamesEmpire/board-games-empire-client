@@ -519,6 +519,8 @@ void main() {
         tester.getSemantics(find.text('Catan night')),
         isSemantics(isHeader: true),
       );
+      // The app bar's title, Events, is level 1; this one is under it.
+      expect(headingNode(tester, 'Catan night', level: 2), isNotNull);
     });
 
     testWidgets('reads type and status with a pause, not the symbol', (
@@ -946,6 +948,7 @@ void main() {
         isSemantics(isHeader: true),
         reason: heading,
       );
+      expect(headingNode(tester, heading, level: 2), isNotNull);
     }
   });
 

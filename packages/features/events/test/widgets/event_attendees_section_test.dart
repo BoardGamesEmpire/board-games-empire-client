@@ -1,3 +1,4 @@
+import 'package:bge_test_support/widgets.dart';
 import 'package:events/events.dart';
 import 'package:events/l10n/events_localizations.dart';
 import 'package:events/src/widgets/event_detail_sections.dart';
@@ -300,6 +301,7 @@ void main() {
         tester.getSemantics(find.text(heading)),
         matchesSemantics(label: heading, isHeader: true),
       );
+      expect(headingNode(tester, heading, level: 3), isNotNull);
     }
     handle.dispose();
   });
