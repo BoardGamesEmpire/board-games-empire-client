@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/material.dart';
@@ -228,9 +229,8 @@ void main() {
       matching: find.text('Notifications'),
     );
     expect(heading, findsOneWidget);
-    final data = tester.getSemantics(heading).getSemanticsData();
-    // The level is what iOS and Android read as a heading.
-    expect(data.headingLevel, 2);
+    // The pop-up is a page of its own, so its title is level 1 (#1101).
+    final data = headingNode(tester, 'Notifications', level: 1);
     expect(data.flagsCollection.isHeader, isTrue);
     // And the pop-up is named for a screen reader as it opens: its content
     // sits in the node that names the route.
@@ -374,6 +374,7 @@ void main() {
     testWidgets('to the heading, with no row after it to take it', (
       tester,
     ) async {
+      final semantics = tester.ensureSemantics();
       remote
         ..scriptPages([
           page([joined('a'), unknown('odd')]),
@@ -385,6 +386,10 @@ void main() {
 
       expect(tileOf(tester, 'odd').read, isTrue);
       expect(primaryFocusLabel(), 'Notifications preview heading');
+      // The focused heading is still the level 1 heading, one node.
+      final heading = headingNode(tester, 'Notifications', level: 1);
+      expect(heading.flagsCollection.isFocused, Tristate.isTrue);
+      semantics.dispose();
     });
   });
 

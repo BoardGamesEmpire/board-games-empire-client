@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:api_keys/api_keys.dart';
 import 'package:bge_test_support/session.dart';
@@ -287,6 +288,17 @@ void main() {
   ]);
 
   group('reading', () {
+    testWidgets('the app bar names the key at level 1, and the body gives '
+        "the key's name and its permissions level 2 (#1101)", (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester);
+
+      headingNode(tester, 'CI deploy', level: 1);
+      headingNode(tester, 'CI deploy', level: 2);
+      headingNode(tester, 'Permissions', level: 2);
+      semantics.dispose();
+    });
+
     testWidgets('the key reads its name, start, permissions, dates and '
         'whether it works', (tester) async {
       await show(tester);
@@ -1037,34 +1049,44 @@ void main() {
 
       testWidgets('Change permissions swaps in the picker in place, ticked as '
           'the key holds them, with focus on their heading', (tester) async {
-        await show(tester);
-        // How far under the heading a widget starts.
-        double underHeading(Finder finder) =>
-            tester.getTopLeft(finder).dy -
-            tester.getBottomLeft(find.text('Permissions')).dy;
-        final listAt = underHeading(find.byType(ApiKeyScopeList));
+        final semantics = tester.ensureSemantics();
+        // Disposed even when an expectation fails, as the test would
+        // otherwise also report the leaked handle.
+        try {
+          await show(tester);
+          // How far under the heading a widget starts.
+          double underHeading(Finder finder) =>
+              tester.getTopLeft(finder).dy -
+              tester.getBottomLeft(find.text('Permissions')).dy;
+          final listAt = underHeading(find.byType(ApiKeyScopeList));
 
-        await openPicker(tester);
+          await openPicker(tester);
 
-        expect(find.byType(ApiKeyScopeList), findsNothing);
-        expect(changeScopes(), findsNothing);
-        expect(underHeading(find.byType(ScopePicker)), listAt);
-        expect(
-          picker(tester).selection,
-          const PickedScopes([
-            ApiKeyScope(slug: 'collection:read'),
-            ApiKeyScope(slug: 'users:manage'),
-          ]),
-        );
-        expect(find.text('Keep permissions as they were'), findsOneWidget);
-        final focused = FocusManager.instance.primaryFocus;
-        expect(
-          find.descendant(
-            of: find.byWidget(focused!.context!.widget),
-            matching: find.text('Permissions'),
-          ),
-          findsOneWidget,
-        );
+          expect(find.byType(ApiKeyScopeList), findsNothing);
+          expect(changeScopes(), findsNothing);
+          expect(underHeading(find.byType(ScopePicker)), listAt);
+          expect(
+            picker(tester).selection,
+            const PickedScopes([
+              ApiKeyScope(slug: 'collection:read'),
+              ApiKeyScope(slug: 'users:manage'),
+            ]),
+          );
+          expect(find.text('Keep permissions as they were'), findsOneWidget);
+          final focused = FocusManager.instance.primaryFocus;
+          expect(
+            find.descendant(
+              of: find.byWidget(focused!.context!.widget),
+              matching: find.text('Permissions'),
+            ),
+            findsOneWidget,
+          );
+          // The same node is the level 2 heading, and it holds the focus.
+          final heading = headingNode(tester, 'Permissions', level: 2);
+          expect(heading.flagsCollection.isFocused, Tristate.isTrue);
+        } finally {
+          semantics.dispose();
+        }
       });
 
       testWidgets('Keep permissions as they were goes back to the list, with '

@@ -379,11 +379,11 @@ class _SignInMethodsScreenState extends State<SignInMethodsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Heading(l10n.signInMethodsYourMethods),
+        BgeHeading(l10n.signInMethodsYourMethods, headingLevel: 2),
         for (final row in state.rows) methodRow(row),
         if (state.linkable.isNotEmpty) ...[
           const BgeGap.lg(),
-          _Heading(l10n.signInMethodsLinkSection),
+          BgeHeading(l10n.signInMethodsLinkSection, headingLevel: 2),
           for (final strategy in state.linkable) ...[
             const BgeGap.sm(),
             linkButton(strategy),
@@ -403,18 +403,6 @@ String _methodName(AuthLocalizations l10n, SignInMethodLabel label) =>
       ProviderLabel(:final displayName) => displayName,
       RemovedProviderLabel() => l10n.signInMethodsRemovedProvider,
     };
-
-class _Heading extends StatelessWidget {
-  const _Heading(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    header: true,
-    child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-  );
-}
 
 /// One sign-in method: its name, and on a provider's row when it was linked,
 /// or on a password the server no longer accepts that it doesn't, read as

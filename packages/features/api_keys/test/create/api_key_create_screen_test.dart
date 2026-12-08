@@ -185,6 +185,16 @@ void main() {
       );
 
   group('the form', () {
+    testWidgets('the app bar title is level 1 and Permissions is level 2 '
+        '(#1101)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester);
+
+      headingNode(tester, 'Create an API key', level: 1);
+      headingNode(tester, 'Permissions', level: 2);
+      semantics.dispose();
+    });
+
     testWidgets('offers a name, the permissions with Everything I can do, '
         'the expiry with 90 days chosen, and Create', (tester) async {
       await show(tester);

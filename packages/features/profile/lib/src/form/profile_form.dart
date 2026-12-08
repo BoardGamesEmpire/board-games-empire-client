@@ -206,7 +206,7 @@ class _ProfileFormState extends State<ProfileForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _GroupHeading(l10n.profileAboutHeading),
+          BgeHeading(l10n.profileAboutHeading, headingLevel: 2),
           const BgeGap.sm(),
           text(
             ProfileControls.displayName,
@@ -228,7 +228,7 @@ class _ProfileFormState extends State<ProfileForm> {
             minLines: 4,
           ),
           const BgeGap.xl(),
-          _GroupHeading(l10n.profilePlayingHeading),
+          BgeHeading(l10n.profilePlayingHeading, headingLevel: 2),
           const BgeGap.sm(),
           toggle(
             ProfileControls.willingToTeach,
@@ -262,7 +262,7 @@ class _ProfileFormState extends State<ProfileForm> {
             prose: true,
           ),
           const BgeGap.xl(),
-          _GroupHeading(l10n.profilePracticalHeading),
+          BgeHeading(l10n.profilePracticalHeading, headingLevel: 2),
           const BgeGap.sm(),
           // Shown once, and read with each field rather than on its own: Tab
           // passes a note by, and a field's helper is a node of its own that
@@ -283,11 +283,11 @@ class _ProfileFormState extends State<ProfileForm> {
             prose: true,
           ),
           const BgeGap.xl(),
-          _GroupHeading(l10n.profileReachHeading),
+          BgeHeading(l10n.profileReachHeading, headingLevel: 2),
           const BgeGap.sm(),
           _ReachField(readOnly: readOnly),
           const BgeGap.xl(),
-          _GroupHeading(l10n.profileSearchHeading),
+          BgeHeading(l10n.profileSearchHeading, headingLevel: 2),
           const BgeGap.sm(),
           toggle(
             ProfileControls.isSearchable,
@@ -399,17 +399,4 @@ class _ReachField extends StatelessWidget {
       ],
     );
   }
-}
-
-/// A group's heading, read as a heading.
-class _GroupHeading extends StatelessWidget {
-  const _GroupHeading(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    header: true,
-    child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-  );
 }

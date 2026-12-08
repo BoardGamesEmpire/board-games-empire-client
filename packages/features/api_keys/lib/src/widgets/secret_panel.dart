@@ -107,12 +107,10 @@ class _SecretPanelState extends State<SecretPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Semantics(
-          header: true,
-          child: Text(
-            created.apiKey.name ?? l10n.apiKeyUnnamed,
-            style: theme.textTheme.headlineSmall,
-          ),
+        BgeHeading(
+          created.apiKey.name ?? l10n.apiKeyUnnamed,
+          headingLevel: 2,
+          style: theme.textTheme.headlineSmall,
         ),
         const BgeGap.lg(),
         Text(l10n.apiKeySecretLabel, style: theme.textTheme.labelLarge),

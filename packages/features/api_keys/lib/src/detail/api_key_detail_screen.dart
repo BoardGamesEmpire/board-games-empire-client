@@ -772,7 +772,11 @@ class _ApiKeyDetailState extends State<_ApiKeyDetail> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _Heading(name, style: Theme.of(context).textTheme.headlineSmall),
+        BgeHeading(
+          name,
+          headingLevel: 2,
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
         const BgeGap.sm(),
         _Facts(apiKey: key, grantable: state.grantable),
         const BgeGap.lg(),
@@ -888,10 +892,7 @@ class _ApiKeyDetailState extends State<_ApiKeyDetail> {
           const BgeGap.lg(),
           Focus(
             focusNode: _permissionsHeading,
-            child: _Heading(
-              l10n.apiKeyPermissionsHeading,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            child: BgeHeading(l10n.apiKeyPermissionsHeading, headingLevel: 2),
           ),
           const BgeGap.sm(),
           if (grantable == null) ...[
@@ -1008,19 +1009,6 @@ String _failedTitle(
     ApiKeyWrite.delete => l10n.apiKeyDeleteFailed(name),
     ApiKeyWrite.save => l10n.apiKeySaveFailed(name),
   };
-}
-
-class _Heading extends StatelessWidget {
-  const _Heading(this.text, {required this.style});
-
-  final String text;
-  final TextStyle? style;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    header: true,
-    child: Text(text, style: style),
-  );
 }
 
 /// The key's facts, a line each, as its row on the list gives them, with

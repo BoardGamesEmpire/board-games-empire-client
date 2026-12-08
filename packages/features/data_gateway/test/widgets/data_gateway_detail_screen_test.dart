@@ -410,10 +410,7 @@ void main() {
       for (final heading in ['Interview', 'Lists', 'Capabilities']) {
         await tester.ensureVisible(find.text(heading, skipOffstage: false));
         await tester.pump();
-        expect(
-          tester.getSemantics(find.text(heading)),
-          isSemantics(isHeader: true, label: heading),
-        );
+        headingNode(tester, heading, level: 2);
       }
     });
 
@@ -3014,7 +3011,10 @@ void main() {
       await pumpScreen(tester, textScaler: large);
 
       expect(tester.takeException(), isNull);
-      final heading = find.byKey(DataGatewayDetailScreen.nameKey);
+      final heading = find.descendant(
+        of: find.byKey(DataGatewayDetailScreen.nameKey),
+        matching: find.byType(Text),
+      );
       // First on the page, at the head of its content, and above the status.
       final view = tester.getRect(find.byType(Scrollable).first);
       final inset = BgeTokens.of(tester.element(heading)).spaceLg;
@@ -3035,12 +3035,11 @@ void main() {
       expect(lines.length, greaterThan(1));
       expect(tester.getRect(heading).right, lessThanOrEqualTo(320));
       // A heading, and said once in the page: the other node with the name
-      // is the app bar's title, which names the screen.
-      final nodes = find.semantics.byLabel(name).evaluate();
-      expect(nodes, hasLength(2));
-      for (final node in nodes) {
-        expect(node, isSemantics(isHeader: true));
-      }
+      // is the app bar's title, which names the screen. The title is level 1
+      // and the page's own is level 2.
+      expect(find.semantics.byLabel(name).evaluate(), hasLength(2));
+      headingNode(tester, name, level: 1);
+      headingNode(tester, name, level: 2);
       handle.dispose();
     });
 

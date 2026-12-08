@@ -490,13 +490,7 @@ class _Head extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              l10n.dataGatewayWorklistHeading,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
+          BgeHeading(l10n.dataGatewayWorklistHeading, headingLevel: 2),
           if (chips != null) ...[
             const BgeGap.sm(),
             Wrap(

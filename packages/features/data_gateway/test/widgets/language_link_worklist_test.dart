@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bge_test_support/access.dart';
+import 'package:bge_test_support/widgets.dart';
 import 'package:data_gateway/data_gateway.dart';
 import 'package:data_gateway/l10n/data_gateway_localizations.dart';
 import 'package:flutter/foundation.dart'
@@ -404,10 +405,7 @@ void main() {
       listing({});
       await pumpScreen(tester);
 
-      expect(
-        tester.getSemantics(heading),
-        isSemantics(isHeader: true, label: 'Language names to review'),
-      );
+      headingNode(tester, 'Language names to review', level: 2);
     });
   });
 

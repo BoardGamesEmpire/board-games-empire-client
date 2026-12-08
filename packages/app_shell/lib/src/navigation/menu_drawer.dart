@@ -324,9 +324,16 @@ class _DrawerHeader extends StatelessWidget {
         children: [
           Text(serverLabel, style: theme.textTheme.labelSmall),
           const BgeGap.xs(),
+          // The drawer is a page of its own, so its title is level 1 (#1101).
+          // A node of its own, or the caption above merges in and the
+          // heading reads "Server, My Server".
           Semantics(
-            header: true,
-            child: Text(name, style: theme.textTheme.titleMedium),
+            container: true,
+            child: BgeHeading(
+              name,
+              headingLevel: 1,
+              style: theme.textTheme.titleMedium,
+            ),
           ),
         ],
       ),

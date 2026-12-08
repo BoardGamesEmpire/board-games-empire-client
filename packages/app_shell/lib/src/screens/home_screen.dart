@@ -116,13 +116,11 @@ class _WelcomeLine extends StatelessWidget {
           color: theme.colorScheme.primary,
         ),
         const BgeGap.md(),
-        Semantics(
-          header: true,
-          child: Text(
-            l10n.homeEmptyStateTitle,
-            style: theme.textTheme.headlineSmall,
-            textAlign: TextAlign.center,
-          ),
+        BgeHeading(
+          l10n.homeEmptyStateTitle,
+          headingLevel: 2,
+          style: theme.textTheme.headlineSmall,
+          textAlign: TextAlign.center,
         ),
         const BgeGap.sm(),
         Text(

@@ -253,8 +253,8 @@ void main() {
       await _pump(tester, entries: _entries(), activeServerName: 'My Server');
       await _openDrawer(tester);
 
-      final data = nameNode();
-      expect(data.flagsCollection.isHeader, isTrue);
+      // The heading is the name alone: the caption above stays out of it.
+      final data = headingNode(tester, 'My Server', level: 1);
       expect(data.flagsCollection.isButton, isFalse);
       expect(data.hasAction(SemanticsAction.tap), isFalse);
       expect(find.byIcon(Icons.unfold_more), findsNothing);

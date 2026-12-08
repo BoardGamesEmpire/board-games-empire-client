@@ -246,15 +246,15 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
           ),
           const BgeGap.lg(),
         ],
-        _GroupHeading(l10n.generalGroupTitle),
+        BgeHeading(l10n.generalGroupTitle, headingLevel: 2),
         const BgeGap.sm(),
         GeneralSettingsForm(binding: bind(SettingsGroup.general)),
         const BgeGap.xl(),
-        _GroupHeading(l10n.registrationGroupTitle),
+        BgeHeading(l10n.registrationGroupTitle, headingLevel: 2),
         const BgeGap.sm(),
         RegistrationSettingsForm(binding: bind(SettingsGroup.registration)),
         const BgeGap.xl(),
-        _GroupHeading(l10n.mailGroupTitle),
+        BgeHeading(l10n.mailGroupTitle, headingLevel: 2),
         const BgeGap.sm(),
         MailSettingsForm(
           binding: bind(SettingsGroup.mail, onEdited: _mailEdited),
@@ -271,31 +271,18 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
               : null,
         ),
         const BgeGap.xl(),
-        _GroupHeading(l10n.invitationsGroupTitle),
+        BgeHeading(l10n.invitationsGroupTitle, headingLevel: 2),
         const BgeGap.sm(),
         InvitationsSettingsForm(binding: bind(SettingsGroup.invitations)),
         const BgeGap.xl(),
-        _GroupHeading(l10n.contributionsGroupTitle),
+        BgeHeading(l10n.contributionsGroupTitle, headingLevel: 2),
         const BgeGap.sm(),
         ContributionsSettingsForm(binding: bind(SettingsGroup.contributions)),
         const BgeGap.xl(),
-        _GroupHeading(l10n.retentionGroupTitle),
+        BgeHeading(l10n.retentionGroupTitle, headingLevel: 2),
         const BgeGap.sm(),
         RetentionSettingsForm(binding: bind(SettingsGroup.retention)),
       ],
     );
   }
-}
-
-/// A group's heading, read as a heading.
-class _GroupHeading extends StatelessWidget {
-  const _GroupHeading(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    header: true,
-    child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-  );
 }

@@ -400,7 +400,14 @@ void main() {
       expect(tester.widget<DataGatewayDetailScreen>(screen).id, 'dg_b');
       // The name heads the page as well as its app bar.
       expect(
-        tester.widget<Text>(find.byKey(DataGatewayDetailScreen.nameKey)).data,
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(DataGatewayDetailScreen.nameKey),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
         'Named dg_b',
       );
     });
@@ -439,8 +446,14 @@ void main() {
       await pumpHome(tester);
       final router = GoRouter.of(tester.element(find.byType(HomeScreen)));
 
-      String? heading() =>
-          tester.widget<Text>(find.byKey(DataGatewayDetailScreen.nameKey)).data;
+      String? heading() => tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(DataGatewayDetailScreen.nameKey),
+              matching: find.byType(Text),
+            ),
+          )
+          .data;
 
       router.go(AppRoutes.dataGatewayDetailOf('dg_a'));
       await tester.pumpAndSettle();
