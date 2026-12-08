@@ -158,6 +158,25 @@ void main() {
       );
     });
 
+    testWidgets('the member count heads the roster at level 2, under the '
+        "app bar's title (#1101)", (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        remote.onFetchDetail = (_) async => adminDetail(
+          members: [
+            adminMember('m1', name: 'Ada'),
+            adminMember('m2'),
+          ],
+        );
+        await pumpScreen(tester);
+
+        headingNode(tester, "Ada's table", level: 1);
+        headingNode(tester, '2 members', level: 2);
+      } finally {
+        handle.dispose();
+      }
+    });
+
     testWidgets('counts the roster rows, not the facts or the heading, for '
         'a screen reader', (tester) async {
       final handle = tester.ensureSemantics();

@@ -258,9 +258,11 @@ class _GameDetailBody extends StatelessWidget {
           titles: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Semantics(
-                header: true,
-                child: Text(game.title, style: theme.textTheme.headlineSmall),
+              // Under the app bar's title, which names the game too (#1101).
+              BgeHeading(
+                game.title,
+                headingLevel: 2,
+                style: theme.textTheme.headlineSmall,
               ),
               if (subtitle != null && subtitle.isNotEmpty)
                 Text(subtitle, style: theme.textTheme.titleMedium),

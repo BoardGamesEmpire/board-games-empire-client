@@ -776,16 +776,17 @@ description's Markdown, is a span in body text, and not this.
 - **Enter opens it**, as a tap and a screen reader's activation do.
 - **Read as a link.** `Semantics(link: true)`, with the words and the tap on
   one node (`MergeSemantics`). A title that is a link is a heading as well
-  (#798). On iOS and Android that node also takes `headingLevel: 2`, and a
-  screen reader hears both. It is the level those engines read as a
-  heading; `header: true` alone isn't one there. Elsewhere a node has one
-  role and a heading wins over a link, which would take the way to the page
-  away: on the web and
-  the desktops a `Semantics(container: true, headingLevel: 2)` with no label
-  of its own holds the link node, which has no header flag, as HTML's
-  `<h2><a>` does. It is `headingLevel`, not `header: true`, which on a node
-  with children is a banner landmark on the web. The desktops don't voice
-  the level yet, so there the link is heard without the heading.
+  (#798). The title is a pop-up's, and a pop-up is a page of its own, so
+  its level is 1 (§5, #1101). On iOS and Android that node also takes
+  `headingLevel: 1`, and a screen reader hears both. It is the level those
+  engines read as a heading; `header: true` alone isn't one there.
+  Elsewhere a node has one role and a heading wins over a link, which would
+  take the way to the page away: on the web and the desktops a
+  `Semantics(container: true, headingLevel: 1)` with no label of its own
+  holds the link node, which has no header flag, as HTML's `<h1><a>` does.
+  It is `headingLevel`, not `header: true`, which on a node with children is
+  a banner landmark on the web. The desktops don't voice the level yet, so
+  there the link is heard without the heading.
 - **With nowhere to go, the words are plain text**: not a disabled link, as
   there is nothing to wait for.
 

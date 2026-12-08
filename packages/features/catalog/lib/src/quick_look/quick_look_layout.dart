@@ -301,7 +301,8 @@ class QuickLookLayout extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (onViewDetails == null)
-          Semantics(header: true, child: Text(title, style: titleStyle))
+          // The quick look is a page of its own, so its title is 1 (#1101).
+          BgeHeading(title, headingLevel: 1, style: titleStyle)
         else
           _TitleLink(
             title: title,
@@ -348,9 +349,10 @@ class QuickLookLayout extends StatelessWidget {
 ///
 /// iOS and Android read the heading and the link from one node. Elsewhere,
 /// on the web and the desktops, a node has one role and a heading wins over
-/// a link, which would leave no way to the page: there a level-2 heading
-/// holds the link, as HTML's `<h2><a>` does. The desktops don't voice the
-/// level yet, so there the link is heard without the heading.
+/// a link, which would leave no way to the page: there a level-1 heading
+/// holds the link, as HTML's `<h1><a>` does. The quick look is a page of
+/// its own, so its title is 1 (#1101). The desktops don't voice the level
+/// yet, so there the link is heard without the heading.
 ///
 /// The whole title, every line it wraps to, is one target at least
 /// [BgeTokens.minTapTarget] each way. Enter or a tap opens the page, as a
@@ -428,7 +430,7 @@ class _TitleLinkState extends State<_TitleLink>
     final link = MergeSemantics(
       child: Semantics(
         header: !_headingHoldsLink,
-        headingLevel: _headingHoldsLink ? null : 2,
+        headingLevel: _headingHoldsLink ? null : 1,
         link: true,
         child: BgeFocusRing(
           borderRadius: radius,
@@ -482,7 +484,7 @@ class _TitleLinkState extends State<_TitleLink>
       child: _headingHoldsLink
           // No label of its own: the link names it. A level, not the header
           // flag, which on a node with children is a banner on the web.
-          ? Semantics(container: true, headingLevel: 2, child: link)
+          ? Semantics(container: true, headingLevel: 1, child: link)
           : link,
     );
   }

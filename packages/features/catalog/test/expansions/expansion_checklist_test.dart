@@ -314,6 +314,74 @@ void main() {
     expect(find.text('Select all'), findsNWidgets(2));
   });
 
+  group("a source's heading level (#1101)", () {
+    // Two sources, so each group is headed by its source.
+    const twoSources = GameSearchResults(
+      byDataGateway: {
+        'bgg': [
+          GameSearchHit(
+            externalId: 'a',
+            title: 'A',
+            contentType: ContentType.expansion,
+          ),
+        ],
+        'igdb': [
+          GameSearchHit(
+            externalId: 'b',
+            title: 'B',
+            contentType: ContentType.expansion,
+          ),
+        ],
+      },
+    );
+
+    testWidgets(
+      "a source's heading is level 3 under the checklist's own heading",
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          remote.onFetchExpansions = (_) async => twoSources;
+          final cubit = make();
+          addTearDown(cubit.close);
+          await tester.pumpWidget(
+            harness(cubit, sourceNames: {'bgg': 'BoardGameGeek'}),
+          );
+          await cubit.load();
+          await tester.pumpAndSettle();
+
+          headingNode(tester, 'Expansions', level: 2);
+          headingNode(tester, 'BoardGameGeek', level: 3);
+          headingNode(tester, 'igdb', level: 3);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets('level 2 when the host drops it', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        remote.onFetchExpansions = (_) async => twoSources;
+        final cubit = make();
+        addTearDown(cubit.close);
+        await tester.pumpWidget(
+          harness(
+            cubit,
+            sourceNames: {'bgg': 'BoardGameGeek'},
+            showHeading: false,
+          ),
+        );
+        await cubit.load();
+        await tester.pumpAndSettle();
+
+        headingNode(tester, 'BoardGameGeek', level: 2);
+        headingNode(tester, 'igdb', level: 2);
+      } finally {
+        handle.dispose();
+      }
+    });
+  });
+
   testWidgets('showHeading false drops the heading (#595)', (tester) async {
     remote.onFetchExpansions = (_) async => _bgg(2);
     final cubit = make();

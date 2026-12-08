@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show Tristate;
 
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/gestures.dart';
@@ -717,6 +718,11 @@ void main() {
       );
       expect(node.label, 'Households');
       expect(node, isSemantics(isHeader: true, isFocused: true));
+      // The app bar's title, the page's level 1 heading (#1101).
+      expect(
+        headingNode(tester, 'Households', level: 1).flagsCollection.isFocused,
+        Tristate.isTrue,
+      );
       handle.dispose();
     });
 

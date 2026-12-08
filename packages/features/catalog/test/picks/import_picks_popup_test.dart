@@ -370,6 +370,20 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('its title is a level 1 heading: the pop-up is a page of its '
+        'own (#1101)', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        expansions();
+        pick([_catan, _azul]);
+        await open(tester);
+
+        headingNode(tester, '2 picked games', level: 1);
+      } finally {
+        handle.dispose();
+      }
+    });
+
     testWidgets("a heading says its game's expansions once they are read", (
       tester,
     ) async {

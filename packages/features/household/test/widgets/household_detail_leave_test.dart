@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
@@ -1463,11 +1464,11 @@ void main() {
       matching: find.widgetWithText(TextButton, 'Dismiss'),
     );
 
-    FocusNode headingNode(WidgetTester tester, Key key) =>
+    FocusNode headingFocus(WidgetTester tester, Key key) =>
         Focus.of(tester.element(find.byKey(key)));
 
     bool onHeading(WidgetTester tester, Key key) =>
-        FocusManager.instance.primaryFocus == headingNode(tester, key);
+        FocusManager.instance.primaryFocus == headingFocus(tester, key);
 
     /// A transient failure with the connection up: the row stays enabled.
     /// Focus goes to the member count, then to Dismiss, so that the page's
@@ -1495,7 +1496,7 @@ void main() {
         findsOneWidget,
       );
       expect(leaveTile(tester).enabled, isTrue);
-      headingNode(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      headingFocus(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
       await tester.pump();
       tester.widget<TextButton>(dismiss()).focusNode!.requestFocus();
       await tester.pump();
@@ -1564,6 +1565,11 @@ void main() {
           find.byKey(HouseholdDetailScreen.eventsHeadingKey),
         ),
         isSemantics(label: 'Events', isHeader: true, isFocused: true),
+      );
+      // The same node is the level 2 heading, and it holds the focus (#1101).
+      expect(
+        headingNode(tester, 'Events', level: 2).flagsCollection.isFocused,
+        Tristate.isTrue,
       );
     });
 
@@ -1678,7 +1684,7 @@ void main() {
       tester,
     ) async {
       await failOnlineThenFocusDismiss(tester);
-      final events = headingNode(
+      final events = headingFocus(
         tester,
         HouseholdDetailScreen.eventsHeadingKey,
       );
@@ -1686,7 +1692,7 @@ void main() {
 
       // From the member count, Tab goes past the Events heading to the
       // Dismiss, then the row.
-      headingNode(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      headingFocus(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
       await tester.pump();
       final visited = <FocusNode?>[];
       for (var i = 0; i < 2; i++) {
@@ -1707,7 +1713,7 @@ void main() {
       await failOnlineThenFocusDismiss(tester);
       // Focus is on the member count, not the Dismiss; a screen reader's
       // tap moves no keyboard focus.
-      headingNode(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      headingFocus(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
       await tester.pump();
       final before = FocusManager.instance.primaryFocus;
 
@@ -1738,7 +1744,7 @@ void main() {
       await failOnlineThenFocusDismiss(tester);
 
       tester.widget<TextButton>(dismiss()).onPressed!();
-      final count = headingNode(tester, HouseholdDetailScreen.memberCountKey)
+      final count = headingFocus(tester, HouseholdDetailScreen.memberCountKey)
         ..requestFocus();
       await tester.pumpAndSettle();
 

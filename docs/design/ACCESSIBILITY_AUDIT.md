@@ -495,7 +495,7 @@ The same flows as the keyboard tests, plus the screens they don't reach:
    dismiss control can be reached. On the web a sheet's content is inside
    `role="dialog"` with `aria-modal="true"`, as a dialog's is, on purpose.
    On iOS and Android the quick look's title is read as the game's heading
-   and as a link, in one stop. On the web it is a level-2 heading holding a
+   and as a link, in one stop. On the web it is a level-1 heading holding a
    link to the game: check the screen reader names both, and that its
    activation of the link opens the game's page. On a desktop it is read as
    a link (the level isn't voiced there yet). By keyboard it is ringed, with

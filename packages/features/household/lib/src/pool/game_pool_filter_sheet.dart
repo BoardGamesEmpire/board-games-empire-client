@@ -113,13 +113,12 @@ class _GamePoolFilterSheetState extends State<GamePoolFilterSheet> {
             Row(
               children: [
                 Expanded(
-                  child: Semantics(
-                    header: true,
-                    headingLevel: 2,
-                    child: Text(
-                      l10n.householdGamesFiltersTitle,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                  // The sheet is a page of its own, so its title is 1
+                  // (#1101).
+                  child: BgeHeading(
+                    l10n.householdGamesFiltersTitle,
+                    headingLevel: 1,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
                 TextButton(
@@ -233,10 +232,10 @@ class _ChipSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Semantics(
-          header: true,
-          headingLevel: 3,
-          child: Text(heading, style: Theme.of(context).textTheme.labelLarge),
+        BgeHeading(
+          heading,
+          headingLevel: 2,
+          style: Theme.of(context).textTheme.labelLarge,
         ),
         const BgeGap.sm(),
         Wrap(

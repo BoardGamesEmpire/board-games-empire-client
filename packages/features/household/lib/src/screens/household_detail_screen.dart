@@ -1006,13 +1006,10 @@ class _ReadyPageState extends State<_ReadyPage> {
             const BgeGap.lg(),
             Focus(
               focusNode: _eventsHeading,
-              child: Semantics(
-                header: true,
-                child: Text(
-                  key: HouseholdDetailScreen.eventsHeadingKey,
-                  l10n.householdDetailEvents,
-                  style: theme.textTheme.titleMedium,
-                ),
+              child: BgeHeading(
+                key: HouseholdDetailScreen.eventsHeadingKey,
+                l10n.householdDetailEvents,
+                headingLevel: 2,
               ),
             ),
             const BgeGap.xs(),
@@ -1437,7 +1434,6 @@ class _RosterState extends State<_Roster> {
     HouseholdMemberActionsState? actionsState,
   ) {
     final l10n = HouseholdLocalizations.of(context);
-    final theme = Theme.of(context);
     final state = widget.state;
     final outcome = actionsState?.outcome;
 
@@ -1446,13 +1442,10 @@ class _RosterState extends State<_Roster> {
       children: [
         Focus(
           focusNode: _heading,
-          child: Semantics(
-            header: true,
-            child: Text(
-              key: HouseholdDetailScreen.memberCountKey,
-              l10n.householdDetailMembers(state.memberCount),
-              style: theme.textTheme.titleMedium,
-            ),
+          child: BgeHeading(
+            key: HouseholdDetailScreen.memberCountKey,
+            l10n.householdDetailMembers(state.memberCount),
+            headingLevel: 2,
           ),
         ),
         const BgeGap.xs(),
