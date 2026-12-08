@@ -352,14 +352,11 @@ class _CollectionSharingSectionState extends State<CollectionSharingSection> {
         ],
         Focus(
           focusNode: _heading,
-          child: Semantics(
-            header: true,
+          child: BgeHeading(
+            key: CollectionSharingSection.excludedHeadingKey,
+            l10n.householdExcludedGamesHeading,
             headingLevel: 3,
-            child: Text(
-              key: CollectionSharingSection.excludedHeadingKey,
-              l10n.householdExcludedGamesHeading,
-              style: theme.textTheme.titleSmall,
-            ),
+            style: theme.textTheme.titleSmall,
           ),
         ),
         const BgeGap.xs(),

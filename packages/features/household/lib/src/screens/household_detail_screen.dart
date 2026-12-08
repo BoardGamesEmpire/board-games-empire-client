@@ -1059,14 +1059,10 @@ class _ReadyPageState extends State<_ReadyPage> {
             const BgeGap.lg(),
             Focus(
               focusNode: _sharingHeading,
-              child: Semantics(
-                header: true,
+              child: BgeHeading(
+                key: HouseholdDetailScreen.sharingHeadingKey,
+                l10n.householdDetailSharing,
                 headingLevel: 2,
-                child: Text(
-                  key: HouseholdDetailScreen.sharingHeadingKey,
-                  l10n.householdDetailSharing,
-                  style: theme.textTheme.titleMedium,
-                ),
               ),
             ),
             const BgeGap.xs(),
