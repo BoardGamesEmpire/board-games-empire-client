@@ -1182,6 +1182,10 @@ legible body text on every surface role.
       go on the root navigator, over the shell's bar or rail (#414). The
       enforcement test fails a raw `showDialog`, a raw `showModalBottomSheet`
       or an `AlertDialog` without `semanticLabel` outside `packages/ui` (#762)
+- [ ] A heading is a `BgeHeading` (or `BgePage`'s and `BgeShelf`'s own), with
+      its level from the page outline (#1101). The enforcement test's
+      `raw-heading` rule fails a raw `Semantics(header: true)` or
+      `headingLevel:` outside `packages/ui`
 - [ ] A list surface passes `semanticChildCount` — the count it currently
       holds, grown as pages arrive, never left null on a known list
 - [ ] A list whose rows can leave or move is a `BgeKeyedSliverList`, keyed by

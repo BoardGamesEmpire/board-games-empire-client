@@ -35,6 +35,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// and not `SizedBox(height: someLocal)` where `someLocal = 16`. That is fine:
 /// the goal is to stop the easy, thoughtless literal, not to be a type system.
 /// Goldens (#32) cover what things actually look like.
+///
+/// For the same reason it does not see a heading whose flag is a variable
+/// (`Semantics(header: someBool)` with no level), nor one set on a render
+/// object's `SemanticsConfiguration`.
 void main() {
   final root = _workspaceRoot();
 
@@ -60,7 +64,8 @@ void main() {
             '  widths     -> BgeTokens.of(context).contentMaxWidth\n'
             '  dialogs    -> showBgeDialog(…)\n'
             '  sheets     -> showBgePopup(…)\n'
-            '  snack bars -> messenger.replaceSnackBar(message)\n\n'
+            '  snack bars -> messenger.replaceSnackBar(message)\n'
+            '  headings   -> BgeHeading(text, headingLevel: n)\n\n'
             'If one is genuinely correct, add it to _allowlist in\n'
             'test/design_system_enforcement_test.dart WITH A REASON.\n',
       );
@@ -188,6 +193,22 @@ void main() {
         'AlertDialog(title: t, semanticLabel: null)': 'alert-without-label',
         'AlertDialog(\n  semanticLabel:\n    null,\n  title: t,\n)':
             'alert-without-label',
+        // A heading is a `BgeHeading`, or a `BgePage`'s or `BgeShelf`'s own
+        // title. A raw one has no level, which iOS and Android need to read
+        // it as a heading, or sets one by hand (#1101).
+        "Semantics(header: true, child: Text('x'))": 'raw-heading',
+        "Semantics(headingLevel: 2, child: Text('x'))": 'raw-heading',
+        'Semantics(container: true, headingLevel: 1, child: link)':
+            'raw-heading',
+        // However `dart format` breaks the flag across lines.
+        'Semantics(\n  header:\n    true,\n  child: t,\n)': 'raw-heading',
+        // The same node, built from its properties.
+        'Semantics.fromProperties(\n'
+                '  properties: SemanticsProperties(header: true),\n'
+                '  child: t,\n)':
+            'raw-heading',
+        // A sliver's node takes the same flag and level.
+        'SliverSemantics(header: true, sliver: s)': 'raw-heading',
         // A chip passes the shared animation style, or it ignores
         // `MediaQuery.disableAnimations` (#772).
         'FilterChip(label: l, onSelected: f)': 'chip-without-motion',
@@ -281,6 +302,17 @@ void main() {
         'AlertDialog(\n  content: f(\n    a,\n  ),\n  semanticLabel: l,\n)',
         // Names that only contain a dialog's.
         'AlertDialogTheme(data: d, child: c)',
+        // A heading through the shared widgets, a page's `header:` that is
+        // its banner, and a flag that is off (#1101).
+        "BgeHeading('x', headingLevel: 2)",
+        "BgeShelf(heading: 'x', headingLevel: 3, children: const [])",
+        'BgePage(header: banner, slivers: const [])',
+        'Semantics(header: false, child: t)',
+        // A level nested in an argument is the child's, not the `Semantics`'
+        // own, and a flag or a whole heading in a string is text.
+        "Semantics(label: 'x', child: BgeHeading('y', headingLevel: 2))",
+        "Text('header: true')",
+        "Text('Semantics(header: true)')",
         // A string holds text, not calls, whatever the text says.
         "final example = 'showDialog(context: c, builder: b)';",
         "Text('Opened with showModalBottomSheet(context: c)')",
@@ -368,6 +400,20 @@ void main() {
           );
         });
       }
+
+      // `BgeHeading` and `BgePage` are built from the raw node, so the heading
+      // rule ends at `packages/ui` (#1101).
+      test("allows Semantics(header: true, child: Text('x')) inside "
+          'packages/ui', () {
+        expect(
+          _scanSource(
+            "Semantics(header: true, child: Text('x'))",
+            path: 'packages/ui/widgets/lib/src/x.dart',
+          ).map((v) => v.rule.id),
+          isEmpty,
+          reason: 'the shared heading wraps the raw node itself',
+        );
+      });
 
       // A chip has no shared wrapper: every chip passes the style itself, so
       // this rule holds inside `packages/ui` too (#772).
@@ -459,6 +505,13 @@ const Map<String, List<String>> _allowlist = {
   'packages/testing/support/lib/src/images/image_host.dart': ['color'],
   // Decodes captured pixels into colours; none is a design colour.
   'packages/testing/support/lib/src/widgets/pixels.dart': ['color'],
+  // The quick look's linked title is a heading and a link, which
+  // `BgeHeading`'s text can't be. iOS and Android hear both from one node;
+  // on the web and the desktops a node has one role, so there a heading node
+  // holds the link node, as HTML's `<h1><a>` does (#1101, #798).
+  'packages/features/catalog/lib/src/quick_look/quick_look_layout.dart': [
+    'raw-heading',
+  ],
 };
 
 // This list started at seven entries covering most of the token package, and
@@ -576,6 +629,19 @@ final List<_Rule> _rules = [
     RegExp(r'\bFloatingActionButton\.extended\s*\('),
     'raw extended FAB, which has no focus ring (use BgeExtendedFab, #760)',
   ),
+  // Outside `packages/ui` only, reached only via `_scanRawHeadings`. On
+  // Android (checked with TalkBack) and, per the engine source, on iOS, a node
+  // is a heading only when it has a level, so a bare `Semantics(header: true)`
+  // drops out of a screen reader's headings.
+  // `BgeHeading` sets the flag and the level together, and `BgePage` and
+  // `BgeShelf` do for their own titles. A level set by hand on a raw
+  // `Semantics` is a heading made outside them, so it is flagged too.
+  const _Rule(
+    'raw-heading',
+    null,
+    'raw Semantics heading (use BgeHeading, or BgePage/BgeShelf for their '
+        'own titles, which set the level, #1101)',
+  ),
   // Outside `packages/ui` only. `showBgeDialog` names the route for a screen
   // reader and follows reduced motion; a raw opener, `showDialog` or one of
   // its kin, leaves the web's dialog unnamed and fades in full. The name is
@@ -620,6 +686,7 @@ final List<_Rule> _rules = [
 const Set<String> _outsideUiRules = {
   'tile-without-ring',
   'raw-extended-fab',
+  'raw-heading',
   'raw-dialog',
   'raw-modal-sheet',
   'alert-without-label',
@@ -925,6 +992,38 @@ List<_Violation> _scanAlertsWithoutLabel(String source) {
   return found;
 }
 
+/// Finds raw headings: a `Semantics` whose own arguments include
+/// `header: true` or a `headingLevel` (#1101).
+///
+/// Only the call's own arguments count. A `headingLevel` nested in one, such
+/// as a child `BgeHeading`'s, is that child's, and `BgePage(header: …)` is
+/// the page's banner, not a flag. The flag is compared with its whitespace
+/// removed, however `dart format` breaks it. `SliverSemantics` and
+/// `SemanticsProperties`, for `Semantics.fromProperties`, take the same two
+/// arguments, so they count too.
+List<_Violation> _scanRawHeadings(String source) {
+  final found = <_Violation>[];
+  final rule = _rules.firstWhere((r) => r.id == 'raw-heading');
+  final opener = RegExp(
+    r'\b(?:Semantics|SliverSemantics|SemanticsProperties)\s*\(',
+  );
+  final level = RegExp(r'^\s*headingLevel\s*:');
+  final space = RegExp(r'\s');
+
+  for (final m in opener.allMatches(source)) {
+    final end = _closingParen(source, m.end - 1);
+    if (end == -1) continue;
+    final heading = _topLevelArgs(source.substring(m.end, end)).any(
+      (arg) =>
+          arg.replaceAll(space, '') == 'header:true' || level.hasMatch(arg),
+    );
+    if (!heading) continue;
+    final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
+    found.add(_Violation('', line, rule, m.group(0)!));
+  }
+  return found;
+}
+
 /// Finds tappable list tiles that don't pass `onFocusChange` (#758).
 ///
 /// A tile's only focus cue is its ink's tint, about 1.3:1 from the row at
@@ -1043,6 +1142,7 @@ List<_Violation> _scanSource(
       ..._scanAlertsWithoutLabel(calls),
       ..._scanTilesWithoutRing(calls),
       ..._scanChipsWithoutMotion(calls),
+      ..._scanRawHeadings(calls),
     ])
       if (!skipped.contains(v.rule.id)) v,
   ];
