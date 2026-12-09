@@ -839,7 +839,7 @@ jobs:
   release-android:
     name: Android release
     needs: gates
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'BoardGamesEmpire/board-games-empire-client'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'BoardGamesEmpire/client'
     environment: android-release
     runs-on: ubuntu-latest
     steps:
@@ -921,7 +921,7 @@ jobs:
   release:
     name: Release
     needs: gates
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'BoardGamesEmpire/board-games-empire-client'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'BoardGamesEmpire/client'
     environment: release
     concurrency:
       group: bge-client-release
