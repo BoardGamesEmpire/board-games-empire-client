@@ -1786,10 +1786,64 @@ void main() {
             HouseholdUpdate(name: 'Den'),
           ),
           throwsA(
+            isA<HouseholdRemotePermanentException>()
+                .having((e) => e.statusCode, 'statusCode', 400)
+                .having((e) => e.code, 'code', isNull),
+          ),
+        );
+      });
+
+      test('a 400 refusing a game pool wider than the household carries its '
+          'code', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: jsonEncode({
+              'statusCode': 400,
+              'error': 'Bad Request',
+              'code': 'GAME_POOL_REACH_WIDER_THAN_HOUSEHOLD',
+              'message':
+                  "A household's game pool can't reach further than "
+                  'the household itself.',
+            }),
+            statusCode: 400,
+          ),
+        );
+
+        await expectLater(
+          () => remote.updateHousehold(
+            'hh_server_1',
+            HouseholdUpdate(gamePoolReach: Reach.friends),
+          ),
+          throwsA(
+            isA<HouseholdRemotePermanentException>()
+                .having((e) => e.statusCode, 'statusCode', 400)
+                .having(
+                  (e) => e.code,
+                  'code',
+                  HouseholdErrorCode.gamePoolReachWiderThanHousehold,
+                ),
+          ),
+        );
+      });
+
+      test('a code a newer server adds reads as none', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: jsonEncode({'code': 'SOMETHING_NEW', 'message': 'No.'}),
+            statusCode: 400,
+          ),
+        );
+
+        await expectLater(
+          () => remote.updateHousehold(
+            'hh_server_1',
+            HouseholdUpdate(name: 'Den'),
+          ),
+          throwsA(
             isA<HouseholdRemotePermanentException>().having(
-              (e) => e.statusCode,
-              'statusCode',
-              400,
+              (e) => e.code,
+              'code',
+              isNull,
             ),
           ),
         );

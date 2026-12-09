@@ -10,7 +10,8 @@ import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
 /// Saves an edit of one household's name, description and member invite
-/// policy (#476).
+/// policy (#476), and of who can see it, its language and who can open its
+/// game pool (#123).
 ///
 /// The edit goes straight to the server, never through the sync queue: one
 /// `PATCH` carrying only what changed from the household the form opened
@@ -97,9 +98,17 @@ class EditHouseholdBloc extends Bloc<EditHouseholdEvent, EditHouseholdState> {
   /// whitespace around one. The original is compared trimmed too, or an
   /// untouched field would read as changed and be sent back over whatever
   /// was written since.
+  ///
+  /// The form hands over each reach and the language as it holds them,
+  /// which for one it never touched is what the cache held: a rung the form
+  /// doesn't offer, or the cached language. Those equal [_original] and are
+  /// left out (#123).
   HouseholdUpdate _changes(EditHouseholdSubmitted event) {
     final description = event.description;
     final policy = event.memberInvitePolicy;
+    final reach = event.reach;
+    final language = event.language;
+    final gamePoolReach = event.gamePoolReach;
     final originalDescription = _original.description?.trim() ?? '';
     final sendName =
         event.name != _original.name.trim() ||
@@ -109,17 +118,43 @@ class EditHouseholdBloc extends Bloc<EditHouseholdEvent, EditHouseholdState> {
         (description ?? '') != originalDescription ||
         _maybeSaved.contains(_Field.description);
     // No choice cannot be sent, so a policy the server may hold stays.
-    final sendPolicy =
-        policy != null &&
-        (policy != _original.settings?.memberInvitePolicy ||
-            _maybeSaved.contains(_Field.memberInvitePolicy));
+    final sendPolicy = _sends(
+      policy,
+      _original.settings?.memberInvitePolicy,
+      _Field.memberInvitePolicy,
+    );
+    // Null leaves the reach as it is.
+    final sendReach = _sends(reach, _original.reach, _Field.reach);
+    // Compared by the tag's id, against the language the cache holds by
+    // name. The cache can hold the id without the name, and the form then
+    // shows none: a pick of that same language is sent, so its answer
+    // caches the name. Null is no language picked, and nothing removes one.
+    final sendLanguage = _sends(
+      language?.id,
+      _original.language?.id,
+      _Field.language,
+    );
+    final sendGamePoolReach = _sends(
+      gamePoolReach,
+      _original.settings?.gamePoolReach,
+      _Field.gamePoolReach,
+    );
     return HouseholdUpdate(
       name: sendName ? event.name : null,
       description: sendDescription ? description : null,
       clearDescription: sendDescription && description == null,
       memberInvitePolicy: sendPolicy ? policy : null,
+      reach: sendReach ? reach : null,
+      language: sendLanguage ? language : null,
+      gamePoolReach: sendGamePoolReach ? gamePoolReach : null,
     );
   }
+
+  /// Whether a value the form can leave as it is goes out: null can't be
+  /// sent, and one equal to [original] goes only if [field] may have been
+  /// saved already.
+  bool _sends(Object? value, Object? original, _Field field) =>
+      value != null && (value != original || _maybeSaved.contains(field));
 
   EditHouseholdFailure _failure(
     Object error,
@@ -167,6 +202,15 @@ class EditHouseholdBloc extends Bloc<EditHouseholdEvent, EditHouseholdState> {
         // The viewer's role may have changed on another device.
         _refresh();
         return EditHouseholdFailure.refused;
+      case HouseholdRemotePermanentException(
+        code: HouseholdErrorCode.gamePoolReachWiderThanHousehold,
+      ):
+        // The form caps the game pool by the household's reach as it opened
+        // with it, which is wider than the server's, so the same submit
+        // meets the same refusal. The refresh brings the narrower reach for
+        // the next time the form opens.
+        _refresh();
+        return EditHouseholdFailure.householdNarrowed;
       case HouseholdRemotePermanentException(statusCode: 400):
         return EditHouseholdFailure.invalid;
       default:
@@ -212,12 +256,18 @@ class EditHouseholdBloc extends Bloc<EditHouseholdEvent, EditHouseholdState> {
 enum _Field {
   name,
   description,
-  memberInvitePolicy;
+  memberInvitePolicy,
+  reach,
+  language,
+  gamePoolReach;
 
   /// The fields [update] sends, a removed description included.
   static Iterable<_Field> sentBy(HouseholdUpdate update) => [
     if (update.name != null) name,
     if (update.description != null || update.clearDescription) description,
     if (update.memberInvitePolicy != null) memberInvitePolicy,
+    if (update.reach != null) reach,
+    if (update.language != null) language,
+    if (update.gamePoolReach != null) gamePoolReach,
   ];
 }

@@ -79,6 +79,13 @@ and nothing sends it again until someone retries or discards it by hand
   `packages/features/invites`, `InvitesLocalizations.delegate` in the app's
   `localizationsDelegates`. An invite's row words its expiry, or how it
   ended, from the invites package's copy, and fails to build without it.
+  Register `LanguagePickerLocalizations.delegate` from
+  `packages/features/language_picker` too: the edit form's language picker
+  (#123) is that package's dialog, in its own words.
+- **Edit route**: supply `EditHouseholdScreen` with the per-server
+  `HouseholdRemoteDataSource` its save is sent through and the per-server
+  `LanguageRemoteDataSource` its language picker reads (#123), both
+  registered with the server's network, beside the `HouseholdRepository`.
 
 ## Accessibility
 
@@ -93,9 +100,10 @@ All copy comes from `HouseholdLocalizations` (gitignored, regenerated —
 
 ## Not in scope here
 
-Sync-status indicators on the household list (#47), deferred create fields —
-language / visibility (#123), household image (#124), and the web write-path
-parity (#125).
+Sync-status indicators on the household list (#47), household image (#124),
+and the web write-path parity (#125). A language on the create form: who can
+see the household is chosen there, and its language is set on the edit form
+only, by design (#123).
 
 Membership changes are not part of this flow, and nothing about them is
 queued: a role change or a removal is sent straight to the server from the

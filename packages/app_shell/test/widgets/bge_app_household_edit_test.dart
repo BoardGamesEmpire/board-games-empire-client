@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:household/household.dart';
 import 'package:hydrated_bloc/hydrated_bloc.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -25,6 +26,14 @@ class _MockStorage extends Mock implements Storage {}
 class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
 
 class _MockHouseholdRemote extends Mock implements HouseholdRemoteDataSource {}
+
+class _MockLanguageRemote extends Mock implements LanguageRemoteDataSource {}
+
+const _portuguese = LanguageTagRef(
+  id: 'lt_pt',
+  tag: 'pt-BR',
+  name: 'Portuguese (Brazil)',
+);
 
 Household _household(String name) => Household(
   id: 'hh_a',
@@ -47,9 +56,11 @@ HouseholdMember _owner() => HouseholdMember(
 
 /// #476 through the real composition: the detail screen's Edit, the edit
 /// route's builder, and the way back to the detail screen after a save.
+/// With #123, the language remote the form's picker reads.
 void main() {
   late _MockAppBootstrapCubit cubit;
   late _MockHouseholdRemote remote;
+  late _MockLanguageRemote languages;
   late _MockHouseholdRepository repository;
   late StreamController<List<Household>> households;
   late Household cached;
@@ -62,6 +73,7 @@ void main() {
   setUp(() {
     cubit = _MockAppBootstrapCubit();
     remote = _MockHouseholdRemote();
+    languages = _MockLanguageRemote();
     repository = _MockHouseholdRepository();
     households = StreamController<List<Household>>.broadcast();
     addTearDown(households.close);
@@ -92,11 +104,13 @@ void main() {
   Future<GoRouter> pumpApp(
     WidgetTester tester, {
     bool withRemote = true,
+    bool withLanguages = true,
   }) async {
     final server = buildActiveServer(
       FakeAuthRepository(initialSession: testAuthResponse()),
       householdRepository: repository,
       householdRemoteDataSource: withRemote ? remote : null,
+      languageRemoteDataSource: withLanguages ? languages : null,
     );
     when(() => cubit.activeServerScope)
         .thenReturn(FakeActiveServerScope(server));
@@ -202,6 +216,92 @@ void main() {
   testWidgets('without a household remote there is no Edit, and the route '
       'falls back', (tester) async {
     final router = await pumpApp(tester, withRemote: false);
+    router.go(AppRoutes.householdDetailOf('hh_a'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(HouseholdDetailScreen.editKey), findsNothing);
+
+    router.go(AppRoutes.householdEditOf('hh_a'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+  });
+
+  // #123: the form's language picker reads the server's catalogue.
+  testWidgets("the edit route passes the server's language remote", (
+    tester,
+  ) async {
+    when(
+      () => languages.fetchLanguageTags(
+        name: any(named: 'name'),
+        page: any(named: 'page'),
+        limit: any(named: 'limit'),
+      ),
+    ).thenAnswer(
+      (_) async => const PaginatedResult(
+        items: [_portuguese],
+        meta: PaginationMeta(
+          page: 1,
+          limit: LanguageRemoteDataSource.languageTagPageSize,
+          total: 1,
+          totalPages: 1,
+          hasMore: false,
+        ),
+      ),
+    );
+    when(() => remote.updateHousehold('hh_a', any()))
+        .thenAnswer((_) async => _household('Alpha Crew'));
+    final router = await pumpApp(tester);
+    router.go(AppRoutes.householdDetailOf('hh_a'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(HouseholdDetailScreen.editKey));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<EditHouseholdScreen>(find.byType(EditHouseholdScreen))
+          .languages,
+      same(languages),
+    );
+
+    // Through the real composition: the picker opens over the shell, in
+    // its own words, reads the catalogue, and its answer is saved.
+    final choose = find.byKey(EditHouseholdForm.languageButtonKey);
+    await tester.ensureVisible(choose);
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+    expect(find.text('Household language'), findsOneWidget);
+    verify(
+      () => languages.fetchLanguageTags(
+        name: any(named: 'name'),
+        page: any(named: 'page'),
+        limit: any(named: 'limit'),
+      ),
+    ).called(1);
+    await tester.tap(
+      find.byKey(LanguageTagPickerDialog.rowKey(_portuguese.id)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Portuguese (Brazil)'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(EditHouseholdForm.submitButtonKey));
+    await tester.tap(find.byKey(EditHouseholdForm.submitButtonKey));
+    await tester.pumpAndSettle();
+
+    final update =
+        verify(() => remote.updateHousehold('hh_a', captureAny()))
+                .captured
+                .single
+            as HouseholdUpdate;
+    expect(update.language, _portuguese);
+    expect(update.name, isNull);
+    expect(update.reach, isNull);
+    expect(update.gamePoolReach, isNull);
+  });
+
+  testWidgets('without a language remote there is no Edit, and the route '
+      'falls back', (tester) async {
+    final router = await pumpApp(tester, withLanguages: false);
     router.go(AppRoutes.householdDetailOf('hh_a'));
     await tester.pumpAndSettle();
 

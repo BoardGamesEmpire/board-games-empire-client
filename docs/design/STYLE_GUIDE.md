@@ -1117,8 +1117,10 @@ These are not aspirations; each is enforced somewhere.
   presses instead, because a disabled Material button cannot hold focus (#607).
   A button builds that from `BgeInertButton`. Those named are examples of the
   rule, not a complete list: the data gateway detail's interview button and
-  capability switches (#457, #660), and the auth screen's provider buttons
-  while a sign-in is open (#583), stay enabled and inert the same way. One made
+  capability switches (#457, #660), the auth screen's provider buttons while a
+  sign-in is open (#583), and the household edit form's language button while
+  the form saves, which as the language field's control goes read-only with
+  the fields (§4, #123), stay enabled and inert the same way. One made
   unavailable by anything else, no connection, another control's write or a
   read, is disabled, and keeps the user's place: `BgeOnlineOnly` holds its
   focus where it is, and a control with no such wrapper takes a `BgeFocusPark`

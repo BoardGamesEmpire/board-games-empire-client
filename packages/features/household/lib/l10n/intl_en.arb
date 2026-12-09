@@ -528,6 +528,42 @@
   "@editHouseholdPolicyUnchangedDetail": {
     "description": "Household edit form: the line under the option that leaves an invite policy this app does not know unchanged."
   },
+  "editHouseholdLanguageLabel": "Language",
+  "@editHouseholdLanguageLabel": {
+    "description": "Heading of the household edit form's language row: the language the household plays in."
+  },
+  "editHouseholdLanguageNone": "None set",
+  "@editHouseholdLanguageNone": {
+    "description": "Household edit form, under the Language heading: the household has no language."
+  },
+  "editHouseholdLanguageNotKnown": "Set, but not loaded on this device yet",
+  "@editHouseholdLanguageNotKnown": {
+    "description": "Household edit form, under the Language heading: the household has a language, and this device has not read its name yet."
+  },
+  "editHouseholdLanguageUnread": "Not loaded on this device yet",
+  "@editHouseholdLanguageUnread": {
+    "description": "Household edit form, under the Language heading: this device holds the household as a build cached it before it read households' languages (#123), so whether it has one is not known here. Not the same as having none."
+  },
+  "editHouseholdLanguageNoRemove": "A language can be changed but not removed yet.",
+  "@editHouseholdLanguageNoRemove": {
+    "description": "Household edit form, under the household's language: the form sets or changes it, and nothing removes one yet. Also read with the Choose a language button, as its hint."
+  },
+  "editHouseholdLanguageChoose": "Choose a language",
+  "@editHouseholdLanguageChoose": {
+    "description": "Button on the household edit form that opens the language picker, to set the household's language or change it. Also the button's accessible name."
+  },
+  "editHouseholdLanguagePickerTitle": "Household language",
+  "@editHouseholdLanguagePickerTitle": {
+    "description": "Title of the language picker the household edit form opens. Also what a screen reader says as it opens."
+  },
+  "editHouseholdGamePoolCapped": "It can't reach further than who can see the household.",
+  "@editHouseholdGamePoolCapped": {
+    "description": "Household edit form, under the options for who can open the game pool, while one of them is disabled for reaching further than the household's own reach. \"It\" is the game pool."
+  },
+  "editHouseholdGamePoolNarrowed": "The game pool narrows to match.",
+  "@editHouseholdGamePoolNarrowed": {
+    "description": "Household edit form, under the options for who can open the game pool. Shown and announced when choosing a narrower reach for the household moved the game pool's choice down with it."
+  },
   "editHouseholdErrorTitle": "Couldn't save",
   "@editHouseholdErrorTitle": {
     "description": "Heading of the error shown above the save button when a household edit was not saved."
@@ -547,6 +583,10 @@
   "editHouseholdErrorInvalid": "The server didn't accept these changes. Check them and try again.",
   "@editHouseholdErrorInvalid": {
     "description": "Household edit error: the server rejected the values."
+  },
+  "editHouseholdErrorHouseholdNarrowed": "Who can see this household changed since you opened this form, so its game pool can't reach that far. Go back and edit it again to see the change.",
+  "@editHouseholdErrorHouseholdNarrowed": {
+    "description": "Household edit error: the server refused a game pool reach wider than the household, because someone narrowed who can see the household after this form opened. Saving again meets the same refusal, so the copy sends the user back to reopen the form, which then shows the narrower reach."
   },
   "editHouseholdErrorUnexpected": "Something went wrong saving your changes. Please try again.",
   "@editHouseholdErrorUnexpected": {

@@ -21,8 +21,8 @@ dependencies:
   # The shared chips of the filters in use and their chip label, which the
   # game pool page narrows its games with (#492), and the collection's
   # filter, sheet and chips, which the Exclude games page narrows the
-  # viewer's collection with (#493): one of the two feature packages another
-  # may depend on, with `user_search`.
+  # viewer's collection with (#493): a shared feature package, one another
+  # feature may depend on.
   game_filters:
     path: ../game_filters
   hydration:
@@ -31,10 +31,14 @@ dependencies:
     path: ../../core/interfaces
   intl: ^0.20.2
   # The paging and row helpers its invite list shares with every other
-  # invite list (#511): one of the three feature packages another may
-  # depend on, with `game_filters` and `user_search`.
+  # invite list (#511): a shared feature package, one another feature may
+  # depend on.
   invites:
     path: ../invites
+  # The language picker the edit form sets the household's language with
+  # (#123): a shared feature package, one another feature may depend on.
+  language_picker:
+    path: ../language_picker
   models:
     path: ../../core/models
   network_interface:

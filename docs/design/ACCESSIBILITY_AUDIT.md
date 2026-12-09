@@ -566,6 +566,12 @@ The same flows as the keyboard tests, plus the screens they don't reach:
     which of the two it is, and that focus returns to the row, or to
     where its removal leaves it, on dismiss. No automated check opens
     these dialogs either.
+13. A household's edit form (#123): Choose a language and pick one, and
+    check the language picked is read once as the picker closes. Then, with
+    the game pool reaching friends, narrow who can see the household to
+    Members only: check the line saying the game pool narrows to match is
+    read once. Open the picker again and close it: the line is not read
+    again.
 
 ### TalkBack (Android)
 

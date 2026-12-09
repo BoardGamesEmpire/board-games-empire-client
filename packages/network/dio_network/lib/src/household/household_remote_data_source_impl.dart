@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:dio_network/src/games/game_summary_json.dart';
 import 'package:dio_network/src/household/game_pool_json.dart';
 import 'package:dio_network/src/household/household_member_json.dart';
+import 'package:dio_network/src/network/api_error_envelope.dart';
 import 'package:dio_network/src/network/json_reads.dart';
 import 'package:dio_network/src/network/read_all_pages.dart';
 import 'package:dio_network/src/network/remote_failure.dart';
@@ -441,13 +442,30 @@ final class _HouseholdFailures
   /// survived (#297). A 404 without the envelope never reaches this hook, not
   /// even from the update: the shared rules have already read it as something
   /// in front of the API answering, and made it transient.
+  ///
+  /// Any other refusal that names a code this build knows carries it, so a
+  /// caller can answer it by what was refused. The code is read off the body
+  /// whether or not it is the whole envelope: a coded body need not carry
+  /// `statusCode` and `error`.
   @override
-  HouseholdRemoteException? refused(RemoteRefusal refusal) =>
-      refusal.status == 404 && rowRoute
-      ? HouseholdNotFoundException(
-          '${refusal.message}; the household is gone',
-          statusCode: refusal.status,
-          cause: refusal.cause,
-        )
-      : null;
+  HouseholdRemoteException? refused(RemoteRefusal refusal) {
+    if (refusal.status == 404 && rowRoute) {
+      return HouseholdNotFoundException(
+        '${refusal.message}; the household is gone',
+        statusCode: refusal.status,
+        cause: refusal.cause,
+      );
+    }
+    final code = HouseholdErrorCode.fromWire(
+      apiErrorField(refusal.body, 'code'),
+    );
+    return code == null
+        ? null
+        : HouseholdRemotePermanentException(
+            refusal.message,
+            statusCode: refusal.status,
+            cause: refusal.cause,
+            code: code,
+          );
+  }
 }

@@ -19,16 +19,58 @@ Household _household({
   String name = 'Den',
   String? description,
   MemberInvitePolicy? policy = MemberInvitePolicy.needsApproval,
+  Reach reach = Reach.unknown,
+  String? languageTagId,
+  LanguageTagRef? language,
+  Reach gamePoolReach = Reach.unknown,
 }) => Household(
   id: 'hh_1',
   name: name,
   description: description,
+  reach: reach,
+  languageTagId: languageTagId ?? language?.id,
+  language: language,
   settings: policy == null
       ? null
-      : HouseholdSettings(memberInvitePolicy: policy),
+      : HouseholdSettings(
+          memberInvitePolicy: policy,
+          gamePoolReach: gamePoolReach,
+        ),
   createdAt: DateTime.utc(2026, 10),
   updatedAt: DateTime.utc(2026, 10),
 );
+
+const _portuguese = LanguageTagRef(
+  id: 'lt_pt',
+  tag: 'pt-BR',
+  name: 'Portuguese (Brazil)',
+);
+
+const _french = LanguageTagRef(id: 'lt_fr', tag: 'fr', name: 'French');
+
+/// A household whose reach, language and game pool reach this app has read
+/// (#123).
+Household _reaching({
+  String name = 'Den',
+  Reach reach = Reach.friends,
+  Reach gamePoolReach = Reach.friends,
+}) => _household(
+  name: name,
+  reach: reach,
+  language: _portuguese,
+  gamePoolReach: gamePoolReach,
+);
+
+/// What the server answers a game pool reach wider than the household's
+/// reach (backend `settingsWithinHouseholdReach`): a 400 naming its code.
+const _gamePoolRefusal = <String, Object?>{
+  'statusCode': 400,
+  'error': 'Bad Request',
+  'message':
+      "A household's game pool can't reach further than the household "
+      'itself. Let friends see the household first.',
+  'code': 'GAME_POOL_REACH_WIDER_THAN_HOUSEHOLD',
+};
 
 void main() {
   late MockHouseholdRemote remote;
@@ -228,6 +270,190 @@ void main() {
       verify: (_) =>
           expect(sent().memberInvitePolicy, MemberInvitePolicy.direct),
     );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'sends only the fields that changed',
+      // The household narrowed to its members, and its game pool with it
+      // (#123). The name, the policy and the language come back as the
+      // form opened with them, and sending them would overwrite whatever
+      // another device wrote since.
+      setUp: () => answer(
+        _reaching(reach: Reach.private, gamePoolReach: Reach.private),
+      ),
+      build: () => build(original: _reaching()),
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          reach: Reach.private,
+          language: _portuguese,
+          gamePoolReach: Reach.private,
+        ),
+      ),
+      verify: (_) {
+        final update = sent();
+        expect(update.reach, Reach.private);
+        expect(update.gamePoolReach, Reach.private);
+        expect(update.language, isNull);
+        expect(update.name, isNull);
+        expect(update.description, isNull);
+        expect(update.clearDescription, isFalse);
+        expect(update.memberInvitePolicy, isNull);
+      },
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'reach, language and game pool reach handed back as they were send '
+      'nothing',
+      // The form hands over what it holds, a stored rung it doesn't offer
+      // included.
+      build: () => build(
+        original: _reaching(reach: Reach.public, gamePoolReach: Reach.public),
+      ),
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          reach: Reach.public,
+          language: _portuguese,
+          gamePoolReach: Reach.public,
+        ),
+      ),
+      expect: () => [
+        EditHouseholdSaved(
+          _reaching(reach: Reach.public, gamePoolReach: Reach.public),
+          changed: false,
+        ),
+      ],
+      verify: (_) => verifyNever(() => remote.updateHousehold(any(), any())),
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'no reach, language or game pool reach chosen leaves them alone',
+      // A household cached before they were read: the form chose to leave
+      // each as it is, and only the name changed.
+      setUp: () => answer(_household(name: 'Annex')),
+      build: build,
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Annex',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+        ),
+      ),
+      verify: (_) {
+        final update = sent();
+        expect(update.name, 'Annex');
+        expect(update.reach, isNull);
+        expect(update.language, isNull);
+        expect(update.gamePoolReach, isNull);
+      },
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'a reach and a game pool reach chosen where the cache had none are '
+      'sent',
+      setUp: () => answer(
+        _household(reach: Reach.friends, gamePoolReach: Reach.private),
+      ),
+      build: () => build(original: _household(policy: null)),
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          reach: Reach.friends,
+          gamePoolReach: Reach.private,
+        ),
+      ),
+      verify: (_) {
+        final update = sent();
+        expect(update.reach, Reach.friends);
+        expect(update.gamePoolReach, Reach.private);
+        expect(update.name, isNull);
+      },
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'a changed language is sent, and nothing else',
+      setUp: () => answer(_reaching()),
+      build: () => build(original: _reaching()),
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          reach: Reach.friends,
+          language: _french,
+          gamePoolReach: Reach.friends,
+        ),
+      ),
+      verify: (_) {
+        final update = sent();
+        expect(update.language, _french);
+        expect(update.reach, isNull);
+        expect(update.gamePoolReach, isNull);
+        expect(update.name, isNull);
+      },
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'a language the cache held only by id is sent when picked, so its name '
+      'is cached',
+      // The cache holds the tag's id and not its name, so the form showed
+      // none and the user picked the one the household already has. Left
+      // out, the save would send nothing and cache nothing, and the name the
+      // user just saw would be lost.
+      setUp: () => answer(_household(language: _portuguese)),
+      build: () => build(original: _household(languageTagId: 'lt_pt')),
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          language: _portuguese,
+        ),
+      ),
+      expect: () => [
+        const EditHouseholdSaving(),
+        EditHouseholdSaved(_household(language: _portuguese)),
+      ],
+      verify: (_) {
+        final update = sent();
+        expect(update.name, isNull);
+        expect(update.language, _portuguese);
+        verify(
+          () => repository.cacheHousehold(_household(language: _portuguese)),
+        ).called(1);
+      },
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'a language equal to the one the cache holds by name is not sent',
+      setUp: () => answer(_household(name: 'Annex', language: _portuguese)),
+      build: () => build(original: _household(language: _portuguese)),
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Annex',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          language: _portuguese,
+        ),
+      ),
+      verify: (_) {
+        final update = sent();
+        expect(update.name, 'Annex');
+        expect(update.language, isNull);
+      },
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'a language chosen where the household had none is sent',
+      setUp: () => answer(_household(language: _portuguese)),
+      build: build,
+      act: (bloc) => bloc.add(
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          language: _portuguese,
+        ),
+      ),
+      verify: (_) => expect(sent().language, _portuguese),
+    );
   });
 
   group('the answer', () {
@@ -297,12 +523,15 @@ void main() {
       required Object error,
       required EditHouseholdFailure reason,
       required bool refreshed,
+      EditHouseholdSubmitted event = const EditHouseholdSubmitted(
+        name: 'Annex',
+      ),
     }) {
       blocTest<EditHouseholdBloc, EditHouseholdState>(
         description,
         setUp: () => fail(error),
         build: build,
-        act: (bloc) => bloc.add(const EditHouseholdSubmitted(name: 'Annex')),
+        act: (bloc) => bloc.add(event),
         expect: () => [
           const EditHouseholdSaving(),
           EditHouseholdFailed(reason),
@@ -342,6 +571,28 @@ void main() {
       error: const HouseholdRemotePermanentException('bad', statusCode: 400),
       reason: EditHouseholdFailure.invalid,
       refreshed: false,
+    );
+
+    expectFailure(
+      'a game pool wider than the household says the household narrowed, '
+      'and refreshes',
+      // The form's own cap never sends one. Another device narrowed the
+      // household under the open form, or this app could not read its
+      // reach. The form's copy can't change while it is open, so a retry
+      // meets the same refusal: the refresh is for the next time it opens.
+      error: const HouseholdRemotePermanentException(
+        'bad',
+        statusCode: 400,
+        cause: _gamePoolRefusal,
+        code: HouseholdErrorCode.gamePoolReachWiderThanHousehold,
+      ),
+      event: const EditHouseholdSubmitted(
+        name: 'Den',
+        memberInvitePolicy: MemberInvitePolicy.needsApproval,
+        gamePoolReach: Reach.friends,
+      ),
+      reason: EditHouseholdFailure.householdNarrowed,
+      refreshed: true,
     );
 
     expectFailure(
@@ -510,6 +761,70 @@ void main() {
         sentAll().last.memberInvitePolicy,
         MemberInvitePolicy.needsApproval,
       ),
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'a maybe-saved reach is sent again',
+      // Put back to the rung the form opened with. The server may hold the
+      // wider one, so the old one is sent, not read as no change.
+      setUp: () => failThenAnswer(unreadable),
+      build: () => build(original: _reaching(reach: Reach.private)),
+      act: (bloc) => submitTwice(
+        bloc,
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          reach: Reach.friends,
+          language: _portuguese,
+          gamePoolReach: Reach.friends,
+        ),
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          reach: Reach.private,
+          language: _portuguese,
+          gamePoolReach: Reach.friends,
+        ),
+      ),
+      verify: (_) {
+        final [first, second] = sentAll();
+        expect(first.reach, Reach.friends);
+        expect(second.reach, Reach.private);
+        // Only what the first save carried.
+        expect(second.gamePoolReach, isNull);
+        expect(second.language, isNull);
+        expect(second.name, isNull);
+        expect(second.memberInvitePolicy, isNull);
+      },
+    );
+
+    blocTest<EditHouseholdBloc, EditHouseholdState>(
+      'a maybe-saved language and game pool reach are sent again',
+      setUp: () => failThenAnswer(unreadable),
+      build: () => build(original: _reaching()),
+      act: (bloc) => submitTwice(
+        bloc,
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          reach: Reach.friends,
+          language: _french,
+          gamePoolReach: Reach.private,
+        ),
+        const EditHouseholdSubmitted(
+          name: 'Den',
+          memberInvitePolicy: MemberInvitePolicy.needsApproval,
+          reach: Reach.friends,
+          language: _portuguese,
+          gamePoolReach: Reach.friends,
+        ),
+      ),
+      verify: (_) {
+        final second = sentAll().last;
+        expect(second.language, _portuguese);
+        expect(second.gamePoolReach, Reach.friends);
+        expect(second.reach, isNull);
+      },
     );
 
     void expectSentBack(

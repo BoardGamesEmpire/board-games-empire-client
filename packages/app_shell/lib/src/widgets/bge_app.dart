@@ -1678,12 +1678,12 @@ class _BgeAppState extends State<BgeApp> {
           unawaited(ctx.push<void>(AppRoutes.householdInvitesOf(id))),
       // #476: Edit. The screen itself hides it from a viewer who may not
       // edit and for a household the server does not know yet; here it is
-      // only whether this composition can send the edit, so a composition
+      // only whether this composition can build the form, so a composition
       // that can't is not offered a way to a placeholder.
-      onEdit: _householdRemote(container) == null
-          ? null
-          : (ctx, id) =>
-                unawaited(ctx.push<void>(AppRoutes.householdEditOf(id))),
+      onEdit: _canEditHouseholds(container)
+          ? (ctx, id) =>
+                unawaited(ctx.push<void>(AppRoutes.householdEditOf(id)))
+          : null,
       // #569: a member's Invite row. The screen itself offers it only to a
       // member whose household's policy lets members invite; here it is
       // only whether this composition can build the send form.
@@ -1888,6 +1888,19 @@ class _BgeAppState extends State<BgeApp> {
       container.isRegistered<HouseholdRepository>() &&
       container.isRegistered<UserRemoteDataSource>();
 
+  /// Whether this composition can build the household edit form (#476): the
+  /// per-server household remote the save is sent through, the user-session
+  /// [HouseholdRepository] that holds the household and says who is looking,
+  /// and the per-server [LanguageRemoteDataSource] the form's language picker
+  /// reads (#123). A session holds all three on either platform.
+  ///
+  /// The one gate for the form's route and the household screen's Edit, so
+  /// nothing offers a way to a placeholder.
+  static bool _canEditHouseholds(DependencyContainer container) =>
+      container.isRegistered<HouseholdRemoteDataSource>() &&
+      container.isRegistered<HouseholdRepository>() &&
+      container.isRegistered<LanguageRemoteDataSource>();
+
   /// The per-server member client (#480), or null where this composition
   /// has none. A role change or a removal is sent through it, straight to the
   /// server and never queued (#122).
@@ -1898,17 +1911,16 @@ class _BgeAppState extends State<BgeApp> {
       : null;
 
   /// The per-server household remote, or null where this composition has
-  /// none. An edit is sent through it (#476), and home's sections read the
-  /// households' game pool through it (#614, #616).
+  /// none. Home's sections read the households' game pool through it (#614,
+  /// #616).
   HouseholdRemoteDataSource? _householdRemote(DependencyContainer container) =>
       container.isRegistered<HouseholdRemoteDataSource>()
       ? container.get<HouseholdRemoteDataSource>()
       : null;
 
   /// The #476 household-edit wiring. Null (→ `NotYetAvailableScreen`)
-  /// without an active server, the user-session [HouseholdRepository] that
-  /// holds the household and says who is looking, or the household remote
-  /// the save is sent through.
+  /// without an active server, or where [_canEditHouseholds] says this
+  /// composition lacks something the form needs.
   ///
   /// Not gated on the viewer's role: a deep link by someone who may not
   /// edit reaches the screen, which says only owners and admins can.
@@ -1921,16 +1933,14 @@ class _BgeAppState extends State<BgeApp> {
     if (active == null) return null;
 
     final container = active.container;
-    final remote = _householdRemote(container);
-    if (remote == null || !container.isRegistered<HouseholdRepository>()) {
-      return null;
-    }
+    if (!_canEditHouseholds(container)) return null;
 
     final session = _sessionLease(container);
     return EditHouseholdScreen(
       householdId: householdId,
       repository: container.get<HouseholdRepository>(),
-      remote: remote,
+      remote: container.get<HouseholdRemoteDataSource>(),
+      languages: container.get<LanguageRemoteDataSource>(),
       session: session,
       onRefresh: _householdRetry(container),
       onSaved: (ctx) => leaveIfCurrent(ctx, session, () => ctx.pop()),

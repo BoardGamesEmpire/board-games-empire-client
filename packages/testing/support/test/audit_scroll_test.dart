@@ -140,6 +140,22 @@ void main() {
       expectWholePage(tester);
     });
 
+    // A page its usual height can't hold, as the household edit form is
+    // at 320dp × 2.0 (#123).
+    testWidgets('takes a height for a page its usual one cannot hold', (
+      tester,
+    ) async {
+      useViewSize(tester, const Size(320, 800));
+      await tester.pumpWidget(_page(80));
+      await useWholePage(tester);
+      expect(_position(tester).maxScrollExtent, greaterThan(0));
+
+      await useWholePage(tester, height: 12000);
+
+      expect(tester.view.physicalSize, const Size(320, 12000));
+      expectWholePage(tester);
+    });
+
     testWidgets('expectWholePage fails while the page still scrolls', (
       tester,
     ) async {

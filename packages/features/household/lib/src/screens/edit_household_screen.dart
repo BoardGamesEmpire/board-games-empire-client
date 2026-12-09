@@ -15,7 +15,8 @@ import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 
 /// The screen for editing a household's name, description and member invite
-/// policy (#476).
+/// policy (#476), and who can see it, its language and who can open its game
+/// pool (#123).
 ///
 /// Online-only, like the invite screens: a save goes straight to the server
 /// and its answer is cached, so nothing waits in the sync queue. A save
@@ -29,8 +30,9 @@ import 'package:ui/ui.dart';
 /// the form and its bloc keep the household they opened with.
 ///
 /// Decoupled from DI like the other household screens: the caller resolves
-/// the [HouseholdRepository] and the per-server [HouseholdRemoteDataSource],
-/// and leaves the screen in [onSaved].
+/// the [HouseholdRepository], the per-server [HouseholdRemoteDataSource] and
+/// the [LanguageRemoteDataSource] the form's language picker reads, and
+/// leaves the screen in [onSaved].
 ///
 /// The form holds its bloc, not a `BlocProvider`, so a save the user walks
 /// away from still ends (#464). Left while one is under way, by the back
@@ -48,6 +50,7 @@ class EditHouseholdScreen extends StatelessWidget {
     required this.householdId,
     required this.repository,
     required this.remote,
+    required this.languages,
     required this.session,
     required this.onSaved,
     this.onRefresh,
@@ -60,6 +63,10 @@ class EditHouseholdScreen extends StatelessWidget {
   final String householdId;
   final HouseholdRepository repository;
   final HouseholdRemoteDataSource remote;
+
+  /// The server's language catalogue, which the form's language picker
+  /// reads (#123).
+  final LanguageRemoteDataSource languages;
 
   /// The user session this screen was opened in, from the same container as
   /// [repository] and [remote]. A save that settles after the form is gone
@@ -308,6 +315,7 @@ class _EditHouseholdViewState extends State<_EditHouseholdView> {
           title: Text(l10n.editHouseholdTitle),
           child: EditHouseholdForm(
             initial: widget.household,
+            languages: widget.screen.languages,
             // Saved counts too: the form is about to close.
             submitting:
                 state is EditHouseholdSaving || state is EditHouseholdSaved,
@@ -322,12 +330,22 @@ class _EditHouseholdViewState extends State<_EditHouseholdView> {
             onEdited: () => context.read<EditHouseholdBloc>().add(
               const EditHouseholdEdited(),
             ),
-            onSubmit: ({required name, description, memberInvitePolicy}) =>
-                context.read<EditHouseholdBloc>().add(
+            onSubmit:
+                ({
+                  required name,
+                  description,
+                  memberInvitePolicy,
+                  reach,
+                  language,
+                  gamePoolReach,
+                }) => context.read<EditHouseholdBloc>().add(
                   EditHouseholdSubmitted(
                     name: name,
                     description: description,
                     memberInvitePolicy: memberInvitePolicy,
+                    reach: reach,
+                    language: language,
+                    gamePoolReach: gamePoolReach,
                   ),
                 ),
           ),
@@ -344,6 +362,8 @@ class _EditHouseholdViewState extends State<_EditHouseholdView> {
     EditHouseholdFailure.gone => l10n.editHouseholdErrorGone,
     EditHouseholdFailure.refused => l10n.editHouseholdErrorRefused,
     EditHouseholdFailure.invalid => l10n.editHouseholdErrorInvalid,
+    EditHouseholdFailure.householdNarrowed =>
+      l10n.editHouseholdErrorHouseholdNarrowed,
     EditHouseholdFailure.unexpected => l10n.editHouseholdErrorUnexpected,
   };
 }

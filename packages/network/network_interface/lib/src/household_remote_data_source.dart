@@ -336,7 +336,8 @@ abstract class HouseholdRemoteDataSource {
 /// check (#123):
 ///
 /// - A [gamePoolReach] wider than the household's reach after the update
-///   (the new [reach] when this sets one, else the stored one).
+///   (the new [reach] when this sets one, else the stored one). Its 400
+///   carries [HouseholdErrorCode.gamePoolReachWiderThanHousehold].
 /// - A [language] whose tag the server does not know.
 final class HouseholdUpdate {
   HouseholdUpdate({
@@ -457,7 +458,39 @@ final class HouseholdRemotePermanentException extends HouseholdRemoteException {
     super.message, {
     super.statusCode,
     super.cause,
+    this.code,
   });
+
+  /// The refusal the body names, when it names one this build knows (#123).
+  /// Null for a refusal with no code, and for a code a newer server adds.
+  final HouseholdErrorCode? code;
+}
+
+/// A refusal the household routes name with a `code` beside their message,
+/// by the code's own name on the wire (#123).
+///
+/// Only the ones a caller answers differently are listed. A code a newer
+/// server adds, or one not listed, reads as null from [fromWire], and a
+/// refusal carrying it is read as one without a code.
+enum HouseholdErrorCode {
+  /// 400: an update would let the game pool reach further than the household
+  /// itself (backend#367). The household's reach is narrower than the
+  /// caller's copy of it says: another device narrowed it.
+  gamePoolReachWiderThanHousehold('GAME_POOL_REACH_WIDER_THAN_HOUSEHOLD');
+
+  const HouseholdErrorCode(this.wire);
+
+  /// The code as the server writes it.
+  final String wire;
+
+  /// The code [value] names, or null when it is null or none this build
+  /// knows.
+  static HouseholdErrorCode? fromWire(String? value) {
+    for (final code in values) {
+      if (code.wire == value) return code;
+    }
+    return null;
+  }
 }
 
 /// The household is gone: a 404 from
