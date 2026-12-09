@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'package:models/src/domain/common/language_tag_ref.dart';
+import 'package:models/src/domain/common/reach.dart';
 import 'package:models/src/domain/household/household_settings.dart';
 
 part 'household.freezed.dart';
@@ -24,6 +26,23 @@ abstract class Household with _$Household {
     required DateTime updatedAt,
     String? description,
     String? image,
+
+    /// Who can see the household. [Reach.unknown] when this client has not
+    /// read it yet (a row cached before reach was read), or the server sent a
+    /// name this client does not know. Never sent while unknown.
+    @JsonKey(unknownEnumValue: Reach.unknown)
+    @Default(Reach.unknown)
+    Reach reach,
+
+    /// The server's id for the household's language tag. Every server answer
+    /// carries it. Null when the household has no language.
+    String? languageTagId,
+
+    /// The household's language tag and its name, carried by the list and the
+    /// detail reads. Null when the household has no language, or when the
+    /// answer did not carry the object. Its `id` equals [languageTagId] when
+    /// set.
+    LanguageTagRef? language,
 
     /// The household's settings. Null when this client has not read them
     /// yet: a row cached before they were, or a server answer that carries
