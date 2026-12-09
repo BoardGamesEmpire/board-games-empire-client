@@ -589,8 +589,7 @@ class HouseholdRepositoryImpl
     required String name,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   }) async {
     checkNotDisposed();
     // Validate BEFORE opening the transaction so the cache and the sync
@@ -598,6 +597,9 @@ class HouseholdRepositoryImpl
     final trimmedName = name.trim();
     if (trimmedName.isEmpty) {
       throw ArgumentError.value(name, 'name', 'must not be blank');
+    }
+    if (reach == Reach.unknown) {
+      throw ArgumentError.value(reach, 'reach', 'has no name to send');
     }
 
     return _db.transaction(() async {
@@ -618,6 +620,9 @@ class HouseholdRepositoryImpl
               name: trimmedName,
               description: Value(description),
               image: Value(image),
+              // The server's default when the create names none, so the row
+              // reads what the server will confirm.
+              reach: Value((reach ?? Reach.private).toWire()),
               isDirty: const Value(true),
               isLocalOnly: const Value(true),
               createdAt: now,
@@ -648,8 +653,7 @@ class HouseholdRepositoryImpl
         name: trimmedName,
         description: description,
         image: image,
-        language: language,
-        visibility: visibility,
+        reach: reach,
       );
       final entry = await _syncQueue.enqueue(operation);
 

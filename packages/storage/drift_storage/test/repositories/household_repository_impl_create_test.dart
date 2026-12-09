@@ -73,17 +73,46 @@ void main() {
       final created = await repo.create(
         name: '  HQ  ',
         description: 'Fridays',
-        language: 'en-GB',
-        visibility: 'Friends',
+        reach: Reach.friends,
       );
       final entry = (await syncQueue.getPendingEntries()).single;
       // An inline send of this op carries what a drain would send from the
-      // entry: the trimmed name, and the fields the row has no column for.
+      // entry: the trimmed name, the description and the chosen reach.
       expect(created.operation.serialized, entry.payload);
       expect(created.operation.localId, created.household.id);
       expect(created.operation.name, 'HQ');
-      expect(created.operation.language, 'en-GB');
-      expect(created.operation.visibility, 'Friends');
+      expect(created.operation.reach, Reach.friends);
+    });
+
+    test('create writes the chosen reach on the optimistic row', () async {
+      final created = await repo.create(name: 'HQ', reach: Reach.friends);
+
+      expect(created.household.reach, Reach.friends);
+      expect((await rawHousehold(created.household.id))!.reach, 'Friends');
+    });
+
+    test('create with no reach writes Private', () async {
+      final created = await repo.create(name: 'HQ');
+
+      expect(created.household.reach, Reach.private);
+      expect((await rawHousehold(created.household.id))!.reach, 'Private');
+      // The queued create names none, so the server applies its own default.
+      expect(created.operation.reach, isNull);
+      expect(
+        (await syncQueue.getPendingEntries()).single.payload,
+        isNot(contains('reach')),
+      );
+    });
+
+    test('create refuses Reach.unknown without touching the cache or the '
+        'queue', () async {
+      await expectLater(
+        repo.create(name: 'HQ', reach: Reach.unknown),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      expect(await repo.getHouseholds(), isEmpty);
+      expect(await syncQueue.getAllEntries(), isEmpty);
     });
 
     test('synthesizes a HouseholdOwner member for the current user', () async {
@@ -124,8 +153,7 @@ void main() {
           name: 'HQ',
           description: 'desc',
           image: 'x.png',
-          language: 'pt-BR',
-          visibility: 'Friends',
+          reach: Reach.friends,
         );
 
         final entries = await syncQueue.getPendingEntries();
@@ -138,8 +166,7 @@ void main() {
         expect(create.name, 'HQ');
         expect(create.description, 'desc');
         expect(create.image, 'x.png');
-        expect(create.language, 'pt-BR');
-        expect(create.visibility, 'Friends');
+        expect(create.reach, Reach.friends);
       },
     );
 

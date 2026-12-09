@@ -163,12 +163,15 @@ abstract class HouseholdRemoteDataSource {
   /// Creates a household on the server.
   ///
   /// Wire contract (backend `libs/api/household`): `POST /api/households`
-  /// `{ name, clientRequestId, description?, image?, language?, visibility? }`
-  /// → 201 `{ message, household }`. The creator becomes `HouseholdOwner`
-  /// server-side. [language] is an IETF BCP 47 tag; [visibility] is a
-  /// `Private` | `Friends` enum name. The server assigns the id (the
-  /// create DTO has no id field), so the returned [Household] carries the
-  /// canonical id the caller reconciles onto its optimistic row.
+  /// `{ name, clientRequestId, description?, image?, reach? }` → 201
+  /// `{ message, household }`. The creator becomes `HouseholdOwner`
+  /// server-side. [reach] travels as its enum name; left out, the server
+  /// applies its default, `Private`. It is never sent as null, which the
+  /// server refuses, and never as [Reach.unknown], which has no name. A
+  /// create names no language: that is set afterwards, with [updateHousehold]
+  /// (#123). The server assigns the id (the create DTO has no id field), so
+  /// the returned [Household] carries the canonical id the caller reconciles
+  /// onto its optimistic row.
   ///
   /// The returned [Household] has `isDirty` / `isLocalOnly` `false` — it is
   /// the server's confirmed state.
@@ -204,16 +207,15 @@ abstract class HouseholdRemoteDataSource {
   /// (#121). That is unsupported rather than handled: the backend has no
   /// releases, so no supported build predates the key.
   ///
-  /// Throws [ArgumentError] for a key the server would reject, and
-  /// [HouseholdRemoteException] for every failure of the request itself (see
-  /// class doc for classification).
+  /// Throws [ArgumentError] for a key the server would reject or a [reach]
+  /// of [Reach.unknown], and [HouseholdRemoteException] for every failure of
+  /// the request itself (see class doc for classification).
   Future<Household> createHousehold({
     required String name,
     required String clientRequestId,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   });
 
   /// Changes a household's name, description, member invite policy, reach,
@@ -388,7 +390,7 @@ final class HouseholdUpdate {
   /// The new member invite policy.
   final MemberInvitePolicy? memberInvitePolicy;
 
-  /// The new reach: how far the household is visible past its members.
+  /// The new reach: how far past its members the household reaches.
   final Reach? reach;
 
   /// The household's new language. It goes on the wire as its BCP 47

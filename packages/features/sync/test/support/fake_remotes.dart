@@ -9,6 +9,7 @@ typedef HouseholdCreate = ({
   String name,
   String clientRequestId,
   String? description,
+  Reach? reach,
 });
 
 /// A household remote that answers creates from [respond] and records each
@@ -27,13 +28,13 @@ class FakeHouseholdRemote implements HouseholdRemoteDataSource {
     required String clientRequestId,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   }) async {
     final create = (
       name: name,
       clientRequestId: clientRequestId,
       description: description,
+      reach: reach,
     );
     creates.add(create);
     return respond(create);

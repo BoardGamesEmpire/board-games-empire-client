@@ -204,8 +204,7 @@ void main() {
             localId: 'hh_local_7f3k',
             name: 'HQ',
             description: 'Fridays',
-            language: 'en-GB',
-            visibility: 'Friends',
+            reach: Reach.friends,
           ),
         );
         when(

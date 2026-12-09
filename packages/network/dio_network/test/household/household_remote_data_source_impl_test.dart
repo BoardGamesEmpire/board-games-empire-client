@@ -234,16 +234,62 @@ void main() {
           clientRequestId: _clientRequestId,
           description: 'Where we play',
           image: 'x.png',
-          language: 'pt-BR',
-          visibility: 'Friends',
+          reach: Reach.friends,
         );
 
         final body = capturedBody();
         expect(body['name'], 'Game Night HQ');
         expect(body['description'], 'Where we play');
         expect(body['image'], 'x.png');
-        expect(body['language'], 'pt-BR');
-        expect(body['visibility'], 'Friends');
+        expect(body['reach'], 'Friends');
+      });
+
+      test('createHousehold sends reach and never language', () async {
+        stubPost(_resp(_createEnvelope(_householdJson())));
+
+        await remote.createHousehold(
+          name: 'Game Night HQ',
+          clientRequestId: _clientRequestId,
+          reach: Reach.friendsOfFriends,
+        );
+
+        final body = capturedBody();
+        expect(body['reach'], 'FriendsOfFriends');
+        expect(body.containsKey('language'), isFalse);
+        expect(body.containsKey('visibility'), isFalse);
+      });
+
+      test(
+        'createHousehold with no reach sends no reach key, not null',
+        () async {
+          stubPost(_resp(_createEnvelope(_householdJson())));
+
+          await remote.createHousehold(
+            name: 'Game Night HQ',
+            clientRequestId: _clientRequestId,
+          );
+
+          expect(capturedBody().containsKey('reach'), isFalse);
+        },
+      );
+
+      test('a reach of Reach.unknown throws before the request: it has no '
+          'wire name, and a failure inside the request would be retried', () {
+        expect(
+          () => remote.createHousehold(
+            name: 'HQ',
+            clientRequestId: _clientRequestId,
+            reach: Reach.unknown,
+          ),
+          throwsA(isA<ArgumentError>()),
+        );
+        verifyNever(
+          () => mockDio.post<String>(
+            any(),
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        );
       });
     });
 

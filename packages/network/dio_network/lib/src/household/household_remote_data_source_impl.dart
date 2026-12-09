@@ -171,13 +171,17 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     required String clientRequestId,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   }) async {
     checkClientRequestId(
       clientRequestId,
       maxLength: HouseholdRemoteDataSource.maxClientRequestIdLength,
     );
+    // Checked here, not by toWire inside the request, which the shared
+    // classifier would wrap as a transient failure and the drain retry.
+    if (reach == Reach.unknown) {
+      throw ArgumentError.value(reach, 'reach', 'has no wire name');
+    }
     return _sendForHousehold(
       () => _dio.post<String>(
         '/api/households',
@@ -187,8 +191,7 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
           'clientRequestId': clientRequestId,
           'description': ?description,
           'image': ?image,
-          'language': ?language,
-          'visibility': ?visibility,
+          'reach': ?reach?.toWire(),
         },
       ),
       action: 'Household create',
@@ -294,11 +297,14 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
   /// Explicit field mapping (not [Household.fromJson]) keeps the server
   /// representation decoupled from the local-persistence representation:
   /// the server response carries fields the model doesn't (createdById,
-  /// visibility, embedded members …) and omits the client-only
+  /// embedded members …) and omits the client-only
   /// sync flags, which default to `false` for this server-confirmed row.
   Household _mapHousehold(Map<String, dynamic> json) {
     final language = _mapLanguage(json['languageTag']);
-    final languageTagId = _mapLanguageTagId(json['languageTagId']);
+    final languageTagId = _optionalString(
+      json['languageTagId'],
+      'household "languageTagId"',
+    );
     if (language != null &&
         languageTagId != null &&
         language.id != languageTagId) {
@@ -327,23 +333,15 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
   /// throws, so a payload this client failed to read is not taken for a
   /// household that reaches nobody (#123).
   static Reach _mapReach(Object? raw, String field) {
-    if (raw == null) return Reach.unknown;
-    if (raw is! String) {
-      throw FormatException(
-        '$field is ${raw.runtimeType}, expected a string',
-      );
-    }
-    return Reach.fromWire(raw);
+    final name = _optionalString(raw, field);
+    return name == null ? Reach.unknown : Reach.fromWire(name);
   }
 
-  static String? _mapLanguageTagId(Object? raw) {
-    if (raw == null) return null;
-    if (raw is! String) {
-      throw FormatException(
-        'household "languageTagId" is ${raw.runtimeType}, expected a string',
-      );
-    }
-    return raw;
+  /// Reads an optional string: absent or null is null, a string is kept, and
+  /// anything else is a contract breach and throws.
+  static String? _optionalString(Object? raw, String field) {
+    if (raw == null || raw is String) return raw as String?;
+    throw FormatException('$field is ${raw.runtimeType}, expected a string');
   }
 
   /// Reads the embedded language: absent or null is none, one of the wrong
@@ -352,14 +350,9 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     if (raw == null) return null;
     final json = requireObject(raw, 'household.languageTag');
     String text(String key) {
-      final value = json[key];
-      if (value is! String) {
-        throw FormatException(
-          'household languageTag "$key" is ${value.runtimeType}, '
-          'expected a string',
-        );
-      }
-      return value;
+      final field = 'household languageTag "$key"';
+      return _optionalString(json[key], field) ??
+          (throw FormatException('$field is Null, expected a string'));
     }
 
     return LanguageTagRef(id: text('id'), tag: text('tag'), name: text('name'));

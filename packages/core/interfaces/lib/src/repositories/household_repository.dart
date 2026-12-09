@@ -164,8 +164,10 @@ abstract class HouseholdRepository {
   /// `CreateHouseholdOperation`. The two writes plus the enqueue are one
   /// transaction: if the enqueue fails, the optimistic writes roll back.
   ///
-  /// [language] is an IETF BCP 47 tag; [visibility] a `Private` | `Friends`
-  /// enum name — both optional and forwarded verbatim on the enqueued op.
+  /// [reach] is who the household reaches. Left out, the optimistic row reads
+  /// [Reach.private], the server's default for a create that names none, and
+  /// the enqueued op carries no reach. Creating names no language: that is set
+  /// afterwards, on the edit form (#123).
   ///
   /// This method does **not** contact the server. A coordinator sends the
   /// queued op and calls [reconcileCreatedHousehold] with the response.
@@ -178,7 +180,8 @@ abstract class HouseholdRepository {
   /// re-create the household), and the `operation` itself as it was
   /// queued. A caller that sends it inline sends that `operation`, so the
   /// send carries every field a later drain's would (#121). Throws
-  /// [ArgumentError] if [name] is blank.
+  /// [ArgumentError] if [name] is blank or [reach] is [Reach.unknown], which
+  /// has no name to send.
   Future<
     ({
       Household household,
@@ -190,8 +193,7 @@ abstract class HouseholdRepository {
     required String name,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   });
 
   /// Reconciles a server-confirmed household against the optimistic row
