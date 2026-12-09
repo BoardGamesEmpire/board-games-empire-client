@@ -474,8 +474,9 @@ void main() {
       },
     );
 
-    // #985: a server switched back to before the auth scope rebuilt keeps
-    // its signed-in bloc, so no sign-in outcome will come to drain.
+    // #985, #1021: a server whose session went live while the switch ran,
+    // as one switched straight back to does once its session is open
+    // again, has drained its outcome already, so a wait would never end.
     test(
       'after a switch to a server already signed in, the link lands at once',
       () async {

@@ -77,6 +77,10 @@ class DataGatewayFormScreen extends StatelessWidget {
   /// Called once the form's route is current: after the page covering the
   /// form leaves, for a save that lands under it. Not called for a save that
   /// lands once the user has gone back.
+  ///
+  /// The one the screen was first built with, beside [session]: a later
+  /// build's may come from the next session, and would leave on the
+  /// strength of a lease this form's save was never made under (#928).
   final void Function(BuildContext context) onDone;
 
   @override
@@ -111,6 +115,10 @@ class _DataGatewayFormOwnerState extends State<_DataGatewayFormOwner> {
   /// access it came from: [dispose] can't trust a later build's.
   late final SessionLease _session;
 
+  /// The way out the screen had with [_session]. A later build's asks its
+  /// own build's lease, which a save from this bloc wasn't made under (#928).
+  late final void Function(BuildContext context) _onDone;
+
   /// The messenger above the route, which says a bar only while [_session] is
   /// live, and this screen's strings, captured while the form is mounted: a
   /// save that settles after it is gone is said with them, and [dispose] can't
@@ -125,6 +133,7 @@ class _DataGatewayFormOwnerState extends State<_DataGatewayFormOwner> {
     super.initState();
     final screen = widget.screen;
     _session = screen.session;
+    _onDone = screen.onDone;
     _bloc = DataGatewayFormBloc(
       remote: screen.remote,
       access: screen.access,
@@ -189,7 +198,7 @@ class _DataGatewayFormOwnerState extends State<_DataGatewayFormOwner> {
       listener: _onSettled,
       child: _DataGatewayFormView(
         editing: widget.screen.editingId != null,
-        onDone: widget.screen.onDone,
+        onDone: _onDone,
       ),
     ),
   );
@@ -419,6 +428,10 @@ class _DataGatewayFormViewState extends State<_DataGatewayFormView> {
 /// after the user went back, while the form is still on its way out. Its
 /// route is never current again, so it never leaves: the user already has,
 /// and leaving again would close the screen beneath.
+///
+/// Asked again when the leave runs, after the frame: a page pushed over the
+/// form in that frame covers it by then, and the form leaves once the user
+/// comes back instead.
 class _LeaveWhenCurrent extends StatefulWidget {
   const _LeaveWhenCurrent({required this.onDone});
 
@@ -440,7 +453,13 @@ class _LeaveWhenCurrentState extends State<_LeaveWhenCurrent> {
     _left = true;
     // Leaving is a navigation, which may not start while widgets build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onDone(context);
+      if (!mounted) return;
+      if (ModalRoute.isCurrentOf(context) ?? true) {
+        widget.onDone(context);
+      } else {
+        // Covered since: coming back runs this again.
+        _left = false;
+      }
     });
   }
 

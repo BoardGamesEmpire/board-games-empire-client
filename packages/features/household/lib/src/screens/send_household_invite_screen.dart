@@ -108,6 +108,10 @@ class SendHouseholdInviteScreen extends StatelessWidget {
   /// Called once an owner's or admin's invite is sent, with this screen's
   /// context. A confirmation SnackBar is already showing, above the route.
   /// Not called for a send that lands once the user has left (#464).
+  ///
+  /// The one the screen had when its send's bloc was made is the one
+  /// called, as with [onMemberSent]: a later build's may come from the next
+  /// session, whose lease that send was never made under (#928).
   final void Function(BuildContext context) onSent;
 
   /// Called in place of [onSent] once a member's invite is sent, or that of
@@ -198,6 +202,10 @@ class _SendInviteBlocsState extends State<_SendInviteBlocs> {
   /// came from: [dispose] can't trust a later build's.
   late final SessionLease _session;
 
+  /// The ways out the screen had with [_session] (#928).
+  late final void Function(BuildContext context) _onSent;
+  late final void Function(BuildContext context) _onMemberSent;
+
   /// The messenger above the route, which says a bar only while [_session] is
   /// live, and this screen's strings, captured while the screen is mounted: a
   /// send that settles after it is gone is said with them, and [dispose] can't
@@ -212,6 +220,8 @@ class _SendInviteBlocsState extends State<_SendInviteBlocs> {
     super.initState();
     final screen = widget.screen;
     _session = screen.session;
+    _onSent = screen.onSent;
+    _onMemberSent = screen.onMemberSent;
     _bloc = SendHouseholdInviteBloc(
       householdId: screen.householdId,
       remote: screen.remote,
@@ -274,9 +284,9 @@ class _SendInviteBlocsState extends State<_SendInviteBlocs> {
       if (householdRoleActions(
         screen.viewerRole,
       ).contains(HouseholdAction.manageInvites)) {
-        screen.onSent(context);
+        _onSent(context);
       } else {
-        screen.onMemberSent(context);
+        _onMemberSent(context);
       }
     }
   }

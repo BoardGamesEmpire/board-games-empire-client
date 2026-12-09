@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/access.dart';
 import 'package:bge_test_support/domain.dart';
+import 'package:bge_test_support/session.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:data_gateway/data_gateway.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart' show BlocProvider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hydrated_bloc/hydrated_bloc.dart';
+import 'package:interfaces/orchestration.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
@@ -31,6 +36,13 @@ class _ListingRemote implements DataGatewayRemoteDataSource {
   /// Thrown by every read of a row or of its language links, when set: a user
   /// who may not read a DataGateway may not read its links either.
   Exception? fetchOneError;
+
+  /// Answers a create, when set.
+  Future<DataGatewayChangeResult> Function(DataGatewayInput input)? onCreate;
+
+  @override
+  Future<DataGatewayChangeResult> create(DataGatewayInput input) =>
+      onCreate!(input);
 
   @override
   Future<PaginatedResult<DataGateway>> fetchPage({
@@ -128,13 +140,18 @@ void main() {
     access = FakeCallerAccessRepository();
   });
 
-  Future<void> pumpHome(WidgetTester tester, {bool withAccess = true}) async {
+  Future<void> pumpHome(
+    WidgetTester tester, {
+    bool withAccess = true,
+    SessionLease? lease,
+  }) async {
     when(() => cubit.activeServerScope).thenReturn(
       FakeActiveServerScope(
         buildActiveServer(
           FakeAuthRepository(initialSession: testAuthResponse()),
           dataGatewayRemoteDataSource: remote,
           callerAccess: withAccess ? access : null,
+          sessionLease: lease,
         ),
       ),
     );
@@ -359,6 +376,51 @@ void main() {
 
     expect(find.text('No data gateways yet'), findsOneWidget);
     expect(reads, readsBeneathTheForm + 1);
+  });
+
+  // #928: the shell ends a session in the same turn it routes away, and the
+  // form's route stays current until the next frame. The form's way out is
+  // taken after that frame, so it asks the lease then, not when the save
+  // answers.
+  testWidgets('a DataGateway save that answers before its session ends, and '
+      'leaves after, stays on the form (#928)', (tester) async {
+    final lease = FakeSessionLease();
+    final answer = Completer<DataGatewayChangeResult>();
+    remote.onCreate = (_) => answer.future;
+    access.current = FakeCallerAccessRepository.dataGateway(
+      read: AccessExtent.all,
+      create: AccessExtent.all,
+    );
+    await pumpHome(tester, lease: lease);
+    final router = GoRouter.of(tester.element(find.byType(HomeScreen)))
+      ..go(AppRoutes.dataGatewayAdd);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(DataGatewayForm.nameFieldKey), 'BGG');
+    await tester.enterText(
+      find.byKey(DataGatewayForm.addressFieldKey),
+      'bgg.internal',
+    );
+    await tester.enterText(find.byKey(DataGatewayForm.portFieldKey), '50051');
+    await tester.ensureVisible(find.byKey(DataGatewayForm.submitKey));
+    await tester.tap(find.byKey(DataGatewayForm.submitKey));
+    await tester.pump();
+
+    // The answer lands while the session is live, and builds no frame: the
+    // form has its outcome, and hasn't yet asked to leave.
+    answer.complete(DataGatewayChangeResult(dataGateway: _named('dg_new')));
+    await tester.idle();
+    final form = find.byType(DataGatewayForm);
+    expect(
+      BlocProvider.of<DataGatewayFormBloc>(tester.element(form)).state,
+      isA<DataGatewayFormSaved>(),
+    );
+    expect(form, findsOneWidget);
+
+    lease.isLive = false;
+    await tester.pumpAndSettle();
+
+    expect(router.state.uri.path, AppRoutes.dataGatewayAdd);
+    expect(find.byType(DataGatewayFormScreen), findsOneWidget);
   });
 
   testWidgets('going from one edit form straight to another edits the second '

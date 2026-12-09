@@ -71,6 +71,10 @@ class CreateHouseholdScreen extends StatefulWidget {
   /// with nowhere to go does not: it is #162, the user left staring at the form
   /// that just succeeded. The screen therefore cannot be built without an
   /// answer, and there is no pop fallback to hide a missing one.
+  ///
+  /// The one the screen had when its bloc was made is the one called: a
+  /// later build's may come from the next session, whose lease a create from
+  /// that bloc was never made under (#928).
   final void Function(BuildContext context, String householdId) onCreated;
 
   @override
@@ -87,6 +91,9 @@ class _CreateHouseholdScreenState extends State<CreateHouseholdScreen> {
   /// came from: [dispose] can't trust a later build's.
   late final SessionLease _session;
 
+  /// The way out [widget] had with [_session] (#928).
+  late final void Function(BuildContext context, String householdId) _onCreated;
+
   /// The messenger above the route, which says a bar only while [_session] is
   /// live, and this screen's strings, captured while the screen is mounted: a
   /// create that settles after it is gone is said with them, and [dispose]
@@ -100,6 +107,7 @@ class _CreateHouseholdScreenState extends State<CreateHouseholdScreen> {
   void initState() {
     super.initState();
     _session = widget.session;
+    _onCreated = widget.onCreated;
     _bloc = CreateHouseholdBloc(
       repository: widget.repository,
       sender: widget.sender,
@@ -167,7 +175,7 @@ class _CreateHouseholdScreenState extends State<CreateHouseholdScreen> {
       // root route it no-opped and left the user on the spent form. Handing
       // the id upward instead means the caller decides where to go, and can
       // do it with a replace that has no such failure mode.
-      widget.onCreated(context, householdId);
+      _onCreated(context, householdId);
     }
   }
 

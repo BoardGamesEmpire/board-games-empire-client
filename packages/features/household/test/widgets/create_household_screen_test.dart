@@ -555,6 +555,47 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    // #928: a same-frame server round trip rebuilds the screen in place, for
+    // the session opened again, while the form keeps its bloc. Its save leaves
+    // the way it was made with, gated on its own session's lease.
+    testWidgets('a create hands its id to the onCreated the screen was first '
+        "built with, not a later build's", (tester) async {
+      final gate = Completer<_Draft>();
+      when(
+        () => repo.create(
+          name: any(named: 'name'),
+          description: any(named: 'description'),
+        ),
+      ).thenAnswer((_) => gate.future);
+      String? first;
+      String? later;
+      Widget screen(
+        FakeSessionLease session,
+        void Function(String) onCreated,
+      ) => MaterialApp(
+        theme: BgeTheme.light(),
+        localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+        supportedLocales: HouseholdLocalizations.supportedLocales,
+        home: CreateHouseholdScreen(
+          repository: repo,
+          sender: sender,
+          session: session,
+          onCreated: (_, householdId) => onCreated(householdId),
+        ),
+      );
+      await tester.pumpWidget(screen(lease, (id) => first = id));
+      await tester.pumpAndSettle();
+      await fillAndSubmit(tester);
+      await tester.pump();
+
+      await tester.pumpWidget(screen(FakeSessionLease(), (id) => later = id));
+      gate.complete(_draft());
+      await tester.pumpAndSettle();
+
+      expect(first, 'hh_server');
+      expect(later, isNull);
+    });
+
     testWidgets('a blank name never reaches the repository', (tester) async {
       await tester.pumpWidget(harness(onCreated: (_) {}));
       await openScreen(tester);

@@ -70,6 +70,10 @@ class EditHouseholdScreen extends StatelessWidget {
   /// confirmation SnackBar is already showing, above the route, unless the
   /// save changed nothing and so sent nothing. Not called for a save that
   /// lands once the user has left the form (#464).
+  ///
+  /// The one the screen had when its bloc was made is the one called: a
+  /// later build's may come from the next session, whose lease a save from
+  /// that bloc was never made under (#928).
   final void Function(BuildContext context) onSaved;
 
   /// Reads the user's households again, after an answer that says the
@@ -200,6 +204,9 @@ class _EditHouseholdViewState extends State<_EditHouseholdView> {
   /// and remote it came from: [dispose] can't trust a later build's.
   late final SessionLease _session;
 
+  /// The way out the screen had with [_session] (#928).
+  late final void Function(BuildContext context) _onSaved;
+
   /// The household's name as the form opened with it, and as a failed save
   /// leaves it: what a failure that lands after the form has gone names.
   late final String _name;
@@ -218,6 +225,7 @@ class _EditHouseholdViewState extends State<_EditHouseholdView> {
     super.initState();
     final screen = widget.screen;
     _session = screen.session;
+    _onSaved = screen.onSaved;
     _name = widget.household.name;
     _bloc = EditHouseholdBloc(
       original: widget.household,
@@ -283,7 +291,7 @@ class _EditHouseholdViewState extends State<_EditHouseholdView> {
       // A SnackBar, since the next line takes this screen away; the
       // messenger outlives the route.
       _messenger.say(_savedMessage(_l10n, saved));
-      widget.screen.onSaved(context);
+      _onSaved(context);
     }
   }
 

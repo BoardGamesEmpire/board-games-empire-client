@@ -311,6 +311,108 @@ void main() {
       expect(find.text('list'), findsOneWidget);
       expect(find.byType(DataGatewayFormScreen), findsNothing);
     });
+
+    // The leave runs after the frame the save lands in, and a page pushed
+    // after that same frame covers the form before it does.
+    testWidgets('a save whose leave finds a page pushed over the form in '
+        'that frame leaves once the user comes back', (tester) async {
+      final pending = Completer<DataGatewayChangeResult>();
+      remote.onCreate = (_) => pending.future;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: BgeTheme.light(),
+          localizationsDelegates:
+              DataGatewayLocalizations.localizationsDelegates,
+          supportedLocales: DataGatewayLocalizations.supportedLocales,
+          home: const Scaffold(body: Text('list')),
+        ),
+      );
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator))
+        ..push(
+          MaterialPageRoute<void>(
+            builder: (_) => DataGatewayFormScreen(
+              remote: remote,
+              session: lease,
+              access: access,
+              // As the shell's does: a pop, only from the current route.
+              onDone: (context) {
+                if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
+                doneCount++;
+                Navigator.of(context).pop();
+              },
+            ),
+          ),
+        );
+      await tester.pumpAndSettle();
+      await fillValid(tester);
+      await tester.ensureVisible(find.byKey(DataGatewayForm.submitKey));
+      await tester.tap(find.byKey(DataGatewayForm.submitKey));
+      await tester.pump();
+
+      // Ahead of the form's own: it runs first, after the frame the save
+      // lands in.
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('cover')),
+          ),
+        ),
+      );
+      pending.complete(
+        changed(bgg, attempted: DataGatewayConnectionAction.connect),
+      );
+      await tester.pumpAndSettle();
+
+      expect(doneCount, 0);
+      expect(find.text('cover'), findsOneWidget);
+
+      navigator.pop();
+      await tester.pumpAndSettle();
+
+      expect(doneCount, 1);
+      expect(find.text('list'), findsOneWidget);
+      expect(find.byType(DataGatewayFormScreen), findsNothing);
+    });
+
+    // #928: a same-frame server round trip rebuilds the screen in place,
+    // for the session opened again, while the form keeps its bloc.
+    testWidgets('a save leaves the way the screen was first built with, not '
+        "a later build's", (tester) async {
+      final pending = Completer<DataGatewayChangeResult>();
+      remote.onCreate = (_) => pending.future;
+      var laterDone = 0;
+      Widget form({
+        required FakeSessionLease session,
+        required void Function(BuildContext) onDone,
+      }) => MaterialApp(
+        theme: BgeTheme.light(),
+        localizationsDelegates: DataGatewayLocalizations.localizationsDelegates,
+        supportedLocales: DataGatewayLocalizations.supportedLocales,
+        home: DataGatewayFormScreen(
+          remote: remote,
+          session: session,
+          access: access,
+          onDone: onDone,
+        ),
+      );
+      await tester.pumpWidget(form(session: lease, onDone: (_) => doneCount++));
+      await tester.pumpAndSettle();
+      await fillValid(tester);
+      await tester.ensureVisible(find.byKey(DataGatewayForm.submitKey));
+      await tester.tap(find.byKey(DataGatewayForm.submitKey));
+      await tester.pump();
+
+      await tester.pumpWidget(
+        form(session: FakeSessionLease(), onDone: (_) => laterDone++),
+      );
+      pending.complete(
+        changed(bgg, attempted: DataGatewayConnectionAction.connect),
+      );
+      await tester.pumpAndSettle();
+
+      expect(doneCount, 1);
+      expect(laterDone, 0);
+    });
   });
 
   // #464, #694: a save outlives the form. Left while it is under way, it

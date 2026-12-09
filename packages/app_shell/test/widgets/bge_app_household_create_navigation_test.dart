@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:app_shell/app_shell.dart';
 import 'package:bge_test_support/domain.dart';
+import 'package:bge_test_support/session.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:household/household.dart';
 import 'package:hydrated_bloc/hydrated_bloc.dart';
+import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:interfaces/sync.dart';
 import 'package:mocktail/mocktail.dart';
@@ -186,18 +188,29 @@ void main() {
     HouseholdHydrationStatus? hydrationStatus,
     bool withSender = true,
     HouseholdRemoteDataSource? remote,
+    SessionLease? lease,
+    _NextSessionContainer? nextSession,
   }) async {
+    final server = buildActiveServer(
+      FakeAuthRepository(initialSession: testAuthResponse()),
+      householdRepository: repository,
+      // The create route's guard needs the sender, unlike the list's and the
+      // detail's (#269).
+      syncOperationSender: withSender ? sender : null,
+      householdRemoteDataSource: remote,
+      householdHydrationStatus: hydrationStatus,
+      sessionLease: lease,
+    );
     when(() => cubit.activeServerScope).thenReturn(
       FakeActiveServerScope(
-        buildActiveServer(
-          FakeAuthRepository(initialSession: testAuthResponse()),
-          householdRepository: repository,
-          // The create route's guard needs the sender, unlike the list's
-          // and the detail's (#269).
-          syncOperationSender: withSender ? sender : null,
-          householdRemoteDataSource: remote,
-          householdHydrationStatus: hydrationStatus,
-        ),
+        nextSession == null
+            ? server
+            : ActiveServer(
+                serverId: server.serverId,
+                displayName: server.displayName,
+                identity: server.identity,
+                container: nextSession.._base = server.container,
+              ),
       ),
     );
     whenListen(
@@ -323,6 +336,32 @@ void main() {
       expect(find.byType(CreateHouseholdScreen), findsNothing);
       expect(find.byType(HouseholdDetailScreen), findsNothing);
       expect(find.byType(HouseholdListScreen), findsOneWidget);
+    });
+
+    // #928: the shell ends a session in the same turn it routes away, and the
+    // form's route stays current until the next frame, so a create that
+    // answers in that turn would open the previous account's household.
+    testWidgets('a create that answers in the turn its session ends opens no '
+        'household (#928)', (tester) async {
+      final lease = FakeSessionLease();
+      await pumpApp(tester, lease: lease);
+      routerOf(tester).go(AppRoutes.householdCreate);
+      await tester.pumpAndSettle();
+
+      final held = sender.held = Completer<void>();
+      await tester.enterText(
+        find.byKey(CreateHouseholdForm.nameFieldKey),
+        'Sunday Crew',
+      );
+      await tester.tap(find.byKey(CreateHouseholdForm.submitButtonKey));
+      await tester.pump();
+
+      lease.isLive = false;
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HouseholdDetailScreen), findsNothing);
+      expect(routerOf(tester).state.uri.path, AppRoutes.householdCreate);
     });
 
     // #321: on web the form has a browser history entry of its own, which
@@ -462,6 +501,43 @@ void main() {
       expect(status.state, equals(HydrationState.refreshed));
     });
 
+    // #928: the status resolves from the container when the create answers,
+    // so after a user switch it is the next user's.
+    testWidgets('a create that answers after its session ended leaves the '
+        "next session's window alone (#928)", (tester) async {
+      final status = freshlyRefreshed();
+      final lease = FakeSessionLease();
+      final container = _NextSessionContainer();
+      await pumpApp(
+        tester,
+        hydrationStatus: status,
+        lease: lease,
+        nextSession: container,
+      );
+      routerOf(tester).go(AppRoutes.householdCreate);
+      await tester.pumpAndSettle();
+      final held = sender.held = Completer<void>();
+      await tester.enterText(
+        find.byKey(CreateHouseholdForm.nameFieldKey),
+        'Sunday Crew',
+      );
+      await tester.tap(find.byKey(CreateHouseholdForm.submitButtonKey));
+      await tester.pump();
+
+      // The next session, live, with a window of its own: what a lookup made
+      // when the create answers would find.
+      lease.isLive = false;
+      final next = freshlyRefreshed();
+      container
+        ..lease = FakeSessionLease()
+        ..status = next;
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(status.sinceRefresh, isNotNull);
+      expect(next.sinceRefresh, isNotNull);
+    });
+
     testWidgets('a composition with no hydration status still creates', (
       tester,
     ) async {
@@ -480,4 +556,46 @@ void main() {
       expect(find.byType(HouseholdDetailScreen), findsOneWidget);
     });
   });
+}
+
+/// A server's container whose session-scoped [SessionLease] and
+/// [HouseholdHydrationStatus] the test replaces, as the next session's
+/// registrations replace the last one's. Everything else is [_base]'s.
+class _NextSessionContainer implements DependencyContainer {
+  late DependencyContainer _base;
+
+  SessionLease? lease;
+  HouseholdHydrationStatus? status;
+
+  Object? _replaced<T extends Object>() {
+    if (T == SessionLease) return lease;
+    if (T == HouseholdHydrationStatus) return status;
+    return null;
+  }
+
+  @override
+  T get<T extends Object>() => (_replaced<T>() as T?) ?? _base.get<T>();
+
+  @override
+  bool isRegistered<T extends Object>() =>
+      _replaced<T>() != null || _base.isRegistered<T>();
+
+  @override
+  void registerSingleton<T extends Object>(
+    T instance, {
+    FutureOr<void> Function(T instance)? dispose,
+  }) => _base.registerSingleton<T>(instance, dispose: dispose);
+
+  @override
+  void registerLazySingleton<T extends Object>(
+    T Function() factory, {
+    FutureOr<void> Function(T instance)? dispose,
+  }) => _base.registerLazySingleton<T>(factory, dispose: dispose);
+
+  @override
+  void registerFactory<T extends Object>(T Function() factory) =>
+      _base.registerFactory<T>(factory);
+
+  @override
+  Future<void> dispose() => _base.dispose();
 }

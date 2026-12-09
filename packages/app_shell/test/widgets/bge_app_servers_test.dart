@@ -12,6 +12,7 @@ import 'package:di/di.dart'
         VersionNegotiatorImpl,
         replayThenForward;
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart' show BlocProvider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_collection/game_collection.dart';
 import 'package:go_router/go_router.dart';
@@ -28,6 +29,7 @@ import '../support/active_server_fakes.dart';
 import '../support/fake_platform_bootstrap.dart';
 import '../support/navigation.dart';
 import '../support/server_list_fakes.dart';
+import '../support/tiered_container.dart';
 
 /// The server the form finds at any address.
 final ServerIdentity _betaIdentity = testServerIdentity().copyWith(
@@ -96,39 +98,27 @@ class _CollectionInstaller implements UserScopeInstaller {
   ) async => container.registerSingleton<GameCollectionRepository>(collection);
 }
 
-/// A server's container with a user tier over it, as native's context has:
-/// what a session registers resolves first, and goes when the session ends.
-class _TieredContainer implements DependencyContainer {
-  _TieredContainer(this._base, this._host);
+/// Opens each session as a test scripts it: held until [hold] completes,
+/// as a user installer whose database is slow to open is, and failed while
+/// [refusing], as one whose database won't open is.
+class _ScriptedInstaller implements UserScopeInstaller {
+  Future<void>? hold;
+  bool refusing = false;
 
-  final DependencyContainer _base;
-  final UserScopeHost _host;
-
-  @override
-  T get<T extends Object>() => _host.maybeGet<T>() ?? _base.get<T>();
-
-  @override
-  bool isRegistered<T extends Object>() =>
-      _host.scopeHasRegistration<T>() || _base.isRegistered<T>();
+  /// How many sessions have started opening.
+  int installs = 0;
 
   @override
-  void registerSingleton<T extends Object>(
-    T instance, {
-    FutureOr<void> Function(T instance)? dispose,
-  }) => _base.registerSingleton<T>(instance, dispose: dispose);
-
-  @override
-  void registerLazySingleton<T extends Object>(
-    T Function() factory, {
-    FutureOr<void> Function(T instance)? dispose,
-  }) => _base.registerLazySingleton<T>(factory, dispose: dispose);
-
-  @override
-  void registerFactory<T extends Object>(T Function() factory) =>
-      _base.registerFactory<T>(factory);
-
-  @override
-  Future<void> dispose() => _base.dispose();
+  Future<void> install(
+    DependencyContainer container,
+    ScopedServer server,
+    String userId,
+  ) async {
+    installs++;
+    final hold = this.hold;
+    if (hold != null) await hold;
+    if (refusing) throw StateError('The session store would not open');
+  }
 }
 
 /// A server whose collection lives in its user tier: there while its
@@ -144,11 +134,13 @@ AuthResponse _sessionOf(String userId) =>
     testAuthResponse().copyWith.user(id: userId);
 
 /// [name], whose id is [id], signed in or not as [auth] says, with a user
-/// tier the shell opens as it signs in.
+/// tier the shell opens as it signs in. [installers] run after the one that
+/// registers the collection.
 _TieredServer _tiered({
   required String id,
   required String name,
   required FakeAuthRepository auth,
+  List<UserScopeInstaller> installers = const [],
 }) {
   final base = DependencyContainerImpl();
   final host = UserScopeHost(parent: () => base);
@@ -156,10 +148,10 @@ _TieredServer _tiered({
   final identity = testServerIdentity().copyWith(serverId: 'bge-$id');
   final session = ContainerUserSessionScope(
     host: host,
-    installers: [_CollectionInstaller(collection)],
+    installers: [_CollectionInstaller(collection), ...installers],
     server: ScopedServer.fromIdentity(identity),
   );
-  final container = _TieredContainer(base, host)
+  final container = TieredContainer(base, host)
     ..registerSingleton<AuthRepository>(auth)
     ..registerSingleton<UserSessionScope>(session);
   return (
@@ -1040,18 +1032,28 @@ void main() {
     late _TieredServer alpha;
     late _TieredServer beta;
 
+    /// `Alpha`'s auth, signed in as `user-alpha`.
+    late FakeAuthRepository alphaAuth;
+
     /// Boots signed in on `Alpha`, with `Beta` registered beside it and
     /// not connected, signed in or not as [betaSignedIn] says, or with
     /// [betaAuth] where a test scripts `Beta`'s session check.
+    /// [alphaInstallers] and [betaInstallers] run as each of that server's
+    /// sessions opens.
     Future<AppBootstrapCubit> boot(
       WidgetTester tester, {
       bool betaSignedIn = true,
       FakeAuthRepository? betaAuth,
+      List<UserScopeInstaller> alphaInstallers = const [],
+      List<UserScopeInstaller> betaInstallers = const [],
     }) async {
-      final alphaAuth = FakeAuthRepository(
-        initialSession: _sessionOf('user-alpha'),
+      alphaAuth = FakeAuthRepository(initialSession: _sessionOf('user-alpha'));
+      alpha = _tiered(
+        id: 'local-alpha',
+        name: 'Alpha',
+        auth: alphaAuth,
+        installers: alphaInstallers,
       );
-      alpha = _tiered(id: 'local-alpha', name: 'Alpha', auth: alphaAuth);
       beta = _tiered(
         id: 'local-beta',
         name: 'Beta',
@@ -1060,6 +1062,7 @@ void main() {
             FakeAuthRepository(
               initialSession: betaSignedIn ? _sessionOf('user-beta') : null,
             ),
+        installers: betaInstallers,
       );
       final cubit = await pumpApp(
         tester,
@@ -1305,6 +1308,297 @@ void main() {
         find.byKey(ValueKey('auth_bloc_${alpha.server.serverId}')),
         findsOneWidget,
       );
+      expectHomeFor(tester, cubit, alpha);
+    });
+
+    /// Switches to `Beta` and straight back to `Alpha`, as the orchestrator
+    /// does, each switch ending the session of the server it leaves. Each
+    /// idle delivers a switch and builds no frame, so `Alpha`'s bloc is
+    /// still the one mounted when the second lands. [between] runs after the
+    /// first, still with no frame built.
+    Future<void> switchAwayAndBack(
+      WidgetTester tester, {
+      FutureOr<void> Function()? between,
+    }) async {
+      unawaited(orchestrator.switchActiveServer(beta.server.serverId));
+      await tester.idle();
+      expect(alpha.session.activeUserId, isNull);
+      await between?.call();
+      unawaited(orchestrator.switchActiveServer(alpha.server.serverId));
+      await tester.idle();
+    }
+
+    /// The auth bloc the app's pages read, read from home.
+    AuthBloc authBlocAtHome(WidgetTester tester) =>
+        BlocProvider.of<AuthBloc>(tester.element(find.byType(HomeScreen)));
+
+    testWidgets('a switch away and straight back, inside one frame, opens the '
+        "first server's session again (#1021)", (tester) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [opening]);
+      final bloc = authBlocAtHome(tester);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+
+      await switchAwayAndBack(tester);
+      await pumpPastSwitch(tester);
+
+      // Home's pages wait behind the splash until the session is open.
+      expect(alpha.session.activeUserId, isNull);
+      expectSplashAtHome(tester);
+
+      opened.complete();
+      await tester.pumpAndSettle();
+
+      expect(alpha.session.activeUserId, 'user-alpha');
+      expectHomeFor(tester, cubit, alpha);
+      // The bloc the app booted with, never rebuilt.
+      expect(authBlocAtHome(tester), same(bloc));
+    });
+
+    testWidgets('a switch away and back again while the first server opens its '
+        'session again still opens it (#1021)', (tester) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [opening]);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+      await switchAwayAndBack(tester);
+
+      // Away again while it opens: backgrounding Alpha waits for the
+      // opening, then ends the session it opened.
+      unawaited(orchestrator.switchActiveServer(beta.server.serverId));
+      await tester.idle();
+      opened.complete();
+      await tester.idle();
+      expect(orchestrator.activeServerId, beta.server.serverId);
+      expect(alpha.session.activeUserId, isNull);
+
+      // And straight back, still with no frame built.
+      unawaited(orchestrator.switchActiveServer(alpha.server.serverId));
+      await pumpPastSwitch(tester);
+
+      expect(alpha.session.activeUserId, 'user-alpha');
+      await tester.pumpAndSettle();
+      expectHomeFor(tester, cubit, alpha);
+    });
+
+    testWidgets('a switch back whose session fails to open lands on sign-in '
+        '(#1021)', (tester) async {
+      final refusing = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [refusing]);
+      refusing.refusing = true;
+
+      await switchAwayAndBack(tester);
+      await tester.pumpAndSettle();
+
+      expect(alpha.session.activeUserId, isNull);
+      expect(cubit.state, isA<AppBootstrapNeedsAuth>());
+      expectSignInFor(tester, name: 'Alpha', serverId: alpha.server.serverId);
+      expect(find.byType(SplashScreen), findsNothing);
+    });
+
+    testWidgets('a switch back after the first server signed out opens no '
+        'session (#1021)', (tester) async {
+      final cubit = await boot(tester);
+
+      await switchAwayAndBack(
+        tester,
+        between: () async {
+          // The server ended Alpha's session while the app was away: the
+          // bloc still mounted for it follows, with no frame built.
+          alphaAuth.emitAuthState(const AuthStateUnauthenticated());
+          await tester.idle();
+          expect(cubit.state, isA<AppBootstrapNeedsAuth>());
+        },
+      );
+      await tester.pumpAndSettle();
+
+      expect(alpha.session.activeUserId, isNull);
+      expectSignInFor(tester, name: 'Alpha', serverId: alpha.server.serverId);
+    });
+
+    /// Both switches of a round trip landing before the stream delivers
+    /// either, as the orchestrator's queue lands them with nothing to wait
+    /// on between: `Alpha` backgrounded, `Beta` active, then `Alpha` again.
+    /// The stream re-reads the active server as it delivers, so it says
+    /// `Alpha` twice, and never `Beta`.
+    Future<void> roundTripDeliveredLate(WidgetTester tester) async {
+      await alpha.session.deactivate();
+      orchestrator
+        ..activate(beta.server.serverId)
+        ..activate(alpha.server.serverId);
+      await pumpPastSwitch(tester);
+    }
+
+    testWidgets('a round trip delivered only as the way back opens the first '
+        "server's session again (#1021)", (tester) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [opening]);
+      final bloc = authBlocAtHome(tester);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+
+      await roundTripDeliveredLate(tester);
+
+      // Home's services went with the session, so home waits behind the
+      // splash while it opens again: once, for both deliveries.
+      expect(alpha.session.activeUserId, isNull);
+      expect(opening.installs, 2);
+      expectSplashAtHome(tester);
+
+      opened.complete();
+      await tester.pumpAndSettle();
+
+      expect(alpha.session.activeUserId, 'user-alpha');
+      expectHomeFor(tester, cubit, alpha);
+      expect(authBlocAtHome(tester), same(bloc));
+    });
+
+    testWidgets('a repeat of the way back while the session opens again '
+        'starts no second opening (#1021)', (tester) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [opening]);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+      await roundTripDeliveredLate(tester);
+
+      // A second opening, queued behind the first, would open the session
+      // the first failed to, and home would show over a failure nothing
+      // recovered.
+      opening.refusing = true;
+      opened.complete();
+      await tester.pumpAndSettle();
+
+      expect(opening.installs, 2);
+      expect(alpha.session.activeUserId, isNull);
+      expect(cubit.state, isA<AppBootstrapNeedsAuth>());
+      expectSignInFor(tester, name: 'Alpha', serverId: alpha.server.serverId);
+    });
+
+    testWidgets('a round trip while a sign-in opens its session still opens '
+        'it (#1021)', (tester) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, betaInstallers: [opening]);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+      unawaited(orchestrator.switchActiveServer(beta.server.serverId));
+      await pumpPastSwitch(tester);
+
+      // Beta's bloc is signed in, and its session still opening.
+      expect(opening.installs, 1);
+      expect(beta.session.activeUserId, isNull);
+      expectSplashAtHome(tester);
+
+      // Away to Alpha while it opens: backgrounding Beta waits for the
+      // opening, then ends the session it opened. No frame is built.
+      unawaited(orchestrator.switchActiveServer(alpha.server.serverId));
+      await tester.idle();
+      opened.complete();
+      await tester.idle();
+      expect(orchestrator.activeServerId, alpha.server.serverId);
+      expect(beta.session.activeUserId, isNull);
+
+      // And straight back.
+      unawaited(orchestrator.switchActiveServer(beta.server.serverId));
+      await tester.idle();
+      await tester.pumpAndSettle();
+
+      expect(beta.session.activeUserId, 'user-beta');
+      expectHomeFor(tester, cubit, beta);
+    });
+
+    testWidgets('a round trip during an in-place user switch opens the new '
+        "user's session (#1251)", (tester) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [opening]);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+
+      // Another user's session replaces Alpha's, and is still opening.
+      alphaAuth.emitAuthState(
+        AuthStateAuthenticated(session: _sessionOf('user-other')),
+      );
+      await pumpPastSwitch(tester);
+      expect(opening.installs, 2);
+      expectSplashAtHome(tester);
+
+      // Away to Beta while it opens, then straight back, with no frame
+      // built.
+      unawaited(orchestrator.switchActiveServer(beta.server.serverId));
+      await tester.idle();
+      opened.complete();
+      await tester.idle();
+      expect(orchestrator.activeServerId, beta.server.serverId);
+      expect(alpha.session.activeUserId, isNull);
+      unawaited(orchestrator.switchActiveServer(alpha.server.serverId));
+      await tester.idle();
+      await tester.pumpAndSettle();
+
+      expect(alpha.session.activeUserId, 'user-other');
+      expectHomeFor(tester, cubit, alpha);
+    });
+
+    /// A round trip started while `Alpha`'s session is opening, which the
+    /// stream delivers only as the way back. Backgrounding `Alpha` waits for
+    /// the opening, then ends the session it opened, and only then do both
+    /// switches land, as the orchestrator's queue lands them: the opening
+    /// lands first, while `Alpha` still reads as active. The stream says
+    /// `Alpha` twice, and never `Beta`. [opened] releases the opening.
+    Future<void> roundTripWhileOpening(
+      WidgetTester tester,
+      Completer<void> opened,
+    ) async {
+      unawaited(
+        alpha.session.deactivate().then((_) {
+          orchestrator
+            ..activate(beta.server.serverId)
+            ..activate(alpha.server.serverId);
+        }),
+      );
+      await tester.idle();
+      expect(orchestrator.activeServerId, alpha.server.serverId);
+      opened.complete();
+      await pumpPastSwitch(tester);
+    }
+
+    testWidgets('a round trip delivered only as the way back while the first '
+        "server's session opens again still opens it (#1021)", (tester) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [opening]);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+      await roundTripDeliveredLate(tester);
+      expect(opening.installs, 2);
+
+      // The opening lands to a session the second round trip ended, and the
+      // stream says only that Alpha is active: it is opened once more.
+      await roundTripWhileOpening(tester, opened);
+      await tester.pumpAndSettle();
+
+      expect(opening.installs, 3);
+      expect(alpha.session.activeUserId, 'user-alpha');
+      expectHomeFor(tester, cubit, alpha);
+    });
+
+    testWidgets('a round trip delivered only as the way back during an '
+        "in-place user switch opens the new user's session (#1021)", (
+      tester,
+    ) async {
+      final opening = _ScriptedInstaller();
+      final cubit = await boot(tester, alphaInstallers: [opening]);
+      final opened = Completer<void>();
+      opening.hold = opened.future;
+      alphaAuth.emitAuthState(
+        AuthStateAuthenticated(session: _sessionOf('user-other')),
+      );
+      await pumpPastSwitch(tester);
+      expect(opening.installs, 2);
+
+      await roundTripWhileOpening(tester, opened);
+      await tester.pumpAndSettle();
+
+      expect(opening.installs, 3);
+      expect(alpha.session.activeUserId, 'user-other');
       expectHomeFor(tester, cubit, alpha);
     });
 

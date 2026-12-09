@@ -243,7 +243,9 @@ class SwitchableActiveServerScope implements ActiveServerScope {
 /// post-#135/#129);
 /// omit them to model web or a signed-out server. Pass [userSessionScope]
 /// to observe or script the shell's #135 activate/deactivate wiring; omit
-/// it to model a platform without the seam (web until #137).
+/// it to model a platform without the seam (web until #137). Pass
+/// [sessionLease] to stand in for the lease a live user scope registers,
+/// and end it by hand (#694).
 ActiveServer buildActiveServer(
   AuthRepository repo, {
   HouseholdRepository? householdRepository,
@@ -286,6 +288,7 @@ ActiveServer buildActiveServer(
   ListLayoutRepository? listLayoutRepository,
   DataGatewaySearchGrant? dataGatewaySearchGrant,
   GameSearchStreamSource? gameSearchStreamSource,
+  SessionLease? sessionLease,
   String serverId = 'server-uuid-1',
 }) {
   final container = DependencyContainerImpl()
@@ -445,6 +448,9 @@ ActiveServer buildActiveServer(
   }
   if (gameSearchStreamSource != null) {
     container.registerSingleton<GameSearchStreamSource>(gameSearchStreamSource);
+  }
+  if (sessionLease != null) {
+    container.registerSingleton<SessionLease>(sessionLease);
   }
   return ActiveServer(
     serverId: serverId,
