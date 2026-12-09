@@ -3421,7 +3421,8 @@ class _BgeAppState extends State<BgeApp> {
   }
 
   /// One DataGateway's own page (#457). Same resolution and null contract as
-  /// [_buildDataGatewayListRoute].
+  /// [_buildDataGatewayListRoute], and null as well without the
+  /// [LanguageRemoteDataSource] its worklist's language picker reads (#123).
   Widget? _buildDataGatewayDetailRoute(
     BuildContext context,
     String dataGatewayId,
@@ -3430,10 +3431,14 @@ class _BgeAppState extends State<BgeApp> {
     if (active == null) return null;
 
     final container = active.container;
-    if (!container.isRegistered<DataGatewayRemoteDataSource>()) return null;
+    if (!container.isRegistered<DataGatewayRemoteDataSource>() ||
+        !container.isRegistered<LanguageRemoteDataSource>()) {
+      return null;
+    }
 
     return DataGatewayDetailScreen(
       remote: container.get<DataGatewayRemoteDataSource>(),
+      languages: container.get<LanguageRemoteDataSource>(),
       access: _callerAccess(container),
       id: dataGatewayId,
     );

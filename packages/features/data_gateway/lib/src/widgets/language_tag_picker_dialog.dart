@@ -18,7 +18,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// closes with the route. A read still out when the dialog closes is dropped.
 Future<LanguageTagRef?> showLanguageTagPicker(
   BuildContext context, {
-  required DataGatewayRemoteDataSource remote,
+  required LanguageRemoteDataSource languages,
   required String value,
 }) => showBgeDialog<LanguageTagRef>(
   context,
@@ -26,7 +26,7 @@ Future<LanguageTagRef?> showLanguageTagPicker(
     context,
   ).dataGatewayLanguagePickerTitle(value),
   builder: (_) => BlocProvider<LanguageTagSearchCubit>(
-    create: (_) => LanguageTagSearchCubit(remote: remote),
+    create: (_) => LanguageTagSearchCubit(languages: languages),
     child: LanguageTagPickerDialog(value: value),
   ),
 );

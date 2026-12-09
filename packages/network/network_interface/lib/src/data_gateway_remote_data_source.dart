@@ -30,7 +30,6 @@ import 'package:network_interface/src/paginated_result.dart';
 /// | [linkLanguageLink] | `POST /api/data-gateways/:id/language-links/:linkId/link` | `{ languageLink }` |
 /// | [ignoreLanguageLink] | `POST /api/data-gateways/:id/language-links/:linkId/ignore` | `{ languageLink }` |
 /// | [acceptLanguageLink] | `POST /api/data-gateways/:id/language-links/:linkId/accept` | `{ languageLink }` |
-/// | [fetchLanguageTags] | `GET /api/languages` | `{ languages: [{ ..., tags: [...] }], pagination }` |
 ///
 /// A connect or disconnect the server could not complete still answers 2xx,
 /// with `success: false` in its response. That is a
@@ -51,8 +50,9 @@ import 'package:network_interface/src/paginated_result.dart';
 /// the caller is (#41).
 ///
 /// The language link routes are gated the same way: the worklist is a read,
-/// and linking, ignoring and accepting a link are changes. The tag catalogue is
-/// not gated by role, so [fetchLanguageTags] has no refusal of its own.
+/// and linking, ignoring and accepting a link are changes. The tag catalogue a
+/// link is made to is read through `LanguageRemoteDataSource`, which is not
+/// gated by role.
 ///
 /// ## Failure classification
 ///
@@ -102,11 +102,6 @@ abstract class DataGatewayRemoteDataSource {
 
   /// The page size [fetchLanguageLinks] asks for when it is given none.
   static const int languageLinkPageSize = 50;
-
-  /// The language catalogue's `limit` ceiling, and the page size
-  /// [fetchLanguageTags] asks for when it is given none. A larger limit is a
-  /// 400, not clamped.
-  static const int languageTagPageSize = 50;
 
   /// One page of live DataGateways, alphabetical by name.
   ///
@@ -219,23 +214,6 @@ abstract class DataGatewayRemoteDataSource {
   /// names no language the server has registered, and
   /// [DataGatewayNotFoundException] when the DataGateway or the link is gone.
   Future<LanguageLink> acceptLanguageLink(String id, String linkId);
-
-  /// One page of the server's language tags, for picking one to link to.
-  ///
-  /// Flattened to one item per tag: languages alphabetical by name, and each
-  /// language's tags by tag. [PaginatedResult.meta] is the languages' paging,
-  /// because that is what the server pages. A language with no tags adds no
-  /// item, so a page can hold none and still have more behind it: follow
-  /// [PaginationMeta.hasMore], not the item count.
-  ///
-  /// [name] filters the languages by their own name, case-insensitively and by
-  /// part, so a match brings all of that language's tags. It is trimmed, and a
-  /// blank one filters nothing. [limit] is in `1..languageTagPageSize`.
-  Future<PaginatedResult<LanguageTagRef>> fetchLanguageTags({
-    String? name,
-    int page = 1,
-    int limit = languageTagPageSize,
-  });
 }
 
 /// Base class for every DataGateway remote failure.

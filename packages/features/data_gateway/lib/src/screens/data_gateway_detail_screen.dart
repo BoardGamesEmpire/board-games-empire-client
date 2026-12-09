@@ -115,6 +115,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 class DataGatewayDetailScreen extends StatelessWidget {
   const DataGatewayDetailScreen({
     required this.remote,
+    required this.languages,
     required this.id,
     this.access,
     super.key,
@@ -142,6 +143,10 @@ class DataGatewayDetailScreen extends StatelessWidget {
       Key('data_gateway_detail.section_$capability');
 
   final DataGatewayRemoteDataSource remote;
+
+  /// The server's language catalogue, which the worklist's language picker
+  /// reads (#123).
+  final LanguageRemoteDataSource languages;
 
   /// The DataGateway to show.
   final String id;
@@ -181,7 +186,7 @@ class DataGatewayDetailScreen extends StatelessWidget {
       child: Builder(
         builder: (context) => ReadAgainWhenUncovered(
           onUncovered: () => _readAgain(context),
-          child: _DataGatewayDetailView(remote: remote),
+          child: _DataGatewayDetailView(languages: languages),
         ),
       ),
     ),
@@ -200,9 +205,9 @@ void _readAgain(BuildContext context) {
 }
 
 class _DataGatewayDetailView extends StatefulWidget {
-  const _DataGatewayDetailView({required this.remote});
+  const _DataGatewayDetailView({required this.languages});
 
-  final DataGatewayRemoteDataSource remote;
+  final LanguageRemoteDataSource languages;
 
   @override
   State<_DataGatewayDetailView> createState() => _DataGatewayDetailViewState();
@@ -384,7 +389,7 @@ class _DataGatewayDetailViewState extends State<_DataGatewayDetailView> {
                           // As above.
                           includeSemantics: false,
                           child: LanguageLinkWorklist(
-                            remote: widget.remote,
+                            languages: widget.languages,
                             within: _worklist,
                             dismiss: _linksDismiss,
                             refresh: _refresh,

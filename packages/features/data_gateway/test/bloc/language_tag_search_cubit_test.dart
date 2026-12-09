@@ -6,10 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
-import '../support/fake_data_gateway_remote.dart';
+import '../support/fake_language_remote.dart';
 
 void main() {
-  late FakeDataGatewayRemote remote;
+  late FakeLanguageRemote languages;
 
   final czech = languageTag('t1', name: 'Czech', tag: 'cs');
   final slovak = languageTag('t2', name: 'Slovak', tag: 'sk');
@@ -23,10 +23,10 @@ void main() {
   /// with room to spare.
   const pastDebounce = Duration(milliseconds: 30);
 
-  setUp(() => remote = FakeDataGatewayRemote());
+  setUp(() => languages = FakeLanguageRemote());
 
   LanguageTagSearchCubit build({Duration debounce = shortDebounce}) =>
-      LanguageTagSearchCubit(remote: remote, debounce: debounce);
+      LanguageTagSearchCubit(languages: languages, debounce: debounce);
 
   const loading = LanguageTagSearchState();
   const failed = LanguageTagSearchState(loading: false, failed: true);
@@ -49,12 +49,13 @@ void main() {
   void answering(
     PaginatedResult<LanguageTagRef> Function(String? name, int page) pageFor,
   ) =>
-      remote.onFetchLanguageTags = (name, page, _) async => pageFor(name, page);
+      languages.onFetchLanguageTags = (name, page, _) async =>
+          pageFor(name, page);
 
   /// Holds every read until the test completes the one it wants.
   Completer<PaginatedResult<LanguageTagRef>> hold() {
     final held = Completer<PaginatedResult<LanguageTagRef>>();
-    remote.onFetchLanguageTags = (_, _, _) => held.future;
+    languages.onFetchLanguageTags = (_, _, _) => held.future;
     return held;
   }
 
@@ -71,7 +72,7 @@ void main() {
       expect(cubit.state.failed, isFalse);
       expect(cubit.state.moreFailed, isFalse);
       expect(cubit.state.hasMore, isFalse);
-      expect(remote.calls, ['fetchLanguageTags(null, 1)']);
+      expect(languages.calls, ['fetchLanguageTags(null, 1)']);
     });
 
     blocTest<LanguageTagSearchCubit, LanguageTagSearchState>(
@@ -82,13 +83,14 @@ void main() {
       expect: () => [
         ready([czech, slovak]),
       ],
-      verify: (_) => expect(remote.calls, ['fetchLanguageTags(null, 1)']),
+      verify: (_) => expect(languages.calls, ['fetchLanguageTags(null, 1)']),
     );
 
     blocTest<LanguageTagSearchCubit, LanguageTagSearchState>(
       'a failed first read says so, and the tags stay empty',
       setUp: () =>
-          remote.onFetchLanguageTags = (_, _, _) async => throw unreachable(),
+          languages.onFetchLanguageTags = (_, _, _) async =>
+              throw languageUnreachable(),
       build: build,
       expect: () => [failed],
     );
@@ -112,7 +114,7 @@ void main() {
         cubit
           ..search('p')
           ..search('po');
-        expect(remote.calls, [
+        expect(languages.calls, [
           'fetchLanguageTags(null, 1)',
         ], reason: 'nothing is sent before the debounce ends');
       },
@@ -122,7 +124,7 @@ void main() {
         loading,
         ready([polish]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(po, 1)',
       ]),
@@ -142,7 +144,7 @@ void main() {
       expect: () => [
         ready([czech]),
       ],
-      verify: (_) => expect(remote.calls, ['fetchLanguageTags(null, 1)']),
+      verify: (_) => expect(languages.calls, ['fetchLanguageTags(null, 1)']),
     );
 
     blocTest<LanguageTagSearchCubit, LanguageTagSearchState>(
@@ -168,7 +170,7 @@ void main() {
         loading,
         ready([polish]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(po, 1)',
       ]),
@@ -188,7 +190,7 @@ void main() {
       expect: () => [
         ready([czech]),
       ],
-      verify: (_) => expect(remote.calls, ['fetchLanguageTags(null, 1)']),
+      verify: (_) => expect(languages.calls, ['fetchLanguageTags(null, 1)']),
     );
 
     blocTest<LanguageTagSearchCubit, LanguageTagSearchState>(
@@ -210,7 +212,7 @@ void main() {
         loading,
         ready([czech]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(po, 1)',
         'fetchLanguageTags(null, 1)',
@@ -223,7 +225,7 @@ void main() {
       'an older answer arriving late is dropped',
       setUp: () {
         firstRead = Completer<PaginatedResult<LanguageTagRef>>();
-        remote.onFetchLanguageTags = (name, _, _) =>
+        languages.onFetchLanguageTags = (name, _, _) =>
             name == null ? firstRead.future : Future.value(tagPageOf([polish]));
       },
       build: build,
@@ -245,14 +247,14 @@ void main() {
       'a failure of an older read arriving late is dropped',
       setUp: () {
         firstRead = Completer<PaginatedResult<LanguageTagRef>>();
-        remote.onFetchLanguageTags = (name, _, _) =>
+        languages.onFetchLanguageTags = (name, _, _) =>
             name == null ? firstRead.future : Future.value(tagPageOf([polish]));
       },
       build: build,
       act: (cubit) async {
         cubit.search('po');
         await Future<void>.delayed(pastDebounce);
-        firstRead.completeError(unreachable());
+        firstRead.completeError(languageUnreachable());
         await pumpEventQueue();
       },
       expect: () => [
@@ -286,7 +288,7 @@ void main() {
         loading,
         ready([polishPoland]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 2)',
         'fetchLanguageTags(po, 1)',
@@ -320,7 +322,7 @@ void main() {
         ready([czech, slovak, polish], hasMore: true, loadingMore: true),
         ready([czech, slovak, polish, polishPoland]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 2)',
         'fetchLanguageTags(null, 3)',
@@ -344,7 +346,7 @@ void main() {
         ready([], hasMore: true, loadingMore: true),
         ready([czech]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 2)',
       ]),
@@ -374,8 +376,8 @@ void main() {
       'a failed first read can retry',
       setUp: () {
         var reads = 0;
-        remote.onFetchLanguageTags = (_, _, _) async =>
-            ++reads == 1 ? throw unreachable() : tagPageOf([czech]);
+        languages.onFetchLanguageTags = (_, _, _) async =>
+            ++reads == 1 ? throw languageUnreachable() : tagPageOf([czech]);
       },
       build: build,
       act: (cubit) async {
@@ -387,7 +389,7 @@ void main() {
         loading,
         ready([czech]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 1)',
       ]),
@@ -397,9 +399,9 @@ void main() {
       'a failed more keeps the tags, and the next more asks for the same page',
       setUp: () {
         var mores = 0;
-        remote.onFetchLanguageTags = (_, page, _) async {
+        languages.onFetchLanguageTags = (_, page, _) async {
           if (page == 1) return tagPageOf([czech], hasMore: true);
-          if (++mores == 1) throw unreachable();
+          if (++mores == 1) throw languageUnreachable();
           return tagPageOf([slovak], page: 2);
         };
       },
@@ -418,7 +420,7 @@ void main() {
         ready([czech], hasMore: true, loadingMore: true),
         ready([czech, slovak]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 2)',
         'fetchLanguageTags(null, 2)',
@@ -433,13 +435,13 @@ void main() {
 
         cubit.more();
 
-        expect(remote.calls, ['fetchLanguageTags(null, 1)']);
+        expect(languages.calls, ['fetchLanguageTags(null, 1)']);
         expect(cubit.state, loading);
       });
 
       test('while a more is out', () async {
         final held = Completer<PaginatedResult<LanguageTagRef>>();
-        remote.onFetchLanguageTags = (_, page, _) => page == 1
+        languages.onFetchLanguageTags = (_, page, _) => page == 1
             ? Future.value(tagPageOf([czech], hasMore: true))
             : held.future;
         final cubit = build();
@@ -451,14 +453,15 @@ void main() {
           ..more();
         await pumpEventQueue();
 
-        expect(remote.calls, [
+        expect(languages.calls, [
           'fetchLanguageTags(null, 1)',
           'fetchLanguageTags(null, 2)',
         ]);
       });
 
       test('after the first page failed', () async {
-        remote.onFetchLanguageTags = (_, _, _) async => throw unreachable();
+        languages.onFetchLanguageTags = (_, _, _) async =>
+            throw languageUnreachable();
         final cubit = build();
         addTearDown(cubit.close);
         await pumpEventQueue();
@@ -467,7 +470,7 @@ void main() {
         cubit.more();
         await pumpEventQueue();
 
-        expect(remote.calls, ['fetchLanguageTags(null, 1)']);
+        expect(languages.calls, ['fetchLanguageTags(null, 1)']);
         expect(cubit.state, failed);
       });
 
@@ -480,7 +483,7 @@ void main() {
         cubit.more();
         await pumpEventQueue();
 
-        expect(remote.calls, ['fetchLanguageTags(null, 1)']);
+        expect(languages.calls, ['fetchLanguageTags(null, 1)']);
         expect(cubit.state, ready([czech]));
       });
     });
@@ -497,7 +500,7 @@ void main() {
       /// reported as uncaught, in the test.
       void serving() {
         moreRead = Completer<PaginatedResult<LanguageTagRef>>();
-        remote.onFetchLanguageTags = (name, page, _) {
+        languages.onFetchLanguageTags = (name, page, _) {
           if (name != null) return Future.value(tagPageOf([polish]));
           return page == 1
               ? Future.value(tagPageOf([czech], hasMore: true))
@@ -561,7 +564,7 @@ void main() {
             ..more()
             ..retry();
           await pumpEventQueue();
-          moreRead.completeError(unreachable());
+          moreRead.completeError(languageUnreachable());
           await pumpEventQueue();
         },
         expect: () => [
@@ -578,7 +581,7 @@ void main() {
       setUp: () => answering(
         (name, page) => switch ((name, page)) {
           (null, 1) => tagPageOf([czech], hasMore: true),
-          (null, _) => throw unreachable(),
+          (null, _) => throw languageUnreachable(),
           _ => tagPageOf([polish], hasMore: true),
         },
       ),
@@ -619,7 +622,7 @@ void main() {
         loading,
         ready([polish]),
       ],
-      verify: (_) => expect(remote.calls, [
+      verify: (_) => expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(po, 1)',
         'fetchLanguageTags(po, 1)',
@@ -637,7 +640,7 @@ void main() {
       await cubit.close();
       await Future<void>.delayed(pastDebounce);
 
-      expect(remote.calls, ['fetchLanguageTags(null, 1)']);
+      expect(languages.calls, ['fetchLanguageTags(null, 1)']);
     });
 
     test('with the first page out, its answer lands without a throw', () async {
@@ -658,7 +661,7 @@ void main() {
         final cubit = build();
         await cubit.close();
 
-        held.completeError(unreachable());
+        held.completeError(languageUnreachable());
         await pumpEventQueue();
 
         expect(cubit.state, loading);
@@ -667,7 +670,7 @@ void main() {
 
     test('with a more out, its answer lands without a throw', () async {
       final held = Completer<PaginatedResult<LanguageTagRef>>();
-      remote.onFetchLanguageTags = (_, page, _) => page == 1
+      languages.onFetchLanguageTags = (_, page, _) => page == 1
           ? Future.value(tagPageOf([czech], hasMore: true))
           : held.future;
       final cubit = build();
@@ -683,7 +686,7 @@ void main() {
 
     test('with a more out, its failure lands without a throw', () async {
       final held = Completer<PaginatedResult<LanguageTagRef>>();
-      remote.onFetchLanguageTags = (_, page, _) => page == 1
+      languages.onFetchLanguageTags = (_, page, _) => page == 1
           ? Future.value(tagPageOf([czech], hasMore: true))
           : held.future;
       final cubit = build();
@@ -691,7 +694,7 @@ void main() {
       cubit.more();
       await cubit.close();
 
-      held.completeError(unreachable());
+      held.completeError(languageUnreachable());
       await pumpEventQueue();
 
       expect(cubit.state, ready([czech], hasMore: true, loadingMore: true));
@@ -709,7 +712,7 @@ void main() {
         ..search('po');
       await Future<void>.delayed(pastDebounce);
 
-      expect(remote.calls, ['fetchLanguageTags(null, 1)']);
+      expect(languages.calls, ['fetchLanguageTags(null, 1)']);
     });
   });
 }

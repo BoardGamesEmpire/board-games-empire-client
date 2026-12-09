@@ -18,7 +18,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// it.
 ///
 /// A group of slivers for the DataGateway's own page, read from the
-/// [LanguageLinkListBloc] that page provides. [remote] is only for the
+/// [LanguageLinkListBloc] that page provides. [languages] is only for the
 /// language picker, which reads the server's languages itself. What an action
 /// answered shows apart from the rows, in a [LanguageLinkOutcomeBanner] that
 /// the page puts in its footer.
@@ -76,7 +76,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// an icon and words, never color alone.
 class LanguageLinkWorklist extends StatefulWidget {
   const LanguageLinkWorklist({
-    required this.remote,
+    required this.languages,
     required this.within,
     required this.dismiss,
     required this.refresh,
@@ -104,7 +104,7 @@ class LanguageLinkWorklist extends StatefulWidget {
   /// Per-row menu button key: `language_link_worklist.menu_<id>`.
   static Key menuKey(String id) => Key('language_link_worklist.menu_$id');
 
-  final DataGatewayRemoteDataSource remote;
+  final LanguageRemoteDataSource languages;
 
   /// The node the page puts around the worklist, which has focus while one of
   /// its controls does, and takes none itself.
@@ -171,7 +171,7 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
     if (action == LanguageLinkAction.link) {
       final tag = await showLanguageTagPicker(
         context,
-        remote: widget.remote,
+        languages: widget.languages,
         value: _nameOf(DataGatewayLocalizations.of(context), link),
       );
       if (tag == null || bloc.isClosed) return;

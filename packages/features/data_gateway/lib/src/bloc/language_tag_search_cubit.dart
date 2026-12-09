@@ -104,7 +104,7 @@ final class LanguageTagSearchState extends Equatable {
 /// shown. A closed cubit ignores [more], [retry] and [search].
 class LanguageTagSearchCubit extends Cubit<LanguageTagSearchState> {
   LanguageTagSearchCubit({
-    required this._remote,
+    required this._languages,
     this._debounce = const Duration(milliseconds: 300),
     BgeLogger? logger,
   }) : _logger = logger ?? BgeLogger('bge.data_gateway.language_tags'),
@@ -112,7 +112,7 @@ class LanguageTagSearchCubit extends Cubit<LanguageTagSearchState> {
     unawaited(_readFirstPage(''));
   }
 
-  final DataGatewayRemoteDataSource _remote;
+  final LanguageRemoteDataSource _languages;
   final Duration _debounce;
   final BgeLogger _logger;
 
@@ -171,7 +171,7 @@ class LanguageTagSearchCubit extends Cubit<LanguageTagSearchState> {
     emit(const LanguageTagSearchState());
     final PaginatedResult<LanguageTagRef> result;
     try {
-      result = await _remote.fetchLanguageTags(
+      result = await _languages.fetchLanguageTags(
         name: name.isEmpty ? null : name,
       );
     } on Object catch (error, stackTrace) {
@@ -210,7 +210,7 @@ class LanguageTagSearchCubit extends Cubit<LanguageTagSearchState> {
     );
     final PaginatedResult<LanguageTagRef> result;
     try {
-      result = await _remote.fetchLanguageTags(
+      result = await _languages.fetchLanguageTags(
         name: _asked.isEmpty ? null : _asked,
         page: page,
       );

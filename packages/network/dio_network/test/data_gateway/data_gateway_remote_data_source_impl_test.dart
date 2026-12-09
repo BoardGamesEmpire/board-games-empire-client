@@ -183,38 +183,6 @@ Map<String, dynamic> _linkTag({
   String name = 'Portuguese (Brazil)',
 }) => {'id': id, 'tag': tag, 'name': name};
 
-/// A language as `GET /api/languages` serializes it: the row with its tags.
-Map<String, dynamic> _language({
-  required String id,
-  required String name,
-  List<Map<String, dynamic>> tags = const [],
-}) => {
-  'id': id,
-  'iso6393': 'por',
-  'iso6391': 'pt',
-  'name': name,
-  'nativeName': null,
-  'tags': tags,
-  'createdAt': '2026-10-01T10:30:00.000Z',
-  'updatedAt': '2026-10-14T18:00:00.000Z',
-};
-
-/// A tag of [_language], which is the whole row, not the three columns a link
-/// carries.
-Map<String, dynamic> _languageTag(String id, String tag, String name) => {
-  'id': id,
-  'tag': tag,
-  'script': null,
-  'region': null,
-  'name': name,
-  'nativeName': null,
-  'systemSupported': false,
-  'source': 'Curated',
-  'languageId': 'lang_1',
-  'createdAt': '2026-10-01T10:30:00.000Z',
-  'updatedAt': '2026-10-14T18:00:00.000Z',
-};
-
 /// Nest's rendering of an `HttpException` carrying a message.
 String _envelope(int status, String error, String message) =>
     jsonEncode({'statusCode': status, 'message': message, 'error': error});
@@ -1074,7 +1042,6 @@ void main() {
           'delete': () => remote.delete('dg_1'),
           'connect': () => remote.connect('dg_1'),
           'disconnect': () => remote.disconnect('dg_1'),
-          'fetchLanguageTags': remote.fetchLanguageTags,
         };
 
         for (final MapEntry(key: route, value: call) in routes.entries) {
@@ -1550,152 +1517,13 @@ void main() {
     });
   });
 
-  group('language tag catalogue (#457)', () {
-    test('fetchLanguageTags filters by name and flattens tags', () async {
-      final remote = answering(
-        _pagedBody(
-          'languages',
-          [
-            _language(
-              id: 'lang_pt',
-              name: 'Portuguese',
-              tags: [
-                _languageTag('t1', 'pt-BR', 'Portuguese (Brazil)'),
-                _languageTag('t2', 'pt-PT', 'Portuguese (Portugal)'),
-              ],
-            ),
-          ],
-          total: 7,
-          hasMore: true,
-        ),
-      );
-
-      final page = await remote.fetchLanguageTags(name: 'port');
-
-      final sent = adapter.sent.single;
-      expect(sent.method, 'GET');
-      expect(sent.path, '/api/languages');
-      expect(sent.query, {'page': 1, 'limit': 50, 'name': 'port'});
-      expect(page.items, const [
-        LanguageTagRef(id: 't1', tag: 'pt-BR', name: 'Portuguese (Brazil)'),
-        LanguageTagRef(id: 't2', tag: 'pt-PT', name: 'Portuguese (Portugal)'),
-      ]);
-      // The languages' paging, which is what the server pages, and not a
-      // count of the tags that came out of them.
-      expect(page.meta.total, 7);
-      expect(page.meta.hasMore, isTrue);
-    });
-
-    test('fetchLanguageTags leaves out a blank name', () async {
-      for (final blank in <String?>[null, '', '   ']) {
-        final remote = answering(_pagedBody('languages', []));
-
-        await remote.fetchLanguageTags(name: blank);
-
-        expect(adapter.sent.single.query, {
-          'page': 1,
-          'limit': 50,
-        }, reason: '"$blank"');
-      }
-    });
-
-    test('fetchLanguageTags trims the name: the server matches the text as '
-        'typed', () async {
-      final remote = answering(_pagedBody('languages', []));
-
-      await remote.fetchLanguageTags(name: '  port ');
-
-      expect(adapter.sent.single.query['name'], 'port');
-    });
-
-    test(
-      'fetchLanguageTags asks for the page and limit it was given',
-      () async {
-        final remote = answering(_pagedBody('languages', []));
-
-        await remote.fetchLanguageTags(page: 2, limit: 10);
-
-        expect(adapter.sent.single.query, {'page': 2, 'limit': 10});
-      },
-    );
-
-    test(
-      'fetchLanguageTags keeps the catalogue order across languages',
-      () async {
-        final remote = answering(
-          _pagedBody('languages', [
-            _language(
-              id: 'lang_cs',
-              name: 'Czech',
-              tags: [_languageTag('c1', 'cs', 'Czech')],
-            ),
-            _language(id: 'lang_tlh', name: 'Klingon'),
-            _language(
-              id: 'lang_pt',
-              name: 'Portuguese',
-              tags: [
-                _languageTag('p1', 'pt-BR', 'Portuguese (Brazil)'),
-                _languageTag('p2', 'pt-PT', 'Portuguese (Portugal)'),
-              ],
-            ),
-          ]),
-        );
-
-        final page = await remote.fetchLanguageTags();
-
-        expect(page.items.map((tag) => tag.id), ['c1', 'p1', 'p2']);
-      },
-    );
-
-    test('a page of languages with no tags has no items, and more behind '
-        'it', () async {
-      // The server pages languages, and a language may have no tags yet. It
-      // adds nothing to the flattened page, so the item count says nothing
-      // about whether there is more: only meta.hasMore does.
-      final remote = answering(
-        _pagedBody(
-          'languages',
-          [
-            _language(id: 'lang_an', name: 'Aragonese'),
-            _language(id: 'lang_ast', name: 'Asturian'),
-          ],
-          total: 120,
-          hasMore: true,
-        ),
-      );
-
-      final page = await remote.fetchLanguageTags();
-
-      expect(page.items, isEmpty);
-      expect(page.meta.page, 1);
-      expect(page.meta.hasMore, isTrue);
-    });
-
-    test('a 404 from the catalogue is transient even from the API: a list '
-        'route is never absent, so it is not deployed', () async {
-      final remote = answering(
-        _envelope(404, 'Not Found', 'Cannot GET /api/languages'),
-        status: 404,
-      );
-
-      await expectLater(
-        remote.fetchLanguageTags(),
-        throwsA(isA<DataGatewayTransientException>()),
-      );
-    });
-  });
-
   group('paging ceilings (#457)', () {
     test('a limit over the ceiling throws ArgumentError, before anything is '
         'sent', () async {
-      final remote = answering(_pagedBody('languages', []));
+      final remote = answering(_pagedBody('languageLinks', []));
 
-      // The catalogue caps limit at 50, the worklist and the DataGateway list
-      // at 100. The server answers a larger one with a 400, not a clamp.
-      await expectLater(
-        remote.fetchLanguageTags(limit: 51),
-        throwsArgumentError,
-      );
+      // The worklist and the DataGateway list cap limit at 100. The server
+      // answers a larger one with a 400, not a clamp.
       await expectLater(
         remote.fetchLanguageLinks('dg_1', limit: 101),
         throwsArgumentError,
@@ -1706,13 +1534,8 @@ void main() {
 
     test('a page or limit below one throws ArgumentError, before anything is '
         'sent', () async {
-      final remote = answering(_pagedBody('languages', []));
+      final remote = answering(_pagedBody('languageLinks', []));
 
-      await expectLater(remote.fetchLanguageTags(page: 0), throwsArgumentError);
-      await expectLater(
-        remote.fetchLanguageTags(limit: 0),
-        throwsArgumentError,
-      );
       await expectLater(
         remote.fetchLanguageLinks('dg_1', page: 0),
         throwsArgumentError,

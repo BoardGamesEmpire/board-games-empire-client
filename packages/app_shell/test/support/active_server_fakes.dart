@@ -278,6 +278,7 @@ ActiveServer buildActiveServer(
   SyncQueueRepository? syncQueueRepository,
   SyncQueueDrain? syncQueueDrain,
   DataGatewayRemoteDataSource? dataGatewayRemoteDataSource,
+  LanguageRemoteDataSource? languageRemoteDataSource,
   AdminHouseholdRemoteDataSource? adminHouseholdRemoteDataSource,
   SystemSettingsRemoteDataSource? systemSettingsRemoteDataSource,
   NotificationRemoteDataSource? notificationRemoteDataSource,
@@ -409,6 +410,11 @@ ActiveServer buildActiveServer(
   if (dataGatewayRemoteDataSource != null) {
     container.registerSingleton<DataGatewayRemoteDataSource>(
       dataGatewayRemoteDataSource,
+    );
+  }
+  if (languageRemoteDataSource != null) {
+    container.registerSingleton<LanguageRemoteDataSource>(
+      languageRemoteDataSource,
     );
   }
   if (adminHouseholdRemoteDataSource != null) {
