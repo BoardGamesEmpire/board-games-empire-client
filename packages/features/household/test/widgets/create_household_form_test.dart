@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
 import 'package:household/l10n/household_localizations.dart';
+import 'package:models/domain.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// Pins the #40 create-household form: labelled (never hint-only) fields,
@@ -59,7 +60,11 @@ void main() {
     testWidgets('renders labelled name and description fields and a submit '
         'button (labels, never hint-only)', (tester) async {
       await tester.pumpWidget(
-        wrap(CreateHouseholdForm(onSubmit: ({required name, description}) {})),
+        wrap(
+          CreateHouseholdForm(
+            onSubmit: ({required name, required reach, description}) {},
+          ),
+        ),
       );
 
       expect(find.text('Household name'), findsOneWidget);
@@ -76,7 +81,8 @@ void main() {
       await tester.pumpWidget(
         wrap(
           CreateHouseholdForm(
-            onSubmit: ({required name, description}) => called = true,
+            onSubmit: ({required name, required reach, description}) =>
+                called = true,
           ),
         ),
       );
@@ -91,7 +97,11 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        wrap(CreateHouseholdForm(onSubmit: ({required name, description}) {})),
+        wrap(
+          CreateHouseholdForm(
+            onSubmit: ({required name, required reach, description}) {},
+          ),
+        ),
       );
 
       await submit(tester);
@@ -109,7 +119,8 @@ void main() {
       await tester.pumpWidget(
         wrap(
           CreateHouseholdForm(
-            onSubmit: ({required name, description}) => called = true,
+            onSubmit: ({required name, required reach, description}) =>
+                called = true,
           ),
         ),
       );
@@ -136,7 +147,7 @@ void main() {
       await tester.pumpWidget(
         wrap(
           CreateHouseholdForm(
-            onSubmit: ({required name, description}) {
+            onSubmit: ({required name, required reach, description}) {
               called = true;
               submittedName = name;
               submittedDescription = description;
@@ -161,7 +172,7 @@ void main() {
       await tester.pumpWidget(
         wrap(
           CreateHouseholdForm(
-            onSubmit: ({required name, description}) =>
+            onSubmit: ({required name, required reach, description}) =>
                 submittedDescription = description,
           ),
         ),
@@ -185,7 +196,7 @@ void main() {
       await tester.pumpWidget(
         wrap(
           CreateHouseholdForm(
-            onSubmit: ({required name, description}) =>
+            onSubmit: ({required name, required reach, description}) =>
                 submittedDescription = description,
           ),
         ),
@@ -204,6 +215,95 @@ void main() {
       expect(submittedDescription, 'Where we play');
     });
 
+    testWidgets('reach starts at Members only', (tester) async {
+      Reach? submittedReach;
+      await tester.pumpWidget(
+        wrap(
+          CreateHouseholdForm(
+            onSubmit: ({required name, required reach, description}) =>
+                submittedReach = reach,
+          ),
+        ),
+      );
+
+      expect(find.text('Who can see it'), findsOneWidget);
+      // Only the rungs the forms offer (#1268 widens them).
+      expect(find.byType(RadioListTile<Reach?>), findsNWidgets(2));
+      for (final reach in householdReachesOffered) {
+        expect(
+          find.byKey(CreateHouseholdForm.reachOptionKey(reach)),
+          findsOneWidget,
+        );
+      }
+      expect(
+        tester
+            .widget<RadioGroup<Reach?>>(find.byType(RadioGroup<Reach?>))
+            .groupValue,
+        Reach.private,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(CreateHouseholdForm.reachOptionKey(Reach.private)),
+          matching: find.text('Members only'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(CreateHouseholdForm.nameFieldKey),
+        'HQ',
+      );
+      await submit(tester);
+      expect(submittedReach, Reach.private);
+    });
+
+    testWidgets('submits the chosen reach', (tester) async {
+      Reach? submittedReach;
+      await tester.pumpWidget(
+        wrap(
+          CreateHouseholdForm(
+            onSubmit: ({required name, required reach, description}) =>
+                submittedReach = reach,
+          ),
+        ),
+      );
+
+      await tester.enterText(
+        find.byKey(CreateHouseholdForm.nameFieldKey),
+        'HQ',
+      );
+      final friends = find.byKey(
+        CreateHouseholdForm.reachOptionKey(Reach.friends),
+      );
+      await tester.ensureVisible(friends);
+      await tester.tap(friends);
+      await tester.pump();
+      await submit(tester);
+
+      expect(submittedReach, Reach.friends);
+    });
+
+    testWidgets('choosing a reach counts as an edit', (tester) async {
+      var edits = 0;
+      await tester.pumpWidget(
+        wrap(
+          CreateHouseholdForm(
+            onEdited: () => edits++,
+            onSubmit: ({required name, required reach, description}) {},
+          ),
+        ),
+      );
+
+      final friends = find.byKey(
+        CreateHouseholdForm.reachOptionKey(Reach.friends),
+      );
+      await tester.ensureVisible(friends);
+      await tester.tap(friends);
+      await tester.pumpAndSettle();
+
+      expect(edits, 1);
+    });
+
     testWidgets('while submitting the button is disabled (not hidden) and '
         'shows a spinner', (tester) async {
       var called = false;
@@ -211,7 +311,8 @@ void main() {
         wrap(
           CreateHouseholdForm(
             submitting: true,
-            onSubmit: ({required name, description}) => called = true,
+            onSubmit: ({required name, required reach, description}) =>
+                called = true,
           ),
         ),
       );
@@ -235,7 +336,11 @@ void main() {
     testWidgets('both fields are labelled through their decoration rather '
         'than leaning on a hint', (tester) async {
       await tester.pumpWidget(
-        wrap(CreateHouseholdForm(onSubmit: ({required name, description}) {})),
+        wrap(
+          CreateHouseholdForm(
+            onSubmit: ({required name, required reach, description}) {},
+          ),
+        ),
       );
 
       // A hint may be added later; what must never happen is a hint
@@ -263,7 +368,11 @@ void main() {
       final handle = tester.ensureSemantics();
 
       await tester.pumpWidget(
-        wrap(CreateHouseholdForm(onSubmit: ({required name, description}) {})),
+        wrap(
+          CreateHouseholdForm(
+            onSubmit: ({required name, required reach, description}) {},
+          ),
+        ),
       );
 
       // Scoped to each field's own subtree so a label cannot be satisfied
@@ -297,7 +406,11 @@ void main() {
     testWidgets('the keyboard "next" action moves focus from the name field '
         'to the description field', (tester) async {
       await tester.pumpWidget(
-        wrap(CreateHouseholdForm(onSubmit: ({required name, description}) {})),
+        wrap(
+          CreateHouseholdForm(
+            onSubmit: ({required name, required reach, description}) {},
+          ),
+        ),
       );
 
       // enterText focuses the field and attaches the platform input
@@ -327,7 +440,7 @@ void main() {
       await tester.pumpWidget(
         wrap(
           CreateHouseholdForm(
-            onSubmit: ({required name, description}) {
+            onSubmit: ({required name, required reach, description}) {
               called = true;
               submittedName = name;
               submittedDescription = description;
@@ -360,7 +473,7 @@ void main() {
         wrap(
           CreateHouseholdForm(
             submitting: true,
-            onSubmit: ({required name, description}) {},
+            onSubmit: ({required name, required reach, description}) {},
           ),
         ),
       );
@@ -415,7 +528,7 @@ void main() {
         wrap(
           CreateHouseholdForm(
             submitting: true,
-            onSubmit: ({required name, description}) {},
+            onSubmit: ({required name, required reach, description}) {},
           ),
         ),
       );
@@ -433,6 +546,37 @@ void main() {
       );
     });
 
+    testWidgets('while submitting the reach options are read-only: they keep '
+        'focus and ignore a change', (tester) async {
+      await tester.pumpWidget(
+        wrap(
+          CreateHouseholdForm(
+            submitting: true,
+            onSubmit: ({required name, required reach, description}) {},
+          ),
+        ),
+      );
+
+      final friends = find.byKey(
+        CreateHouseholdForm.reachOptionKey(Reach.friends),
+      );
+      final tile = tester.widget<RadioListTile<Reach?>>(friends);
+      expect(tile.enabled, isNot(isFalse));
+      tile.focusNode!.requestFocus();
+      await tester.pump();
+      expect(tile.focusNode!.hasFocus, isTrue);
+
+      await tester.ensureVisible(friends);
+      await tester.tap(friends);
+      await tester.pump();
+      expect(
+        tester
+            .widget<RadioGroup<Reach?>>(find.byType(RadioGroup<Reach?>))
+            .groupValue,
+        Reach.private,
+      );
+    });
+
     testWidgets('the in-flight button does not overflow on a narrow screen '
         'at large text scale', (tester) async {
       useViewSize(tester, const Size(320, 640));
@@ -441,7 +585,7 @@ void main() {
         wrap(
           CreateHouseholdForm(
             submitting: true,
-            onSubmit: ({required name, description}) {},
+            onSubmit: ({required name, required reach, description}) {},
           ),
           textScaler: const TextScaler.linear(2),
         ),

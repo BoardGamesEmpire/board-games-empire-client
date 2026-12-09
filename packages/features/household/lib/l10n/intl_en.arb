@@ -1570,5 +1570,101 @@
   "householdExclusionReasonSave": "Save",
   "@householdExclusionReasonSave": {
     "description": "Button in the pop-up titled householdExclusionReasonTitle that keeps the reason typed, trimmed; an empty field clears the reason. Stored on this device first, so it works offline."
+  },
+  "householdReachHeading": "Who can see it",
+  "@householdReachHeading": {
+    "description": "Heading over the choice of a household's reach, on the create and edit household forms: who besides its members may see the household and who's in it."
+  },
+  "householdReachPrivate": "Members only",
+  "@householdReachPrivate": {
+    "description": "A household reach: only the household's members can see it. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachPrivateDetail": "Only people in the household can see it and who's in it.",
+  "@householdReachPrivateDetail": {
+    "description": "Under the \"Members only\" household reach: what it means. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachFriends": "Members and their friends",
+  "@householdReachFriends": {
+    "description": "A household reach: its members and the friends of any member can see it. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachFriendsDetail": "Friends of anyone in the household can see it and who's in it too.",
+  "@householdReachFriendsDetail": {
+    "description": "Under the \"Members and their friends\" household reach: what it means. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachFriendsOfFriends": "Friends of members' friends",
+  "@householdReachFriendsOfFriends": {
+    "description": "A household reach: its members, their friends, and those friends' friends can see it. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachFriendsOfFriendsDetail": "Their friends' friends can see it too.",
+  "@householdReachFriendsOfFriendsDetail": {
+    "description": "Under the \"Friends of members' friends\" household reach: what it means, beyond the members and their friends. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachExtendedNetwork": "Members' extended network",
+  "@householdReachExtendedNetwork": {
+    "description": "A household reach: anyone up to three friendships away from a member can see it. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachExtendedNetworkDetail": "People up to three friendships away from a member can see it too.",
+  "@householdReachExtendedNetworkDetail": {
+    "description": "Under the \"Members' extended network\" household reach: what it means. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachPublic": "Everyone on this server",
+  "@householdReachPublic": {
+    "description": "A household reach: anyone signed in to this server can see it. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachPublicDetail": "Anyone signed in to this server can see it.",
+  "@householdReachPublicDetail": {
+    "description": "Under the \"Everyone on this server\" household reach: what it means. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "householdReachUnchanged": "Leave it as it is",
+  "@householdReachUnchanged": {
+    "description": "Household reach option, offered only when this app doesn't know the household's current reach or its game pool reach, that sends no change to it. Worded as the invite policy's option is."
+  },
+  "householdReachUnchangedDetail": "The household keeps the setting it has now.",
+  "@householdReachUnchangedDetail": {
+    "description": "Under the option that leaves a household reach or game pool reach this app doesn't know unchanged."
+  },
+  "gamePoolReachHeading": "Who can open the game pool",
+  "@gamePoolReachHeading": {
+    "description": "Heading over the choice of a household's game pool reach: who besides its members may open the games its members share."
+  },
+  "gamePoolReachPrivate": "Members only",
+  "@gamePoolReachPrivate": {
+    "description": "A game pool reach: only the household's members can open its game pool. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachPrivateDetail": "Only people in the household can open its game pool.",
+  "@gamePoolReachPrivateDetail": {
+    "description": "Under the \"Members only\" game pool reach: what it means. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachFriends": "Members and their friends",
+  "@gamePoolReachFriends": {
+    "description": "A game pool reach: its members and the friends of any member can open its game pool. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachFriendsDetail": "Members' friends can open it too, and see only the games they could already see.",
+  "@gamePoolReachFriendsDetail": {
+    "description": "Under the \"Members and their friends\" game pool reach: what it means. A friend sees only the games in the pool they could already see, not every game in it. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachFriendsOfFriends": "Friends of members' friends",
+  "@gamePoolReachFriendsOfFriends": {
+    "description": "A game pool reach: its members, their friends, and those friends' friends can open its game pool. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachFriendsOfFriendsDetail": "Their friends' friends can open it too.",
+  "@gamePoolReachFriendsOfFriendsDetail": {
+    "description": "Under the \"Friends of members' friends\" game pool reach: what it means, beyond the members and their friends. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachExtendedNetwork": "Members' extended network",
+  "@gamePoolReachExtendedNetwork": {
+    "description": "A game pool reach: anyone up to three friendships away from a member can open its game pool. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachExtendedNetworkDetail": "People up to three friendships away from a member can open it too.",
+  "@gamePoolReachExtendedNetworkDetail": {
+    "description": "Under the \"Members' extended network\" game pool reach: what it means. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachPublic": "Everyone on this server",
+  "@gamePoolReachPublic": {
+    "description": "A game pool reach: anyone signed in to this server can open its game pool. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
+  },
+  "gamePoolReachPublicDetail": "Anyone signed in to this server can open its game pool.",
+  "@gamePoolReachPublicDetail": {
+    "description": "Under the \"Everyone on this server\" game pool reach: what it means. The forms offer only the first two rungs for now; the wider ones come with #1268. Keep \"friends\" lowercase."
   }
 }

@@ -157,6 +157,7 @@ void main() {
       () => repository.create(
         name: any(named: 'name'),
         description: any(named: 'description'),
+        reach: any(named: 'reach'),
       ),
     ).thenAnswer((_) async {
       final local = _household(_localId, localOnly: true);

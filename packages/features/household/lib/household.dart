@@ -68,3 +68,5 @@ export 'src/sync/refresh_after_membership_change.dart';
 export 'src/widgets/create_household_form.dart';
 export 'src/widgets/edit_household_form.dart';
 export 'src/widgets/household_invite_tile.dart';
+export 'src/widgets/household_reach_copy.dart';
+export 'src/widgets/household_reach_options.dart';

@@ -2,11 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:household/l10n/household_localizations.dart';
+import 'package:household/src/widgets/household_reach_copy.dart';
+import 'package:household/src/widgets/household_reach_options.dart';
+import 'package:models/domain.dart';
 import 'package:reactive_forms/reactive_forms.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// The create-household form: a required name and an optional description.
+/// The create-household form: a required name, an optional description, and
+/// who can see the household (#123), Members only until the user chooses
+/// otherwise. Creating a household is a queued write, so nothing here waits
+/// for a connection.
 ///
 /// Owns its [FormGroup] (reactive_forms, per the project's form convention —
 /// one `valueChanges` subscription, for [onEdited]; everything else is
@@ -30,7 +36,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// The fields go read-only while submitting: their values were captured at
 /// submit, so edits during the send would be silently discarded, and read-only
 /// also tears down the input connection, which closes the keyboard submit path
-/// while in flight.
+/// while in flight. The reach options go read-only with them: they stay in the
+/// focus order and ignore a change.
 class CreateHouseholdForm extends StatefulWidget {
   const CreateHouseholdForm({
     required this.onSubmit,
@@ -41,7 +48,12 @@ class CreateHouseholdForm extends StatefulWidget {
   });
 
   /// Invoked with validated values. `description` is `null` when blank.
-  final void Function({required String name, String? description}) onSubmit;
+  final void Function({
+    required String name,
+    required Reach reach,
+    String? description,
+  })
+  onSubmit;
 
   /// When true, the fields are read-only and the submit button is disabled
   /// and shows the localized progress label with a spinner.
@@ -65,6 +77,12 @@ class CreateHouseholdForm extends StatefulWidget {
   static const Key descriptionFieldKey = Key('create_household.description');
   static const Key submitButtonKey = Key('create_household.submit');
 
+  /// Per-rung key: `create_household.reach_<name>`.
+  static Key reachOptionKey(Reach reach) =>
+      HouseholdReachOptions.optionKey(_reachKeyPrefix, reach);
+
+  static const String _reachKeyPrefix = 'create_household.reach';
+
   @override
   State<CreateHouseholdForm> createState() => _CreateHouseholdFormState();
 }
@@ -77,6 +95,8 @@ class _CreateHouseholdFormState extends State<CreateHouseholdForm> {
       validators: [Validators.required],
     ),
     'description': FormControl<String>(),
+    // Members only until the user chooses otherwise (#123).
+    'reach': FormControl<Reach>(value: Reach.private),
   });
 
   StreamSubscription<Object?>? _editSubscription;
@@ -112,12 +132,15 @@ class _CreateHouseholdFormState extends State<CreateHouseholdForm> {
       description: (rawDescription == null || rawDescription.isEmpty)
           ? null
           : rawDescription,
+      // No option hands back null here: none leaves it as it is.
+      reach: _form.control('reach').value as Reach? ?? Reach.private,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = HouseholdLocalizations.of(context);
+    final theme = Theme.of(context);
     return ReactiveForm(
       formGroup: _form,
       child: Column(
@@ -144,6 +167,20 @@ class _CreateHouseholdFormState extends State<CreateHouseholdForm> {
             minLines: 1,
             maxLines: 3,
             onSubmitted: _submit,
+          ),
+          const BgeGap.lg(),
+          Text(l10n.householdReachHeading, style: theme.textTheme.titleMedium),
+          const BgeGap.sm(),
+          ReactiveValueListenableBuilder<Reach>(
+            formControlName: 'reach',
+            builder: (context, control, _) => HouseholdReachOptions(
+              keyPrefix: CreateHouseholdForm._reachKeyPrefix,
+              value: control.value,
+              offered: householdReachesOffered,
+              copy: (reach) => householdReachCopy(l10n, reach),
+              readOnly: widget.submitting,
+              onChanged: (reach) => control.value = reach,
+            ),
           ),
           const BgeGap.lg(),
           BgeFormActions(

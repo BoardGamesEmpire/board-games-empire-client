@@ -62,6 +62,7 @@ void main() {
       () => repo.create(
         name: any(named: 'name'),
         description: any(named: 'description'),
+        reach: any(named: 'reach'),
       ),
     ).thenAnswer((_) async => _draft());
 
@@ -176,6 +177,7 @@ void main() {
           () => repo.create(
             name: any(named: 'name'),
             description: any(named: 'description'),
+            reach: any(named: 'reach'),
           ),
         ).thenThrow(StateError('db is down'));
       },
@@ -211,6 +213,7 @@ void main() {
           () => repo.create(
             name: any(named: 'name'),
             description: any(named: 'description'),
+            reach: any(named: 'reach'),
           ),
         ).thenAnswer((_) async => queued);
       },
@@ -223,12 +226,38 @@ void main() {
       ),
       verify: (_) {
         // The repository takes the raw values (it does the trimming)...
-        verify(() => repo.create(name: '  HQ  ', description: ' Fridays '))
-            .called(1);
+        verify(
+          () => repo.create(
+            name: '  HQ  ',
+            description: ' Fridays ',
+            reach: Reach.private,
+          ),
+        ).called(1);
         // ...and what goes out is its op, not one rebuilt from either.
         expect(_sentOp(sender, entryId: 'q7'), same(queued.operation));
       },
     );
+
+    // #123: the reach chosen on the form reaches the repository, which puts
+    // it on the queued create.
+    blocTest<CreateHouseholdBloc, CreateHouseholdState>(
+      'passes the reach to create',
+      build: build,
+      act: (bloc) => bloc.add(
+        const CreateHouseholdSubmitted(name: 'HQ', reach: Reach.friends),
+      ),
+      verify: (_) => verify(
+        () => repo.create(name: 'HQ', reach: Reach.friends),
+      ).called(1),
+    );
+
+    test('a submit names Members only unless it says otherwise', () {
+      expect(const CreateHouseholdSubmitted(name: 'HQ').reach, Reach.private);
+      expect(
+        const CreateHouseholdSubmitted(name: 'HQ'),
+        isNot(const CreateHouseholdSubmitted(name: 'HQ', reach: Reach.friends)),
+      );
+    });
 
     // #132: the bloc drops a submit while one is in flight (#196 made it
     // `droppable()`). The disabled submit button is a *different* defense
@@ -253,7 +282,7 @@ void main() {
             .having((s) => s.sync, 'sync', CreateHouseholdSync.synced),
       ],
       verify: (_) {
-        verify(() => repo.create(name: 'HQ')).called(1);
+        verify(() => repo.create(name: 'HQ', reach: Reach.private)).called(1);
         verify(() => sender.deliver(any(), any())).called(1);
       },
     );
@@ -269,6 +298,7 @@ void main() {
           () => repo.create(
             name: any(named: 'name'),
             description: any(named: 'description'),
+            reach: any(named: 'reach'),
           ),
         ).thenAnswer((_) async {
           attempt++;
@@ -293,7 +323,7 @@ void main() {
             .having((s) => s.sync, 'sync', CreateHouseholdSync.synced),
       ],
       verify: (_) {
-        verify(() => repo.create(name: 'HQ')).called(2);
+        verify(() => repo.create(name: 'HQ', reach: Reach.private)).called(2);
       },
     );
 
@@ -308,6 +338,7 @@ void main() {
           () => repo.create(
             name: any(named: 'name'),
             description: any(named: 'description'),
+            reach: any(named: 'reach'),
           ),
         ).thenAnswer((_) => heldCreate.future);
         return build();
@@ -327,7 +358,7 @@ void main() {
             .having((s) => s.sync, 'sync', CreateHouseholdSync.synced),
       ],
       verify: (_) {
-        verify(() => repo.create(name: 'HQ')).called(1);
+        verify(() => repo.create(name: 'HQ', reach: Reach.private)).called(1);
         verify(() => sender.deliver(any(), any())).called(1);
       },
     );
