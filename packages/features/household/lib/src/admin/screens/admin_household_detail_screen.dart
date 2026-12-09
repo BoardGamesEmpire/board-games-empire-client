@@ -177,13 +177,10 @@ class _AdminHouseholdDetailViewState extends State<_AdminHouseholdDetailView> {
                       top: tokens.spaceLg,
                       bottom: tokens.spaceXs,
                     ),
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        key: AdminHouseholdDetailScreen.memberCountKey,
-                        l10n.householdDetailMembers(household.members.length),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                    child: BgeHeading(
+                      key: AdminHouseholdDetailScreen.memberCountKey,
+                      l10n.householdDetailMembers(household.members.length),
+                      headingLevel: 2,
                     ),
                   ),
                 ),

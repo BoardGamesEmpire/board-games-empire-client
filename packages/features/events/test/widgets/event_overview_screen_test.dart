@@ -148,6 +148,7 @@ void main() {
       tester.getSemantics(find.text('Upcoming')),
       isSemantics(isHeader: true),
     );
+    expect(headingNode(tester, 'Upcoming', level: 2), isNotNull);
   });
 
   /// [count] archived events, `e-arch-0` first.

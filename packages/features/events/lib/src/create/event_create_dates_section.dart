@@ -124,7 +124,7 @@ class _When extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        EventCreateHeading(l10n.eventCreateWhenTitle),
+        BgeHeading(l10n.eventCreateWhenTitle, headingLevel: 2),
         const BgeGap.sm(),
         // The submit disables it, and a focused segment keeps its place
         // (#741).

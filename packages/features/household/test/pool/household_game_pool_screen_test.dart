@@ -327,11 +327,12 @@ void main() {
       await open(tester);
       await openFilters(tester);
 
-      // iOS and Android read the level, not the flag (#1101).
+      // iOS and Android read the level, not the flag (#1101). The sheet is
+      // a page of its own, so its title is 1 and its facets 2.
       for (final (text, level) in [
-        ('Filters', 2),
-        ('Owner', 3),
-        ('Platform', 3),
+        ('Filters', 1),
+        ('Owner', 2),
+        ('Platform', 2),
       ]) {
         final heading = tester
             .getSemantics(

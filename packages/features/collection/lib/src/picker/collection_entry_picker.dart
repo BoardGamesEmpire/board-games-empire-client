@@ -257,12 +257,10 @@ class _CollectionEntryPickerContentState
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: tokens.spaceMd,
             children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
+              BgeHeading(
+                title,
+                headingLevel: 1,
+                style: Theme.of(context).textTheme.titleLarge,
               ),
               for (var i = 0; i < items.length; i += 2)
                 Row(

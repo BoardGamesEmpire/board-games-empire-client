@@ -374,10 +374,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await show(tester, _full);
 
-      expect(
-        tester.getSemantics(find.text('Wingspan')),
-        isSemantics(label: 'Wingspan', isHeader: true),
-      );
+      headingNode(tester, 'Wingspan', level: 2);
       expect(
         tester.getSemantics(find.text('Mar 2, 2020')).label,
         'Acquired\nMarch 2, 2020',

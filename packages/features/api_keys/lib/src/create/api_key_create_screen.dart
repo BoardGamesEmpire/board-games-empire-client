@@ -590,13 +590,7 @@ class _ApiKeyCreateState extends State<_ApiKeyCreate> {
             },
           ),
           const BgeGap.lg(),
-          Semantics(
-            header: true,
-            child: Text(
-              l10n.apiKeyPermissionsHeading,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
+          BgeHeading(l10n.apiKeyPermissionsHeading, headingLevel: 2),
           const BgeGap.sm(),
           ScopePicker(
             grantable: state.grantable,

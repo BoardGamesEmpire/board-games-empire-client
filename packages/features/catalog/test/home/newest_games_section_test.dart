@@ -110,7 +110,14 @@ void main() {
 
     expect(remote.calls, ['fetchPage(1, 10, newest)']);
     expect(
-      tester.widget<Text>(find.byKey(NewestGamesSection.headingKey)).data,
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(NewestGamesSection.headingKey),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
       'Recently added',
     );
     // The cover is the tile, and the title is its name, not drawn text.

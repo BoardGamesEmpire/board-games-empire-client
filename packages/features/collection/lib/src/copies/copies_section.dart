@@ -229,12 +229,10 @@ class _CopiesSectionState extends State<CopiesSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          header: true,
-          child: Text(
-            l10n.collectionCopiesHeading(owned),
-            style: theme.textTheme.titleMedium,
-          ),
+        BgeHeading(
+          l10n.collectionCopiesHeading(owned),
+          headingLevel: 2,
+          style: theme.textTheme.titleMedium,
         ),
         const BgeGap.sm(),
         // Their own column, so what comes and goes under them moves none.

@@ -34,12 +34,12 @@ class ServerAddScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (title == null) ...[
-            Semantics(
-              header: true,
-              child: Text(
-                l10n.serverAddTitle,
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
+            // No app bar names the screen here, so this title is level 1
+            // (#1101).
+            BgeHeading(
+              l10n.serverAddTitle,
+              headingLevel: 1,
+              style: Theme.of(context).textTheme.headlineMedium,
             ),
             const BgeGap.sm(),
           ],

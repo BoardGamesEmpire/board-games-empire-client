@@ -669,13 +669,11 @@ class _Gone extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (title != null) ...[
-          Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: theme.textTheme.headlineSmall,
-              textAlign: TextAlign.center,
-            ),
+          BgeHeading(
+            title,
+            headingLevel: 1,
+            style: theme.textTheme.headlineSmall,
+            textAlign: TextAlign.center,
           ),
           const BgeGap.md(),
         ],
@@ -829,10 +827,12 @@ class _EntryState extends State<_Entry> {
           whole: true,
         ),
         const BgeGap.md(),
-        // The screen's name: the app bar has no title.
-        Semantics(
-          header: true,
-          child: Text(item.title, style: theme.textTheme.headlineSmall),
+        // The screen's name: the app bar has no title, so this is the page's
+        // level 1 (#1101).
+        BgeHeading(
+          item.title,
+          headingLevel: 1,
+          style: theme.textTheme.headlineSmall,
         ),
         if (subtitle != null && subtitle.isNotEmpty)
           Text(subtitle, style: theme.textTheme.titleMedium),

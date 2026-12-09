@@ -338,15 +338,12 @@ class _NotificationsPreviewState extends State<_NotificationsPreview> {
                 padding: inset,
                 child: Focus(
                   focusNode: _heading,
-                  // A heading by its level, which is what iOS and Android
-                  // read as one, and by its flag elsewhere.
-                  child: Semantics(
-                    header: true,
-                    headingLevel: 2,
-                    child: Text(
-                      l10n.notificationsPreviewTitle,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                  // The pop-up is a page of its own, so its title is level 1
+                  // (#1101).
+                  child: BgeHeading(
+                    l10n.notificationsPreviewTitle,
+                    headingLevel: 1,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
               ),

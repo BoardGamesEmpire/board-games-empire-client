@@ -1039,6 +1039,7 @@ void main() {
         tester.getSemantics(find.text('Upcoming events')),
         isSemantics(isHeader: true),
       );
+      expect(headingNode(tester, 'Upcoming events').headingLevel, 2);
     });
 
     testWidgets("the link's spoken label is See all your events", (

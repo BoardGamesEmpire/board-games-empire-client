@@ -437,9 +437,10 @@ class _FeedbackReviewScreenState extends State<FeedbackReviewScreen> {
       top: BgeTokens.of(context).spaceMd,
       bottom: BgeTokens.of(context).spaceXs,
     ),
-    child: Semantics(
-      header: true,
-      child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+    child: BgeHeading(
+      text,
+      headingLevel: 2,
+      style: Theme.of(context).textTheme.titleSmall,
     ),
   );
 

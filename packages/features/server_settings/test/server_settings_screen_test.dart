@@ -304,10 +304,7 @@ void main() {
         final heading = find.text(group.title);
         await tester.ensureVisible(heading);
         await tester.pumpAndSettle();
-        expect(
-          tester.getSemantics(heading),
-          isSemantics(isHeader: true, label: group.title),
-        );
+        headingNode(tester, group.title, level: 2);
       }
       handle.dispose();
     });

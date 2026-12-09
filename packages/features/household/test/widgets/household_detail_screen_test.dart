@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
@@ -561,6 +562,8 @@ void main() {
         tester.getSemantics(find.byKey(HouseholdDetailScreen.memberCountKey)),
         isSemantics(isHeader: true),
       );
+      // A section of the page, under its title in the app bar (#1101).
+      headingNode(tester, '1 member', level: 2);
     });
 
     testWidgets('each row is one semantics node', (tester) async {
@@ -1587,6 +1590,8 @@ void main() {
         find.byKey(HouseholdDetailScreen.eventsHeadingKey),
       );
       expect(semantics.flagsCollection.isHeader, isTrue);
+      // A section of the page, under its title in the app bar (#1101).
+      headingNode(tester, 'Events', level: 2);
     });
 
     testWidgets('New event sits under the section, with the same gate', (
@@ -3311,6 +3316,10 @@ void main() {
           tester.getSemantics(count),
           isSemantics(label: '1 member', isHeader: true, isFocused: true),
         );
+        expect(
+          headingNode(tester, '1 member', level: 2).flagsCollection.isFocused,
+          Tristate.isTrue,
+        );
       });
 
       testWidgets('focus the user has moved elsewhere is left alone', (
@@ -3406,6 +3415,10 @@ void main() {
           expect(
             tester.getSemantics(count),
             isSemantics(label: '1 member', isHeader: true, isFocused: true),
+          );
+          expect(
+            headingNode(tester, '1 member', level: 2).flagsCollection.isFocused,
+            Tristate.isTrue,
           );
         }
 

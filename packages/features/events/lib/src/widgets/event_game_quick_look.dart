@@ -1282,9 +1282,10 @@ class _QuickLookFrame extends StatelessWidget {
               BgeThumbnail(url: thumbnail),
               const BgeGap.md(axis: Axis.horizontal),
               Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(name, style: theme.textTheme.titleLarge),
+                child: BgeHeading(
+                  name,
+                  headingLevel: 1,
+                  style: theme.textTheme.titleLarge,
                 ),
               ),
             ],

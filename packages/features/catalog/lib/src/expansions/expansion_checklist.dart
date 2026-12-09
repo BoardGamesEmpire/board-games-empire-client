@@ -178,14 +178,14 @@ class ExpansionChecklist extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // A source's name, styled as the section's heading is. Without the
-        // heading's room above it: the groups are spaced already.
+        // heading's room above it: the groups are spaced already. A level
+        // under the checklist's own heading, or in its place where the host
+        // drops it (#1101).
         if (named)
-          Semantics(
-            header: true,
-            child: Text(
-              sourceNames[id] ?? id,
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
+          BgeHeading(
+            sourceNames[id] ?? id,
+            headingLevel: showHeading ? 3 : 2,
+            style: Theme.of(context).textTheme.titleSmall,
           ),
         // Ringed on keyboard focus (#758). Each ring is keyed as its tile is:
         // it keeps the row's focus node, so it must stay with its source and

@@ -320,19 +320,16 @@ void main() {
       final handle = tester.ensureSemantics();
       await pumpScreen(tester);
 
+      // The app bar's title is level 1 and the form's groups are level 2.
+      headingNode(tester, _title, level: 1);
       for (final heading in [
-        _title,
         'About you',
         'Playing',
         'Practical details',
         'Who can see your profile',
         'Search',
       ]) {
-        expect(
-          tester.getSemantics(find.text(heading)),
-          isSemantics(isHeader: true, label: heading),
-          reason: heading,
-        );
+        headingNode(tester, heading, level: 2);
       }
       handle.dispose();
     });

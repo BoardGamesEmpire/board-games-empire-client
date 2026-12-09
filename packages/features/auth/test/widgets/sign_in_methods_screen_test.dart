@@ -232,14 +232,8 @@ void main() {
         final handle = tester.ensureSemantics();
         await pumpScreen(tester, methods: [_password]);
 
-        expect(
-          tester.getSemantics(find.text(_yourMethods)),
-          isSemantics(isHeader: true),
-        );
-        expect(
-          tester.getSemantics(find.text(_linkSection)),
-          isSemantics(isHeader: true),
-        );
+        headingNode(tester, _yourMethods, level: 2);
+        headingNode(tester, _linkSection, level: 2);
         handle.dispose();
       });
 

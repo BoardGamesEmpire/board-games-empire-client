@@ -22,9 +22,11 @@ class CatalogSectionHeading extends StatelessWidget {
         top: spaceAbove ? tokens.spaceMd : 0,
         bottom: tokens.spaceSm,
       ),
-      child: Semantics(
-        header: true,
-        child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+      // A section of a page or a pop-up, under its title (#1101).
+      child: BgeHeading(
+        text,
+        headingLevel: 2,
+        style: Theme.of(context).textTheme.titleSmall,
       ),
     );
   }

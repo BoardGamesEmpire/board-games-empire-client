@@ -212,15 +212,16 @@ class _FiltersSheetState extends State<_FiltersSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    l10n.eventsNominationsFilters,
-                    style: theme.textTheme.titleLarge,
-                  ),
+                BgeHeading(
+                  l10n.eventsNominationsFilters,
+                  headingLevel: 1,
+                  style: theme.textTheme.titleLarge,
                 ),
                 const BgeGap.md(),
-                _Heading(l10n.eventsNominationsStatus),
+                BgeHeading(
+                  l10n.eventsNominationsStatus,
+                  headingLevel: 2,
+                ),
                 const BgeGap.sm(),
                 Wrap(
                   spacing: tokens.spaceSm,
@@ -253,7 +254,10 @@ class _FiltersSheetState extends State<_FiltersSheet> {
                 // The row of dates chooses the date while it shows (#1042).
                 if (controller.dateView == null) ...[
                   const BgeGap.md(),
-                  _Heading(l10n.eventsNominationsDate),
+                  BgeHeading(
+                    l10n.eventsNominationsDate,
+                    headingLevel: 2,
+                  ),
                   Focus(
                     focusNode: _facet,
                     includeSemantics: false,
@@ -337,17 +341,4 @@ class _FiltersSheetState extends State<_FiltersSheet> {
       },
     );
   }
-}
-
-/// A section's heading in the filters, so heading navigation finds each.
-class _Heading extends StatelessWidget {
-  const _Heading(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    header: true,
-    child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-  );
 }

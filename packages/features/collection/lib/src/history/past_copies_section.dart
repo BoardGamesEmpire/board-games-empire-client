@@ -352,13 +352,11 @@ class _PastCopiesSectionState extends State<PastCopiesSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
+        BgeHeading(
           key: PastCopiesSection.headingKey,
-          header: true,
-          child: Text(
-            l10n.collectionPastCopiesHeading,
-            style: theme.textTheme.titleMedium,
-          ),
+          l10n.collectionPastCopiesHeading,
+          headingLevel: 2,
+          style: theme.textTheme.titleMedium,
         ),
         const BgeGap.sm(),
         // Their own column, so what comes and goes under them moves none.

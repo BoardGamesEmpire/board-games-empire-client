@@ -533,12 +533,10 @@ class _AddToCollectionSheetState extends State<_AddToCollectionSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              l10n.addToCollectionTitle(widget.game.title),
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+          BgeHeading(
+            l10n.addToCollectionTitle(widget.game.title),
+            headingLevel: 1,
+            style: Theme.of(context).textTheme.titleLarge,
           ),
           const BgeGap.md(),
           BgeDropdownField<String>(

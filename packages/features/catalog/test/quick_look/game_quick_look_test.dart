@@ -192,6 +192,8 @@ void main() {
       tester.getSemantics(find.text('Wingspan')),
       isSemantics(label: 'Wingspan', isHeader: true),
     );
+    // The quick look is a page of its own, so its title is 1 (#1101).
+    headingNode(tester, 'Wingspan', level: 1);
     expect(cover(), findsOneWidget);
     expect(find.byKey(GameQuickLook.factsKey), findsNothing);
     expect(find.byKey(GameQuickLook.platformsKey), findsNothing);
@@ -1084,6 +1086,8 @@ void main() {
           hasTapAction: false,
         ),
       );
+      // The quick look is a page of its own, so its title is 1 (#1101).
+      headingNode(tester, 'Wingspan', level: 1);
       final style = tester.widget<Text>(find.text('Wingspan')).style;
       expect(style?.decoration, isNot(TextDecoration.underline));
 
@@ -1093,7 +1097,8 @@ void main() {
     // iOS and Android read a heading that is also a link from one node.
     // Elsewhere a node has one role, and a heading wins over a link, so the
     // link would go: there the heading holds the link, as HTML's
-    // <h2><a></a></h2> does (#798).
+    // <h1><a></a></h1> does (#798). Level 1: the quick look is a page of its
+    // own (#1101).
     const oneNode = {TargetPlatform.iOS, TargetPlatform.android};
     testWidgets(
       'a screen reader hears the title as a heading and a link',
@@ -1107,7 +1112,7 @@ void main() {
         if (oneNode.contains(defaultTargetPlatform)) {
           // The level is what those engines read as a heading; the header
           // flag alone is not. Both survive the tap action.
-          expect(heard.getSemanticsData().headingLevel, 2);
+          expect(heard.getSemanticsData().headingLevel, 1);
           expect(
             heard,
             isSemantics(
@@ -1131,9 +1136,9 @@ void main() {
               isButton: false,
             ),
           );
-          // A heading of level 2, named by the link alone.
+          // A heading of level 1, named by the link alone.
           final heading = heard.parent!;
-          expect(heading.getSemanticsData().headingLevel, 2);
+          expect(heading.getSemanticsData().headingLevel, 1);
           expect(
             heading,
             isSemantics(label: '', isHeader: false, isLink: false),

@@ -535,12 +535,12 @@ class _ImportPicksPopupState extends State<ImportPicksPopup> {
                   tokens.spaceMd,
                   tokens.spaceSm,
                 ),
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    l10n.catalogPicksPopupLabel(_games.length),
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
+                // The pop-up is a page of its own, so its title is 1
+                // (#1101).
+                child: BgeHeading(
+                  l10n.catalogPicksPopupLabel(_games.length),
+                  headingLevel: 1,
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
               for (final game in _games)

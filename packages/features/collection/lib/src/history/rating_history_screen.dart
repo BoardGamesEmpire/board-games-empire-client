@@ -323,9 +323,10 @@ class _RatingHistoryScreenState extends State<RatingHistoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (title != null) ...[
-                Semantics(
-                  header: true,
-                  child: Text(title, style: theme.textTheme.headlineSmall),
+                BgeHeading(
+                  title,
+                  headingLevel: 2,
+                  style: theme.textTheme.headlineSmall,
                 ),
                 const BgeGap.xs(),
               ],

@@ -160,11 +160,7 @@ void main() {
       for (final heading in headings) {
         final finder = find.text(heading);
         expect(finder, findsOneWidget, reason: heading);
-        expect(
-          tester.getSemantics(finder).flagsCollection.isHeader,
-          isTrue,
-          reason: heading,
-        );
+        headingNode(tester, heading, level: 2);
         final top = tester.getTopLeft(finder).dy;
         if (last != null) expect(top, greaterThan(last), reason: heading);
         last = top;

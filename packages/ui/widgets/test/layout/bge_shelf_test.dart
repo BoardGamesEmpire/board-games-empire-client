@@ -64,8 +64,10 @@ Widget _shelf({
   bool equalHeights = false,
   Object? resetToken,
   Key? headingKey,
+  int headingLevel = 2,
 }) => BgeShelf(
   heading: 'Heading',
+  headingLevel: headingLevel,
   previousLabel: 'Previous',
   nextLabel: 'Next',
   actions: actions,
@@ -1578,6 +1580,20 @@ void main() {
         tester.getSemantics(find.byKey(headingKey)),
         isSemantics(label: 'Heading', isHeader: true),
       );
+      expect(headingNode(tester, 'Heading').headingLevel, 2);
+    });
+
+    testWidgets('its heading is level 2, or the level it is given', (
+      tester,
+    ) async {
+      useViewSize(tester, _narrow);
+      await _show(tester, _app(_shelf()));
+
+      expect(headingNode(tester, 'Heading').headingLevel, 2);
+
+      await _show(tester, _app(_shelf(headingLevel: 3)));
+
+      expect(headingNode(tester, 'Heading').headingLevel, 3);
     });
   });
 }

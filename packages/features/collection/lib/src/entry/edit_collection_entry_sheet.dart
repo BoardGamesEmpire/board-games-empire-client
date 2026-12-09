@@ -230,12 +230,10 @@ class _EditCollectionEntrySheetState extends State<_EditCollectionEntrySheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              l10n.editCollectionTitle(_title),
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+          BgeHeading(
+            l10n.editCollectionTitle(_title),
+            headingLevel: 1,
+            style: Theme.of(context).textTheme.titleLarge,
           ),
           const BgeGap.md(),
           CollectionRatingField(

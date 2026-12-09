@@ -421,13 +421,7 @@ class _Section extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (heading != null) ...[
-              Semantics(
-                header: true,
-                child: Text(
-                  heading,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
+              BgeHeading(heading, headingLevel: 2),
               const BgeGap.sm(),
             ],
             ...children,
@@ -451,13 +445,11 @@ class _NameHeading extends StatelessWidget {
   Widget build(BuildContext context) => SliverToBoxAdapter(
     child: Padding(
       padding: EdgeInsets.only(bottom: BgeTokens.of(context).spaceMd),
-      child: Semantics(
-        header: true,
-        child: Text(
-          name,
-          key: DataGatewayDetailScreen.nameKey,
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
+      child: BgeHeading(
+        name,
+        key: DataGatewayDetailScreen.nameKey,
+        headingLevel: 2,
+        style: Theme.of(context).textTheme.headlineSmall,
       ),
     ),
   );

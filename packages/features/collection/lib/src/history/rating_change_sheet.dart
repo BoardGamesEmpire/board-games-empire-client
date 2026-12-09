@@ -283,12 +283,10 @@ class _RatingChangeSheetState extends State<_RatingChangeSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  adding ? l10n.ratingSheetAddTitle : l10n.ratingSheetEditTitle,
-                  style: theme.textTheme.titleLarge,
-                ),
+              BgeHeading(
+                adding ? l10n.ratingSheetAddTitle : l10n.ratingSheetEditTitle,
+                headingLevel: 1,
+                style: theme.textTheme.titleLarge,
               ),
               const BgeGap.xs(),
               Text(

@@ -22,6 +22,27 @@ bool _enabled(WidgetTester tester, Finder finder) =>
     tester.widget<SwitchListTile>(finder).onChanged != null;
 
 void main() {
+  // #1101: the sheet is a page of its own, its title the first level and
+  // each section's heading, chips or range, the second.
+  testWidgets('the title is a level 1 heading and each section a level 2', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      await openFilterSheet(tester, options: everyOption);
+
+      headingNode(tester, 'Filters', level: 1);
+      for (final section in ['Content type', 'Platform', 'Medium']) {
+        headingNode(tester, section, level: 2);
+      }
+      for (final range in ['Publish year', 'Players', 'Play time']) {
+        headingNode(tester, range, level: 2);
+      }
+    } finally {
+      handle.dispose();
+    }
+  });
+
   testWidgets('the default options show no medium, missing-base or leave-out '
       'controls', (tester) async {
     await openFilterSheet(tester);

@@ -5,19 +5,6 @@ import 'package:ui/ui.dart';
 // The pieces the create form's sections share (#499), so each is built, and
 // its reasons given, once.
 
-/// A section's heading on the create form, announced as one.
-class EventCreateHeading extends StatelessWidget {
-  const EventCreateHeading(this.text, {super.key});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    header: true,
-    child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-  );
-}
-
 /// A note's style on the create form: body text in the theme's quieter
 /// color, so it reads as said about the fields rather than as one of them.
 TextStyle? eventCreateQuiet(ThemeData theme) => theme.textTheme.bodyMedium

@@ -109,10 +109,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await pump(tester);
 
-      expect(
-        tester.getSemantics(find.text('CI deploy')).flagsCollection.isHeader,
-        isTrue,
-      );
+      headingNode(tester, 'CI deploy', level: 2);
       final banner = tester.widget<BgeInlineBanner>(
         find.byKey(SecretPanel.noticeKey),
       );

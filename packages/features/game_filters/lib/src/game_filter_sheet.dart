@@ -371,12 +371,10 @@ class _GameFilterSheetState extends State<_GameFilterSheet> {
             Row(
               children: [
                 Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      l10n.gameFiltersTitle,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                  child: BgeHeading(
+                    l10n.gameFiltersTitle,
+                    headingLevel: 1,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
                 TextButton(
@@ -725,9 +723,10 @@ class _ChipSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Semantics(
-          header: true,
-          child: Text(heading, style: theme.textTheme.labelLarge),
+        BgeHeading(
+          heading,
+          headingLevel: 2,
+          style: theme.textTheme.labelLarge,
         ),
         if (helper != null) ...[
           const BgeGap.xs(),
@@ -776,9 +775,10 @@ class _RangeSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          header: true,
-          child: Text(heading, style: Theme.of(context).textTheme.labelLarge),
+        BgeHeading(
+          heading,
+          headingLevel: 2,
+          style: Theme.of(context).textTheme.labelLarge,
         ),
         const BgeGap.sm(),
         if (bands != null) ...[bands, const BgeGap.md()],

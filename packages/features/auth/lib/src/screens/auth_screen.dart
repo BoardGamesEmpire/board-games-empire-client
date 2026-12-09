@@ -313,11 +313,14 @@ class _AuthScreenState extends State<AuthScreen> {
         // because they clear TalkBack's speech queue mid-utterance — the
         // style guide's standing rule, which the old `_switchMode` call
         // predated.
+        //
+        // The screen has no app bar, so its title is the level 1 heading
+        // (#1101); the live region and the heading stay one node.
         Semantics(
           liveRegion: true,
-          header: true,
-          child: Text(
+          child: BgeHeading(
             _isSignIn ? l10n.authSignInTitle : l10n.authRegisterTitle,
+            headingLevel: 1,
             style: Theme.of(context).textTheme.headlineMedium
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),

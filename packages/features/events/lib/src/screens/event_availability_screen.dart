@@ -349,9 +349,10 @@ class _GridPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            header: true,
-            child: Text(event.title, style: theme.textTheme.titleLarge),
+          BgeHeading(
+            event.title,
+            headingLevel: 2,
+            style: theme.textTheme.titleLarge,
           ),
           const BgeGap.lg(),
           if (struck) ...[

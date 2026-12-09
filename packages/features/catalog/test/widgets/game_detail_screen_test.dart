@@ -134,6 +134,22 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('the app bar names the game at level 1, and the title over its '
+      'facts is level 2 (#1101)', (tester) async {
+    final handle = tester.ensureSemantics();
+    try {
+      remote.onFetchGame = (_) async =>
+          (game: catan, platformGames: const <PlatformGame>[]);
+
+      await show(tester);
+
+      headingNode(tester, 'Catan', level: 1);
+      headingNode(tester, 'Catan', level: 2);
+    } finally {
+      handle.dispose();
+    }
+  });
+
   testWidgets('facts wrap at 200% text in a 320dp window', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;

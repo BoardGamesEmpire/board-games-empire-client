@@ -340,10 +340,7 @@ class _DataExportViewState extends State<_DataExportView>
             style: textTheme.bodyLarge,
           ),
           const BgeGap.lg(),
-          Semantics(
-            header: true,
-            child: Text(l10n.dataExportIncluded, style: textTheme.titleMedium),
-          ),
+          BgeHeading(l10n.dataExportIncluded, headingLevel: 2),
           for (final exporter in _screen.exporters) ...[
             const BgeGap.md(),
             _CategoryRow(labels: _labelsOf(context, exporter)),

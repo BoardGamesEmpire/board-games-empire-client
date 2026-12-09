@@ -104,9 +104,10 @@ class SettingsScreen extends StatelessWidget {
             BgeTokens.of(context).spaceMd,
             BgeTokens.of(context).spaceXs,
           ),
-          child: Semantics(
-            header: true,
-            child: Text(header, style: Theme.of(context).textTheme.titleSmall),
+          child: BgeHeading(
+            header,
+            headingLevel: 2,
+            style: Theme.of(context).textTheme.titleSmall,
           ),
         ),
       // Namespaced by the section's position in the visible list: entries

@@ -162,15 +162,6 @@ void main() {
     });
 
     group('header semantics', () {
-      // The title is the one live region whose child is the page title.
-      final title = find.descendant(
-        of: find.byWidgetPredicate(
-          (widget) =>
-              widget is Semantics && widget.properties.liveRegion == true,
-        ),
-        matching: find.byType(Text),
-      );
-
       testWidgets('reads the server name once', (tester) async {
         final handle = tester.ensureSemantics();
         await tester.pumpWidget(_wrap(_screen(testServerIdentity()), mockBloc));
@@ -184,17 +175,15 @@ void main() {
         final handle = tester.ensureSemantics();
         await tester.pumpWidget(_wrap(_screen(testServerIdentity()), mockBloc));
 
-        var node = tester.getSemantics(title.first);
-        expect(node.getSemanticsData().label, 'Sign In');
-        expect(node.flagsCollection.isHeader, isTrue);
+        // One node, a level 1 heading that is also the live region.
+        var node = headingNode(tester, 'Sign In', level: 1);
         expect(node.flagsCollection.isLiveRegion, isTrue);
 
         await tester.tap(find.text("Don't have an account? Register"));
         await tester.pumpAndSettle();
 
-        node = tester.getSemantics(title.first);
-        expect(node.getSemanticsData().label, 'Create Account');
-        expect(node.flagsCollection.isHeader, isTrue);
+        node = headingNode(tester, 'Create Account', level: 1);
+        expect(node.flagsCollection.isLiveRegion, isTrue);
         handle.dispose();
       });
     });

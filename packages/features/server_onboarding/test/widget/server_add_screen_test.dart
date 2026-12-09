@@ -82,10 +82,8 @@ void main() {
       expect(find.text('Add a Server'), findsOneWidget);
       // A heading, not merely large text: it is what lets a screen reader
       // user jump to the top of this screen by heading navigation.
-      expect(
-        tester.getSemantics(find.text('Add a Server')),
-        isSemantics(isHeader: true),
-      );
+      // Level 1: with no app bar, the title is the page's own.
+      headingNode(tester, 'Add a Server', level: 1);
 
       handle.dispose();
     });
@@ -111,10 +109,7 @@ void main() {
         findsOneWidget,
       );
       // The app bar's title is the page's one heading.
-      expect(
-        tester.getSemantics(find.text('Add a Server')),
-        isSemantics(isHeader: true),
-      );
+      headingNode(tester, 'Add a Server', level: 1);
       expect(
         find.semantics.byPredicate(
           (node) => node.getSemanticsData().flagsCollection.isHeader,

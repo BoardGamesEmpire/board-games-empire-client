@@ -252,6 +252,17 @@ void main() {
     );
   });
 
+  testWidgets('the app bar title is level 1 and Included is level 2 (#1101)', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(app());
+
+    headingNode(tester, 'Included', level: 2);
+    headingNode(tester, 'Export your data', level: 1);
+    handle.dispose();
+  });
+
   testWidgets('an unresolved key shows the key, never a blank row', (
     tester,
   ) async {

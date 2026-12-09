@@ -420,12 +420,10 @@ class _LineupGamePicker extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              l10n.eventsLineupPickTitle,
-              style: theme.textTheme.titleLarge,
-            ),
+          BgeHeading(
+            l10n.eventsLineupPickTitle,
+            headingLevel: 1,
+            style: theme.textTheme.titleLarge,
           ),
           const BgeGap.md(),
           BlocBuilder<EventDetailBloc, EventDetailState>(

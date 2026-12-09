@@ -250,6 +250,7 @@ Use these. They exist because the hand-rolled versions drifted.
 | --- | --- | --- |
 | `BgePage` | the hand-rolled Scaffold→SafeArea→Center→Scroll→ConstrainedBox block in all 12 page screens | Always scrollable (content that fits at 1.0 does not at 200% text scale), always width-constrained; `footer:` pins an action below the scroll at the same measure; with a `floatingActionButton`, the content ends with room for it, so the last row scrolls clear of the button (#467); `BgePage.slivers` gives a list surface one real viewport, so it keeps both its collection semantics and its laziness; its `header:` sits above the slivers, scrolls with them and stays in the semantics tree however far the page is scrolled, where a sliver among the content leaves the tree past the cache extent; a banner in the header is heard as it arrives on iOS at any depth, and on Android when the header is on screen or more than a cache extent (250dp, a viewport with a footer) above the view; in between, Android stays silent and the banner's reveal puts it on screen (#516); `BgePage.slivers`'s `onRefresh` wraps its viewport in a pull to refresh that always scrolls, so a short page or a state surface can be pulled, and a page with a footer still pulls; the indicator is kept out of the semantics tree while it is dragged, while it spins and as it snaps back, so the list's banner is the one narrator; the box constructor has none, because a box page is not a list (#314) |
 | `BgePinnedFooter` | nothing: `BgePage` pinned its `footer:` itself, so a pop-up that pinned an action under its own scroll view had nothing to lay it out (#1037) | A scrolling body over a footer pinned under it, one tree whatever the footer draws, so pass a footer on every build. The footer takes at most half the height on offer: pass one that scrolls when it is taller. A footer that gets shorter gives back only what the body has left below its view, so no row drops under a pointer; one that gets taller takes its room from the foot of the view; the body keeps its scroll position either way. For a pop-up, `shrinkWrap` takes only the height the pair needs, `footerPadding` goes with a footer that draws nothing, and `emptiedFooterKeepsRoom: false` gives back at once the room of a footer that has come to draw nothing. `BgePage` builds its `footer:` on it, and so do the catalog's quick look (`QuickLookLayout.footer`) and its picks pop-up; a page passes `BgePage.footer`, not this |
+| `BgeHeading` | a hand-made `Semantics(header: true, child: Text(...))`, which iOS and Android don't read as a heading without a level (#931) | A heading with its level: `BgeHeading('Members', headingLevel: 2)`. The level follows the page outline (§5, #1101) and never picks the style: it is `titleMedium` unless `style:` says otherwise, and `textAlign` passes through. An outer `Focus` stays outside it and merges into its node. Tests find it with `headingNode(tester, label, level:)` from `bge_test_support` |
 | `BgeKeyedSliverList` | a `SliverList.builder` whose rows carried their key one level in, or keyed the child with no lookup (#549) | Each row is keyed and the sliver finds it by that key, so a row keeps its state — focus included — when rows above it leave or arrive. A list whose rows go two to a line at `expanded` keeps the same for each row through a sliver that sets them in lines: its key, its index among the rows, and its state as it moves between lines (`EventGamesRowLines`, #949). That sliver is the events feature's own while it has one user: the second list to need it moves it into `packages/ui` beside this one, rather than copying it |
 | `BgeKeyedSliverGrid` (with `bgeGridColumns` and `bgeCoverGridDelegate`) | a `SliverGrid.builder` for a grid whose tiles can leave or move, which would lose a tile's focus with its position | The grid sibling of `BgeKeyedSliverList`: each tile is keyed by its id; the columns come from the window width, not the grid's own, so a cover grid reads the same breakpoints as everything else (#710) |
 | `BgeUnfoldingCoverGrid` | nothing: a strip under a grid row had no slot, as each screen drew its covers as one `SliverGrid` (#711) | A `BgeKeyedSliverGrid` of covers that opens a full-width strip under one item's row, padded `spaceSm` above and below as the rows are spaced; every tile still built keeps its element, its focus and its semantics node as strips open and close (one that an open pushes past the lazy slivers' cache is built again when it returns, as on a scroll): the rows up to the strip stay the first sliver, and a tile that moves between the slivers is carried under a global key of the grid's own, one per item, so two grids over the same items never share one (#820); the covers after the strip count on from the ones before it, and the strip takes no index; another item's strip is a new one. A tile that changes form is built again, so its focus goes through a `BgeFocusHandoff`. `BgeUnfoldingCovers` holds which item is open, for tiles that open their own: one at a time, folded once the item goes or has no strip, and kept by the item's id while its tile changes form. An open, from the badge or the cover's custom action, scrolls the strip into view after its frame: the shortest distance that shows it whole, never past the top of the tapped row, so a tall strip shows from its top; nothing when it is already in view; back to the tapped row's top when the strip's top is above the view, as when the open folded a strip above it; a close, or a strip going with its item or with the covers, scrolls nothing and stops a reveal under way where it is; a jump under reduced motion; focus stays where it was. Worked out from the strip's and the tile's boxes, not `Scrollable.ensureVisible`, whose `keepVisibleAtEnd` would scroll a tall strip's top and the badge's row off screen (#818) |
@@ -775,16 +776,17 @@ description's Markdown, is a span in body text, and not this.
 - **Enter opens it**, as a tap and a screen reader's activation do.
 - **Read as a link.** `Semantics(link: true)`, with the words and the tap on
   one node (`MergeSemantics`). A title that is a link is a heading as well
-  (#798). On iOS and Android that node also takes `headingLevel: 2`, and a
-  screen reader hears both. It is the level those engines read as a
-  heading; `header: true` alone isn't one there. Elsewhere a node has one
-  role and a heading wins over a link, which would take the way to the page
-  away: on the web and
-  the desktops a `Semantics(container: true, headingLevel: 2)` with no label
-  of its own holds the link node, which has no header flag, as HTML's
-  `<h2><a>` does. It is `headingLevel`, not `header: true`, which on a node
-  with children is a banner landmark on the web. The desktops don't voice
-  the level yet, so there the link is heard without the heading.
+  (#798). The title is a pop-up's, and a pop-up is a page of its own, so
+  its level is 1 (§5, #1101). On iOS and Android that node also takes
+  `headingLevel: 1`, and a screen reader hears both. It is the level those
+  engines read as a heading; `header: true` alone isn't one there.
+  Elsewhere a node has one role and a heading wins over a link, which would
+  take the way to the page away: on the web and the desktops a
+  `Semantics(container: true, headingLevel: 1)` with no label of its own
+  holds the link node, which has no header flag, as HTML's `<h1><a>` does.
+  It is `headingLevel`, not `header: true`, which on a node with children is
+  a banner landmark on the web. The desktops don't voice the level yet, so
+  there the link is heard without the heading.
 - **With nowhere to go, the words are plain text**: not a disabled link, as
   there is nothing to wait for.
 
@@ -1099,6 +1101,13 @@ These are not aspirations; each is enforced somewhere.
   [`ACCESSIBILITY_AUDIT.md`](ACCESSIBILITY_AUDIT.md): what the automated checks
   cover, and the manual screen-reader walk for each platform.
 - **No meaning by color alone.**
+- **Every heading has a level**, from `BgeHeading`, `BgePage` or `BgeShelf`,
+  and the level follows the page outline in #1101: the app bar's title is 1,
+  the body is 2 and deeper, and a pop-up's title is 1. `BgePage` sets its
+  title's level, and an empty `SizedBox` title adds no heading. A
+  `BgeShelf`'s heading is 2 unless its `headingLevel:` says otherwise.
+  On Android (checked with TalkBack) and, per the engine source, on iOS, a
+  node is a heading only with a level; `header: true` alone isn't one.
 - **Live regions, not `SemanticsService.announce`** — announcement events are
   deprecated on Android because they force TalkBack to clear its speech queue.
 - **Disable, don't hide**, in-flight controls, and keep their accessible name. A
@@ -1173,6 +1182,10 @@ legible body text on every surface role.
       go on the root navigator, over the shell's bar or rail (#414). The
       enforcement test fails a raw `showDialog`, a raw `showModalBottomSheet`
       or an `AlertDialog` without `semanticLabel` outside `packages/ui` (#762)
+- [ ] A heading is a `BgeHeading` (or `BgePage`'s and `BgeShelf`'s own), with
+      its level from the page outline (#1101). The enforcement test's
+      `raw-heading` rule fails a raw `Semantics(header: true)` or
+      `headingLevel:` outside `packages/ui`
 - [ ] A list surface passes `semanticChildCount` — the count it currently
       holds, grown as pages arrive, never left null on a known list
 - [ ] A list whose rows can leave or move is a `BgeKeyedSliverList`, keyed by

@@ -188,12 +188,10 @@ class _InviteToEventScreenState extends State<InviteToEventScreen> {
                 resultKey: InviteToEventScreen.resultKey,
               ),
               const BgeGap.lg(),
-              Semantics(
-                header: true,
-                child: Text(
-                  l10n.eventsInviteRole,
-                  style: theme.textTheme.titleMedium,
-                ),
+              BgeHeading(
+                l10n.eventsInviteRole,
+                headingLevel: 2,
+                style: theme.textTheme.titleMedium,
               ),
               const BgeGap.xs(),
               RadioGroup<EventRole>(
