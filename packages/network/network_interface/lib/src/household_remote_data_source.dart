@@ -216,14 +216,21 @@ abstract class HouseholdRemoteDataSource {
     String? visibility,
   });
 
-  /// Changes a household's name, description or member invite policy.
+  /// Changes a household's name, description, member invite policy, reach,
+  /// language or game pool reach.
   ///
   /// Wire contract (backend `libs/api/household`): `PATCH
   /// /api/households/:id` with only the fields [update] names → 200
   /// `{ message, household }`, the household with its settings. The policy
-  /// travels nested, as `{ settings: { memberInvitePolicy } }`. A cleared
-  /// description is sent as `description: null`, which the server stores
-  /// as cleared; every other field it leaves out is left alone.
+  /// and the game pool reach travel nested, as `{ settings: {
+  /// memberInvitePolicy, gamePoolReach } }`; the reach travels as `reach`, and
+  /// the language as `language`, its BCP 47 tag (#123). A cleared description
+  /// is sent as `description: null`, which the server stores as cleared;
+  /// every other field it leaves out is left alone.
+  ///
+  /// The answer carries `languageTagId` and no `languageTag` object, so when
+  /// [update] set the language and the answer names its id, the returned
+  /// [Household] carries the language [update] sent.
   ///
   /// The returned [Household] is the server's state, with `isDirty` and
   /// `isLocalOnly` `false`. Callers cache it.
@@ -320,12 +327,24 @@ abstract class HouseholdRemoteDataSource {
 /// - [description] and [clearDescription] are not both set.
 /// - [memberInvitePolicy] is not [MemberInvitePolicy.unknown], which has no
 ///   wire name.
+/// - [reach] and [gamePoolReach] are not [Reach.unknown], which has none
+///   either (#123).
+///
+/// The server refuses two more, which this class cannot see and so does not
+/// check (#123):
+///
+/// - A [gamePoolReach] wider than the household's reach after the update
+///   (the new [reach] when this sets one, else the stored one).
+/// - A [language] whose tag the server does not know.
 final class HouseholdUpdate {
   HouseholdUpdate({
     String? name,
     this.description,
     this.clearDescription = false,
     this.memberInvitePolicy,
+    this.reach,
+    this.language,
+    this.gamePoolReach,
   }) : name = name?.trim() {
     final trimmed = this.name;
     if (trimmed != null && trimmed.isEmpty) {
@@ -345,6 +364,16 @@ final class HouseholdUpdate {
         'has no wire name',
       );
     }
+    if (reach == Reach.unknown) {
+      throw ArgumentError.value(reach, 'reach', 'has no wire name');
+    }
+    if (gamePoolReach == Reach.unknown) {
+      throw ArgumentError.value(
+        gamePoolReach,
+        'gamePoolReach',
+        'has no wire name',
+      );
+    }
   }
 
   /// The new name, trimmed.
@@ -359,12 +388,26 @@ final class HouseholdUpdate {
   /// The new member invite policy.
   final MemberInvitePolicy? memberInvitePolicy;
 
+  /// The new reach: how far the household is visible past its members.
+  final Reach? reach;
+
+  /// The household's new language. It goes on the wire as its BCP 47
+  /// [LanguageTagRef.tag]; the rest of the ref says which one was meant, so
+  /// the caller can show it once the answer arrives without the object.
+  final LanguageTagRef? language;
+
+  /// The new reach of the household's game pool.
+  final Reach? gamePoolReach;
+
   /// True when this changes nothing.
   bool get isEmpty =>
       name == null &&
       description == null &&
       !clearDescription &&
-      memberInvitePolicy == null;
+      memberInvitePolicy == null &&
+      reach == null &&
+      language == null &&
+      gamePoolReach == null;
 }
 
 /// Base class for all household remote-call failures.

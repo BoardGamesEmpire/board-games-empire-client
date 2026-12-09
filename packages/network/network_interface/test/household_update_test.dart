@@ -25,6 +25,28 @@ void main() {
       );
     });
 
+    test('refuses Reach.unknown for reach and gamePoolReach', () {
+      // It stands for a name this client could not read, so it has no wire
+      // name to send (#123).
+      expect(() => HouseholdUpdate(reach: Reach.unknown), throwsArgumentError);
+      expect(
+        () => HouseholdUpdate(gamePoolReach: Reach.unknown),
+        throwsArgumentError,
+      );
+    });
+
+    test('is not empty with only a language', () {
+      const language = LanguageTagRef(
+        id: 'lang_1',
+        tag: 'pt-BR',
+        name: 'Portuguese (Brazil)',
+      );
+
+      expect(HouseholdUpdate(language: language).isEmpty, isFalse);
+      expect(HouseholdUpdate(reach: Reach.friends).isEmpty, isFalse);
+      expect(HouseholdUpdate(gamePoolReach: Reach.private).isEmpty, isFalse);
+    });
+
     test('a name is stored trimmed', () {
       expect(HouseholdUpdate(name: '  Den ').name, 'Den');
     });

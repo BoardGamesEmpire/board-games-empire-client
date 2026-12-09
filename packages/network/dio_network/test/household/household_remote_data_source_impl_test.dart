@@ -13,6 +13,12 @@ class MockDio extends Mock implements Dio {}
 // A cuid2, the shape every real key has: the queued create's localId.
 const _clientRequestId = 'tz4a98xxat96iws9zmbrgj3a';
 
+const _portuguese = LanguageTagRef(
+  id: 'lang_pt_br',
+  tag: 'pt-BR',
+  name: 'Portuguese (Brazil)',
+);
+
 Map<String, dynamic> _householdJson({
   String id = 'hh_server_1',
   String name = 'Game Night HQ',
@@ -24,10 +30,10 @@ Map<String, dynamic> _householdJson({
   'name': name,
   'description': description,
   'image': image,
-  // Fields the server sends that the domain model doesn't carry:
   'languageTagId': null,
+  'reach': 'Private',
+  // Fields the server sends that the domain model doesn't carry:
   'createdById': 'user-abc',
-  'visibility': 'Private',
   'deletedAt': deletedAt,
   'createdAt': '2026-01-15T10:30:00.000Z',
   'updatedAt': '2026-01-15T10:30:00.000Z',
@@ -1161,6 +1167,162 @@ void main() {
     });
   });
 
+  group('HouseholdRemoteDataSourceImpl reach and language (#123)', () {
+    Future<Household> create(Map<String, dynamic> household) async {
+      when(
+        () => mockDio.post<String>(
+          any(),
+          options: any(named: 'options'),
+          data: any(named: 'data'),
+        ),
+      ).thenAnswer((_) async => _resp(_createEnvelope(household)));
+      return remote.createHousehold(
+        name: 'Game Night HQ',
+        clientRequestId: _clientRequestId,
+      );
+    }
+
+    group('reach and language', () {
+      test('reads reach, languageTagId and languageTag', () async {
+        final household = await create({
+          ..._householdJson(),
+          'reach': 'Friends',
+          'languageTagId': _portuguese.id,
+          'languageTag': {
+            'id': _portuguese.id,
+            'tag': _portuguese.tag,
+            'name': _portuguese.name,
+          },
+        });
+
+        expect(household.reach, Reach.friends);
+        expect(household.languageTagId, _portuguese.id);
+        expect(household.language, _portuguese);
+      });
+
+      test('a missing reach reads unknown', () async {
+        final household = await create(_householdJson()..remove('reach'));
+
+        expect(household.reach, Reach.unknown);
+        expect(household.languageTagId, isNull);
+        expect(household.language, isNull);
+      });
+
+      test('a null reach reads unknown', () async {
+        final household = await create({..._householdJson(), 'reach': null});
+
+        expect(household.reach, Reach.unknown);
+      });
+
+      test('a reach name this client does not know reads unknown', () async {
+        final household = await create({
+          ..._householdJson(),
+          'reach': 'Galactic',
+        });
+
+        expect(household.reach, Reach.unknown);
+      });
+
+      test('a reach that is not a string throws', () async {
+        await expectLater(
+          () => create({..._householdJson(), 'reach': 3}),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+
+      test('a languageTagId that is not a string throws', () async {
+        await expectLater(
+          () => create({..._householdJson(), 'languageTagId': 7}),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+
+      test('a languageTag of the wrong shape throws', () async {
+        for (final bad in <Object>[
+          'pt-BR',
+          {'id': 'x', 'tag': 'pt-BR'},
+          {'id': 'x', 'tag': 3, 'name': 'n'},
+          {'id': null, 'tag': 'pt-BR', 'name': 'n'},
+        ]) {
+          await expectLater(
+            () => create({..._householdJson(), 'languageTag': bad}),
+            throwsA(isA<HouseholdRemotePermanentException>()),
+            reason: '$bad',
+          );
+        }
+      });
+
+      test(
+        'a languageTag whose id differs from languageTagId throws',
+        () async {
+          await expectLater(
+            () => create({
+              ..._householdJson(),
+              'languageTagId': 'lang_other',
+              'languageTag': {
+                'id': _portuguese.id,
+                'tag': _portuguese.tag,
+                'name': _portuguese.name,
+              },
+            }),
+            throwsA(isA<HouseholdRemotePermanentException>()),
+          );
+        },
+      );
+
+      test('a languageTag with no languageTagId supplies the id', () async {
+        final household = await create({
+          ..._householdJson()..remove('languageTagId'),
+          'languageTag': {
+            'id': _portuguese.id,
+            'tag': _portuguese.tag,
+            'name': _portuguese.name,
+          },
+        });
+
+        expect(household.languageTagId, _portuguese.id);
+        expect(household.language, _portuguese);
+      });
+
+      test('reads settings.gamePoolReach', () async {
+        final household = await create({
+          ..._householdJson(),
+          'settings': {
+            'memberInvitePolicy': 'Direct',
+            'gamePoolReach': 'Friends',
+          },
+        });
+
+        expect(
+          household.settings,
+          const HouseholdSettings(
+            memberInvitePolicy: MemberInvitePolicy.direct,
+            gamePoolReach: Reach.friends,
+          ),
+        );
+      });
+
+      test('a missing settings.gamePoolReach reads unknown', () async {
+        final household = await create({
+          ..._householdJson(),
+          'settings': {'memberInvitePolicy': 'Direct'},
+        });
+
+        expect(household.settings?.gamePoolReach, Reach.unknown);
+      });
+
+      test('a settings.gamePoolReach that is not a string throws', () async {
+        await expectLater(
+          () => create({
+            ..._householdJson(),
+            'settings': {'memberInvitePolicy': 'Direct', 'gamePoolReach': 1},
+          }),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+    });
+  });
+
   group('HouseholdRemoteDataSourceImpl.updateHousehold (#476)', () {
     Map<String, dynamic> updateEnvelope(Map<String, dynamic> household) => {
       'message': 'success.household.updated',
@@ -1240,6 +1402,51 @@ void main() {
           capturedBody(),
           equals({
             'settings': {'memberInvitePolicy': 'Off'},
+          }),
+        );
+      });
+
+      test(
+        'sends reach, language by its tag, and gamePoolReach inside settings',
+        () async {
+          stubPatch(_resp(updateEnvelope(_householdJson()), statusCode: 200));
+
+          await remote.updateHousehold(
+            'hh_server_1',
+            HouseholdUpdate(
+              reach: Reach.friends,
+              language: _portuguese,
+              memberInvitePolicy: MemberInvitePolicy.direct,
+              gamePoolReach: Reach.friends,
+            ),
+          );
+
+          expect(
+            capturedBody(),
+            equals({
+              'reach': 'Friends',
+              'language': 'pt-BR',
+              'settings': {
+                'memberInvitePolicy': 'Direct',
+                'gamePoolReach': 'Friends',
+              },
+            }),
+          );
+        },
+      );
+
+      test('gamePoolReach alone is sent as the only settings key', () async {
+        stubPatch(_resp(updateEnvelope(_householdJson()), statusCode: 200));
+
+        await remote.updateHousehold(
+          'hh_server_1',
+          HouseholdUpdate(gamePoolReach: Reach.private),
+        );
+
+        expect(
+          capturedBody(),
+          equals({
+            'settings': {'gamePoolReach': 'Private'},
           }),
         );
       });
@@ -1330,6 +1537,93 @@ void main() {
         );
         expect(household.isDirty, isFalse);
         expect(household.isLocalOnly, isFalse);
+      });
+
+      test(
+        'an update that set the language fills it from the update',
+        () async {
+          // PATCH answers languageTagId and no languageTag object (#123).
+          stubPatch(
+            _resp(
+              updateEnvelope({
+                ..._householdJson(),
+                'languageTagId': _portuguese.id,
+              }),
+              statusCode: 200,
+            ),
+          );
+
+          final household = await remote.updateHousehold(
+            'hh_server_1',
+            HouseholdUpdate(language: _portuguese),
+          );
+
+          expect(household.languageTagId, _portuguese.id);
+          expect(household.language, _portuguese);
+        },
+      );
+
+      test(
+        'an update answer naming another language id leaves language null',
+        () async {
+          stubPatch(
+            _resp(
+              updateEnvelope({
+                ..._householdJson(),
+                'languageTagId': 'lang_other',
+              }),
+              statusCode: 200,
+            ),
+          );
+
+          final household = await remote.updateHousehold(
+            'hh_server_1',
+            HouseholdUpdate(language: _portuguese),
+          );
+
+          expect(household.languageTagId, 'lang_other');
+          expect(household.language, isNull);
+        },
+      );
+
+      test('an answer that carries the language object keeps it', () async {
+        const other = LanguageTagRef(
+          id: 'lang_pt',
+          tag: 'pt-PT',
+          name: 'Portuguese (Portugal)',
+        );
+        stubPatch(
+          _resp(
+            updateEnvelope({
+              ..._householdJson(),
+              'languageTagId': other.id,
+              'languageTag': {
+                'id': other.id,
+                'tag': other.tag,
+                'name': other.name,
+              },
+            }),
+            statusCode: 200,
+          ),
+        );
+
+        final household = await remote.updateHousehold(
+          'hh_server_1',
+          HouseholdUpdate(language: _portuguese),
+        );
+
+        expect(household.language, other);
+      });
+
+      test('an update that left the language alone adds none', () async {
+        stubPatch(_resp(updateEnvelope(_householdJson()), statusCode: 200));
+
+        final household = await remote.updateHousehold(
+          'hh_server_1',
+          HouseholdUpdate(name: 'Den'),
+        );
+
+        expect(household.language, isNull);
       });
 
       test('an answer with no settings maps to none', () async {

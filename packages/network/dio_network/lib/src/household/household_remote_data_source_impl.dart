@@ -209,7 +209,7 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
       );
     }
 
-    return _sendForHousehold(
+    final answer = await _sendForHousehold(
       () => _dio.patch<String>(
         '$_basePath/${Uri.encodeComponent(householdId)}',
         options: _plainBody,
@@ -221,14 +221,22 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
             'description': null
           else
             'description': ?update.description,
-          if (update.memberInvitePolicy case final policy?)
-            'settings': {'memberInvitePolicy': policy.toWire()},
+          if (update.reach case final reach?) 'reach': reach.toWire(),
+          if (update.language case final language?) 'language': language.tag,
+          if (update.memberInvitePolicy != null || update.gamePoolReach != null)
+            'settings': {
+              if (update.memberInvitePolicy case final policy?)
+                'memberInvitePolicy': policy.toWire(),
+              if (update.gamePoolReach case final reach?)
+                'gamePoolReach': reach.toWire(),
+            },
         },
       ),
       action: 'Household update',
       // The route names the household, so an enveloped 404 is about it.
       rowRoute: true,
     );
+    return _withSentLanguage(answer, update.language);
   }
 
   /// Sends [request] and reads the `{ message, household }` answer the
@@ -262,23 +270,100 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     );
   }
 
+  /// Fills the language an update just set into its [answer].
+  ///
+  /// The update answer carries `languageTagId` and no `languageTag` object,
+  /// so a caller that set the language would otherwise cache an id with no
+  /// name (#123). The ref is the one the caller sent, trusted only when the
+  /// answer names its id: an answer naming another id, or the object itself,
+  /// is left as it is.
+  static Household _withSentLanguage(
+    Household answer,
+    LanguageTagRef? sent,
+  ) {
+    if (sent == null ||
+        answer.language != null ||
+        answer.languageTagId != sent.id) {
+      return answer;
+    }
+    return answer.copyWith(language: sent);
+  }
+
   /// Maps the server household payload to the domain [Household].
   ///
   /// Explicit field mapping (not [Household.fromJson]) keeps the server
   /// representation decoupled from the local-persistence representation:
-  /// the server response carries fields the model doesn't (languageTagId,
-  /// createdById, visibility, embedded members …) and omits the client-only
+  /// the server response carries fields the model doesn't (createdById,
+  /// visibility, embedded members …) and omits the client-only
   /// sync flags, which default to `false` for this server-confirmed row.
-  Household _mapHousehold(Map<String, dynamic> json) => Household(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    description: json['description'] as String?,
-    image: json['image'] as String?,
-    settings: _mapSettings(json['settings']),
-    deletedAt: dateOrNull(json['deletedAt']),
-    createdAt: DateTime.parse(json['createdAt'] as String),
-    updatedAt: DateTime.parse(json['updatedAt'] as String),
-  );
+  Household _mapHousehold(Map<String, dynamic> json) {
+    final language = _mapLanguage(json['languageTag']);
+    final languageTagId = _mapLanguageTagId(json['languageTagId']);
+    if (language != null &&
+        languageTagId != null &&
+        language.id != languageTagId) {
+      throw FormatException(
+        'household "languageTagId" is $languageTagId, but its "languageTag" '
+        'is ${language.id}',
+      );
+    }
+    return Household(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      description: json['description'] as String?,
+      image: json['image'] as String?,
+      reach: _mapReach(json['reach'], 'household "reach"'),
+      languageTagId: languageTagId ?? language?.id,
+      language: language,
+      settings: _mapSettings(json['settings']),
+      deletedAt: dateOrNull(json['deletedAt']),
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      updatedAt: DateTime.parse(json['updatedAt'] as String),
+    );
+  }
+
+  /// Reads a reach: absent or null is [Reach.unknown], as is a name this
+  /// client does not know. One that is not a string is a contract breach and
+  /// throws, so a payload this client failed to read is not taken for a
+  /// household that reaches nobody (#123).
+  static Reach _mapReach(Object? raw, String field) {
+    if (raw == null) return Reach.unknown;
+    if (raw is! String) {
+      throw FormatException(
+        '$field is ${raw.runtimeType}, expected a string',
+      );
+    }
+    return Reach.fromWire(raw);
+  }
+
+  static String? _mapLanguageTagId(Object? raw) {
+    if (raw == null) return null;
+    if (raw is! String) {
+      throw FormatException(
+        'household "languageTagId" is ${raw.runtimeType}, expected a string',
+      );
+    }
+    return raw;
+  }
+
+  /// Reads the embedded language: absent or null is none, one of the wrong
+  /// shape throws.
+  static LanguageTagRef? _mapLanguage(Object? raw) {
+    if (raw == null) return null;
+    final json = requireObject(raw, 'household.languageTag');
+    String text(String key) {
+      final value = json[key];
+      if (value is! String) {
+        throw FormatException(
+          'household languageTag "$key" is ${value.runtimeType}, '
+          'expected a string',
+        );
+      }
+      return value;
+    }
+
+    return LanguageTagRef(id: text('id'), tag: text('tag'), name: text('name'));
+  }
 
   /// Maps one row of the list endpoint — a household plus the members the
   /// include embeds.
@@ -331,6 +416,10 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     }
     return HouseholdSettings(
       memberInvitePolicy: MemberInvitePolicy.fromWire(policy),
+      gamePoolReach: _mapReach(
+        settings['gamePoolReach'],
+        'household settings "gamePoolReach"',
+      ),
     );
   }
 }
