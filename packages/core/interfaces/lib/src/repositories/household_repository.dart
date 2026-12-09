@@ -106,15 +106,8 @@ enum HouseholdRosterWrite {
 /// enforcement happens at read time so the cache stays a faithful
 /// local mirror of what the server sent.
 ///
-/// ## Future: per-household visibility
-///
-/// A `Household.visibility` field is on the roadmap (public /
-/// restricted / friends-of-household tiers). When that lands, the
-/// member-list reads will check visibility before the membership
-/// preflight, so non-members can browse a friend's household roster
-/// when the household opts in. Until then, the conservative
-/// members-only rule applies — matching the auth contract the
-/// backend's `HouseholdsService` enforces today.
+/// Non-members read households through another user's profile (#540), and
+/// this gate stays members-only.
 abstract class HouseholdRepository {
   /// Returns all households the current user is a member of, ordered by
   /// [Household.name] ascending (case-insensitively), oldest

@@ -1,8 +1,12 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift_dev/api/migrations_native.dart';
 import 'package:drift_storage/src/databases/server_database.dart';
+import 'package:drift_storage/src/repositories/household_repository_impl.dart';
+import 'package:drift_storage/src/repositories/sync_queue_repository_impl.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:models/domain.dart';
 
+import '../../support/fixed_clock.dart';
 import 'generated/schema.dart';
 import 'generated/schema_v1.dart' as v1;
 import 'generated/schema_v10.dart' as v10;
@@ -22,6 +26,7 @@ import 'generated/schema_v22.dart' as v22;
 import 'generated/schema_v23.dart' as v23;
 import 'generated/schema_v24.dart' as v24;
 import 'generated/schema_v25.dart' as v25;
+import 'generated/schema_v26.dart' as v26;
 import 'generated/schema_v3.dart' as v3;
 import 'generated/schema_v4.dart' as v4;
 import 'generated/schema_v5.dart' as v5;
@@ -2324,6 +2329,94 @@ void main() {
         ]);
       },
     );
+  });
+
+  // Data-integrity coverage for v25 → v26 (#123): the step adds five nullable
+  // `households` columns, the household's reach, its game pool reach and its
+  // language. A household cached before it comes through as it was, its
+  // policy kept, and reads with an unknown reach and game pool reach and no
+  // language until a server read writes them.
+  test('v25 to v26 keeps each household, with unknown reach and no '
+      'language', () async {
+    const at = '2024-01-15T10:30:00.000Z';
+    const userId = 'user_v25_1';
+    void createItems(Batch batch, v25.DatabaseAtV25 oldDb) {
+      batch
+        ..insert(
+          oldDb.households,
+          const v25.HouseholdsData(
+            id: 'hh_v25_1',
+            name: 'Game Night HQ',
+            description: 'Where we play',
+            memberInvitePolicy: 'NeedsApproval',
+            isDirty: 0,
+            isLocalOnly: 0,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        )
+        ..insert(
+          oldDb.householdMembers,
+          const v25.HouseholdMembersData(
+            id: 'hm_v25_1',
+            userId: userId,
+            householdId: 'hh_v25_1',
+            collectionSharing: 1,
+            roleName: 'HouseholdOwner',
+            createdAt: at,
+            updatedAt: at,
+          ),
+        );
+    }
+
+    await verifier.testWithDataIntegrity(
+      oldVersion: 25,
+      newVersion: 26,
+      createOld: v25.DatabaseAtV25.new,
+      createNew: v26.DatabaseAtV26.new,
+      openTestedDatabase: ServerDatabase.new,
+      createItems: createItems,
+      validateItems: (newDb) async {
+        expect(await newDb.select(newDb.households).get(), const [
+          v26.HouseholdsData(
+            id: 'hh_v25_1',
+            name: 'Game Night HQ',
+            description: 'Where we play',
+            memberInvitePolicy: 'NeedsApproval',
+            isDirty: 0,
+            isLocalOnly: 0,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        ]);
+      },
+    );
+
+    // The same household as the app reads it, from a database the app
+    // upgraded on open.
+    final schema = await verifier.schemaAt(25);
+    final oldDb = v25.DatabaseAtV25(schema.newConnection());
+    await oldDb.batch((batch) => createItems(batch, oldDb));
+    await oldDb.close();
+
+    final db = ServerDatabase(schema.newConnection());
+    addTearDown(db.close);
+    final clock = FixedClockService(DateTime.utc(2026, 12, 8));
+    final repo = HouseholdRepositoryImpl(
+      db: db,
+      currentUserId: () => userId,
+      syncQueue: SyncQueueRepositoryImpl(db, clock, userId: userId),
+      clock: clock,
+    );
+
+    final read = await repo.getHousehold('hh_v25_1');
+    expect(read, isNotNull);
+    expect(read!.name, 'Game Night HQ');
+    expect(read.settings?.memberInvitePolicy, MemberInvitePolicy.needsApproval);
+    expect(read.reach, Reach.unknown);
+    expect(read.languageTagId, isNull);
+    expect(read.language, isNull);
+    expect(read.settings?.gamePoolReach, Reach.unknown);
   });
 
   // The upgraded database as the app opens it: foreign keys are on after the

@@ -9,7 +9,7 @@ than migrated (see below).
 
 ## Current state
 
-`ServerDatabase` is at `schemaVersion == 25`; `MetaDatabase` is at
+`ServerDatabase` is at `schemaVersion == 26`; `MetaDatabase` is at
 `schemaVersion == 2`. Both databases have real forward migrations, so each has
 a generated `<name>_database.steps.dart` and a `test/drift/<name>/**` scaffold
 (schema helpers + migration tests), all **committed** — regenerate them with
@@ -238,6 +238,15 @@ Server schema history:
   live table: v5 → v6 backfills the access rows with literal SQL, v10 → v11
   creates an index by its columns and v20 → v21 drops `release_id` by name, so
   none needs to drop the column again.
+- **v25 → v26 (#123):** adds five nullable `households` columns by five
+  `addColumn` calls (`ALTER TABLE … ADD COLUMN`, in place): `reach` and
+  `game_pool_reach`, each a reach's wire name, and `language_tag_id`,
+  `language_tag` and `language_name`, the household's language. A household
+  cached before it holds null in all five, read as an unknown reach and game
+  pool reach and no language until a server read writes them. Additive (five
+  nullable columns, no rebuild), so #54 stays deferred. No earlier step
+  creates `households` from the live table, only `addColumn` calls (v1 → v2,
+  v7 → v8), so none needs to drop a column again.
 
 Meta schema history:
 
@@ -248,7 +257,7 @@ Meta schema history:
 
 Committed, generated artefacts (never hand-edited):
 
-- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v25.json`
+- `drift_schemas/server/drift_schema_v1.json` … `drift_schema_v26.json`
 - `drift_schemas/meta/drift_schema_v1.json`, `drift_schema_v2.json`
 
 CI fails if the latest snapshot of either database drifts from the live

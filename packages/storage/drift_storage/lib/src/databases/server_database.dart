@@ -64,7 +64,7 @@ part 'server_database.g.dart';
 ///
 /// ## Migrations
 ///
-/// `schemaVersion` is **25**.
+/// `schemaVersion` is **26**.
 ///
 /// - **v1 → v2 (#39):** adds `households.is_dirty` and
 ///   `households.is_local_only`, the optimistic-write flags the household
@@ -228,6 +228,13 @@ part 'server_database.g.dart';
 ///   their keys, and the ids of the queued ops it superseded. One nullable
 ///   `addColumn`, so no table is rebuilt. Nothing is backfilled: no earlier
 ///   version recorded a copy, so every entry reads as having none.
+/// - **v25 → v26 (#123):** adds five nullable `households` columns: `reach`
+///   and `game_pool_reach`, each a reach's wire name, and `language_tag_id`,
+///   `language_tag` and `language_name`, the household's language. Five
+///   `addColumn` calls, so no table is rebuilt. Nothing is backfilled: no
+///   earlier version read any of them, so every household reads with an
+///   unknown reach and game pool reach and no language until a server read
+///   writes them.
 ///
 /// The [migration] strategy is built by `bgeMigrationStrategy()` (see
 /// `migration_policy.dart`), which refuses schema *downgrades* by throwing a
@@ -245,7 +252,7 @@ part 'server_database.g.dart';
 /// closure below for the generated `stepByStep(...)` dispatcher. Either
 /// way, the committed schema snapshot must be refreshed:
 /// `melos run schema:dump` writes
-/// `drift_schemas/server/drift_schema_v25.json`, and
+/// `drift_schemas/server/drift_schema_v26.json`, and
 /// `melos run schema:migrations` regenerates `server_database.steps.dart`
 /// plus the `test/drift/` scaffold; the CI schema freshness job
 /// byte-compares the snapshot against a fresh dump.
@@ -300,7 +307,7 @@ class ServerDatabase extends _$ServerDatabase {
   // `web_storage` (#288).
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   @override
   MigrationStrategy get migration => bgeMigrationStrategy(
@@ -657,6 +664,23 @@ class ServerDatabase extends _$ServerDatabase {
           gameCollectionsTable,
           gameCollectionsTable.serverCopy,
         );
+      }
+      if (from < 26 && to >= 26) {
+        // v25 → v26 (#123): a household's reach, its game pool reach and its
+        // language. Five nullable columns: ALTER TABLE ADD COLUMN adds each in
+        // place and every household reads null, which is right because nothing
+        // earlier read any of them. A null reach reads as unknown, and a null
+        // language id as no language. No table is rebuilt, so no FK-off wrapper
+        // is needed (#54 stays deferred).
+        //
+        // No earlier step creates `households` from the live table, only
+        // `addColumn` calls (v1 → v2, v7 → v8), so none of the five is there
+        // already.
+        await m.addColumn(householdsTable, householdsTable.reach);
+        await m.addColumn(householdsTable, householdsTable.gamePoolReach);
+        await m.addColumn(householdsTable, householdsTable.languageTagId);
+        await m.addColumn(householdsTable, householdsTable.languageTag);
+        await m.addColumn(householdsTable, householdsTable.languageName);
       }
     },
   );
