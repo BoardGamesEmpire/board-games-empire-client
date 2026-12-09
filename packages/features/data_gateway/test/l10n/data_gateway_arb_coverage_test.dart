@@ -31,10 +31,8 @@ void main() {
       // named for its row, and a busy row's spinner has a label. On the detail
       // screen the refresh control is named, the spinner and the capability
       // write's bar have labels, and the interview button swaps its label. In
-      // the language picker the field is named by its label, and what is
-      // loading, what failed and an empty result are each announced. In the
-      // language worklist each menu is named for its row, what is loading and
-      // what failed are each announced, and Show more swaps its label.
+      // the language worklist each menu is named for its row, what is loading
+      // and what failed are each announced, and Show more swaps its label.
       expect(
         report.templateKeys,
         containsAll(<String>[
@@ -48,10 +46,6 @@ void main() {
           'dataGatewayCapabilitySaving',
           'dataGatewayInterviewAgain',
           'dataGatewayInterviewing',
-          'dataGatewayLanguagePickerSearchLabel',
-          'dataGatewayLanguagePickerLoading',
-          'dataGatewayLanguagePickerEmpty',
-          'dataGatewayLanguagePickerFailed',
           'dataGatewayLanguageLinkActions',
           'dataGatewayWorklistLoading',
           'dataGatewayWorklistFailed',

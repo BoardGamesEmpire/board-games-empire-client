@@ -73,6 +73,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:interfaces/services.dart';
 import 'package:interfaces/sync.dart';
 import 'package:invites/invites.dart';
+import 'package:language_picker/l10n/language_picker_localizations.dart';
 import 'package:models/domain.dart';
 import 'package:models/dto.dart' show AuthUser;
 import 'package:network_interface/network_interface.dart';
@@ -120,6 +121,7 @@ const List<LocalizationsDelegate<dynamic>> bgeFeatureLocalizationsDelegates = [
   ServerSettingsLocalizations.delegate,
   ProfileLocalizations.delegate,
   UserSearchLocalizations.delegate,
+  LanguagePickerLocalizations.delegate,
   DataExportLocalizations.delegate,
   ApiKeysLocalizations.delegate,
   NotificationsLocalizations.delegate,

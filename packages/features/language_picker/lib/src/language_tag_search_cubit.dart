@@ -6,8 +6,8 @@ import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
-/// What the language tag picker shows (#457): the language tags the server
-/// listed for the name searched, a page at a time.
+/// What the language tag picker shows (#457, #123): the language tags the
+/// server listed for the name searched, a page at a time.
 final class LanguageTagSearchState extends Equatable {
   const LanguageTagSearchState({
     this.tags = const [],
@@ -56,8 +56,8 @@ final class LanguageTagSearchState extends Equatable {
   ];
 }
 
-/// Drives the search in the language tag picker (#457): the server's language
-/// tags for a name an admin types, a page at a time.
+/// Drives the search in the language tag picker (#457, #123): the server's
+/// language tags for a name a user types, a page at a time.
 ///
 /// Nothing is cached (#41). The first page, for no name, is read as the cubit
 /// is made, with no debounce: the picker opens onto something to choose from.
@@ -107,7 +107,7 @@ class LanguageTagSearchCubit extends Cubit<LanguageTagSearchState> {
     required this._languages,
     this._debounce = const Duration(milliseconds: 300),
     BgeLogger? logger,
-  }) : _logger = logger ?? BgeLogger('bge.data_gateway.language_tags'),
+  }) : _logger = logger ?? BgeLogger('bge.language_picker.language_tags'),
        super(const LanguageTagSearchState()) {
     unawaited(_readFirstPage(''));
   }

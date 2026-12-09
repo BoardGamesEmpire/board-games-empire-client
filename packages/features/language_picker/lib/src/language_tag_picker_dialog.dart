@@ -1,37 +1,37 @@
-import 'package:data_gateway/l10n/data_gateway_localizations.dart';
-import 'package:data_gateway/src/bloc/language_tag_search_cubit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:language_picker/l10n/language_picker_localizations.dart';
+import 'package:language_picker/src/language_tag_search_cubit.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// Opens the language tag picker (#457) and answers the tag the admin chose,
-/// or null when the dialog is dismissed by Cancel, by a tap outside it or by
-/// Back.
+/// Opens the language tag picker (#457, #123) and answers the tag the user
+/// chose, or null when the dialog is dismissed by Cancel, by a tap outside it
+/// or by Back.
 ///
-/// [value] is the DataGateway's own value for a language, such as `Czech`,
-/// which the title names. The picker only chooses: the caller links the tag.
+/// [title] is the dialog's title, which the caller words for what the choice
+/// is for: the DataGateway names the value it is linking, and the household
+/// form names the household. The picker only chooses: the caller sets the
+/// tag.
 ///
 /// The [LanguageTagSearchCubit] is made inside the dialog's route, so it
 /// closes with the route. A read still out when the dialog closes is dropped.
 Future<LanguageTagRef?> showLanguageTagPicker(
   BuildContext context, {
-  required LanguageRemoteDataSource languages,
-  required String value,
+  required LanguageRemoteDataSource remote,
+  required String title,
 }) => showBgeDialog<LanguageTagRef>(
   context,
-  semanticLabel: DataGatewayLocalizations.of(
-    context,
-  ).dataGatewayLanguagePickerTitle(value),
+  semanticLabel: title,
   builder: (_) => BlocProvider<LanguageTagSearchCubit>(
-    create: (_) => LanguageTagSearchCubit(languages: languages),
-    child: LanguageTagPickerDialog(value: value),
+    create: (_) => LanguageTagSearchCubit(languages: remote),
+    child: LanguageTagPickerDialog(title: title),
   ),
 );
 
-/// The dialog an admin picks a language tag in (#457): a field that narrows
+/// The dialog a language tag is picked in (#457, #123): a field that narrows
 /// the server's languages by name, and a row for each of their tags.
 ///
 /// It answers the chosen [LanguageTagRef] through its route. What it shows
@@ -47,9 +47,9 @@ Future<LanguageTagRef?> showLanguageTagPicker(
 /// scrolls would leave the list none. The rows are a column, not a list, so
 /// the dialog can ask them how wide it needs to be.
 ///
-/// The title is not shortened: the value is what the admin is choosing a
-/// language for, and a low-vision reader should not lose the end of it. A
-/// screen reader hears it whole either way.
+/// The title is not shortened: it names what the language is being chosen
+/// for, and a low-vision reader should not lose the end of it. A screen
+/// reader hears it whole either way.
 ///
 /// ## Reading it
 ///
@@ -64,7 +64,7 @@ Future<LanguageTagRef?> showLanguageTagPicker(
 ///   focus with it. After a failed next page the same button reads Try again,
 ///   so one control retries.
 class LanguageTagPickerDialog extends StatelessWidget {
-  const LanguageTagPickerDialog({required this.value, super.key});
+  const LanguageTagPickerDialog({required this.title, super.key});
 
   static const Key searchKey = Key('language_tag_picker.search');
   static const Key loadingKey = Key('language_tag_picker.loading');
@@ -84,13 +84,12 @@ class LanguageTagPickerDialog extends StatelessWidget {
   /// Per-row key: `language_tag_picker.row_<id>`, with the tag's id.
   static Key rowKey(String id) => Key('language_tag_picker.row_$id');
 
-  /// The DataGateway's own value, which the title names.
-  final String value;
+  /// The dialog's title, as the caller worded it.
+  final String title;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = DataGatewayLocalizations.of(context);
-    final title = l10n.dataGatewayLanguagePickerTitle(value);
+    final l10n = LanguagePickerLocalizations.of(context);
 
     return AlertDialog(
       // Title and content scroll together; the actions stay below.
@@ -118,10 +117,10 @@ class LanguageTagPickerDialog extends StatelessWidget {
               onChanged: (text) =>
                   context.read<LanguageTagSearchCubit>().search(text),
               decoration: InputDecoration(
-                labelText: l10n.dataGatewayLanguagePickerSearchLabel,
+                labelText: l10n.languagePickerSearchLabel,
                 // The server matches a language's name only: a tag, or a
                 // place such as Brazil, finds nothing (#457).
-                helperText: l10n.dataGatewayLanguagePickerSearchHelper,
+                helperText: l10n.languagePickerSearchHelper,
                 prefixIcon: const Icon(Icons.search),
               ),
             ),
@@ -134,7 +133,7 @@ class LanguageTagPickerDialog extends StatelessWidget {
         TextButton(
           key: cancelKey,
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.dataGatewayCancel),
+          child: Text(l10n.languagePickerCancel),
         ),
       ],
     );
@@ -151,7 +150,7 @@ class _Results extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = DataGatewayLocalizations.of(context);
+    final l10n = LanguagePickerLocalizations.of(context);
 
     return BlocBuilder<LanguageTagSearchCubit, LanguageTagSearchState>(
       builder: (context, state) {
@@ -180,14 +179,14 @@ class _Results extends StatelessWidget {
                   key: LanguageTagPickerDialog.retryKey,
                   onPressed: () =>
                       context.read<LanguageTagSearchCubit>().retry(),
-                  child: Text(l10n.dataGatewayRetry),
+                  child: Text(l10n.languagePickerRetry),
                 ),
               ),
             ],
             if (empty)
               BgeEmptyState(
                 key: LanguageTagPickerDialog.emptyKey,
-                title: l10n.dataGatewayLanguagePickerEmpty,
+                title: l10n.languagePickerEmpty,
               ),
             for (final tag in state.tags)
               _TagRow(key: LanguageTagPickerDialog.rowKey(tag.id), tag: tag),
@@ -232,7 +231,7 @@ class _MoreFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = DataGatewayLocalizations.of(context);
+    final l10n = LanguagePickerLocalizations.of(context);
 
     return Padding(
       padding: EdgeInsets.only(top: BgeTokens.of(context).spaceSm),
@@ -253,8 +252,8 @@ class _MoreFooter extends StatelessWidget {
             onPressed: () => context.read<LanguageTagSearchCubit>().more(),
             child: Text(
               state.moreFailed
-                  ? l10n.dataGatewayRetry
-                  : l10n.dataGatewayLanguagePickerMore,
+                  ? l10n.languagePickerRetry
+                  : l10n.languagePickerMore,
             ),
           ),
         ],
@@ -271,8 +270,7 @@ class _Loading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     child: BgeLoadingState(
-      label: DataGatewayLocalizations.of(context)
-          .dataGatewayLanguagePickerLoading,
+      label: LanguagePickerLocalizations.of(context).languagePickerLoading,
     ),
   );
 }
@@ -299,8 +297,7 @@ class _Failure extends StatelessWidget {
             const BgeGap.sm(axis: Axis.horizontal),
             Expanded(
               child: Text(
-                DataGatewayLocalizations.of(context)
-                    .dataGatewayLanguagePickerFailed,
+                LanguagePickerLocalizations.of(context).languagePickerFailed,
                 style: theme.textTheme.bodyMedium?.copyWith(color: color),
               ),
             ),

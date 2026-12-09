@@ -1,0 +1,42 @@
+name: language_picker
+description: "Language picker — search the server's languages and pick one of their tags, shared by the DataGateway language review and the household edit form (#457, #123)"
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.1"
+resolution: workspace
+
+dependencies:
+  equatable: ^2.1.0
+  flutter:
+    sdk: flutter
+  flutter_bloc: ^9.1.1
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.20.2
+  models:
+    path: ../../core/models
+  network_interface:
+    path: ../../network/network_interface
+  observability:
+    path: ../../core/observability
+  # The shared dialog, loading and empty widgets (#165).
+  ui:
+    path: ../../ui/widgets
+  ui_tokens:
+    path: ../../ui/tokens
+
+dev_dependencies:
+  # The widget-test helpers the picker's test pumps it with.
+  bge_test_support:
+    path: ../../testing/support
+  bloc_test: ^10.0.0
+  flutter_test:
+    sdk: flutter
+  l10n_test_support:
+    path: ../../testing/l10n
+
+flutter:
+  generate: true
+  uses-material-design: true

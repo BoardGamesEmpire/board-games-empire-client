@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:bloc_test/bloc_test.dart';
-import 'package:data_gateway/data_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 
-import '../support/fake_language_remote.dart';
+import 'support/fake_language_remote.dart';
 
 void main() {
   late FakeLanguageRemote languages;

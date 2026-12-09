@@ -1,19 +1,18 @@
 import 'dart:async';
 
 import 'package:bge_test_support/widgets.dart';
-import 'package:data_gateway/data_gateway.dart';
-import 'package:data_gateway/l10n/data_gateway_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart' show SemanticsData, SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-import '../support/fake_language_remote.dart';
+import 'support/fake_language_remote.dart';
 
 void main() {
   late FakeLanguageRemote languages;
@@ -30,6 +29,10 @@ void main() {
     name: 'Portuguese (Brazil)',
     tag: 'pt-BR',
   );
+
+  /// The title a caller names the picker with: the picker shows what it is
+  /// given, and the DataGateway names the value being linked.
+  const czechTitle = 'Link "Czech" to a language';
 
   const openKey = Key('open_picker');
   final searchField = find.byKey(LanguageTagPickerDialog.searchKey);
@@ -73,12 +76,12 @@ void main() {
   }
 
   Widget app({
-    String value = 'Czech',
+    String title = czechTitle,
     TextScaler textScaler = TextScaler.noScaling,
   }) => MaterialApp(
     theme: BgeTheme.light(),
-    localizationsDelegates: DataGatewayLocalizations.localizationsDelegates,
-    supportedLocales: DataGatewayLocalizations.supportedLocales,
+    localizationsDelegates: LanguagePickerLocalizations.localizationsDelegates,
+    supportedLocales: LanguagePickerLocalizations.supportedLocales,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
       child: child!,
@@ -91,8 +94,8 @@ void main() {
             onPressed: () async {
               picked = await showLanguageTagPicker(
                 context,
-                languages: languages,
-                value: value,
+                remote: languages,
+                title: title,
               );
               answered = true;
             },
@@ -108,10 +111,10 @@ void main() {
   /// Doesn't settle: a spinner that is still showing never lets it.
   Future<void> open(
     WidgetTester tester, {
-    String value = 'Czech',
+    String title = czechTitle,
     TextScaler textScaler = TextScaler.noScaling,
   }) async {
-    await tester.pumpWidget(app(value: value, textScaler: textScaler));
+    await tester.pumpWidget(app(title: title, textScaler: textScaler));
     await tester.tap(find.byKey(openKey));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -281,13 +284,13 @@ void main() {
       );
     });
 
-    testWidgets('the title names the value being linked', (tester) async {
+    testWidgets('the title is the one the caller gave', (tester) async {
       listing([t1]);
       await open(tester);
       await tester.pumpAndSettle();
 
-      expect(find.text('Link "Czech" to a language'), findsOneWidget);
-      routeNameNode(tester, 'Link "Czech" to a language');
+      expect(find.text(czechTitle), findsOneWidget);
+      routeNameNode(tester, czechTitle);
     });
 
     testSemantics('a screen reader is told what the dialog is for as it '
@@ -300,7 +303,7 @@ void main() {
         for (final node in semantics(tester))
           if (node.flagsCollection.namesRoute) node.label,
       ];
-      expect(naming, ['Link "Czech" to a language']);
+      expect(naming, [czechTitle]);
     });
 
     testWidgets('choosing a row while a search is pending sends nothing more, '
@@ -848,9 +851,9 @@ void main() {
           'for a good while after that',
       tag: 'x-a-very-long-private-use-tag-that-has-no-break-in-it-at-all',
     );
-    const longValue =
-        'Traditional Chinese as it is spoken in Hong Kong and written in the '
-        'old way';
+    const longTitle =
+        'Link "Traditional Chinese as it is spoken in Hong Kong and written '
+        'in the old way" to a language';
 
     /// The room a phone leaves: 320 by 568, with a 300-tall keyboard.
     const screen = Size(320, 568);
@@ -901,7 +904,7 @@ void main() {
       smallScreen(tester);
       listing([longName, t1, t2]);
 
-      await open(tester, value: longValue, textScaler: twiceTheText);
+      await open(tester, title: longTitle, textScaler: twiceTheText);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -952,7 +955,7 @@ void main() {
       languages.onFetchLanguageTags = (_, page, _) async => page == 1
           ? tagPageOf([longName, t1, t2], hasMore: true)
           : tagPageOf([t3], page: 2);
-      await open(tester, value: longValue, textScaler: twiceTheText);
+      await open(tester, title: longTitle, textScaler: twiceTheText);
       await tester.pumpAndSettle();
       final room = tester.getRect(viewport);
 

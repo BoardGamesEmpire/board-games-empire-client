@@ -5,9 +5,9 @@ import 'package:data_gateway/src/bloc/language_link_list_bloc.dart';
 import 'package:data_gateway/src/bloc/language_link_list_event.dart';
 import 'package:data_gateway/src/bloc/language_link_list_state.dart';
 import 'package:data_gateway/src/widgets/data_gateway_status.dart';
-import 'package:data_gateway/src/widgets/language_tag_picker_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -22,6 +22,9 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// language picker, which reads the server's languages itself. What an action
 /// answered shows apart from the rows, in a [LanguageLinkOutcomeBanner] that
 /// the page puts in its footer.
+///
+/// The picker's copy is `LanguagePickerLocalizations`, so the caller registers
+/// that delegate beside this package's.
 ///
 /// ## Keeping keyboard focus
 ///
@@ -169,10 +172,11 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
     final bloc = context.read<LanguageLinkListBloc>();
     String? tagId;
     if (action == LanguageLinkAction.link) {
+      final l10n = DataGatewayLocalizations.of(context);
       final tag = await showLanguageTagPicker(
         context,
-        languages: widget.languages,
-        value: _nameOf(DataGatewayLocalizations.of(context), link),
+        remote: widget.languages,
+        title: l10n.dataGatewayLanguagePickerTitle(_nameOf(l10n, link)),
       );
       if (tag == null || bloc.isClosed) return;
       tagId = tag.id;

@@ -251,8 +251,9 @@ model reads neither, so nothing here could show or log one.
   the detail page, with its status filter, its paging and the link, ignore and
   accept actions. `LanguageLinkOutcomeBanner` is the banner that answers them,
   which the detail page's footer shows under its own.
-- `showLanguageTagPicker` with `LanguageTagSearchCubit`: the dialog that Link
-  opens.
+- The dialog that Link opens is `showLanguageTagPicker` and its
+  `LanguageTagSearchCubit`, from `package:language_picker` (#123). This
+  package words the dialog's title and links the tag it answers.
 - `DataGatewayEnabledBadge` and `DataGatewayStatusLine`, in
   `data_gateway_status.dart`: a row's badge and status line, shared by the
   list and the detail page.
@@ -264,8 +265,9 @@ model reads neither, so nothing here could show or log one.
 The remote is `DataGatewayRemoteDataSource` in `network_interface`,
 implemented in `dio_network` and registered per server on both platforms, and
 again in each web user session (#587). It also carries the interview, the
-capability write, the language links and the language catalogue the picker
-searches.
+capability write and the language links. The language catalogue the picker
+searches is `LanguageRemoteDataSource`'s (#123), which the detail screen takes
+as its own parameter and passes to the worklist.
 
 ## Wiring (owned by `app_shell` and the platform compositions)
 
@@ -282,4 +284,6 @@ searches.
   in both user-scope installer lists, after `SessionRehydratorInstaller` and
   `UserSessionScopeInstaller`.
 - **Localizations**: `DataGatewayLocalizations.delegate`, registered by
-  `BgeApp`.
+  `BgeApp`. A host of the detail screen or the worklist registers
+  `LanguagePickerLocalizations.delegate` too, since the picker the worklist
+  opens takes its copy from it (`BgeApp` does).

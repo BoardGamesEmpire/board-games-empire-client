@@ -26,7 +26,7 @@
   },
   "dataGatewayRetry": "Try again",
   "@dataGatewayRetry": {
-    "description": "Button that reads from the server again what failed to load: the data gateway list, the data gateway being edited, the data gateway on its own screen, the language names to review on that screen, or the languages in the language picker. Under the language names and in the picker it also tries a next page again."
+    "description": "Button that reads from the server again what failed to load: the data gateway list, the data gateway being edited, the data gateway on its own screen, or the language names to review on that screen. Under the language names it also tries a next page again."
   },
   "dataGatewayDeniedTitle": "You don't have access to data gateways",
   "@dataGatewayDeniedTitle": {
@@ -134,7 +134,7 @@
   },
   "dataGatewayCancel": "Cancel",
   "@dataGatewayCancel": {
-    "description": "Button that closes a dialog without doing what it asks: the delete confirmation, which deletes nothing, and the language picker, which links nothing."
+    "description": "Button that closes a dialog without doing what it asks: the delete confirmation, which deletes nothing."
   },
   "dataGatewayBusy": "Working on {name}…",
   "@dataGatewayBusy": {
@@ -627,30 +627,6 @@
         "example": "Czech"
       }
     }
-  },
-  "dataGatewayLanguagePickerSearchLabel": "Search languages",
-  "@dataGatewayLanguagePickerSearchLabel": {
-    "description": "Label of the field in the language picker that narrows the list of languages by name. It is also the field's accessible name."
-  },
-  "dataGatewayLanguagePickerSearchHelper": "Search by language name, such as Portuguese",
-  "@dataGatewayLanguagePickerSearchHelper": {
-    "description": "Helper text under the search field in the language picker. The server matches a language's name and nothing else, so a tag such as pt-BR, or a place such as Brazil, finds nothing: this says what to type. Portuguese is an example of a language's name; translate it as that language's name."
-  },
-  "dataGatewayLanguagePickerLoading": "Loading languages…",
-  "@dataGatewayLanguagePickerLoading": {
-    "description": "Announced and shown while the language picker reads languages from the server, for its first page and for each next page."
-  },
-  "dataGatewayLanguagePickerEmpty": "No languages match",
-  "@dataGatewayLanguagePickerEmpty": {
-    "description": "Shown and announced in the language picker when no language matches what was typed."
-  },
-  "dataGatewayLanguagePickerFailed": "Couldn't load languages.",
-  "@dataGatewayLanguagePickerFailed": {
-    "description": "Shown and announced in the language picker when reading languages from the server failed, whether for the first page or for a next one. A Try again button goes with it."
-  },
-  "dataGatewayLanguagePickerMore": "Show more",
-  "@dataGatewayLanguagePickerMore": {
-    "description": "Button at the end of the language picker's list that reads the next page of languages from the server."
   },
   "dataGatewayWorklistHeading": "Language names to review",
   "@dataGatewayWorklistHeading": {

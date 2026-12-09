@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart'
     show Bloc, BlocObserver, ReadContext;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -183,7 +184,10 @@ void main() {
     );
     return MaterialApp(
       theme: BgeTheme.light(),
-      localizationsDelegates: DataGatewayLocalizations.localizationsDelegates,
+      localizationsDelegates: const [
+        ...DataGatewayLocalizations.localizationsDelegates,
+        LanguagePickerLocalizations.delegate,
+      ],
       supportedLocales: DataGatewayLocalizations.supportedLocales,
       builder: offline == null
           ? scaled
