@@ -275,8 +275,7 @@ class _ServerCreates implements HouseholdRemoteDataSource {
     required String clientRequestId,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   }) async => Household(
     id: _kServerId,
     name: name,

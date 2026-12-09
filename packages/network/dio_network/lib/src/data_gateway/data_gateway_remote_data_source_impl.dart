@@ -25,9 +25,6 @@ class DataGatewayRemoteDataSourceImpl implements DataGatewayRemoteDataSource {
 
   static const String _basePath = '/api/data-gateways';
 
-  /// The language catalogue, which belongs to no DataGateway.
-  static const String _languagesPath = '/api/languages';
-
   /// How long an interview may take to answer. The server waits for it and
   /// sets no deadline of its own (backend#722), so the factories' ten seconds
   /// could cut one short.
@@ -359,55 +356,6 @@ class DataGatewayRemoteDataSourceImpl implements DataGatewayRemoteDataSource {
     );
   }
 
-  @override
-  Future<PaginatedResult<LanguageTagRef>> fetchLanguageTags({
-    String? name,
-    int page = 1,
-    int limit = DataGatewayRemoteDataSource.languageTagPageSize,
-  }) async {
-    checkPage(
-      page: page,
-      limit: limit,
-      maxSize: DataGatewayRemoteDataSource.languageTagPageSize,
-      maxDepth: serverMaxPageDepth,
-    );
-    // The server matches the text as sent, so a stray space would match
-    // nothing. A blank name filters nothing, so it is left out.
-    final filter = name?.trim();
-
-    const action = 'Language tag list';
-    // The catalogue belongs to no DataGateway, and a list route is never
-    // absent for a caller who reached it, so a 404 here means the route is
-    // not deployed.
-    const failures = _GatewayFailures(rowRoute: false);
-    return sendForParsed(
-      () => _dio.get<String>(
-        _languagesPath,
-        options: _plainBody,
-        queryParameters: {
-          'page': page,
-          'limit': limit,
-          if (filter != null && filter.isNotEmpty) 'name': filter,
-        },
-      ),
-      action: action,
-      family: failures,
-      map: (body) {
-        // The server pages languages, so the page is read as one, and its
-        // tags are flattened afterwards. `meta` stays the languages'.
-        final languages = PaginatedResult.fromEnvelope(
-          body,
-          key: 'languages',
-          item: _languageTags,
-        );
-        return PaginatedResult(
-          items: [for (final tags in languages.items) ...tags],
-          meta: languages.meta,
-        );
-      },
-    );
-  }
-
   static String _pathOf(String id) => '$_basePath/${Uri.encodeComponent(id)}';
 
   static String _languageLinksPath(String id) =>
@@ -577,13 +525,6 @@ class DataGatewayRemoteDataSourceImpl implements DataGatewayRemoteDataSource {
         tag: json['tag'] as String,
         name: json['name'] as String,
       );
-
-  /// The tags of one language row from the catalogue, in the order sent. A
-  /// language may have none.
-  static List<LanguageTagRef> _languageTags(Map<String, dynamic> json) => [
-    for (final tag in json['tags'] as List)
-      _mapLanguageTag(tag as Map<String, dynamic>),
-  ];
 
   // ── Guards: requests the server is guaranteed to reject ─────────────
 

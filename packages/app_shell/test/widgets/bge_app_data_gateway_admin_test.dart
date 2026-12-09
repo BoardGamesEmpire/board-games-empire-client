@@ -81,6 +81,14 @@ class _ListingRemote implements DataGatewayRemoteDataSource {
       throw UnimplementedError('${invocation.memberName}');
 }
 
+/// The language catalogue the DataGateway page's picker reads. Nothing here
+/// opens the picker, so nothing is called.
+class _Languages implements LanguageRemoteDataSource {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
 DataGateway _named(String id) => DataGateway(
   id: id,
   name: 'Named $id',
@@ -150,6 +158,7 @@ void main() {
         buildActiveServer(
           FakeAuthRepository(initialSession: testAuthResponse()),
           dataGatewayRemoteDataSource: remote,
+          languageRemoteDataSource: _Languages(),
           callerAccess: withAccess ? access : null,
           sessionLease: lease,
         ),

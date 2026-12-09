@@ -29,6 +29,7 @@ import 'package:network_interface/network_interface.dart'
         HouseholdInviteRemoteDataSource,
         HouseholdMemberRemoteDataSource,
         HouseholdRemoteDataSource,
+        LanguageRemoteDataSource,
         NotificationRemoteDataSource,
         PartyInviteRemoteDataSource,
         SystemSettingsRemoteDataSource,
@@ -274,6 +275,12 @@ void registerServerNetwork({
     // owns the Dio.
     ..registerSingleton<DataGatewayRemoteDataSource>(
       DataGatewayRemoteDataSourceImpl(dio),
+    )
+    // #123: the per-server language catalogue remote, read by the language
+    // pickers of the DataGateway worklist and the household's edit form. Same
+    // convention as the DataGateway remote, which it was split from.
+    ..registerSingleton<LanguageRemoteDataSource>(
+      LanguageRemoteDataSourceImpl(dio),
     )
     // #684: the per-server staff households remote, for the admin households
     // section. Same convention and placement as the DataGateway remote: the

@@ -73,6 +73,7 @@ class CreateHouseholdBloc
       draft = await _repo.create(
         name: event.name,
         description: event.description,
+        reach: event.reach,
       );
     } on Object catch (error, stackTrace) {
       _logger.error(

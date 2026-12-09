@@ -236,11 +236,12 @@ class _CreateHouseholdView extends StatelessWidget {
             onEdited: () => context.read<CreateHouseholdBloc>().add(
               const CreateHouseholdFailureCleared(),
             ),
-            onSubmit: ({required name, description}) =>
+            onSubmit: ({required name, required reach, description}) =>
                 context.read<CreateHouseholdBloc>().add(
                   CreateHouseholdSubmitted(
                     name: name,
                     description: description,
+                    reach: reach,
                   ),
                 ),
           ),

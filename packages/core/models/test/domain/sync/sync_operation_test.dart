@@ -21,6 +21,7 @@ void main() {
       expect(json['name'], equals('Game Night HQ'));
       expect(json.containsKey('description'), isFalse);
       expect(json.containsKey('image'), isFalse);
+      expect(json.containsKey('reach'), isFalse);
       expect(json.containsKey('language'), isFalse);
       expect(json.containsKey('visibility'), isFalse);
     });
@@ -31,15 +32,13 @@ void main() {
         name: 'Game Night HQ',
         description: 'Where we play',
         image: 'https://example.test/hh.png',
-        language: 'pt-BR',
-        visibility: 'Friends',
+        reach: Reach.friends,
       );
 
       final json = op.toJson();
       expect(json['description'], equals('Where we play'));
       expect(json['image'], equals('https://example.test/hh.png'));
-      expect(json['language'], equals('pt-BR'));
-      expect(json['visibility'], equals('Friends'));
+      expect(json['reach'], equals('Friends'));
     });
 
     test('round-trips through fromJson preserving all fields', () {
@@ -48,8 +47,7 @@ void main() {
         name: 'Game Night HQ',
         description: 'Where we play',
         image: 'https://example.test/hh.png',
-        language: 'pt-BR',
-        visibility: 'Friends',
+        reach: Reach.friends,
       );
 
       final round = CreateHouseholdOperation.fromJson(op.toJson());
@@ -57,8 +55,59 @@ void main() {
       expect(round.name, equals('Game Night HQ'));
       expect(round.description, equals('Where we play'));
       expect(round.image, equals('https://example.test/hh.png'));
-      expect(round.language, equals('pt-BR'));
-      expect(round.visibility, equals('Friends'));
+      expect(round.reach, equals(Reach.friends));
+    });
+
+    test('a create round-trips its reach as a wire name', () {
+      for (final reach in Reach.ladder) {
+        final op = CreateHouseholdOperation(
+          localId: 'hh_local_1',
+          name: 'Game Night HQ',
+          reach: reach,
+        );
+
+        expect(op.toJson()['reach'], reach.toWire());
+        expect(CreateHouseholdOperation.fromJson(op.toJson()).reach, reach);
+      }
+    });
+
+    test('a create cannot hold Reach.unknown, which has no wire name', () {
+      expect(
+        () => CreateHouseholdOperation(
+          localId: 'hh_local_1',
+          name: 'Game Night HQ',
+          reach: Reach.unknown,
+        ),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('an old create JSON holding visibility and language decodes with no '
+        'reach', () {
+      final round = CreateHouseholdOperation.fromJson({
+        'type': 'create_household',
+        'local_id': 'hh_local_1',
+        'name': 'Game Night HQ',
+        'language': 'pt-BR',
+        'visibility': 'Friends',
+      });
+
+      expect(round.reach, isNull);
+      expect(round.name, equals('Game Night HQ'));
+      expect(round.toJson().containsKey('language'), isFalse);
+      expect(round.toJson().containsKey('visibility'), isFalse);
+    });
+
+    test('an unknown reach name decodes as no reach', () {
+      final round = CreateHouseholdOperation.fromJson({
+        'type': 'create_household',
+        'local_id': 'hh_local_1',
+        'name': 'Game Night HQ',
+        'reach': 'Galactic',
+      });
+
+      expect(round.reach, isNull);
+      expect(round.toJson().containsKey('reach'), isFalse);
     });
 
     test('optional fields survive a round-trip as null', () {
@@ -70,8 +119,7 @@ void main() {
       final round = CreateHouseholdOperation.fromJson(op.toJson());
       expect(round.description, isNull);
       expect(round.image, isNull);
-      expect(round.language, isNull);
-      expect(round.visibility, isNull);
+      expect(round.reach, isNull);
     });
 
     test('serialized string round-trips via SyncOperation.deserialize', () {

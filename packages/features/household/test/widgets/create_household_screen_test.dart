@@ -85,6 +85,7 @@ void main() {
       () => repo.create(
         name: any(named: 'name'),
         description: any(named: 'description'),
+        reach: any(named: 'reach'),
       ),
     ).thenAnswer((_) async => _draft());
 
@@ -257,6 +258,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenThrow(StateError('db is down'));
 
@@ -283,6 +285,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenThrow(StateError('db is down'));
 
@@ -310,6 +313,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenThrow(StateError('db is down'));
 
@@ -342,6 +346,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenThrow(StateError('db is down'));
 
@@ -403,6 +408,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenThrow(StateError('db is down'));
 
@@ -446,6 +452,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenThrow(StateError('db is down'));
 
@@ -489,6 +496,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenAnswer((_) async {
         attempt++;
@@ -508,11 +516,42 @@ void main() {
       // retype it to retry.
       expect(find.text('Game Night HQ'), findsOneWidget);
 
+      // The reach options put the button below the fold once the banner
+      // shows above it.
+      await tester.ensureVisible(
+        find.byKey(CreateHouseholdForm.submitButtonKey),
+      );
       await tester.tap(find.byKey(CreateHouseholdForm.submitButtonKey));
       await tester.pumpAndSettle();
 
       expect(created, 'hh_server');
-      verify(() => repo.create(name: 'Game Night HQ')).called(2);
+      verify(() => repo.create(name: 'Game Night HQ', reach: Reach.private))
+          .called(2);
+    });
+
+    testWidgets('the chosen reach reaches the repository (#123)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(harness(onCreated: (_) {}));
+      await openScreen(tester);
+
+      await tester.enterText(
+        find.byKey(CreateHouseholdForm.nameFieldKey),
+        'HQ',
+      );
+      final friends = find.byKey(
+        CreateHouseholdForm.reachOptionKey(Reach.friends),
+      );
+      await tester.ensureVisible(friends);
+      await tester.tap(friends);
+      await tester.pump();
+      await tester.ensureVisible(
+        find.byKey(CreateHouseholdForm.submitButtonKey),
+      );
+      await tester.tap(find.byKey(CreateHouseholdForm.submitButtonKey));
+      await tester.pumpAndSettle();
+
+      verify(() => repo.create(name: 'HQ', reach: Reach.friends)).called(1);
     });
 
     testWidgets('while the create is in flight the submit button is disabled '
@@ -522,6 +561,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       ).thenAnswer((_) => gate.future);
 
@@ -608,6 +648,7 @@ void main() {
         () => repo.create(
           name: any(named: 'name'),
           description: any(named: 'description'),
+          reach: any(named: 'reach'),
         ),
       );
     });
@@ -669,6 +710,7 @@ void main() {
           () => repo.create(
             name: any(named: 'name'),
             description: any(named: 'description'),
+            reach: any(named: 'reach'),
           ),
         ).thenAnswer((_) => gate.future);
         await tester.pumpWidget(harness(onCreated: created.add));
@@ -853,6 +895,7 @@ void main() {
           () => repo.create(
             name: any(named: 'name'),
             description: any(named: 'description'),
+            reach: any(named: 'reach'),
           ),
         ).thenThrow(StateError('db is down'));
         await submitFilled(tester);
@@ -869,6 +912,7 @@ void main() {
           () => repo.create(
             name: any(named: 'name'),
             description: any(named: 'description'),
+            reach: any(named: 'reach'),
           ),
         ).thenAnswer((_) => gate.future);
         await openScreen(tester);

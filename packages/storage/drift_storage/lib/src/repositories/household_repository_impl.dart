@@ -105,25 +105,9 @@ import 'package:models/domain.dart';
 /// Nothing is queued, so there is no pending window to hold against the two
 /// writers above (see [HouseholdRepository]).
 ///
-/// ## Future: per-household visibility
-///
-/// The current rule is binary — you're either a member of the
-/// household or you see nothing. A planned `visibility` field on
-/// [Household] will let households opt into being viewable by
-/// non-members (e.g. public households, friends-of-friends, or
-/// friends-of-household-members). When that field lands:
-///
-/// - [getMembers] and [watchMembers] will check
-///   `household.visibility` first; for households marked public (or
-///   any tier the current user qualifies for under the visibility
-///   rules), the membership preflight will be skipped and the full
-///   member list returned.
-/// - [getHousehold] will likewise return the household to non-members
-///   when the visibility tier permits.
-///
-/// Until then the conservative "members-only" rule applies, matching
-/// the auth contract the server-side `HouseholdsService` enforces
-/// today.
+/// A household's reach does not open these reads to non-members: they read
+/// households through another user's profile (#540), and the gate here stays
+/// members-only.
 class HouseholdRepositoryImpl
     with WatchDisposal
     implements HouseholdRepository {
@@ -243,7 +227,13 @@ class HouseholdRepositoryImpl
     final row = _serverHouseholdCompanion(household);
     return _db
         .into(_db.householdsTable)
-        .insert(row, onConflict: DoUpdate((_) => row, where: _serverMayWrite));
+        .insert(
+          row,
+          onConflict: DoUpdate(
+            (old) => _serverHouseholdUpdate(household, row, old),
+            where: _serverMayWrite,
+          ),
+        );
   }
 
   /// Whether the sync queue owns [row]: it carries local changes the server
@@ -264,20 +254,36 @@ class HouseholdRepositoryImpl
   /// Writes the server's acknowledgement of a local change over the row it
   /// settles: the server's values, with both sync flags cleared. This is
   /// the only writer that clears them.
-  Future<void> _acknowledgeHousehold(Household household) => _db
-      .into(_db.householdsTable)
-      .insertOnConflictUpdate(_serverHouseholdCompanion(household));
+  Future<void> _acknowledgeHousehold(Household household) {
+    final row = _serverHouseholdCompanion(household);
+    return _db
+        .into(_db.householdsTable)
+        .insert(
+          row,
+          onConflict: DoUpdate(
+            (old) => _serverHouseholdUpdate(household, row, old),
+          ),
+        );
+  }
 
   /// A server copy never carries local sync state, whatever the model's
   /// flags say: a row a server write marked dirty or local-only would be
   /// one no later server write could refresh and no acknowledgement would
   /// clear.
   ///
-  /// A household with no settings leaves the cached policy as it is. The
-  /// create answer carries none, and neither does an older server, and
-  /// neither means the policy was cleared (#476).
+  /// A household with no settings leaves the cached policy and game pool
+  /// reach as they are. The create answer carries none, and neither does an
+  /// older server, and neither means a setting was cleared (#476, #123).
+  ///
+  /// Reaches are held by wire name, and [Reach.unknown], which has none, as
+  /// null (#123). The language id is written as it arrives. Its tag and name
+  /// are written from [Household.language] when the answer carries it, and
+  /// null when it carries neither: this is the row a new household gets. Over
+  /// a stored row, [_serverHouseholdUpdate] keeps them where the answer names
+  /// the language they belong to without the object.
   HouseholdsTableCompanion _serverHouseholdCompanion(Household household) {
     final settings = household.settings;
+    final language = household.language;
     return HouseholdsTableCompanion.insert(
       id: household.id,
       name: household.name,
@@ -286,12 +292,47 @@ class HouseholdRepositoryImpl
       memberInvitePolicy: settings == null
           ? const Value.absent()
           : Value(_encodePolicy(settings.memberInvitePolicy)),
+      reach: Value(_encodeReach(household.reach)),
+      gamePoolReach: settings == null
+          ? const Value.absent()
+          : Value(_encodeReach(settings.gamePoolReach)),
+      languageTagId: Value(household.languageTagId),
+      languageTag: Value(language?.tag),
+      languageName: Value(language?.name),
       isDirty: const Value(false),
       isLocalOnly: const Value(false),
       deletedAt: Value(household.deletedAt),
       createdAt: household.createdAt,
       updatedAt: household.updatedAt,
     );
+  }
+
+  /// [row], the server's copy of [household], as it updates a stored row
+  /// [old].
+  ///
+  /// An answer that names the household's language without the object, as an
+  /// update's does, keeps the tag and name stored for that language, and
+  /// drops them for any other: they would name a language the household no
+  /// longer has (#123). The comparison reads [old] in the statement that
+  /// writes it, so no write can come between them.
+  Insertable<HouseholdsTableData> _serverHouseholdUpdate(
+    Household household,
+    HouseholdsTableCompanion row,
+    $HouseholdsTableTable old,
+  ) {
+    final languageTagId = household.languageTagId;
+    if (household.language != null || languageTagId == null) return row;
+    final same = old.languageTagId.equals(languageTagId);
+    return RawValuesInsertable({
+      // A companion writes every present value, nulls included, either way.
+      ...row.toColumns(false),
+      old.languageTag.name: CaseWhenExpression(
+        cases: [CaseWhen(same, then: old.languageTag)],
+      ),
+      old.languageName.name: CaseWhenExpression(
+        cases: [CaseWhen(same, then: old.languageName)],
+      ),
+    });
   }
 
   @override
@@ -548,8 +589,7 @@ class HouseholdRepositoryImpl
     required String name,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   }) async {
     checkNotDisposed();
     // Validate BEFORE opening the transaction so the cache and the sync
@@ -557,6 +597,9 @@ class HouseholdRepositoryImpl
     final trimmedName = name.trim();
     if (trimmedName.isEmpty) {
       throw ArgumentError.value(name, 'name', 'must not be blank');
+    }
+    if (reach == Reach.unknown) {
+      throw ArgumentError.value(reach, 'reach', 'has no name to send');
     }
 
     return _db.transaction(() async {
@@ -577,6 +620,9 @@ class HouseholdRepositoryImpl
               name: trimmedName,
               description: Value(description),
               image: Value(image),
+              // The server's default when the create names none, so the row
+              // reads what the server will confirm.
+              reach: Value((reach ?? Reach.private).toWire()),
               isDirty: const Value(true),
               isLocalOnly: const Value(true),
               createdAt: now,
@@ -607,8 +653,7 @@ class HouseholdRepositoryImpl
         name: trimmedName,
         description: description,
         image: image,
-        language: language,
-        visibility: visibility,
+        reach: reach,
       );
       final entry = await _syncQueue.enqueue(operation);
 
@@ -857,9 +902,6 @@ class HouseholdRepositoryImpl
       ]);
   }
 
-  // TODO(visibility): when [Household.visibility] lands, public /
-  // restricted tiers can bypass the `me` self-join so non-members
-  // can browse a friend's household roster. See class doc.
   /// Common selectable for [getMembers] and [watchMembers]: returns
   /// the members of [householdId] iff (a) the household exists and
   /// is not tombstoned, AND (b) the current user is one of its
@@ -909,10 +951,21 @@ class HouseholdRepositoryImpl
     name: row.name,
     description: row.description,
     image: row.image,
+    reach: _decodeReach(row.reach),
+    languageTagId: row.languageTagId,
+    language: switch ((row.languageTagId, row.languageTag, row.languageName)) {
+      (final String id, final String tag, final String name) => LanguageTagRef(
+        id: id,
+        tag: tag,
+        name: name,
+      ),
+      _ => null,
+    },
     settings: switch (row.memberInvitePolicy) {
       null => null,
       final policy => HouseholdSettings(
         memberInvitePolicy: _decodePolicy(policy),
+        gamePoolReach: _decodeReach(row.gamePoolReach),
       ),
     },
     isDirty: row.isDirty,
@@ -1034,6 +1087,17 @@ class HouseholdRepositoryImpl
   /// [MemberInvitePolicy.unknown].
   static MemberInvitePolicy _decodePolicy(String value) =>
       MemberInvitePolicy.fromWire(value);
+
+  /// Maps a persisted reach name to a typed [Reach] (#123). Null, which no
+  /// server read has written yet, and any name this client does not know map
+  /// to [Reach.unknown].
+  static Reach _decodeReach(String? value) =>
+      value == null ? Reach.unknown : Reach.fromWire(value);
+
+  /// Maps a typed [Reach] back to the persisted name (#123): its wire name,
+  /// or null for [Reach.unknown], which has none.
+  static String? _encodeReach(Reach reach) =>
+      reach == Reach.unknown ? null : reach.toWire();
 
   /// Maps a typed [MemberInvitePolicy] back to the persisted policy name.
   /// [MemberInvitePolicy.unknown] persists as `'Unknown'`; the server's

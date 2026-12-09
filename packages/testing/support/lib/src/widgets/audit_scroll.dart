@@ -80,8 +80,8 @@ Future<void> scrollPageToTop(WidgetTester tester) async {
   expect(position.pixels, 0);
 }
 
-/// Makes the view 6000dp tall, enough to hold any page whole, at the width
-/// and text scale it already has (#50).
+/// Makes the view [height] dp tall, 6000 unless given, enough to hold most
+/// pages whole, at the width and text scale it already has (#50).
 ///
 /// For a state whose end-of-page scroll leaves a control half under the top
 /// edge, which Flutter's tap-target check fails at its clipped size: audited
@@ -89,10 +89,15 @@ Future<void> scrollPageToTop(WidgetTester tester) async {
 /// the layout; height only decides what is on screen. Call it in `arrange`
 /// once the state is reached, then [expectWholePage]. The view is reset by
 /// the teardown `useViewSize` registers, which `auditScreen` calls.
-Future<void> useWholePage(WidgetTester tester) async {
+///
+/// Pass a taller [height] for a page that [expectWholePage] finds still
+/// scrolling: at 320dp × 2.0 in the test font, whose every glyph is a full
+/// em wide, a long form runs past 6000dp, as the household edit form does
+/// (#123).
+Future<void> useWholePage(WidgetTester tester, {double height = 6000}) async {
   final size = tester.view.physicalSize / tester.view.devicePixelRatio;
   tester.view.physicalSize =
-      Size(size.width, 6000) * tester.view.devicePixelRatio;
+      Size(size.width, height) * tester.view.devicePixelRatio;
   await tester.pumpAndSettle();
 }
 

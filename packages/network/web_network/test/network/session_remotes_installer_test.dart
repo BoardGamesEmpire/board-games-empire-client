@@ -66,6 +66,7 @@ final Map<String, Object Function(DependencyContainer)> _remotes = {
   'GameCollectionRemoteDataSource': (c) =>
       c.get<GameCollectionRemoteDataSource>(),
   'DataGatewayRemoteDataSource': (c) => c.get<DataGatewayRemoteDataSource>(),
+  'LanguageRemoteDataSource': (c) => c.get<LanguageRemoteDataSource>(),
   'AdminHouseholdRemoteDataSource': (c) =>
       c.get<AdminHouseholdRemoteDataSource>(),
   'SystemSettingsRemoteDataSource': (c) =>
@@ -105,6 +106,8 @@ final Map<String, Future<Object?> Function(DependencyContainer)> _calls = {
       c.get<GameCollectionRemoteDataSource>().fetchCollectionPage(),
   'DataGatewayRemoteDataSource': (c) =>
       c.get<DataGatewayRemoteDataSource>().fetchPage(),
+  'LanguageRemoteDataSource': (c) =>
+      c.get<LanguageRemoteDataSource>().fetchLanguageTags(),
   'AdminHouseholdRemoteDataSource': (c) =>
       c.get<AdminHouseholdRemoteDataSource>().fetchPage(),
   'SystemSettingsRemoteDataSource': (c) =>

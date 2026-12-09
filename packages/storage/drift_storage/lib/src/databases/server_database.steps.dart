@@ -13586,6 +13586,760 @@ i1.GeneratedColumn<String> _column_176(String aliasedName) =>
       type: i1.DriftSqlType.string,
       $customConstraints: 'NULL',
     );
+
+final class Schema26 extends i0.VersionedSchema {
+  Schema26({required super.database}) : super(version: 26);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    games,
+    platformGames,
+    gameCollections,
+    households,
+    householdMembers,
+    householdMoves,
+    syncQueue,
+    unsentChangesUsers,
+    gameAccess,
+    platformGameAccess,
+    events,
+    eventOccurrences,
+    eventAttendees,
+    eventPolicies,
+    eventAccess,
+    eventGeneration,
+    eventMoves,
+    listLayouts,
+    eventOccurrencePolicies,
+    collectionMoves,
+    collectionRefreshMarkers,
+    collectionCopies,
+    householdGamePoolReads,
+    householdGamePoolGames,
+    householdGamePoolOwners,
+    householdExcludedGames,
+    platformGamesGameIdIdx,
+    gameCollectionsUserIdx,
+    gameCollectionsPlatformGameIdIdx,
+    gameCollectionsUserPgameMediumUniqueIdx,
+    householdMembersUserIdx,
+    householdMembersHouseholdUserUniqueIdx,
+    syncQueueUserStatusIdx,
+    gameAccessGameIdIdx,
+    platformGameAccessPlatformGameIdIdx,
+    eventOccurrencesEventIdIdx,
+    eventAttendeesEventIdIdx,
+    eventAttendeesUserIdIdx,
+    eventAccessEventIdIdx,
+    eventOccurrencePoliciesEventIdIdx,
+    collectionCopiesEntryIdIdx,
+    householdGamePoolReadsHouseholdIdIdx,
+    householdGamePoolGamesHouseholdIdIdx,
+  ];
+  late final Shape29 games = Shape29(
+    source: i0.VersionedTable(
+      entityName: 'games',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_5,
+        _column_6,
+        _column_7,
+        _column_8,
+        _column_10,
+        _column_12,
+        _column_14,
+        _column_15,
+        _column_16,
+        _column_17,
+        _column_18,
+        _column_19,
+        _column_20,
+        _column_21,
+        _column_22,
+        _column_23,
+        _column_24,
+        _column_25,
+        _column_26,
+        _column_123,
+        _column_114,
+        _column_28,
+        _column_29,
+        _column_30,
+        _column_31,
+        _column_67,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape27 platformGames = Shape27(
+    source: i0.VersionedTable(
+      entityName: 'platform_games',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_32,
+        _column_33,
+        _column_34,
+        _column_121,
+        _column_7,
+        _column_8,
+        _column_10,
+        _column_12,
+        _column_4,
+        _column_5,
+        _column_35,
+        _column_36,
+        _column_37,
+        _column_38,
+        _column_39,
+        _column_40,
+        _column_30,
+        _column_31,
+        _column_67,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape41 gameCollections = Shape41(
+    source: i0.VersionedTable(
+      entityName: 'game_collections',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_41,
+        _column_42,
+        _column_43,
+        _column_45,
+        _column_46,
+        _column_47,
+        _column_48,
+        _column_49,
+        _column_50,
+        _column_51,
+        _column_52,
+        _column_53,
+        _column_54,
+        _column_29,
+        _column_176,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape42 households = Shape42(
+    source: i0.VersionedTable(
+      entityName: 'households',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_55,
+        _column_3,
+        _column_4,
+        _column_113,
+        _column_177,
+        _column_178,
+        _column_179,
+        _column_180,
+        _column_181,
+        _column_53,
+        _column_54,
+        _column_29,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape39 householdMembers = Shape39(
+    source: i0.VersionedTable(
+      entityName: 'household_members',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_41,
+        _column_56,
+        _column_160,
+        _column_169,
+        _column_170,
+        _column_58,
+        _column_88,
+        _column_89,
+        _column_90,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape7 householdMoves = Shape7(
+    source: i0.VersionedTable(
+      entityName: 'household_moves',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(local_id)'],
+      columns: [_column_64, _column_65],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape6 syncQueue = Shape6(
+    source: i0.VersionedTable(
+      entityName: 'sync_queue',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_41,
+        _column_59,
+        _column_60,
+        _column_61,
+        _column_62,
+        _column_30,
+        _column_63,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape8 unsentChangesUsers = Shape8(
+    source: i0.VersionedTable(
+      entityName: 'unsent_changes_users',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id)'],
+      columns: [_column_41, _column_66],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape11 gameAccess = Shape11(
+    source: i0.VersionedTable(
+      entityName: 'game_access',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id, game_id, source)'],
+      columns: [_column_41, _column_32, _column_68],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 platformGameAccess = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'platform_game_access',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id, platform_game_id, source)'],
+      columns: [_column_41, _column_42, _column_68],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape24 events = Shape24(
+    source: i0.VersionedTable(
+      entityName: 'events',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_69,
+        _column_70,
+        _column_3,
+        _column_4,
+        _column_71,
+        _column_72,
+        _column_73,
+        _column_74,
+        _column_75,
+        _column_115,
+        _column_85,
+        _column_76,
+        _column_53,
+        _column_54,
+        _column_77,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape23 eventOccurrences = Shape23(
+    source: i0.VersionedTable(
+      entityName: 'event_occurrences',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_78,
+        _column_79,
+        _column_80,
+        _column_81,
+        _column_71,
+        _column_75,
+        _column_82,
+        _column_83,
+        _column_84,
+        _column_85,
+        _column_115,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape15 eventAttendees = Shape15(
+    source: i0.VersionedTable(
+      entityName: 'event_attendees',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_78,
+        _column_86,
+        _column_87,
+        _column_88,
+        _column_89,
+        _column_90,
+        _column_91,
+        _column_75,
+        _column_58,
+        _column_92,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape30 eventPolicies = Shape30(
+    source: i0.VersionedTable(
+      entityName: 'event_policies',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(event_id)'],
+      columns: [
+        _column_0,
+        _column_78,
+        _column_93,
+        _column_94,
+        _column_95,
+        _column_96,
+        _column_97,
+        _column_98,
+        _column_99,
+        _column_100,
+        _column_101,
+        _column_102,
+        _column_103,
+        _column_104,
+        _column_105,
+        _column_106,
+        _column_107,
+        _column_108,
+        _column_109,
+        _column_110,
+        _column_124,
+        _column_125,
+        _column_126,
+        _column_127,
+        _column_128,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape28 eventAccess = Shape28(
+    source: i0.VersionedTable(
+      entityName: 'event_access',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id, event_id, source)'],
+      columns: [
+        _column_41,
+        _column_78,
+        _column_68,
+        _column_118,
+        _column_119,
+        _column_120,
+        _column_92,
+        _column_122,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape18 eventGeneration = Shape18(
+    source: i0.VersionedTable(
+      entityName: 'event_generation',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [_column_111, _column_112],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape7 eventMoves = Shape7(
+    source: i0.VersionedTable(
+      entityName: 'event_moves',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(local_id)'],
+      columns: [_column_64, _column_65],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape25 listLayouts = Shape25(
+    source: i0.VersionedTable(
+      entityName: 'list_layouts',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id, screen)'],
+      columns: [_column_41, _column_116, _column_117],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape31 eventOccurrencePolicies = Shape31(
+    source: i0.VersionedTable(
+      entityName: 'event_occurrence_policies',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(occurrence_id)'],
+      columns: [
+        _column_0,
+        _column_129,
+        _column_78,
+        _column_130,
+        _column_131,
+        _column_132,
+        _column_133,
+        _column_134,
+        _column_135,
+        _column_136,
+        _column_137,
+        _column_138,
+        _column_139,
+        _column_140,
+        _column_95,
+        _column_99,
+        _column_103,
+        _column_105,
+        _column_107,
+        _column_110,
+        _column_141,
+        _column_142,
+        _column_143,
+        _column_144,
+        _column_145,
+        _column_30,
+        _column_31,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape7 collectionMoves = Shape7(
+    source: i0.VersionedTable(
+      entityName: 'collection_moves',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(local_id)'],
+      columns: [_column_64, _column_65],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape32 collectionRefreshMarkers = Shape32(
+    source: i0.VersionedTable(
+      entityName: 'collection_refresh_markers',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id)'],
+      columns: [_column_41, _column_146],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape34 collectionCopies = Shape34(
+    source: i0.VersionedTable(
+      entityName: 'collection_copies',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_0,
+        _column_147,
+        _column_44,
+        _column_148,
+        _column_149,
+        _column_150,
+        _column_151,
+        _column_152,
+        _column_153,
+        _column_154,
+        _column_155,
+        _column_156,
+        _column_157,
+        _column_158,
+        _column_54,
+        _column_159,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape36 householdGamePoolReads = Shape36(
+    source: i0.VersionedTable(
+      entityName: 'household_game_pool_reads',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id, household_id)'],
+      columns: [_column_41, _column_161, _column_162],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape37 householdGamePoolGames = Shape37(
+    source: i0.VersionedTable(
+      entityName: 'household_game_pool_games',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(user_id, household_id, game_id)'],
+      columns: [
+        _column_41,
+        _column_161,
+        _column_163,
+        _column_1,
+        _column_5,
+        _column_164,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape38 householdGamePoolOwners = Shape38(
+    source: i0.VersionedTable(
+      entityName: 'household_game_pool_owners',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [
+        'PRIMARY KEY(user_id, household_id, game_id, collection_entry_id)',
+        'FOREIGN KEY(user_id, household_id, game_id)REFERENCES household_game_pool_games(user_id, household_id, game_id)ON DELETE CASCADE',
+      ],
+      columns: [
+        _column_41,
+        _column_165,
+        _column_163,
+        _column_166,
+        _column_167,
+        _column_168,
+        _column_88,
+        _column_89,
+        _column_90,
+        _column_33,
+        _column_34,
+        _column_164,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape40 householdExcludedGames = Shape40(
+    source: i0.VersionedTable(
+      entityName: 'household_excluded_games',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(member_id, collection_entry_id)'],
+      columns: [
+        _column_171,
+        _column_165,
+        _column_166,
+        _column_163,
+        _column_1,
+        _column_5,
+        _column_172,
+        _column_173,
+        _column_174,
+        _column_175,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index platformGamesGameIdIdx = i1.Index(
+    'platform_games_game_id_idx',
+    'CREATE INDEX platform_games_game_id_idx ON platform_games (game_id)',
+  );
+  final i1.Index gameCollectionsUserIdx = i1.Index(
+    'game_collections_user_idx',
+    'CREATE INDEX game_collections_user_idx ON game_collections (user_id)',
+  );
+  final i1.Index gameCollectionsPlatformGameIdIdx = i1.Index(
+    'game_collections_platform_game_id_idx',
+    'CREATE INDEX game_collections_platform_game_id_idx ON game_collections (platform_game_id)',
+  );
+  final i1.Index gameCollectionsUserPgameMediumUniqueIdx = i1.Index(
+    'game_collections_user_pgame_medium_unique_idx',
+    'CREATE UNIQUE INDEX game_collections_user_pgame_medium_unique_idx ON game_collections (user_id, platform_game_id, medium) WHERE deleted_at IS NULL',
+  );
+  final i1.Index householdMembersUserIdx = i1.Index(
+    'household_members_user_idx',
+    'CREATE INDEX household_members_user_idx ON household_members (user_id)',
+  );
+  final i1.Index householdMembersHouseholdUserUniqueIdx = i1.Index(
+    'household_members_household_user_unique_idx',
+    'CREATE UNIQUE INDEX household_members_household_user_unique_idx ON household_members (household_id, user_id)',
+  );
+  final i1.Index syncQueueUserStatusIdx = i1.Index(
+    'sync_queue_user_status_idx',
+    'CREATE INDEX sync_queue_user_status_idx ON sync_queue (user_id, status, created_at)',
+  );
+  final i1.Index gameAccessGameIdIdx = i1.Index(
+    'game_access_game_id_idx',
+    'CREATE INDEX game_access_game_id_idx ON game_access (game_id)',
+  );
+  final i1.Index platformGameAccessPlatformGameIdIdx = i1.Index(
+    'platform_game_access_platform_game_id_idx',
+    'CREATE INDEX platform_game_access_platform_game_id_idx ON platform_game_access (platform_game_id)',
+  );
+  final i1.Index eventOccurrencesEventIdIdx = i1.Index(
+    'event_occurrences_event_id_idx',
+    'CREATE INDEX event_occurrences_event_id_idx ON event_occurrences (event_id)',
+  );
+  final i1.Index eventAttendeesEventIdIdx = i1.Index(
+    'event_attendees_event_id_idx',
+    'CREATE INDEX event_attendees_event_id_idx ON event_attendees (event_id)',
+  );
+  final i1.Index eventAttendeesUserIdIdx = i1.Index(
+    'event_attendees_user_id_idx',
+    'CREATE INDEX event_attendees_user_id_idx ON event_attendees (user_id)',
+  );
+  final i1.Index eventAccessEventIdIdx = i1.Index(
+    'event_access_event_id_idx',
+    'CREATE INDEX event_access_event_id_idx ON event_access (event_id)',
+  );
+  final i1.Index eventOccurrencePoliciesEventIdIdx = i1.Index(
+    'event_occurrence_policies_event_id_idx',
+    'CREATE INDEX event_occurrence_policies_event_id_idx ON event_occurrence_policies (event_id)',
+  );
+  final i1.Index collectionCopiesEntryIdIdx = i1.Index(
+    'collection_copies_entry_id_idx',
+    'CREATE INDEX collection_copies_entry_id_idx ON collection_copies (entry_id)',
+  );
+  final i1.Index householdGamePoolReadsHouseholdIdIdx = i1.Index(
+    'household_game_pool_reads_household_id_idx',
+    'CREATE INDEX household_game_pool_reads_household_id_idx ON household_game_pool_reads (household_id)',
+  );
+  final i1.Index householdGamePoolGamesHouseholdIdIdx = i1.Index(
+    'household_game_pool_games_household_id_idx',
+    'CREATE INDEX household_game_pool_games_household_id_idx ON household_game_pool_games (household_id)',
+  );
+}
+
+class Shape42 extends i0.VersionedTable {
+  Shape42({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get id =>
+      columnsByName['id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get name =>
+      columnsByName['name']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get description =>
+      columnsByName['description']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get image =>
+      columnsByName['image']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get memberInvitePolicy =>
+      columnsByName['member_invite_policy']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get reach =>
+      columnsByName['reach']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get gamePoolReach =>
+      columnsByName['game_pool_reach']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get languageTagId =>
+      columnsByName['language_tag_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get languageTag =>
+      columnsByName['language_tag']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get languageName =>
+      columnsByName['language_name']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get isDirty =>
+      columnsByName['is_dirty']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get isLocalOnly =>
+      columnsByName['is_local_only']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get deletedAt =>
+      columnsByName['deleted_at']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get createdAt =>
+      columnsByName['created_at']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get updatedAt =>
+      columnsByName['updated_at']! as i1.GeneratedColumn<String>;
+}
+
+i1.GeneratedColumn<String> _column_177(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'reach',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<String> _column_178(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'game_pool_reach',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<String> _column_179(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'language_tag_id',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<String> _column_180(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'language_tag',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<String> _column_181(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'language_name',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,
   required Future<void> Function(i1.Migrator m, Schema3 schema) from2To3,
@@ -13611,6 +14365,7 @@ i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema23 schema) from22To23,
   required Future<void> Function(i1.Migrator m, Schema24 schema) from23To24,
   required Future<void> Function(i1.Migrator m, Schema25 schema) from24To25,
+  required Future<void> Function(i1.Migrator m, Schema26 schema) from25To26,
 }) {
   return (currentVersion, database) async {
     switch (currentVersion) {
@@ -13734,6 +14489,11 @@ i0.MigrationStepWithVersion migrationSteps({
         final migrator = i1.Migrator(database, schema);
         await from24To25(migrator, schema);
         return 25;
+      case 25:
+        final schema = Schema26(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from25To26(migrator, schema);
+        return 26;
       default:
         throw ArgumentError.value('Unknown migration from $currentVersion');
     }
@@ -13765,6 +14525,7 @@ i1.OnUpgrade stepByStep({
   required Future<void> Function(i1.Migrator m, Schema23 schema) from22To23,
   required Future<void> Function(i1.Migrator m, Schema24 schema) from23To24,
   required Future<void> Function(i1.Migrator m, Schema25 schema) from24To25,
+  required Future<void> Function(i1.Migrator m, Schema26 schema) from25To26,
 }) => i0.VersionedSchema.stepByStepHelper(
   step: migrationSteps(
     from1To2: from1To2,
@@ -13791,5 +14552,6 @@ i1.OnUpgrade stepByStep({
     from22To23: from22To23,
     from23To24: from23To24,
     from24To25: from24To25,
+    from25To26: from25To26,
   ),
 );

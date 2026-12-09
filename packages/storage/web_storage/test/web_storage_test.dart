@@ -334,7 +334,18 @@ void main() {
       final serverId = _uniqueServerId();
       final first = await open(serverId);
       await first.customSelect('SELECT 1').get();
-      // Back to v20: undo what the v21, v22, v23, v24 and v25 steps do.
+      // Back to v20: undo what the v21, v22, v23, v24, v25 and v26 steps do.
+      for (final column in [
+        'reach',
+        'game_pool_reach',
+        'language_tag_id',
+        'language_tag',
+        'language_name',
+      ]) {
+        await first.customStatement(
+          'ALTER TABLE households DROP COLUMN $column',
+        );
+      }
       await first.customStatement(
         'ALTER TABLE game_collections DROP COLUMN server_copy',
       );
@@ -366,7 +377,7 @@ void main() {
         WebWasmExecutorFactory.databaseName(serverId),
       );
       expect(header?.userVersion, second.schemaVersion);
-      expect(second.schemaVersion, 25);
+      expect(second.schemaVersion, 26);
     });
   });
 
@@ -413,6 +424,17 @@ void main() {
             ),
           );
       // Back to v20, with an edition on the entry.
+      for (final column in [
+        'reach',
+        'game_pool_reach',
+        'language_tag_id',
+        'language_tag',
+        'language_name',
+      ]) {
+        await first.customStatement(
+          'ALTER TABLE households DROP COLUMN $column',
+        );
+      }
       await first.customStatement(
         'ALTER TABLE game_collections DROP COLUMN server_copy',
       );

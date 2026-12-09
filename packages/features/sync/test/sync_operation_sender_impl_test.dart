@@ -176,6 +176,22 @@ void main() {
       expect(household.isLocalOnly, isFalse);
     });
 
+    test("the sender passes the op's reach to createHousehold", () async {
+      final queued = await h.queuedCreate(reach: Reach.friends);
+
+      await h.sender.deliver(queued.id, queued.op);
+
+      expect(h.householdRemote.creates.single.reach, Reach.friends);
+    });
+
+    test('a create that names no reach sends none', () async {
+      final queued = await h.queuedCreate();
+
+      await h.sender.deliver(queued.id, queued.op);
+
+      expect(h.householdRemote.creates.single.reach, isNull);
+    });
+
     test('is not sent when another sender holds it', () async {
       final queued = await h.queuedCreate();
       expect(await h.queue.claim(queued.id), isTrue);

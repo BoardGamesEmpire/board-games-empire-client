@@ -50,6 +50,8 @@ dependencies:
   intl: ^0.20.2
   invites:
     path: ../features/invites
+  language_picker:
+    path: ../features/language_picker
   logging: ^1.3.0
   models:
     path: ../core/models

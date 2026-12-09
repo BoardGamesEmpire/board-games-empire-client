@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:models/domain.dart';
 import 'package:test/test.dart';
 
@@ -83,6 +85,49 @@ void main() {
       expect(round, equals(h));
       expect(round.isDirty, isTrue);
       expect(round.isLocalOnly, isTrue);
+    });
+
+    group('reach and language', () {
+      test(
+        'reach defaults to unknown, and languageTagId and language to null',
+        () {
+          final h = _make();
+          expect(h.reach, Reach.unknown);
+          expect(h.languageTagId, isNull);
+          expect(h.language, isNull);
+        },
+      );
+
+      test('round-trips reach, languageTagId and language through JSON', () {
+        final h = _make().copyWith(
+          reach: Reach.friends,
+          languageTagId: 'lt_1',
+          language: const LanguageTagRef(
+            id: 'lt_1',
+            tag: 'pt-BR',
+            name: 'Portuguese (Brazil)',
+          ),
+        );
+
+        final round = Household.fromJson(
+          jsonDecode(jsonEncode(h.toJson())) as Map<String, dynamic>,
+        );
+        expect(round, equals(h));
+        expect(round.reach, Reach.friends);
+        expect(round.languageTagId, 'lt_1');
+        expect(round.language?.name, 'Portuguese (Brazil)');
+      });
+
+      test('an unknown reach name in JSON reads as unknown', () {
+        final round = Household.fromJson(const {
+          'id': 'hh_1',
+          'name': 'Server Household',
+          'reach': 'Galaxy',
+          'createdAt': '2024-01-15T10:30:00.000Z',
+          'updatedAt': '2024-01-15T10:30:00.000Z',
+        });
+        expect(round.reach, Reach.unknown);
+      });
     });
 
     test('fromJson defaults sync flags when the server omits them', () {

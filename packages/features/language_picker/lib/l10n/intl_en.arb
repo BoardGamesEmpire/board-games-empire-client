@@ -1,0 +1,35 @@
+{
+  "@@locale": "en",
+  "languagePickerSearchLabel": "Search languages",
+  "@languagePickerSearchLabel": {
+    "description": "Label of the field in the language picker that narrows the list of languages by name. It is also the field's accessible name."
+  },
+  "languagePickerSearchHelper": "Search by language name, such as Portuguese",
+  "@languagePickerSearchHelper": {
+    "description": "Helper text under the search field in the language picker. The server matches a language's name and nothing else, so a tag such as pt-BR, or a place such as Brazil, finds nothing: this says what to type. Portuguese is an example of a language's name; translate it as that language's name."
+  },
+  "languagePickerLoading": "Loading languages…",
+  "@languagePickerLoading": {
+    "description": "Announced and shown while the language picker reads languages from the server, for its first page and for each next page."
+  },
+  "languagePickerEmpty": "No languages match",
+  "@languagePickerEmpty": {
+    "description": "Shown and announced in the language picker when no language matches what was typed."
+  },
+  "languagePickerFailed": "Couldn't load languages.",
+  "@languagePickerFailed": {
+    "description": "Shown and announced in the language picker when reading languages from the server failed, whether for the first page or for a next one. A Try again button goes with it."
+  },
+  "languagePickerMore": "Show more",
+  "@languagePickerMore": {
+    "description": "Button at the end of the language picker's list that reads the next page of languages from the server."
+  },
+  "languagePickerCancel": "Cancel",
+  "@languagePickerCancel": {
+    "description": "Button that closes the language picker without choosing a language."
+  },
+  "languagePickerRetry": "Try again",
+  "@languagePickerRetry": {
+    "description": "Button in the language picker that reads the languages from the server again after they failed to load. After a next page failed to load it tries that page again."
+  }
+}

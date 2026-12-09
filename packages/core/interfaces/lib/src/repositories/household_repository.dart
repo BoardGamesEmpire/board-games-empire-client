@@ -106,15 +106,8 @@ enum HouseholdRosterWrite {
 /// enforcement happens at read time so the cache stays a faithful
 /// local mirror of what the server sent.
 ///
-/// ## Future: per-household visibility
-///
-/// A `Household.visibility` field is on the roadmap (public /
-/// restricted / friends-of-household tiers). When that lands, the
-/// member-list reads will check visibility before the membership
-/// preflight, so non-members can browse a friend's household roster
-/// when the household opts in. Until then, the conservative
-/// members-only rule applies — matching the auth contract the
-/// backend's `HouseholdsService` enforces today.
+/// Non-members read households through another user's profile (#540), and
+/// this gate stays members-only.
 abstract class HouseholdRepository {
   /// Returns all households the current user is a member of, ordered by
   /// [Household.name] ascending (case-insensitively), oldest
@@ -171,8 +164,10 @@ abstract class HouseholdRepository {
   /// `CreateHouseholdOperation`. The two writes plus the enqueue are one
   /// transaction: if the enqueue fails, the optimistic writes roll back.
   ///
-  /// [language] is an IETF BCP 47 tag; [visibility] a `Private` | `Friends`
-  /// enum name — both optional and forwarded verbatim on the enqueued op.
+  /// [reach] is who the household reaches. Left out, the optimistic row reads
+  /// [Reach.private], the server's default for a create that names none, and
+  /// the enqueued op carries no reach. Creating names no language: that is set
+  /// afterwards, on the edit form (#123).
   ///
   /// This method does **not** contact the server. A coordinator sends the
   /// queued op and calls [reconcileCreatedHousehold] with the response.
@@ -185,7 +180,8 @@ abstract class HouseholdRepository {
   /// re-create the household), and the `operation` itself as it was
   /// queued. A caller that sends it inline sends that `operation`, so the
   /// send carries every field a later drain's would (#121). Throws
-  /// [ArgumentError] if [name] is blank.
+  /// [ArgumentError] if [name] is blank or [reach] is [Reach.unknown], which
+  /// has no name to send.
   Future<
     ({
       Household household,
@@ -197,8 +193,7 @@ abstract class HouseholdRepository {
     required String name,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   });
 
   /// Reconciles a server-confirmed household against the optimistic row

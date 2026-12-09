@@ -5,9 +5,9 @@ import 'package:data_gateway/src/bloc/language_link_list_bloc.dart';
 import 'package:data_gateway/src/bloc/language_link_list_event.dart';
 import 'package:data_gateway/src/bloc/language_link_list_state.dart';
 import 'package:data_gateway/src/widgets/data_gateway_status.dart';
-import 'package:data_gateway/src/widgets/language_tag_picker_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -18,10 +18,13 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// it.
 ///
 /// A group of slivers for the DataGateway's own page, read from the
-/// [LanguageLinkListBloc] that page provides. [remote] is only for the
+/// [LanguageLinkListBloc] that page provides. [languages] is only for the
 /// language picker, which reads the server's languages itself. What an action
 /// answered shows apart from the rows, in a [LanguageLinkOutcomeBanner] that
 /// the page puts in its footer.
+///
+/// The picker's copy is `LanguagePickerLocalizations`, so the caller registers
+/// that delegate beside this package's.
 ///
 /// ## Keeping keyboard focus
 ///
@@ -76,7 +79,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// an icon and words, never color alone.
 class LanguageLinkWorklist extends StatefulWidget {
   const LanguageLinkWorklist({
-    required this.remote,
+    required this.languages,
     required this.within,
     required this.dismiss,
     required this.refresh,
@@ -104,7 +107,7 @@ class LanguageLinkWorklist extends StatefulWidget {
   /// Per-row menu button key: `language_link_worklist.menu_<id>`.
   static Key menuKey(String id) => Key('language_link_worklist.menu_$id');
 
-  final DataGatewayRemoteDataSource remote;
+  final LanguageRemoteDataSource languages;
 
   /// The node the page puts around the worklist, which has focus while one of
   /// its controls does, and takes none itself.
@@ -169,10 +172,11 @@ class _LanguageLinkWorklistState extends State<LanguageLinkWorklist> {
     final bloc = context.read<LanguageLinkListBloc>();
     String? tagId;
     if (action == LanguageLinkAction.link) {
+      final l10n = DataGatewayLocalizations.of(context);
       final tag = await showLanguageTagPicker(
         context,
-        remote: widget.remote,
-        value: _nameOf(DataGatewayLocalizations.of(context), link),
+        remote: widget.languages,
+        title: l10n.dataGatewayLanguagePickerTitle(_nameOf(l10n, link)),
       );
       if (tag == null || bloc.isClosed) return;
       tagId = tag.id;

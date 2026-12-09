@@ -71,4 +71,24 @@ void main() {
       expect(container.isRegistered<GameCollectionRemoteDataSource>(), isTrue);
     });
   });
+
+  group('registerServerNetwork language remote (#123)', () {
+    test('native registers LanguageRemoteDataSource per server, over the '
+        'shared per-server Dio', () {
+      expect(container.isRegistered<LanguageRemoteDataSource>(), isTrue);
+      expect(
+        container.get<LanguageRemoteDataSource>(),
+        isA<LanguageRemoteDataSourceImpl>(),
+      );
+      expect(container.isRegistered<LanguageRemoteDataSourceImpl>(), isFalse);
+      expect(
+        container.get<LanguageRemoteDataSource>(),
+        same(container.get<LanguageRemoteDataSource>()),
+      );
+      // Requests are not sent here, for the reason given above: the Dio's
+      // token interceptor reads secure storage. The remote is built over the
+      // one per-server Dio, which carries the base URL.
+      expect(container.get<Dio>().options.baseUrl, 'https://bge.example.com');
+    });
+  });
 }

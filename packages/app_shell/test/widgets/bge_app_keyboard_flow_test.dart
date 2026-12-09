@@ -406,13 +406,18 @@ void main() {
       ),
       dismiss: () async {
         expect(find.byType(CreateHouseholdScreen), findsOneWidget);
-        // The back button, then the form top to bottom.
+        // The back button, then the form top to bottom. Tab stops on the
+        // chosen reach only: the arrow keys move within the group.
+        const membersOnly =
+            'Members only\n'
+            "Only people in the household can see it and who's in it.";
         await expectTraversable(
           tester,
           expectedOrder: [
             'Back',
             'Household name',
             'Description (optional)',
+            membersOnly,
             'Create household',
           ],
         );

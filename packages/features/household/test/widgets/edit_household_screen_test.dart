@@ -8,10 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
 import 'package:household/l10n/household_localizations.dart';
 import 'package:interfaces/repositories.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
+import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
+
+import '../support/fake_language_remote.dart';
 
 class _MockHouseholdRepository extends Mock implements HouseholdRepository {}
 
@@ -43,17 +47,37 @@ class _FakeHouseholdRemote implements HouseholdRemoteDataSource {
 
 const _id = 'hh_1';
 
+const _portuguese = LanguageTagRef(
+  id: 'lt_pt',
+  tag: 'pt-BR',
+  name: 'Portuguese (Brazil)',
+);
+
+const _french = LanguageTagRef(id: 'lt_fr', tag: 'fr', name: 'French');
+
+/// A household this app has read whole: Members only, with a Members only
+/// game pool and no language, unless a test says otherwise.
 Household _household({
   String name = 'Den',
   bool isLocalOnly = false,
   MemberInvitePolicy policy = MemberInvitePolicy.needsApproval,
+  Reach reach = Reach.private,
+  String? languageTagId,
+  LanguageTagRef? language,
+  Reach gamePoolReach = Reach.private,
 }) => Household(
   id: _id,
   name: name,
   description: 'Board games',
   isDirty: isLocalOnly,
   isLocalOnly: isLocalOnly,
-  settings: HouseholdSettings(memberInvitePolicy: policy),
+  reach: reach,
+  languageTagId: languageTagId ?? language?.id,
+  language: language,
+  settings: HouseholdSettings(
+    memberInvitePolicy: policy,
+    gamePoolReach: gamePoolReach,
+  ),
   createdAt: DateTime.utc(2026, 10),
   updatedAt: DateTime.utc(2026, 10),
 );
@@ -76,10 +100,17 @@ const _savedCopy = 'Household updated.';
 const _notSavedLateCopy = "Your changes to Den weren't saved.";
 const _unconfirmedLateCopy =
     "We couldn't confirm your changes to Den were saved.";
+const _invalidCopy =
+    "The server didn't accept these changes. Check them and try again.";
+const _onlineOnlyCopy = "Available when you're online";
+const _cappedCopy = "It can't reach further than who can see the household.";
+const _narrowedCopy = 'The game pool narrows to match.';
 
 void main() {
   late _MockHouseholdRepository repository;
   late _FakeHouseholdRemote remote;
+  late FakeLanguageRemote languages;
+  late bool offline;
   late StreamController<List<HouseholdMember>> members;
   late Household? household;
   late HouseholdRole? role;
@@ -92,6 +123,10 @@ void main() {
   setUp(() {
     repository = _MockHouseholdRepository();
     remote = _FakeHouseholdRemote();
+    languages = FakeLanguageRemote()
+      ..onFetchLanguageTags = (_, _, _) async =>
+          tagPageOf(const [_french, _portuguese]);
+    offline = false;
     members = StreamController<List<HouseholdMember>>.broadcast();
     household = _household();
     role = HouseholdRole.householdOwner;
@@ -107,14 +142,28 @@ void main() {
 
   tearDown(() => unawaited(members.close()));
 
+  /// Offline, when [offline] is set before it is built, as the app's
+  /// connectivity scope says it.
   Widget harness({ThemeData? theme}) => MaterialApp(
     theme: theme ?? BgeTheme.light(),
-    localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+    localizationsDelegates: const [
+      ...HouseholdLocalizations.localizationsDelegates,
+      LanguagePickerLocalizations.delegate,
+    ],
     supportedLocales: HouseholdLocalizations.supportedLocales,
+    builder: offline
+        ? (context, child) => BgeConnectivityScope(
+            offline: true,
+            noticeShowing: true,
+            onlineOnlyReason: _onlineOnlyCopy,
+            child: child!,
+          )
+        : null,
     home: EditHouseholdScreen(
       householdId: _id,
       repository: repository,
       remote: remote,
+      languages: languages,
       session: lease,
       onSaved: saved.add,
       onRefresh: () async => refreshes++,
@@ -147,6 +196,38 @@ void main() {
       )
       .controller
       .text;
+
+  Finder reachOption(Reach reach) =>
+      find.byKey(EditHouseholdForm.reachOptionKey(reach));
+  Finder gamePoolOption(Reach reach) =>
+      find.byKey(EditHouseholdForm.gamePoolReachOptionKey(reach));
+  final languageButton = find.byKey(EditHouseholdForm.languageButtonKey);
+
+  /// The rung chosen in the group [option] is in, or null for none.
+  Reach? chosenWith(WidgetTester tester, Finder option) => tester
+      .widget<RadioGroup<Reach?>>(
+        find.ancestor(of: option, matching: find.byType(RadioGroup<Reach?>)),
+      )
+      .groupValue;
+
+  Future<void> tapOn(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.tap(finder);
+    await tester.pump();
+  }
+
+  /// Presses Choose a language and lets the picker open and read.
+  Future<void> openPicker(WidgetTester tester) async {
+    await tester.ensureVisible(languageButton);
+    await tester.tap(languageButton);
+    await tester.pumpAndSettle();
+    expect(find.byType(LanguageTagPickerDialog), findsOneWidget);
+  }
+
+  Future<void> pick(WidgetTester tester, LanguageTagRef tag) async {
+    await tester.tap(find.byKey(LanguageTagPickerDialog.rowKey(tag.id)));
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('shows a spinner under the title before the first read', (
     tester,
@@ -324,6 +405,7 @@ void main() {
         householdId: _id,
         repository: repository,
         remote: remote,
+        languages: languages,
         session: session,
         onSaved: onSaved,
       ),
@@ -383,6 +465,162 @@ void main() {
     expect(refreshes, 1);
   });
 
+  // #123: who can see the household, its language, and who can open its
+  // game pool.
+  group('reach, language and game pool reach', () {
+    testWidgets('a save sends the reach, the language and the game pool '
+        'reach chosen', (tester) async {
+      remote.onUpdate = (_, _) async => _household(
+        reach: Reach.friends,
+        language: _portuguese,
+        gamePoolReach: Reach.friends,
+      );
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tapOn(tester, reachOption(Reach.friends));
+      await tapOn(tester, gamePoolOption(Reach.friends));
+      await openPicker(tester);
+      expect(languages.calls, ['fetchLanguageTags(null, 1)']);
+      await pick(tester, _portuguese);
+      await save(tester);
+
+      final update = remote.updates.single;
+      expect(update.reach, Reach.friends);
+      expect(update.language, _portuguese);
+      expect(update.gamePoolReach, Reach.friends);
+      expect(update.name, isNull);
+      expect(update.memberInvitePolicy, isNull);
+      expect(find.text(_savedCopy), findsOneWidget);
+    });
+
+    testWidgets('a household cached before reach was read saves untouched '
+        'and sends nothing', (tester) async {
+      // As a row cached before schema 26 reads.
+      household = _household(
+        reach: Reach.unknown,
+        gamePoolReach: Reach.unknown,
+      );
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      expect(find.byKey(EditHouseholdForm.reachUnchangedKey), findsOneWidget);
+      expect(
+        find.byKey(EditHouseholdForm.gamePoolReachUnchangedKey),
+        findsOneWidget,
+      );
+      expect(find.text('Not loaded on this device yet'), findsOneWidget);
+      expect(find.text('None set'), findsNothing);
+
+      await save(tester);
+
+      expect(remote.updates, isEmpty);
+      expect(saved, hasLength(1));
+      expect(find.text(_savedCopy), findsNothing);
+    });
+
+    testWidgets('narrowing the household sends the game pool it moved down '
+        'too', (tester) async {
+      household = _household(
+        reach: Reach.friends,
+        gamePoolReach: Reach.friends,
+      );
+      remote.onUpdate = (_, _) async => _household();
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tapOn(tester, reachOption(Reach.private));
+      expect(find.text(_narrowedCopy), findsOneWidget);
+      await save(tester);
+
+      final update = remote.updates.single;
+      expect(update.reach, Reach.private);
+      expect(update.gamePoolReach, Reach.private);
+      expect(update.name, isNull);
+    });
+
+    testWidgets('a game pool the server finds wider than the household says '
+        'the household narrowed, and refreshes', (tester) async {
+      // Another device narrowed the household to its members after this
+      // form read it as reaching their friends.
+      household = _household(reach: Reach.friends);
+      remote.onUpdate = (_, _) async =>
+          throw const HouseholdRemotePermanentException(
+            'no',
+            statusCode: 400,
+            code: HouseholdErrorCode.gamePoolReachWiderThanHousehold,
+          );
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tapOn(tester, gamePoolOption(Reach.friends));
+      await save(tester);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Who can see this household changed since you opened this form, '
+          "so its game pool can't reach that far. Go back and edit it again "
+          'to see the change.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(_invalidCopy), findsNothing);
+      expect(saved, isEmpty);
+      expect(refreshes, 1);
+    });
+
+    testWidgets('a refused save keeps the reach, the language and the game '
+        'pool as chosen', (tester) async {
+      household = _household(
+        reach: Reach.friends,
+        gamePoolReach: Reach.friends,
+      );
+      remote.onUpdate = (_, _) async =>
+          throw const HouseholdRemotePermanentException('no', statusCode: 400);
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tapOn(tester, reachOption(Reach.private));
+      await openPicker(tester);
+      await pick(tester, _french);
+      await save(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.text(_invalidCopy), findsOneWidget);
+      expect(saved, isEmpty);
+      expect(chosenWith(tester, reachOption(Reach.private)), Reach.private);
+      expect(chosenWith(tester, gamePoolOption(Reach.private)), Reach.private);
+      expect(find.text('French'), findsOneWidget);
+      // Not saved, so the game pool is still only narrowed here.
+      expect(find.text(_narrowedCopy), findsOneWidget);
+      expect(find.text(_cappedCopy), findsOneWidget);
+
+      // Sent again as it stands.
+      await save(tester);
+      expect(remote.updates, hasLength(2));
+      expect(remote.updates.last.reach, Reach.private);
+      expect(remote.updates.last.language, _french);
+      expect(remote.updates.last.gamePoolReach, Reach.private);
+    });
+
+    testWidgets('a role lost under the open language picker leaves its pick '
+        'unused', (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      await openPicker(tester);
+
+      role = HouseholdRole.householdMember;
+      await reread(tester);
+      expect(find.byType(EditHouseholdForm), findsNothing);
+
+      await pick(tester, _portuguese);
+
+      expect(find.byType(LanguageTagPickerDialog), findsNothing);
+      expect(find.text(_notAllowedCopy), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   // #464: the save outlives the form. Left while it is under way, it still
   // says how it went, on the page the user went back to, and goes nowhere:
   // the user already has.
@@ -393,7 +631,10 @@ void main() {
     /// Edit does.
     Widget pushedHarness() => MaterialApp(
       theme: BgeTheme.light(),
-      localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+      localizationsDelegates: const [
+        ...HouseholdLocalizations.localizationsDelegates,
+        LanguagePickerLocalizations.delegate,
+      ],
       supportedLocales: HouseholdLocalizations.supportedLocales,
       home: Builder(
         builder: (context) => Scaffold(
@@ -404,6 +645,7 @@ void main() {
                   householdId: _id,
                   repository: repository,
                   remote: remote,
+                  languages: languages,
                   session: lease,
                   onSaved: saved.add,
                   onRefresh: () async => refreshes++,
@@ -689,6 +931,12 @@ void main() {
 
     Finder submit() => find.byKey(EditHouseholdForm.submitButtonKey);
 
+    /// The height `useWholePage` is given here, twice its usual one. With
+    /// its three groups of options, each with a line under its name, this
+    /// page runs past 6000dp at 320dp × 2.0 in the test font, whose every
+    /// glyph is a full em wide (#123).
+    const wholePageHeight = 12000.0;
+
     Future<void> rejectBlankName(WidgetTester tester) async {
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(EditHouseholdForm.nameFieldKey), '');
@@ -748,7 +996,7 @@ void main() {
       'ready, whole page',
       build: build,
       arrange: (tester) async {
-        await useWholePage(tester);
+        await useWholePage(tester, height: wholePageHeight);
         expectWholePage(tester);
       },
     );
@@ -758,7 +1006,7 @@ void main() {
       build: build,
       arrange: (tester) async {
         await rejectBlankName(tester);
-        await useWholePage(tester);
+        await useWholePage(tester, height: wholePageHeight);
         expectWholePage(tester);
       },
     );
@@ -799,6 +1047,161 @@ void main() {
         await rejectBlankName(tester);
         await scrollPageToEnd(tester);
       },
+    );
+
+    // #123. Each is a state the new options and the language row add, in a
+    // view with nothing below the fold, where the group it is about is whole.
+
+    // The default: the game pool's Friends is out of reach, and says why.
+    auditScreen(
+      'game pool capped, whole page',
+      build: build,
+      arrange: (tester) async {
+        await useWholePage(tester, height: wholePageHeight);
+        expectWholePage(tester);
+        expect(find.text(_cappedCopy), findsOneWidget);
+        expect(
+          tester
+              .widget<RadioListTile<Reach?>>(gamePoolOption(Reach.friends))
+              .enabled,
+          isFalse,
+        );
+      },
+    );
+
+    // The household narrowed under a wider game pool.
+    Future<void> narrow(WidgetTester tester) async {
+      await tester.pumpAndSettle();
+      await tapOn(tester, reachOption(Reach.private));
+      expect(find.text(_narrowedCopy), findsOneWidget);
+    }
+
+    final narrowable = screenWith(
+      () => household = _household(
+        reach: Reach.friends,
+        gamePoolReach: Reach.friends,
+      ),
+    );
+
+    auditScreen(
+      'game pool narrowed, whole page',
+      build: narrowable,
+      arrange: (tester) async {
+        await useWholePage(tester, height: wholePageHeight);
+        expectWholePage(tester);
+        await narrow(tester);
+      },
+    );
+
+    // As the user has it after the choice: the note is below the fold at
+    // 320dp, so the page is brought to its end.
+    auditScreen(
+      'game pool narrowed, scrolled to the end',
+      build: narrowable,
+      arrange: (tester) async {
+        await narrow(tester);
+        await scrollPageToEnd(tester);
+      },
+    );
+
+    // A household cached before reach was read: both groups lead with the
+    // option that leaves them as they are, and the language is named but
+    // not loaded.
+    auditScreen(
+      'reach not read yet, whole page',
+      build: screenWith(
+        () => household = _household(
+          reach: Reach.unknown,
+          languageTagId: _portuguese.id,
+          gamePoolReach: Reach.unknown,
+        ),
+      ),
+      arrange: (tester) async {
+        await useWholePage(tester, height: wholePageHeight);
+        expectWholePage(tester);
+        expect(find.byKey(EditHouseholdForm.reachUnchangedKey), findsOneWidget);
+        expect(
+          find.byKey(EditHouseholdForm.gamePoolReachUnchangedKey),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Set, but not loaded on this device yet'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    // Stored rungs the form doesn't offer are listed too, and a language is
+    // shown by name.
+    auditScreen(
+      'stored rungs the form does not offer, whole page',
+      build: screenWith(
+        () => household = _household(
+          reach: Reach.public,
+          language: _portuguese,
+          gamePoolReach: Reach.public,
+        ),
+      ),
+      arrange: (tester) async {
+        await useWholePage(tester, height: wholePageHeight);
+        expectWholePage(tester);
+        expect(reachOption(Reach.public), findsOneWidget);
+        expect(gamePoolOption(Reach.public), findsOneWidget);
+        expect(find.text('Portuguese (Brazil)'), findsOneWidget);
+      },
+    );
+
+    auditScreen(
+      'language picker open',
+      build: build,
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        await openPicker(tester);
+        expect(
+          find.byKey(LanguageTagPickerDialog.rowKey(_portuguese.id)),
+          findsOneWidget,
+        );
+      },
+    );
+
+    // The language button and Save both wait for a connection, and each
+    // says so.
+    auditScreen(
+      'offline, whole page',
+      build: screenWith(() => offline = true),
+      arrange: (tester) async {
+        await useWholePage(tester, height: wholePageHeight);
+        expectWholePage(tester);
+        expect(find.text(_onlineOnlyCopy), findsNWidgets(2));
+        expect(
+          tester.widget<OutlinedButton>(languageButton).onPressed,
+          isNull,
+        );
+      },
+    );
+
+    // The answer never comes, so Save's spinner never stops. The options
+    // and the language button are read-only under it.
+    auditScreen(
+      'saving, whole page',
+      build: screenWith(() {
+        final answer = Completer<Household>();
+        addTearDown(() => answer.complete(_household(name: 'Annex')));
+        remote.onUpdate = (_, _) => answer.future;
+      }),
+      arrange: (tester) async {
+        await useWholePage(tester, height: wholePageHeight);
+        expectWholePage(tester);
+        await tester.enterText(
+          find.byKey(EditHouseholdForm.nameFieldKey),
+          'Annex',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(submit());
+        await tester.pump();
+        expect(remote.updates, hasLength(1));
+      },
+      settle: false,
     );
 
     auditScreen('failure', build: build, arrange: failSave);

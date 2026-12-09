@@ -41,6 +41,15 @@ enum Reach {
     Reach.public,
   ];
 
+  /// True when both are rungs on [ladder] and this one sits higher on it, so
+  /// it reaches more people than [other] does. False whenever either is
+  /// [unknown]: a reach this client could not read can't be ranked.
+  bool reachesFurtherThan(Reach other) {
+    final mine = ladder.indexOf(this);
+    final theirs = ladder.indexOf(other);
+    return mine >= 0 && theirs >= 0 && mine > theirs;
+  }
+
   /// Resolves the backend's enum name, degrading to [unknown] for a name this
   /// client does not know rather than failing the whole row.
   static Reach fromWire(String name) => switch (name) {

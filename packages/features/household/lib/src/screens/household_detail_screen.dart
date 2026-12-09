@@ -20,6 +20,7 @@ import 'package:household/src/members/member_action_message.dart';
 import 'package:household/src/members/send_member_request.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
+import 'package:household/src/widgets/household_reach_copy.dart';
 import 'package:household/src/widgets/household_role_label.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/orchestration.dart';
@@ -242,6 +243,14 @@ class HouseholdDetailScreen extends StatelessWidget {
 
   /// Key on the couldn't-refresh banner.
   static const Key refreshBannerKey = Key('household_detail.refresh_banner');
+
+  /// Key on the line that says who can see the household (#123). Absent for
+  /// a reach this build doesn't know.
+  static const Key reachKey = Key('household_detail.reach');
+
+  /// Key on the line that says the household's language (#123). Absent
+  /// until the household has one cached with its name.
+  static const Key languageKey = Key('household_detail.language');
 
   /// Key on the member count, which heads the roster.
   static const Key memberCountKey = Key('household_detail.member_count');
@@ -908,6 +917,8 @@ class _ReadyPageState extends State<_ReadyPage> {
     final state = widget.state;
     final description = state.household.description;
     final hasDescription = description != null && description.isNotEmpty;
+    final reach = householdReachCopy(l10n, state.household.reach);
+    final language = state.household.language;
     final invites = widget.invites;
     final openInvites = widget.onOpenInvites;
     final edit = widget.onEdit;
@@ -952,6 +963,27 @@ class _ReadyPageState extends State<_ReadyPage> {
           ],
           if (hasDescription) ...[
             Text(description, style: theme.textTheme.bodyLarge),
+            const BgeGap.lg(),
+          ],
+          // Each its own Text, so the contrast guideline reads it (#123).
+          if (reach != null) ...[
+            Text(
+              l10n.householdDetailReach(reach.label),
+              key: HouseholdDetailScreen.reachKey,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (language == null) const BgeGap.lg() else const BgeGap.sm(),
+          ],
+          if (language != null) ...[
+            Text(
+              l10n.householdDetailLanguage(language.name),
+              key: HouseholdDetailScreen.languageKey,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
             const BgeGap.lg(),
           ],
           _Roster(

@@ -13,6 +13,7 @@ export 'src/household_invite_remote_data_source.dart';
 export 'src/household_member_remote_data_source.dart';
 export 'src/household_remote_data_source.dart';
 export 'src/http_date.dart';
+export 'src/language_remote_data_source.dart';
 export 'src/notification_remote_data_source.dart';
 export 'src/paginated_result.dart';
 export 'src/party_invite_remote_data_source.dart';

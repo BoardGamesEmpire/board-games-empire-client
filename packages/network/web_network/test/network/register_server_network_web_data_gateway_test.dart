@@ -5,7 +5,7 @@ import 'package:bge_test_support/network.dart';
 import 'package:di/di.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_network/dio_network.dart'
-    show DataGatewayRemoteDataSourceImpl;
+    show DataGatewayRemoteDataSourceImpl, LanguageRemoteDataSourceImpl;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:web_network/src/network/register_server_network_web.dart';
@@ -65,6 +65,17 @@ void main() {
         remote().fetchPage(limit: 1),
         throwsA(isA<DataGatewayForbiddenException>()),
       );
+    });
+  });
+
+  group('registerServerNetworkWeb language remote (#123)', () {
+    test('web registers LanguageRemoteDataSource per origin', () {
+      expect(container.isRegistered<LanguageRemoteDataSource>(), isTrue);
+      expect(
+        container.get<LanguageRemoteDataSource>(),
+        isA<LanguageRemoteDataSourceImpl>(),
+      );
+      expect(container.isRegistered<LanguageRemoteDataSourceImpl>(), isFalse);
     });
   });
 }

@@ -485,6 +485,198 @@ void main() {
           );
         });
       });
+
+      group('reach and language (#123)', () {
+        const portuguese = LanguageTagRef(
+          id: 'lang-pt-br',
+          tag: 'pt-BR',
+          name: 'Portuguese (Brazil)',
+        );
+
+        Household household({
+          String name = 'Cached',
+          Reach reach = Reach.unknown,
+          String? languageTagId,
+          LanguageTagRef? language,
+          HouseholdSettings? settings,
+        }) {
+          final at = DateTime.utc(2024, 1, 15, 10, 30);
+          return Household(
+            id: 'h-1',
+            name: name,
+            reach: reach,
+            languageTagId: languageTagId,
+            language: language,
+            settings: settings,
+            createdAt: at,
+            updatedAt: at,
+          );
+        }
+
+        Future<HouseholdsTableData> row() => (db.select(
+          db.householdsTable,
+        )..where((t) => t.id.equals('h-1'))).getSingle();
+
+        setUp(() async {
+          await _seedHousehold(db, id: 'h-1');
+          await _seedMember(
+            db,
+            id: 'm-1',
+            userId: _kUserId,
+            householdId: 'h-1',
+          );
+        });
+
+        test('every ladder rung round-trips', () async {
+          for (final rung in Reach.ladder) {
+            await repo.cacheHousehold(
+              household(
+                reach: rung,
+                settings: HouseholdSettings(
+                  memberInvitePolicy: MemberInvitePolicy.direct,
+                  gamePoolReach: rung,
+                ),
+              ),
+            );
+
+            final read = await repo.getHousehold('h-1');
+            expect(read?.reach, equals(rung), reason: '$rung');
+            expect(
+              read?.settings?.gamePoolReach,
+              equals(rung),
+              reason: '$rung',
+            );
+            // Held as the wire name, which the server and a later build
+            // both read.
+            final stored = await row();
+            expect(stored.reach, equals(rung.toWire()));
+            expect(stored.gamePoolReach, equals(rung.toWire()));
+          }
+        });
+
+        test('an unknown reach reads back unknown', () async {
+          await repo.cacheHousehold(
+            household(
+              reach: Reach.friends,
+              settings: const HouseholdSettings(
+                memberInvitePolicy: MemberInvitePolicy.direct,
+                gamePoolReach: Reach.friends,
+              ),
+            ),
+          );
+          await repo.cacheHousehold(
+            household(
+              settings: const HouseholdSettings(
+                memberInvitePolicy: MemberInvitePolicy.direct,
+              ),
+            ),
+          );
+
+          final read = await repo.getHousehold('h-1');
+          expect(read?.reach, equals(Reach.unknown));
+          expect(read?.settings?.gamePoolReach, equals(Reach.unknown));
+          // Unknown has no wire name, so it is held as null.
+          final stored = await row();
+          expect(stored.reach, isNull);
+          expect(stored.gamePoolReach, isNull);
+        });
+
+        test('a read with a language object stores its id, tag and '
+            'name', () async {
+          await repo.cacheHousehold(
+            household(languageTagId: portuguese.id, language: portuguese),
+          );
+
+          final read = await repo.getHousehold('h-1');
+          expect(read?.languageTagId, equals(portuguese.id));
+          expect(read?.language, equals(portuguese));
+        });
+
+        test('a read with no language clears all three', () async {
+          await repo.cacheHousehold(
+            household(languageTagId: portuguese.id, language: portuguese),
+          );
+          await repo.cacheHousehold(household());
+
+          final read = await repo.getHousehold('h-1');
+          expect(read?.languageTagId, isNull);
+          expect(read?.language, isNull);
+          final stored = await row();
+          expect(stored.languageTagId, isNull);
+          expect(stored.languageTag, isNull);
+          expect(stored.languageName, isNull);
+        });
+
+        test('an answer naming the cached language id without the object '
+            'keeps the tag and name', () async {
+          await repo.cacheHousehold(
+            household(languageTagId: portuguese.id, language: portuguese),
+          );
+
+          // What an update answers: the id, without the object.
+          await repo.cacheHousehold(
+            household(name: 'Renamed', languageTagId: portuguese.id),
+          );
+
+          final read = await repo.getHousehold('h-1');
+          expect(read?.name, equals('Renamed'));
+          expect(read?.languageTagId, equals(portuguese.id));
+          expect(read?.language, equals(portuguese));
+        });
+
+        test('a roster write naming the cached language id without the object '
+            'keeps the tag and name', () async {
+          await repo.cacheHousehold(
+            household(languageTagId: portuguese.id, language: portuguese),
+          );
+
+          // The hydrate's write, from an answer that names the id only.
+          await repo.cacheHouseholdWithRoster(
+            household(name: 'Renamed', languageTagId: portuguese.id),
+            const [],
+          );
+
+          final read = await repo.getHousehold('h-1');
+          expect(read?.name, equals('Renamed'));
+          expect(read?.languageTagId, equals(portuguese.id));
+          expect(read?.language, equals(portuguese));
+        });
+
+        test('an answer naming a different language id without the object '
+            'keeps the id and drops the name', () async {
+          await repo.cacheHousehold(
+            household(languageTagId: portuguese.id, language: portuguese),
+          );
+
+          await repo.cacheHousehold(household(languageTagId: 'lang-de'));
+
+          final read = await repo.getHousehold('h-1');
+          expect(read?.languageTagId, equals('lang-de'));
+          expect(read?.language, isNull);
+          final stored = await row();
+          expect(stored.languageTag, isNull);
+          expect(stored.languageName, isNull);
+        });
+
+        test('a household with no settings leaves the cached game pool '
+            'reach', () async {
+          await repo.cacheHousehold(
+            household(
+              settings: const HouseholdSettings(
+                memberInvitePolicy: MemberInvitePolicy.direct,
+                gamePoolReach: Reach.friends,
+              ),
+            ),
+          );
+
+          // The create answer carries no settings.
+          await repo.cacheHousehold(household(name: 'Renamed'));
+
+          final read = await repo.getHousehold('h-1');
+          expect(read?.name, equals('Renamed'));
+          expect(read?.settings?.gamePoolReach, equals(Reach.friends));
+        });
+      });
     });
 
     group('cacheMember() / cacheMembers()', () {

@@ -436,10 +436,11 @@ final class RemoveCopyOperation extends SyncOperation {
 /// Creates a household on the server (`POST /api/households`).
 ///
 /// Enqueued by `HouseholdRepositoryImpl.create` after the optimistic
-/// local household row is written. Carries the full backend create
-/// contract. [localId] is sent too, but as the create's idempotency key
-/// (`clientRequestId`, #131), never as the household's id: the server
-/// assigns that itself.
+/// local household row is written. Carries the create contract the client
+/// uses: name, description, image and [reach]. A household's language is set
+/// afterwards, on the edit form (#123). [localId] is sent too, but as the
+/// create's idempotency key (`clientRequestId`, #131), never as the
+/// household's id: the server assigns that itself.
 ///
 /// ## Why [localId] is essential here
 ///
@@ -457,18 +458,28 @@ final class CreateHouseholdOperation extends SyncOperation {
     required this.name,
     this.description,
     this.image,
-    this.language,
-    this.visibility,
-  });
+    this.reach,
+  }) : assert(reach != Reach.unknown, 'Reach.unknown has no wire name');
 
+  /// Reads the op back from its queued JSON.
+  ///
+  /// A `reach` this build does not know, or none at all, reads as null, which
+  /// sends nothing and leaves the server's default. A create queued before
+  /// #123 holds `language` and `visibility` keys instead; they are never read,
+  /// so such a create goes out as a plain one.
   factory CreateHouseholdOperation.fromJson(Map<String, dynamic> json) =>
       CreateHouseholdOperation(
         localId: json['local_id'] as String,
         name: json['name'] as String,
         description: json['description'] as String?,
         image: json['image'] as String?,
-        language: json['language'] as String?,
-        visibility: json['visibility'] as String?,
+        reach: switch (json['reach']) {
+          final String name => switch (Reach.fromWire(name)) {
+            Reach.unknown => null,
+            final reach => reach,
+          },
+          _ => null,
+        },
       );
 
   static const String type = 'create_household';
@@ -508,17 +519,10 @@ final class CreateHouseholdOperation extends SyncOperation {
   final String? description;
   final String? image;
 
-  /// IETF BCP 47 language tag (e.g. `en`, `pt-BR`, `zh-Hant`). The server
-  /// canonicalises it and resolves it to a `LanguageTag`. `null` omits it.
-  /// Deferred from the alpha create UI (#123) but carried here so that
-  /// wiring it up later needs no change to the sync payload format.
-  final String? language;
-
-  /// Household visibility enum name (`Private` | `Friends`). Carried as a
-  /// raw string — matching how [AddToCollectionOperation.medium] carries
-  /// its enum — to avoid a premature client-side `Visibility` enum. `null`
-  /// lets the server apply its default. Deferred from the alpha UI (#123).
-  final String? visibility;
+  /// Who the household reaches, sent as the backend's enum name. `null`
+  /// omits it, so the server applies its default, `Private`. Never
+  /// [Reach.unknown]: it has no name to send.
+  final Reach? reach;
 
   @override
   String get recordId => localId;
@@ -530,8 +534,7 @@ final class CreateHouseholdOperation extends SyncOperation {
     'name': name,
     if (description != null) 'description': description,
     if (image != null) 'image': image,
-    if (language != null) 'language': language,
-    if (visibility != null) 'visibility': visibility,
+    if (reach != null) 'reach': reach!.toWire(),
   };
 }
 

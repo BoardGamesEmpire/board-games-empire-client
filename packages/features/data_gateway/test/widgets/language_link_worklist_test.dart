@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart'
     show Bloc, BlocObserver, ReadContext;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -26,6 +27,7 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/connectivity.dart';
 import '../support/fake_data_gateway_remote.dart';
+import '../support/fake_language_remote.dart';
 import '../support/screen_input.dart';
 
 /// Every event any bloc was sent, for what the screen can't show: an event the
@@ -42,6 +44,7 @@ final class _EventLog extends BlocObserver {
 
 void main() {
   late FakeDataGatewayRemote remote;
+  late FakeLanguageRemote languages;
   late FakeCallerAccessRepository access;
 
   /// A caller who may read DataGateways and not update them.
@@ -155,6 +158,7 @@ void main() {
 
   setUp(() {
     remote = FakeDataGatewayRemote();
+    languages = FakeLanguageRemote();
     // A caller who may read and update DataGateways: everything the worklist
     // offers.
     access = FakeCallerAccessRepository(
@@ -164,9 +168,9 @@ void main() {
       ),
     );
     // A DataGateway with little to say, so the worklist sits high on the page.
-    remote
-      ..onFetchOne = ((id) async => gateway(id, name: 'BGG'))
-      ..onFetchLanguageTags = (_, _, _) async => tagPageOf([czech, slovak]);
+    remote.onFetchOne = (id) async => gateway(id, name: 'BGG');
+    languages.onFetchLanguageTags = (_, _, _) async =>
+        tagPageOf([czech, slovak]);
   });
 
   Widget app(
@@ -180,7 +184,10 @@ void main() {
     );
     return MaterialApp(
       theme: BgeTheme.light(),
-      localizationsDelegates: DataGatewayLocalizations.localizationsDelegates,
+      localizationsDelegates: const [
+        ...DataGatewayLocalizations.localizationsDelegates,
+        LanguagePickerLocalizations.delegate,
+      ],
       supportedLocales: DataGatewayLocalizations.supportedLocales,
       builder: offline == null
           ? scaled
@@ -204,7 +211,12 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       app(
-        DataGatewayDetailScreen(remote: remote, id: 'dg_1', access: access),
+        DataGatewayDetailScreen(
+          remote: remote,
+          languages: languages,
+          id: 'dg_1',
+          access: access,
+        ),
         textScaler: textScaler,
         offline: offline,
       ),
@@ -870,8 +882,12 @@ void main() {
         app(
           ValueListenableBuilder<String>(
             valueListenable: id,
-            builder: (_, id, _) =>
-                DataGatewayDetailScreen(remote: remote, id: id, access: access),
+            builder: (_, id, _) => DataGatewayDetailScreen(
+              remote: remote,
+              languages: languages,
+              id: id,
+              access: access,
+            ),
           ),
         ),
       );
@@ -1681,6 +1697,7 @@ void main() {
               MaterialPageRoute<void>(
                 builder: (_) => DataGatewayDetailScreen(
                   remote: remote,
+                  languages: languages,
                   id: 'dg_1',
                   access: access,
                 ),
@@ -3173,8 +3190,12 @@ void main() {
         app(
           ValueListenableBuilder<String>(
             valueListenable: id,
-            builder: (_, id, _) =>
-                DataGatewayDetailScreen(remote: remote, id: id, access: access),
+            builder: (_, id, _) => DataGatewayDetailScreen(
+              remote: remote,
+              languages: languages,
+              id: id,
+              access: access,
+            ),
           ),
         ),
       );

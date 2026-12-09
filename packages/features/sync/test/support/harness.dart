@@ -311,8 +311,8 @@ class Harness {
 
   /// Creates a household offline: the optimistic row and its queued create.
   Future<({Household household, CreateHouseholdOperation op, String id})>
-  queuedCreate({String name = 'HQ'}) async {
-    final draft = await households.create(name: name);
+  queuedCreate({String name = 'HQ', Reach? reach}) async {
+    final draft = await households.create(name: name, reach: reach);
     final entry = await this.entry(draft.syncQueueId);
     return (
       household: draft.household,

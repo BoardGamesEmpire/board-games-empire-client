@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart' show ReadContext;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
@@ -17,10 +18,12 @@ import 'package:ui_tokens/ui_tokens.dart';
 
 import '../support/connectivity.dart';
 import '../support/fake_data_gateway_remote.dart';
+import '../support/fake_language_remote.dart';
 import '../support/screen_input.dart';
 
 void main() {
   late FakeDataGatewayRemote remote;
+  late FakeLanguageRemote languageRemote;
   late FakeCallerAccessRepository access;
 
   /// A caller who may read DataGateways and not update them.
@@ -125,6 +128,7 @@ void main() {
 
   setUp(() {
     remote = FakeDataGatewayRemote();
+    languageRemote = FakeLanguageRemote();
     // A caller who may read and update DataGateways: everything this screen
     // offers.
     access = FakeCallerAccessRepository(
@@ -159,7 +163,10 @@ void main() {
           );
     return MaterialApp(
       theme: theme ?? BgeTheme.light(),
-      localizationsDelegates: DataGatewayLocalizations.localizationsDelegates,
+      localizationsDelegates: const [
+        ...DataGatewayLocalizations.localizationsDelegates,
+        LanguagePickerLocalizations.delegate,
+      ],
       supportedLocales: DataGatewayLocalizations.supportedLocales,
       builder: offline == null
           ? scaled
@@ -176,7 +183,12 @@ void main() {
   }) async {
     await tester.pumpWidget(
       app(
-        DataGatewayDetailScreen(remote: remote, id: 'dg_1', access: access),
+        DataGatewayDetailScreen(
+          remote: remote,
+          languages: languageRemote,
+          id: 'dg_1',
+          access: access,
+        ),
         textScaler: textScaler,
         alwaysUse24HourFormat: alwaysUse24HourFormat,
         offline: offline,
@@ -2716,7 +2728,12 @@ void main() {
 
       await tester.pumpWidget(
         app(
-          DataGatewayDetailScreen(remote: remote, id: 'dg_1', access: access),
+          DataGatewayDetailScreen(
+            remote: remote,
+            languages: languageRemote,
+            id: 'dg_1',
+            access: access,
+          ),
         ),
       );
       await pumpEvent(tester);
@@ -2923,8 +2940,12 @@ void main() {
         app(
           ValueListenableBuilder<String>(
             valueListenable: id,
-            builder: (_, id, _) =>
-                DataGatewayDetailScreen(remote: remote, id: id, access: access),
+            builder: (_, id, _) => DataGatewayDetailScreen(
+              remote: remote,
+              languages: languageRemote,
+              id: id,
+              access: access,
+            ),
           ),
         ),
       );
@@ -3420,7 +3441,7 @@ void main() {
     /// behind them.
     void pickable() {
       worklist(linkPage);
-      remote.onFetchLanguageTags = (_, _, _) async =>
+      languageRemote.onFetchLanguageTags = (_, _, _) async =>
           tagPageOf(tags, hasMore: true);
     }
 
@@ -3437,7 +3458,12 @@ void main() {
       final notifier = offline ? ValueNotifier(true) : null;
       if (notifier != null) addTearDown(notifier.dispose);
       return app(
-        DataGatewayDetailScreen(remote: remote, id: 'dg_1', access: access),
+        DataGatewayDetailScreen(
+          remote: remote,
+          languages: languageRemote,
+          id: 'dg_1',
+          access: access,
+        ),
         theme: theme,
         offline: notifier,
       );
@@ -3879,7 +3905,7 @@ void main() {
           remote
             ..onFetchOne = ((_) async => row())
             ..onFetchLanguageLinks = (_, _, page, _) async =>
-                page == 1 ? fullPage : throw unreachable();
+                page == 1 ? fullPage : throw languageUnreachable();
         },
       ),
       arrange: (tester) async {
@@ -3942,7 +3968,8 @@ void main() {
       build: screen(
         seed: () {
           worklist(linkPage);
-          remote.onFetchLanguageTags = (_, _, _) async => throw unreachable();
+          languageRemote.onFetchLanguageTags = (_, _, _) async =>
+              throw languageUnreachable();
         },
       ),
       arrange: (tester) async {

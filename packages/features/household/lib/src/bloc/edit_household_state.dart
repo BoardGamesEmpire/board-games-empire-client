@@ -16,6 +16,11 @@ enum EditHouseholdFailure {
   /// The server did not accept the values.
   invalid,
 
+  /// The household reaches fewer people than the form's copy of it says, so
+  /// the game pool picked would reach further than the household (#123).
+  /// Someone narrowed it since the form opened.
+  householdNarrowed,
+
   /// Anything else.
   unexpected,
 }

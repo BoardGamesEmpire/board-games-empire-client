@@ -119,6 +119,7 @@ workspace:
   - packages/features/game_filters
   - packages/features/household
   - packages/features/invites
+  - packages/features/language_picker
   - packages/features/notifications
   - packages/features/profile
   - packages/features/server_onboarding

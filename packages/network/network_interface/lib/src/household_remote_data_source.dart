@@ -163,12 +163,15 @@ abstract class HouseholdRemoteDataSource {
   /// Creates a household on the server.
   ///
   /// Wire contract (backend `libs/api/household`): `POST /api/households`
-  /// `{ name, clientRequestId, description?, image?, language?, visibility? }`
-  /// → 201 `{ message, household }`. The creator becomes `HouseholdOwner`
-  /// server-side. [language] is an IETF BCP 47 tag; [visibility] is a
-  /// `Private` | `Friends` enum name. The server assigns the id (the
-  /// create DTO has no id field), so the returned [Household] carries the
-  /// canonical id the caller reconciles onto its optimistic row.
+  /// `{ name, clientRequestId, description?, image?, reach? }` → 201
+  /// `{ message, household }`. The creator becomes `HouseholdOwner`
+  /// server-side. [reach] travels as its enum name; left out, the server
+  /// applies its default, `Private`. It is never sent as null, which the
+  /// server refuses, and never as [Reach.unknown], which has no name. A
+  /// create names no language: that is set afterwards, with [updateHousehold]
+  /// (#123). The server assigns the id (the create DTO has no id field), so
+  /// the returned [Household] carries the canonical id the caller reconciles
+  /// onto its optimistic row.
   ///
   /// The returned [Household] has `isDirty` / `isLocalOnly` `false` — it is
   /// the server's confirmed state.
@@ -204,26 +207,32 @@ abstract class HouseholdRemoteDataSource {
   /// (#121). That is unsupported rather than handled: the backend has no
   /// releases, so no supported build predates the key.
   ///
-  /// Throws [ArgumentError] for a key the server would reject, and
-  /// [HouseholdRemoteException] for every failure of the request itself (see
-  /// class doc for classification).
+  /// Throws [ArgumentError] for a key the server would reject or a [reach]
+  /// of [Reach.unknown], and [HouseholdRemoteException] for every failure of
+  /// the request itself (see class doc for classification).
   Future<Household> createHousehold({
     required String name,
     required String clientRequestId,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   });
 
-  /// Changes a household's name, description or member invite policy.
+  /// Changes a household's name, description, member invite policy, reach,
+  /// language or game pool reach.
   ///
   /// Wire contract (backend `libs/api/household`): `PATCH
   /// /api/households/:id` with only the fields [update] names → 200
   /// `{ message, household }`, the household with its settings. The policy
-  /// travels nested, as `{ settings: { memberInvitePolicy } }`. A cleared
-  /// description is sent as `description: null`, which the server stores
-  /// as cleared; every other field it leaves out is left alone.
+  /// and the game pool reach travel nested, as `{ settings: {
+  /// memberInvitePolicy, gamePoolReach } }`; the reach travels as `reach`, and
+  /// the language as `language`, its BCP 47 tag (#123). A cleared description
+  /// is sent as `description: null`, which the server stores as cleared;
+  /// every other field it leaves out is left alone.
+  ///
+  /// The answer carries `languageTagId` and no `languageTag` object, so when
+  /// [update] set the language and the answer names its id, the returned
+  /// [Household] carries the language [update] sent.
   ///
   /// The returned [Household] is the server's state, with `isDirty` and
   /// `isLocalOnly` `false`. Callers cache it.
@@ -320,12 +329,25 @@ abstract class HouseholdRemoteDataSource {
 /// - [description] and [clearDescription] are not both set.
 /// - [memberInvitePolicy] is not [MemberInvitePolicy.unknown], which has no
 ///   wire name.
+/// - [reach] and [gamePoolReach] are not [Reach.unknown], which has none
+///   either (#123).
+///
+/// The server refuses two more, which this class cannot see and so does not
+/// check (#123):
+///
+/// - A [gamePoolReach] wider than the household's reach after the update
+///   (the new [reach] when this sets one, else the stored one). Its 400
+///   carries [HouseholdErrorCode.gamePoolReachWiderThanHousehold].
+/// - A [language] whose tag the server does not know.
 final class HouseholdUpdate {
   HouseholdUpdate({
     String? name,
     this.description,
     this.clearDescription = false,
     this.memberInvitePolicy,
+    this.reach,
+    this.language,
+    this.gamePoolReach,
   }) : name = name?.trim() {
     final trimmed = this.name;
     if (trimmed != null && trimmed.isEmpty) {
@@ -345,6 +367,16 @@ final class HouseholdUpdate {
         'has no wire name',
       );
     }
+    if (reach == Reach.unknown) {
+      throw ArgumentError.value(reach, 'reach', 'has no wire name');
+    }
+    if (gamePoolReach == Reach.unknown) {
+      throw ArgumentError.value(
+        gamePoolReach,
+        'gamePoolReach',
+        'has no wire name',
+      );
+    }
   }
 
   /// The new name, trimmed.
@@ -359,12 +391,26 @@ final class HouseholdUpdate {
   /// The new member invite policy.
   final MemberInvitePolicy? memberInvitePolicy;
 
+  /// The new reach: how far past its members the household reaches.
+  final Reach? reach;
+
+  /// The household's new language. It goes on the wire as its BCP 47
+  /// [LanguageTagRef.tag]; the rest of the ref says which one was meant, so
+  /// the caller can show it once the answer arrives without the object.
+  final LanguageTagRef? language;
+
+  /// The new reach of the household's game pool.
+  final Reach? gamePoolReach;
+
   /// True when this changes nothing.
   bool get isEmpty =>
       name == null &&
       description == null &&
       !clearDescription &&
-      memberInvitePolicy == null;
+      memberInvitePolicy == null &&
+      reach == null &&
+      language == null &&
+      gamePoolReach == null;
 }
 
 /// Base class for all household remote-call failures.
@@ -412,7 +458,39 @@ final class HouseholdRemotePermanentException extends HouseholdRemoteException {
     super.message, {
     super.statusCode,
     super.cause,
+    this.code,
   });
+
+  /// The refusal the body names, when it names one this build knows (#123).
+  /// Null for a refusal with no code, and for a code a newer server adds.
+  final HouseholdErrorCode? code;
+}
+
+/// A refusal the household routes name with a `code` beside their message,
+/// by the code's own name on the wire (#123).
+///
+/// Only the ones a caller answers differently are listed. A code a newer
+/// server adds, or one not listed, reads as null from [fromWire], and a
+/// refusal carrying it is read as one without a code.
+enum HouseholdErrorCode {
+  /// 400: an update would let the game pool reach further than the household
+  /// itself (backend#367). The household's reach is narrower than the
+  /// caller's copy of it says: another device narrowed it.
+  gamePoolReachWiderThanHousehold('GAME_POOL_REACH_WIDER_THAN_HOUSEHOLD');
+
+  const HouseholdErrorCode(this.wire);
+
+  /// The code as the server writes it.
+  final String wire;
+
+  /// The code [value] names, or null when it is null or none this build
+  /// knows.
+  static HouseholdErrorCode? fromWire(String? value) {
+    for (final code in values) {
+      if (code.wire == value) return code;
+    }
+    return null;
+  }
 }
 
 /// The household is gone: a 404 from

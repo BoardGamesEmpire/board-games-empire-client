@@ -1,22 +1,21 @@
 import 'dart:async';
 
 import 'package:bge_test_support/widgets.dart';
-import 'package:data_gateway/data_gateway.dart';
-import 'package:data_gateway/l10n/data_gateway_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart' show SemanticsData, SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:language_picker/language_picker.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-import '../support/fake_data_gateway_remote.dart';
+import 'support/fake_language_remote.dart';
 
 void main() {
-  late FakeDataGatewayRemote remote;
+  late FakeLanguageRemote languages;
 
   /// What the picker answered, and whether it has answered at all.
   LanguageTagRef? picked;
@@ -30,6 +29,10 @@ void main() {
     name: 'Portuguese (Brazil)',
     tag: 'pt-BR',
   );
+
+  /// The title a caller names the picker with: the picker shows what it is
+  /// given, and the DataGateway names the value being linked.
+  const czechTitle = 'Link "Czech" to a language';
 
   const openKey = Key('open_picker');
   final searchField = find.byKey(LanguageTagPickerDialog.searchKey);
@@ -56,29 +59,29 @@ void main() {
       Focus.of(tester.element(label));
 
   setUp(() {
-    remote = FakeDataGatewayRemote();
+    languages = FakeLanguageRemote();
     picked = null;
     answered = false;
   });
 
   /// A page that lists [tags] and answers every read with it.
   void listing(List<LanguageTagRef> tags) =>
-      remote.onFetchLanguageTags = (_, _, _) async => tagPageOf(tags);
+      languages.onFetchLanguageTags = (_, _, _) async => tagPageOf(tags);
 
   /// Holds every read until the test completes the one it wants.
   Completer<PaginatedResult<LanguageTagRef>> hold() {
     final held = Completer<PaginatedResult<LanguageTagRef>>();
-    remote.onFetchLanguageTags = (_, _, _) => held.future;
+    languages.onFetchLanguageTags = (_, _, _) => held.future;
     return held;
   }
 
   Widget app({
-    String value = 'Czech',
+    String title = czechTitle,
     TextScaler textScaler = TextScaler.noScaling,
   }) => MaterialApp(
     theme: BgeTheme.light(),
-    localizationsDelegates: DataGatewayLocalizations.localizationsDelegates,
-    supportedLocales: DataGatewayLocalizations.supportedLocales,
+    localizationsDelegates: LanguagePickerLocalizations.localizationsDelegates,
+    supportedLocales: LanguagePickerLocalizations.supportedLocales,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
       child: child!,
@@ -91,8 +94,8 @@ void main() {
             onPressed: () async {
               picked = await showLanguageTagPicker(
                 context,
-                remote: remote,
-                value: value,
+                remote: languages,
+                title: title,
               );
               answered = true;
             },
@@ -108,10 +111,10 @@ void main() {
   /// Doesn't settle: a spinner that is still showing never lets it.
   Future<void> open(
     WidgetTester tester, {
-    String value = 'Czech',
+    String title = czechTitle,
     TextScaler textScaler = TextScaler.noScaling,
   }) async {
-    await tester.pumpWidget(app(value: value, textScaler: textScaler));
+    await tester.pumpWidget(app(title: title, textScaler: textScaler));
     await tester.tap(find.byKey(openKey));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -281,13 +284,13 @@ void main() {
       );
     });
 
-    testWidgets('the title names the value being linked', (tester) async {
+    testWidgets('the title is the one the caller gave', (tester) async {
       listing([t1]);
       await open(tester);
       await tester.pumpAndSettle();
 
-      expect(find.text('Link "Czech" to a language'), findsOneWidget);
-      routeNameNode(tester, 'Link "Czech" to a language');
+      expect(find.text(czechTitle), findsOneWidget);
+      routeNameNode(tester, czechTitle);
     });
 
     testSemantics('a screen reader is told what the dialog is for as it '
@@ -300,7 +303,7 @@ void main() {
         for (final node in semantics(tester))
           if (node.flagsCollection.namesRoute) node.label,
       ];
-      expect(naming, ['Link "Czech" to a language']);
+      expect(naming, [czechTitle]);
     });
 
     testWidgets('choosing a row while a search is pending sends nothing more, '
@@ -321,7 +324,7 @@ void main() {
 
       expect(picked, t1);
       expect(find.byType(AlertDialog), findsNothing);
-      expect(remote.calls, ['fetchLanguageTags(null, 1)']);
+      expect(languages.calls, ['fetchLanguageTags(null, 1)']);
     });
   });
 
@@ -359,20 +362,20 @@ void main() {
     testWidgets('typing searches after the debounce, and replaces the rows', (
       tester,
     ) async {
-      remote.onFetchLanguageTags = (name, _, _) async =>
+      languages.onFetchLanguageTags = (name, _, _) async =>
           tagPageOf(name == null ? [t1, t2] : [t3]);
       await open(tester);
       await tester.pumpAndSettle();
 
       await tester.enterText(searchField, ' po ');
       await tester.pump(const Duration(milliseconds: 299));
-      expect(remote.calls, [
+      expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
       ], reason: 'the default debounce is 300 ms');
       await tester.pump(const Duration(milliseconds: 1));
       await tester.pumpAndSettle();
 
-      expect(remote.calls, [
+      expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(po, 1)',
       ]);
@@ -382,7 +385,7 @@ void main() {
     });
 
     testWidgets('a name with no match shows the empty text', (tester) async {
-      remote.onFetchLanguageTags = (name, _, _) async =>
+      languages.onFetchLanguageTags = (name, _, _) async =>
           tagPageOf(name == null ? [t1] : []);
       await open(tester);
       await tester.pumpAndSettle();
@@ -415,7 +418,7 @@ void main() {
     testWidgets('a page of languages with no tags is not empty, and has more', (
       tester,
     ) async {
-      remote.onFetchLanguageTags = (_, page, _) async =>
+      languages.onFetchLanguageTags = (_, page, _) async =>
           page == 1 ? tagPageOf([], hasMore: true) : tagPageOf([t1], page: 2);
       await open(tester);
       await tester.pumpAndSettle();
@@ -443,7 +446,8 @@ void main() {
     });
 
     testWidgets('after a failed read there is no empty text', (tester) async {
-      remote.onFetchLanguageTags = (_, _, _) async => throw unreachable();
+      languages.onFetchLanguageTags = (_, _, _) async =>
+          throw languageUnreachable();
       await open(tester);
       await tester.pumpAndSettle();
 
@@ -454,7 +458,7 @@ void main() {
     testWidgets('Show more appends the next page, and goes with the last', (
       tester,
     ) async {
-      remote.onFetchLanguageTags = (_, page, _) async =>
+      languages.onFetchLanguageTags = (_, page, _) async =>
           page == 1 ? tagPageOf([t1], hasMore: true) : tagPageOf([t2], page: 2);
       await open(tester);
       await tester.pumpAndSettle();
@@ -466,7 +470,7 @@ void main() {
       expect(row(t1), findsOneWidget);
       expect(row(t2), findsOneWidget);
       expect(moreButton, findsNothing);
-      expect(remote.calls, [
+      expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 2)',
       ]);
@@ -494,7 +498,7 @@ void main() {
       tester,
     ) async {
       final later = Completer<PaginatedResult<LanguageTagRef>>();
-      remote.onFetchLanguageTags = (name, _, _) =>
+      languages.onFetchLanguageTags = (name, _, _) =>
           name == null ? Future.value(tagPageOf([t1])) : later.future;
       await open(tester);
       await tester.pumpAndSettle();
@@ -515,7 +519,7 @@ void main() {
     testSemantics('a next page is announced through a live region, and its '
         'button keeps its place and its focus', (tester) async {
       final held = Completer<PaginatedResult<LanguageTagRef>>();
-      remote.onFetchLanguageTags = (_, page, _) => page == 1
+      languages.onFetchLanguageTags = (_, page, _) => page == 1
           ? Future.value(tagPageOf([t1], hasMore: true))
           : held.future;
       await open(tester);
@@ -543,7 +547,7 @@ void main() {
       // Pressed again while out: nothing more is asked for.
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(remote.calls, [
+      expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 2)',
       ]);
@@ -566,8 +570,8 @@ void main() {
       'the first page says so and offers a retry, which reads again',
       (tester) async {
         var reads = 0;
-        remote.onFetchLanguageTags = (_, _, _) async =>
-            ++reads == 1 ? throw unreachable() : tagPageOf([t1]);
+        languages.onFetchLanguageTags = (_, _, _) async =>
+            ++reads == 1 ? throw languageUnreachable() : tagPageOf([t1]);
         await open(tester);
         await tester.pumpAndSettle();
 
@@ -594,7 +598,7 @@ void main() {
         expect(row(t1), findsOneWidget);
         expect(find.text(failedText), findsNothing);
         expect(retryButton, findsNothing);
-        expect(remote.calls, [
+        expect(languages.calls, [
           'fetchLanguageTags(null, 1)',
           'fetchLanguageTags(null, 1)',
         ]);
@@ -607,8 +611,8 @@ void main() {
       // the node it last had before the button, and the field had it first.
       var reads = 0;
       final held = Completer<PaginatedResult<LanguageTagRef>>();
-      remote.onFetchLanguageTags = (_, _, _) =>
-          ++reads == 1 ? Future.error(unreachable()) : held.future;
+      languages.onFetchLanguageTags = (_, _, _) =>
+          ++reads == 1 ? Future.error(languageUnreachable()) : held.future;
       await open(tester);
       await tester.pumpAndSettle();
 
@@ -641,9 +645,9 @@ void main() {
     testSemantics('a next page that fails keeps the rows, says so, and its '
         'button tries again', (tester) async {
       var mores = 0;
-      remote.onFetchLanguageTags = (_, page, _) async {
+      languages.onFetchLanguageTags = (_, page, _) async {
         if (page == 1) return tagPageOf([t1], hasMore: true);
-        if (++mores == 1) throw unreachable();
+        if (++mores == 1) throw languageUnreachable();
         return tagPageOf([t2], page: 2);
       };
       await open(tester);
@@ -667,7 +671,7 @@ void main() {
       expect(find.text(failedText), findsNothing);
       expect(row(t1), findsOneWidget);
       expect(row(t2), findsOneWidget);
-      expect(remote.calls, [
+      expect(languages.calls, [
         'fetchLanguageTags(null, 1)',
         'fetchLanguageTags(null, 2)',
         'fetchLanguageTags(null, 2)',
@@ -677,9 +681,9 @@ void main() {
     testWidgets('a next page that fails after a page with no tags still '
         'offers to try again', (tester) async {
       var mores = 0;
-      remote.onFetchLanguageTags = (_, page, _) async {
+      languages.onFetchLanguageTags = (_, page, _) async {
         if (page == 1) return tagPageOf([], hasMore: true);
-        if (++mores == 1) throw unreachable();
+        if (++mores == 1) throw languageUnreachable();
         return tagPageOf([t1], page: 2);
       };
       await open(tester);
@@ -812,7 +816,7 @@ void main() {
 
       await tester.tap(cancelButton);
       await tester.pumpAndSettle();
-      held.completeError(unreachable());
+      held.completeError(languageUnreachable());
       await tester.pump();
 
       expect(tester.takeException(), isNull);
@@ -821,7 +825,7 @@ void main() {
     testWidgets('choosing a row with a next page still out throws nothing '
         'when it lands', (tester) async {
       final held = Completer<PaginatedResult<LanguageTagRef>>();
-      remote.onFetchLanguageTags = (_, page, _) => page == 1
+      languages.onFetchLanguageTags = (_, page, _) => page == 1
           ? Future.value(tagPageOf([t1], hasMore: true))
           : held.future;
       await open(tester);
@@ -847,9 +851,9 @@ void main() {
           'for a good while after that',
       tag: 'x-a-very-long-private-use-tag-that-has-no-break-in-it-at-all',
     );
-    const longValue =
-        'Traditional Chinese as it is spoken in Hong Kong and written in the '
-        'old way';
+    const longTitle =
+        'Link "Traditional Chinese as it is spoken in Hong Kong and written '
+        'in the old way" to a language';
 
     /// The room a phone leaves: 320 by 568, with a 300-tall keyboard.
     const screen = Size(320, 568);
@@ -900,7 +904,7 @@ void main() {
       smallScreen(tester);
       listing([longName, t1, t2]);
 
-      await open(tester, value: longValue, textScaler: twiceTheText);
+      await open(tester, title: longTitle, textScaler: twiceTheText);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -948,10 +952,10 @@ void main() {
     testWidgets('the title, the field and the rows scroll together, so each '
         'can be brought into view above the keyboard', (tester) async {
       smallScreen(tester);
-      remote.onFetchLanguageTags = (_, page, _) async => page == 1
+      languages.onFetchLanguageTags = (_, page, _) async => page == 1
           ? tagPageOf([longName, t1, t2], hasMore: true)
           : tagPageOf([t3], page: 2);
-      await open(tester, value: longValue, textScaler: twiceTheText);
+      await open(tester, title: longTitle, textScaler: twiceTheText);
       await tester.pumpAndSettle();
       final room = tester.getRect(viewport);
 
@@ -987,9 +991,9 @@ void main() {
         'wide', (tester) async {
       smallScreen(tester);
       var mores = 0;
-      remote.onFetchLanguageTags = (_, page, _) async {
+      languages.onFetchLanguageTags = (_, page, _) async {
         if (page == 1) return tagPageOf([t1], hasMore: true);
-        if (++mores == 1) throw unreachable();
+        if (++mores == 1) throw languageUnreachable();
         return tagPageOf([t2], page: 2);
       };
       await open(tester, textScaler: twiceTheText);

@@ -35,12 +35,6 @@ class FakeDataGatewayRemote implements DataGatewayRemoteDataSource {
   onLinkLanguageLink;
   Future<LanguageLink> Function(String id, String linkId)? onIgnoreLanguageLink;
   Future<LanguageLink> Function(String id, String linkId)? onAcceptLanguageLink;
-  Future<PaginatedResult<LanguageTagRef>> Function(
-    String? name,
-    int page,
-    int limit,
-  )?
-  onFetchLanguageTags;
 
   /// Answers every list read with [rows] on one page.
   void listing(List<DataGateway> rows) =>
@@ -153,16 +147,6 @@ class FakeDataGatewayRemote implements DataGatewayRemoteDataSource {
     return _run(onAcceptLanguageLink, 'acceptLanguageLink')(id, linkId);
   }
 
-  @override
-  Future<PaginatedResult<LanguageTagRef>> fetchLanguageTags({
-    String? name,
-    int page = 1,
-    int limit = DataGatewayRemoteDataSource.languageTagPageSize,
-  }) {
-    calls.add('fetchLanguageTags($name, $page)');
-    return _run(onFetchLanguageTags, 'fetchLanguageTags')(name, page, limit);
-  }
-
   static T _run<T extends Function>(T? handler, String name) =>
       handler ?? (throw StateError('$name was not scripted'));
 }
@@ -199,30 +183,6 @@ PaginatedResult<DataGateway> pageOf(
     limit: DataGatewayRemoteDataSource.maxPageSize,
     total: rows.length,
     totalPages: 1,
-    hasMore: hasMore,
-  ),
-);
-
-/// A language tag whose name and tag say which one it is.
-LanguageTagRef languageTag(String id, {String? name, String? tag}) =>
-    LanguageTagRef(id: id, tag: tag ?? 'x-$id', name: name ?? 'Language $id');
-
-/// One page of language tags, as the remote hands them over: flattened from
-/// the languages the server paged.
-///
-/// [page] and [hasMore] are the languages' paging, so they say nothing about
-/// how many tags came back: a page can hold none and have more behind it.
-PaginatedResult<LanguageTagRef> tagPageOf(
-  List<LanguageTagRef> tags, {
-  int page = 1,
-  bool hasMore = false,
-}) => PaginatedResult(
-  items: tags,
-  meta: PaginationMeta(
-    page: page,
-    limit: DataGatewayRemoteDataSource.languageTagPageSize,
-    total: tags.length,
-    totalPages: hasMore ? page + 1 : page,
     hasMore: hasMore,
   ),
 );

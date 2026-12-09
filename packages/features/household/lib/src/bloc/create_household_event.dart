@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:models/domain.dart';
 
 sealed class CreateHouseholdEvent extends Equatable {
   const CreateHouseholdEvent();
@@ -11,15 +12,21 @@ sealed class CreateHouseholdEvent extends Equatable {
 ///
 /// [name] is required and already non-blank (the form validates it); the
 /// repository trims it. [description] is optional — `null` or empty means
-/// "no description".
+/// "no description". [reach] is who can see the household, Members only
+/// unless the user chose otherwise (#123).
 final class CreateHouseholdSubmitted extends CreateHouseholdEvent {
-  const CreateHouseholdSubmitted({required this.name, this.description});
+  const CreateHouseholdSubmitted({
+    required this.name,
+    this.description,
+    this.reach = Reach.private,
+  });
 
   final String name;
   final String? description;
+  final Reach reach;
 
   @override
-  List<Object?> get props => [name, description];
+  List<Object?> get props => [name, description, reach];
 }
 
 /// Retires a `CreateHouseholdFailure` once the user edits the form it

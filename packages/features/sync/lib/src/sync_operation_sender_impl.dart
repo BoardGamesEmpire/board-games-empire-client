@@ -349,8 +349,7 @@ class SyncOperationSenderImpl implements SyncOperationSender {
         clientRequestId: op.localId,
         description: op.description,
         image: op.image,
-        language: op.language,
-        visibility: op.visibility,
+        reach: op.reach,
       );
     } on Object catch (error) {
       return _failedRequest(entryId, error);

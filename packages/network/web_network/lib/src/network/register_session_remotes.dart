@@ -13,6 +13,7 @@ import 'package:dio_network/dio_network.dart'
         HouseholdInviteRemoteDataSourceImpl,
         HouseholdMemberRemoteDataSourceImpl,
         HouseholdRemoteDataSourceImpl,
+        LanguageRemoteDataSourceImpl,
         NotificationRemoteDataSourceImpl,
         PartyInviteRemoteDataSourceImpl,
         SystemSettingsRemoteDataSourceImpl,
@@ -33,6 +34,7 @@ import 'package:network_interface/network_interface.dart'
         HouseholdInviteRemoteDataSource,
         HouseholdMemberRemoteDataSource,
         HouseholdRemoteDataSource,
+        LanguageRemoteDataSource,
         NotificationRemoteDataSource,
         PartyInviteRemoteDataSource,
         SystemSettingsRemoteDataSource,
@@ -108,6 +110,11 @@ void registerSessionRemotes(DependencyContainer container, Dio dio) {
     // 403 envelope it reads.
     ..registerSingleton<DataGatewayRemoteDataSource>(
       DataGatewayRemoteDataSourceImpl(dio),
+    )
+    // #123: the per-origin language catalogue remote, read by the language
+    // pickers of the DataGateway worklist and the household's edit form.
+    ..registerSingleton<LanguageRemoteDataSource>(
+      LanguageRemoteDataSourceImpl(dio),
     )
     // #684: the per-origin staff households remote.
     ..registerSingleton<AdminHouseholdRemoteDataSource>(

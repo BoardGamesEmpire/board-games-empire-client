@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'package:models/src/domain/common/language_tag_ref.dart';
+
 part 'language_link.freezed.dart';
 
 /// Where a language link stands in an admin's review of it.
@@ -71,21 +73,6 @@ enum LanguageCodeFormat {
     'NativeName' => LanguageCodeFormat.nativeName,
     _ => LanguageCodeFormat.unknown,
   };
-}
-
-/// A language tag as a link names it and the catalogue lists it: enough to say
-/// which one, and to show it.
-@freezed
-abstract class LanguageTagRef with _$LanguageTagRef {
-  const factory LanguageTagRef({
-    required String id,
-
-    /// The canonical BCP 47 tag, such as `pt-BR`.
-    required String tag,
-
-    /// The tag's display name, such as `Portuguese (Brazil)`.
-    required String name,
-  }) = _LanguageTagRef;
 }
 
 /// How one value a DataGateway uses for a language, such as `Czech` or `cs`,

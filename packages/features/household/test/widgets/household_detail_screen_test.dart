@@ -31,10 +31,15 @@ Household _household(
   String id, {
   String name = 'Sunday Crew',
   String? description,
+  Reach reach = Reach.unknown,
+  LanguageTagRef? language,
 }) => Household(
   id: id,
   name: name,
   description: description,
+  reach: reach,
+  language: language,
+  languageTagId: language?.id,
   createdAt: DateTime.utc(2026),
   updatedAt: DateTime.utc(2026),
 );
@@ -229,6 +234,56 @@ void main() {
       await settleWith(tester, household: _household(_id));
 
       // No placeholder, no empty paragraph — the count moves up.
+      expect(find.byKey(HouseholdDetailScreen.memberCountKey), findsOneWidget);
+    });
+
+    testWidgets('states who can see the household', (tester) async {
+      await tester.pumpWidget(harness());
+      await settleWith(
+        tester,
+        household: _household(_id, reach: Reach.friends),
+      );
+
+      final reach = find.byKey(HouseholdDetailScreen.reachKey);
+      expect(reach, findsOneWidget);
+      expect(
+        tester.widget<Text>(reach).data,
+        'Who can see it: Members and their friends',
+      );
+    });
+
+    testWidgets('states the language when there is one', (tester) async {
+      await tester.pumpWidget(harness());
+      await settleWith(
+        tester,
+        household: _household(
+          _id,
+          language: const LanguageTagRef(
+            id: 'l-pt',
+            tag: 'pt-BR',
+            name: 'Portuguese (Brazil)',
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<Text>(find.byKey(HouseholdDetailScreen.languageKey)).data,
+        'Language: Portuguese (Brazil)',
+      );
+    });
+
+    testWidgets('omits an unknown reach and a missing language', (
+      tester,
+    ) async {
+      await tester.pumpWidget(harness());
+      // A language id with no cached name shows nothing here either.
+      await settleWith(
+        tester,
+        household: _household(_id).copyWith(languageTagId: 'l-pt'),
+      );
+
+      expect(find.byKey(HouseholdDetailScreen.reachKey), findsNothing);
+      expect(find.byKey(HouseholdDetailScreen.languageKey), findsNothing);
       expect(find.byKey(HouseholdDetailScreen.memberCountKey), findsOneWidget);
     });
 
@@ -3712,7 +3767,16 @@ void main() {
     /// The owner's page: the role with the most controls.
     Future<void> settleAsOwner(WidgetTester tester) => settleWith(
       tester,
-      household: _household(_id, description: 'Board games, every Sunday.'),
+      household: _household(
+        _id,
+        description: 'Board games, every Sunday.',
+        reach: Reach.friends,
+        language: const LanguageTagRef(
+          id: 'l-pt',
+          tag: 'pt-BR',
+          name: 'Portuguese (Brazil)',
+        ),
+      ),
       roster: [owner, amy, zed],
     );
 
@@ -3746,6 +3810,10 @@ void main() {
     /// From the owner's page, opens Zed's menu, where the owner's every
     /// member action is.
     Future<void> openZedsMenu(WidgetTester tester) async {
+      // The reach and language lines push the roster down at 2.0, as the
+      // description does.
+      await tester.ensureVisible(menuOf('u-2'));
+      await tester.pumpAndSettle();
       await tester.tap(menuOf('u-2'));
       await tester.pumpAndSettle();
       expect(find.byKey(HouseholdDetailScreen.changeRoleKey), findsOneWidget);

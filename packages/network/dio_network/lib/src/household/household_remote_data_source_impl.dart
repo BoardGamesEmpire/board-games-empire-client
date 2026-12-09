@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:dio_network/src/games/game_summary_json.dart';
 import 'package:dio_network/src/household/game_pool_json.dart';
 import 'package:dio_network/src/household/household_member_json.dart';
+import 'package:dio_network/src/network/api_error_envelope.dart';
 import 'package:dio_network/src/network/json_reads.dart';
 import 'package:dio_network/src/network/read_all_pages.dart';
 import 'package:dio_network/src/network/remote_failure.dart';
@@ -171,13 +172,17 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     required String clientRequestId,
     String? description,
     String? image,
-    String? language,
-    String? visibility,
+    Reach? reach,
   }) async {
     checkClientRequestId(
       clientRequestId,
       maxLength: HouseholdRemoteDataSource.maxClientRequestIdLength,
     );
+    // Checked here, not by toWire inside the request, which the shared
+    // classifier would wrap as a transient failure and the drain retry.
+    if (reach == Reach.unknown) {
+      throw ArgumentError.value(reach, 'reach', 'has no wire name');
+    }
     return _sendForHousehold(
       () => _dio.post<String>(
         '/api/households',
@@ -187,8 +192,7 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
           'clientRequestId': clientRequestId,
           'description': ?description,
           'image': ?image,
-          'language': ?language,
-          'visibility': ?visibility,
+          'reach': ?reach?.toWire(),
         },
       ),
       action: 'Household create',
@@ -209,7 +213,7 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
       );
     }
 
-    return _sendForHousehold(
+    final answer = await _sendForHousehold(
       () => _dio.patch<String>(
         '$_basePath/${Uri.encodeComponent(householdId)}',
         options: _plainBody,
@@ -221,14 +225,22 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
             'description': null
           else
             'description': ?update.description,
-          if (update.memberInvitePolicy case final policy?)
-            'settings': {'memberInvitePolicy': policy.toWire()},
+          if (update.reach case final reach?) 'reach': reach.toWire(),
+          if (update.language case final language?) 'language': language.tag,
+          if (update.memberInvitePolicy != null || update.gamePoolReach != null)
+            'settings': {
+              if (update.memberInvitePolicy case final policy?)
+                'memberInvitePolicy': policy.toWire(),
+              if (update.gamePoolReach case final reach?)
+                'gamePoolReach': reach.toWire(),
+            },
         },
       ),
       action: 'Household update',
       // The route names the household, so an enveloped 404 is about it.
       rowRoute: true,
     );
+    return _withSentLanguage(answer, update.language);
   }
 
   /// Sends [request] and reads the `{ message, household }` answer the
@@ -262,23 +274,90 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     );
   }
 
+  /// Fills the language an update just set into its [answer].
+  ///
+  /// The update answer carries `languageTagId` and no `languageTag` object,
+  /// so a caller that set the language would otherwise cache an id with no
+  /// name (#123). The ref is the one the caller sent, trusted only when the
+  /// answer names its id: an answer naming another id, or the object itself,
+  /// is left as it is.
+  static Household _withSentLanguage(
+    Household answer,
+    LanguageTagRef? sent,
+  ) {
+    if (sent == null ||
+        answer.language != null ||
+        answer.languageTagId != sent.id) {
+      return answer;
+    }
+    return answer.copyWith(language: sent);
+  }
+
   /// Maps the server household payload to the domain [Household].
   ///
   /// Explicit field mapping (not [Household.fromJson]) keeps the server
   /// representation decoupled from the local-persistence representation:
-  /// the server response carries fields the model doesn't (languageTagId,
-  /// createdById, visibility, embedded members …) and omits the client-only
+  /// the server response carries fields the model doesn't (createdById,
+  /// embedded members …) and omits the client-only
   /// sync flags, which default to `false` for this server-confirmed row.
-  Household _mapHousehold(Map<String, dynamic> json) => Household(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    description: json['description'] as String?,
-    image: json['image'] as String?,
-    settings: _mapSettings(json['settings']),
-    deletedAt: dateOrNull(json['deletedAt']),
-    createdAt: DateTime.parse(json['createdAt'] as String),
-    updatedAt: DateTime.parse(json['updatedAt'] as String),
-  );
+  Household _mapHousehold(Map<String, dynamic> json) {
+    final language = _mapLanguage(json['languageTag']);
+    final languageTagId = _optionalString(
+      json['languageTagId'],
+      'household "languageTagId"',
+    );
+    if (language != null &&
+        languageTagId != null &&
+        language.id != languageTagId) {
+      throw FormatException(
+        'household "languageTagId" is $languageTagId, but its "languageTag" '
+        'is ${language.id}',
+      );
+    }
+    return Household(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      description: json['description'] as String?,
+      image: json['image'] as String?,
+      reach: _mapReach(json['reach'], 'household "reach"'),
+      languageTagId: languageTagId ?? language?.id,
+      language: language,
+      settings: _mapSettings(json['settings']),
+      deletedAt: dateOrNull(json['deletedAt']),
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      updatedAt: DateTime.parse(json['updatedAt'] as String),
+    );
+  }
+
+  /// Reads a reach: absent or null is [Reach.unknown], as is a name this
+  /// client does not know. One that is not a string is a contract breach and
+  /// throws, so a payload this client failed to read is not taken for a
+  /// household that reaches nobody (#123).
+  static Reach _mapReach(Object? raw, String field) {
+    final name = _optionalString(raw, field);
+    return name == null ? Reach.unknown : Reach.fromWire(name);
+  }
+
+  /// Reads an optional string: absent or null is null, a string is kept, and
+  /// anything else is a contract breach and throws.
+  static String? _optionalString(Object? raw, String field) {
+    if (raw == null || raw is String) return raw as String?;
+    throw FormatException('$field is ${raw.runtimeType}, expected a string');
+  }
+
+  /// Reads the embedded language: absent or null is none, one of the wrong
+  /// shape throws.
+  static LanguageTagRef? _mapLanguage(Object? raw) {
+    if (raw == null) return null;
+    final json = requireObject(raw, 'household.languageTag');
+    String text(String key) {
+      final field = 'household languageTag "$key"';
+      return _optionalString(json[key], field) ??
+          (throw FormatException('$field is Null, expected a string'));
+    }
+
+    return LanguageTagRef(id: text('id'), tag: text('tag'), name: text('name'));
+  }
 
   /// Maps one row of the list endpoint — a household plus the members the
   /// include embeds.
@@ -331,6 +410,10 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     }
     return HouseholdSettings(
       memberInvitePolicy: MemberInvitePolicy.fromWire(policy),
+      gamePoolReach: _mapReach(
+        settings['gamePoolReach'],
+        'household settings "gamePoolReach"',
+      ),
     );
   }
 }
@@ -359,13 +442,30 @@ final class _HouseholdFailures
   /// survived (#297). A 404 without the envelope never reaches this hook, not
   /// even from the update: the shared rules have already read it as something
   /// in front of the API answering, and made it transient.
+  ///
+  /// Any other refusal that names a code this build knows carries it, so a
+  /// caller can answer it by what was refused. The code is read off the body
+  /// whether or not it is the whole envelope: a coded body need not carry
+  /// `statusCode` and `error`.
   @override
-  HouseholdRemoteException? refused(RemoteRefusal refusal) =>
-      refusal.status == 404 && rowRoute
-      ? HouseholdNotFoundException(
-          '${refusal.message}; the household is gone',
-          statusCode: refusal.status,
-          cause: refusal.cause,
-        )
-      : null;
+  HouseholdRemoteException? refused(RemoteRefusal refusal) {
+    if (refusal.status == 404 && rowRoute) {
+      return HouseholdNotFoundException(
+        '${refusal.message}; the household is gone',
+        statusCode: refusal.status,
+        cause: refusal.cause,
+      );
+    }
+    final code = HouseholdErrorCode.fromWire(
+      apiErrorField(refusal.body, 'code'),
+    );
+    return code == null
+        ? null
+        : HouseholdRemotePermanentException(
+            refusal.message,
+            statusCode: refusal.status,
+            cause: refusal.cause,
+            code: code,
+          );
+  }
 }
