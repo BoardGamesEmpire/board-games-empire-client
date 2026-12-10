@@ -69,7 +69,7 @@ abstract final class BgeColorSchemes {
     surfaceContainerHighest: Color(0xFFE1D9D1),
     inverseSurface: Color(0xFF342D28),
     onInverseSurface: Color(0xFFFEF5ED),
-    inversePrimary: Color(0xFF258AEA),
+    inversePrimary: Color(0xFF59A9FF),
     scrim: Color(0xFF010000),
     surfaceTint: Color(0xFF0065B8),
   );
@@ -108,7 +108,7 @@ abstract final class BgeColorSchemes {
     surfaceContainerHighest: Color(0xFF2D2621),
     inverseSurface: Color(0xFFDCD3CB),
     onInverseSurface: Color(0xFF18120D),
-    inversePrimary: Color(0xFF0068BD),
+    inversePrimary: Color(0xFF005095),
     scrim: Color(0xFF010000),
     surfaceTint: Color(0xFF2B8FF0),
   );
@@ -146,7 +146,7 @@ abstract final class BgeColorSchemes {
     surfaceContainerHighest: Color(0xFFE1D9D1),
     inverseSurface: Color(0xFF39322D),
     onInverseSurface: Color(0xFFFFFFFE),
-    inversePrimary: Color(0xFF258AEA),
+    inversePrimary: Color(0xFF97C8FF),
     scrim: Color(0xFF010000),
     surfaceTint: Color(0xFF0058A1),
   );
@@ -184,7 +184,7 @@ abstract final class BgeColorSchemes {
     surfaceContainerHighest: Color(0xFF2D2621),
     inverseSurface: Color(0xFFD0C7C0),
     onInverseSurface: Color(0xFF030100),
-    inversePrimary: Color(0xFF0068BD),
+    inversePrimary: Color(0xFF003769),
     scrim: Color(0xFF010000),
     surfaceTint: Color(0xFF339AFF),
   );
