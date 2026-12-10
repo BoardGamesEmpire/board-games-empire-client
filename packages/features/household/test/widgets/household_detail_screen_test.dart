@@ -110,7 +110,8 @@ void main() {
   /// rather than landing a turn after the cache event beside it.
   ///
   /// [pushed] makes the screen a route of its own over a page reading
-  /// [_beneathCopy], as the app has it over the household list.
+  /// [_beneathCopy], as the app has it over the household list. [beneath]
+  /// builds that page instead.
   Widget harness({
     String householdId = _id,
     void Function(BuildContext context)? onBack,
@@ -127,6 +128,7 @@ void main() {
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
     bool pushed = false,
+    WidgetBuilder? beneath,
   }) {
     final detail = HouseholdDetailScreen(
       householdId: householdId,
@@ -172,7 +174,7 @@ void main() {
       home: pushed ? null : detail,
       routes: pushed
           ? {
-              '/': (_) => const Scaffold(body: Text(_beneathCopy)),
+              '/': beneath ?? (_) => const Scaffold(body: Text(_beneathCopy)),
               '/household': (_) => detail,
             }
           : const {},
@@ -4160,6 +4162,112 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(backs, 0);
       expect(find.text(_beneathCopy), findsOneWidget);
+    });
+  });
+
+  group('focus after a departure (#743)', () {
+    const settingsCopy = 'The settings';
+    late HouseholdDepartures departures;
+    late FocusNode heading;
+
+    setUp(() {
+      departures = HouseholdDepartures();
+      heading = FocusNode(debugLabel: 'beneath heading', skipTraversal: true);
+      status.finished(HydrateOutcome.complete);
+    });
+
+    tearDown(() {
+      departures.dispose();
+      heading.dispose();
+    });
+
+    /// The screen over a page that names its heading for a screen that
+    /// leaves over it, as the household list and the invite inbox do. The
+    /// page never had focus: the screen is the first route shown, as after
+    /// a link straight to the household.
+    Widget detailOverAHeading() => harness(
+      pushed: true,
+      departures: departures,
+      onBack: (context) => Navigator.of(context).pop(),
+      onOpenSettings: (context, _) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text(settingsCopy)),
+        ),
+      ),
+      beneath: (_) => Scaffold(
+        appBar: AppBar(
+          title: BgeHeadingAnchor(node: heading, child: const Text('Beneath')),
+        ),
+        body: const Text(_beneathCopy),
+      ),
+    );
+
+    void depart() => departures
+      ..hold(_id)
+      ..depart(_id);
+
+    void expectGone() {
+      expect(find.text(settingsCopy, skipOffstage: false), findsNothing);
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.text(_beneathCopy), findsOneWidget);
+    }
+
+    testWidgets('asks the page beneath for its heading as it goes', (
+      tester,
+    ) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+
+      depart();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('and with the settings page it closes on its way', (
+      tester,
+    ) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+      expect(find.text(settingsCopy), findsOneWidget);
+
+      depart();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('Back asks for nothing', (tester) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+
+      Navigator.of(tester.element(find.byType(HouseholdDetailScreen))).pop();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasFocus, isFalse);
+    });
+
+    testWidgets('nor does a departure that finds the screen already on its '
+        'way out by Back', (tester) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+
+      Navigator.of(tester.element(find.byType(HouseholdDetailScreen))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      depart();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasFocus, isFalse);
     });
   });
 

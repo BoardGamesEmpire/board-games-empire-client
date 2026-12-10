@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:bge_test_support/widgets.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -34,6 +35,7 @@ void main() {
   /// [textScaler], when given, overrides the scale the view gives the app.
   Widget harness({
     void Function(BuildContext context)? onOpenSent,
+    void Function(BuildContext context, String householdId)? onOpenHousehold,
     TextScaler? textScaler,
     ValueListenable<bool>? offline,
     ThemeData? theme,
@@ -63,7 +65,8 @@ void main() {
     home: InviteInboxScreen(
       remote: remote,
       onAccepted: (_) async {},
-      onOpenHousehold: (_, householdId) => opened.add(householdId),
+      onOpenHousehold:
+          onOpenHousehold ?? (_, householdId) => opened.add(householdId),
       onOpenEvent: (_, eventId) => openedEvents.add(eventId),
       onOpenSent: onOpenSent,
     ),
@@ -313,6 +316,56 @@ void main() {
     await tester.tap(find.byKey(InviteInboxScreen.openHouseholdKey));
     expect(opened, ['hh_9']);
     expect(openedEvents, isEmpty);
+  });
+
+  testWidgets('a household screen opened from here that leaves by itself '
+      'hands focus to the heading, not back to Open household (#743)', (
+    tester,
+  ) async {
+    // As the household's screen does once the user has left or deleted the
+    // household: the banner's button would open it again.
+    const household = 'The household screen';
+    final semantics = tester.ensureSemantics();
+    // Disposed in a finally, not a teardown: flutter_test checks for
+    // live handles before teardowns run.
+    try {
+      remote
+        ..listing([_received('i_1')])
+        ..onAccept = (id) async => acceptanceOf(_received(id));
+      await tester.pumpWidget(
+        harness(
+          onOpenHousehold: (context, _) => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text(household)),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final open = find.byKey(InviteInboxScreen.openHouseholdKey);
+      await tabToButton(tester, find.byKey(InviteInboxScreen.acceptKey('i_1')));
+      await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
+      await tabToButton(tester, open);
+      await pressKeyAndSettle(tester, LogicalKeyboardKey.enter);
+      expect(find.text(household), findsOneWidget);
+
+      final screen = tester.element(find.text(household));
+      handFocusToHeadingBeneath(screen, pop: () => Navigator.of(screen).pop());
+      await tester.pumpAndSettle();
+
+      expect(find.text(household), findsNothing);
+      expect(open, findsOneWidget);
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        'InviteInboxScreen.heading',
+      );
+      expect(
+        headingNode(tester, 'Invites', level: 1).flagsCollection.isFocused,
+        Tristate.isTrue,
+      );
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('the outcome after accepting an event invite offers Open event, '

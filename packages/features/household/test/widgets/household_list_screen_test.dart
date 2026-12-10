@@ -58,10 +58,18 @@ enum _Surface { loading, error, empty, rows }
 /// The tap alone does not pin the reserve either: it lands at the row's
 /// mid-height, so any reserve over about 20dp passes it while the bottom of
 /// the row is still under the button. The gap is what pins the amount.
+///
+/// [settle] false pumps by time instead, for a page with a spinner on it,
+/// which never settles.
 Future<void> _tapLastRowUnderCreate(
   WidgetTester tester, {
   required Finder lastRow,
+  bool settle = true,
 }) async {
+  Future<void> pump() => settle
+      ? tester.pumpAndSettle()
+      : tester.pump(const Duration(milliseconds: 500));
+
   // The rows are built as they come into view, so the end is known only
   // once it is reached.
   final position = tester
@@ -71,7 +79,7 @@ Future<void> _tapLastRowUnderCreate(
   while (end != position.maxScrollExtent) {
     end = position.maxScrollExtent;
     position.jumpTo(end);
-    await tester.pumpAndSettle();
+    await pump();
   }
 
   final row = tester.getRect(lastRow);
@@ -94,7 +102,7 @@ Future<void> _tapLastRowUnderCreate(
   );
 
   await tester.tapAt(Offset((left + right) / 2, row.center.dy));
-  await tester.pumpAndSettle();
+  await pump();
 }
 
 /// Pins the #269 list screen against a mocked repository and a hand-driven
@@ -871,6 +879,86 @@ void main() {
         expect(opened, 1);
       });
     }
+
+    // At 320dp and the largest text scale the app honors, each surface the
+    // row ends pushes it below the fold, partly under Create: it is reached
+    // by scrolling to the end, and a tap there opens it rather than Create
+    // (STYLE_GUIDE §5).
+    group('at 320dp × ${BgeTextScale.maxScaleFactor}, scrolled to the end, it '
+        'opens rather than Create', () {
+      Future<(int, int)> tapAtTheEnd(
+        WidgetTester tester, {
+        required void Function() arrange,
+        bool settle = true,
+      }) async {
+        useViewSize(tester, const Size(320, 640));
+        var opened = 0;
+        var created = 0;
+        await tester.pumpWidget(
+          harness(
+            onOpen: (_, _) {},
+            onCreate: (_) => created++,
+            onOpenRecentlyDeleted: (_) => opened++,
+            textScaler: const TextScaler.linear(BgeTextScale.maxScaleFactor),
+          ),
+        );
+        arrange();
+        await tester.pump();
+
+        await _tapLastRowUnderCreate(tester, lastRow: row, settle: settle);
+        return (opened, created);
+      }
+
+      testWidgets('under the rows', (tester) async {
+        status.finished(HydrateOutcome.complete);
+        final (opened, created) = await tapAtTheEnd(
+          tester,
+          arrange: () => households.add([
+            for (var i = 1; i <= 5; i++) _household('h-$i', name: 'Home $i'),
+          ]),
+        );
+
+        expect(created, 0, reason: 'Create took the tap');
+        expect(opened, 1);
+      });
+
+      testWidgets('under the empty state', (tester) async {
+        status.finished(HydrateOutcome.complete);
+        final (opened, created) = await tapAtTheEnd(
+          tester,
+          arrange: () => households.add(const []),
+        );
+
+        expect(find.byKey(HouseholdListScreen.emptyKey), findsOneWidget);
+        expect(created, 0, reason: 'Create took the tap');
+        expect(opened, 1);
+      });
+
+      testWidgets('under the loading state', (tester) async {
+        status.started();
+        final (opened, created) = await tapAtTheEnd(
+          tester,
+          arrange: () => households.add(const []),
+          settle: false,
+        );
+
+        expect(find.byKey(HouseholdListScreen.loadingKey), findsOneWidget);
+        expect(created, 0, reason: 'Create took the tap');
+        expect(opened, 1);
+      });
+
+      testWidgets('under the error state', (tester) async {
+        final (opened, created) = await tapAtTheEnd(
+          tester,
+          arrange: () =>
+              households.addError(StateError('no authenticated user')),
+        );
+
+        expect(find.byKey(HouseholdListScreen.errorKey), findsOneWidget);
+        expect(created, 0, reason: 'Create took the tap');
+        expect(opened, 1);
+      });
+    });
   });
 
   group('focus after the household a row opened is gone (#479)', () {
@@ -892,8 +980,8 @@ void main() {
         Navigator.of(tester.element(detail())).pop();
 
     FocusNode heading(WidgetTester tester) => tester
-        .widget<Focus>(find.byKey(HouseholdListScreen.headingKey))
-        .focusNode!;
+        .widget<BgeHeadingAnchor>(find.byKey(HouseholdListScreen.headingKey))
+        .node;
 
     FocusNode row(WidgetTester tester, String name) =>
         Focus.of(tester.element(find.text(name)), createDependency: false);
@@ -1333,6 +1421,83 @@ void main() {
       expect(find.text(form), findsNothing);
       expect(heading(tester).hasFocus, isFalse);
       expect(fabFocused(), isTrue);
+    });
+  });
+
+  group('focus after a screen over the list leaves by itself (#743)', () {
+    // A household's screen leaves by itself once the user has left or
+    // deleted the household, and asks the page beneath for its heading. The
+    // list is that page for ways in that no row opened, where its own
+    // hand-off (#479) has nothing to go on: a link straight to the
+    // household, and a create form the household replaced.
+    const screen = 'The household screen';
+
+    void openScreen(BuildContext context) => Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text(screen)),
+      ),
+    );
+
+    void leave(WidgetTester tester) {
+      final context = tester.element(find.text(screen));
+      handFocusToHeadingBeneath(
+        context,
+        pop: () => Navigator.of(context).pop(),
+      );
+    }
+
+    FocusNode heading(WidgetTester tester) => tester
+        .widget<BgeHeadingAnchor>(find.byKey(HouseholdListScreen.headingKey))
+        .node;
+
+    setUp(() => status.finished(HydrateOutcome.complete));
+
+    testWidgets('with no focus of its own to give back, focus lands on the '
+        'heading', (tester) async {
+      // No row opened the screen and nothing left the list, so the list's
+      // own hand-off stays out of it.
+      final handle = tester.ensureSemantics();
+      // Disposed in a finally, not a teardown: flutter_test checks for
+      // live handles before teardowns run.
+      try {
+        await tester.pumpWidget(harness());
+        households.add([_household('h-1', name: 'Alpha')]);
+        await tester.pump();
+        openScreen(tester.element(find.text('Alpha')));
+        await tester.pumpAndSettle();
+
+        leave(tester);
+        await tester.pumpAndSettle();
+
+        expect(find.text(screen), findsNothing);
+        expect(find.text('Alpha'), findsOneWidget);
+        expect(FocusManager.instance.primaryFocus, same(heading(tester)));
+        expect(
+          headingNode(tester, 'Households', level: 1).flagsCollection.isFocused,
+          Tristate.isTrue,
+        );
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('from the Create button, focus lands on the heading, not '
+        'back on the button', (tester) async {
+      await tester.pumpWidget(harness(onCreate: openScreen));
+      households.add([_household('h-1', name: 'Alpha')]);
+      await tester.pump();
+      final fab = find.byKey(HouseholdListScreen.createFabKey);
+      await tabUntilFocusWithin(tester, fab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text(screen), findsOneWidget);
+
+      leave(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.text(screen), findsNothing);
+      expect(focusIsWithin(fab), isFalse);
+      expect(FocusManager.instance.primaryFocus, same(heading(tester)));
     });
   });
 

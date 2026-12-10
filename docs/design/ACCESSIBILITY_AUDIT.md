@@ -873,6 +873,21 @@ The same check as #479's, for Delete on the household settings screen:
   until it is dismissed, undone or replaced, and its close icon dismisses it
   without undoing.
 
+### Focus hand-offs from #743
+
+The same check as #479's, for the ways into a household that no list row
+opened. After Leave and after Delete, input focus goes to the heading of
+the page beneath once the household's screens have gone. Check on TalkBack
+and VoiceOver whether accessibility focus follows it to:
+
+- the Households heading, after a link straight to the household or to its
+  settings, and after a household just created, from the list's Create or
+  from a link to the create form;
+- the Invites heading, after an accepted invite's "Open household". Here
+  the node the navigator asks the platform to re-focus is still on the
+  page, the "Open household" button, so note which of the two the reader
+  ends on.
+
 ### #850's list from #517
 
 #850's device pass takes these too, from the same build: the Nominations

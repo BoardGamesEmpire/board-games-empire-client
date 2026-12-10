@@ -132,6 +132,18 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// whatever is open over it, the settings screen included, and goes by
 /// [onBack], still held until it is gone.
 ///
+/// ## Where focus goes once it has gone (#743)
+///
+/// As it goes, the screen asks the page beneath for its heading
+/// (`handFocusToHeadingBeneath`), whichever page that is: the household
+/// list, or the invite inbox after an accepted invite's "Open household".
+/// The framework would give focus back to the control that opened this
+/// screen, which now opens a household the user is not in, or to nothing on
+/// a page that never had focus, as the list beneath a link straight here.
+/// The heading takes it once this screen's exit has finished, unless the
+/// user has moved it meanwhile. Back asks for nothing: that is the user's
+/// own way out, and the control they came from is theirs to come back to.
+///
 /// ## What this screen does not show
 ///
 /// No opening a member's row yet (#540).
@@ -574,7 +586,11 @@ class _HouseholdDetailViewState extends State<_HouseholdDetailView> {
     if (onBack == null) {
       _letGo(departures);
     } else {
-      onBack(context);
+      // #743: the page beneath is asked for its heading, whichever page it
+      // is. Back to the control that opened this screen would open a
+      // household the user is no longer in, and a page built beneath a link
+      // has no such control.
+      handFocusToHeadingBeneath(context, pop: () => onBack(context));
     }
   }
 
