@@ -798,9 +798,13 @@
   "@householdLeaveLastOwner": {
     "description": "Second line of the disabled Leave household row, when the person is the household's only owner and other members remain. The way there is the Make owner item on another member's row."
   },
-  "householdLeaveOnlyMember": "You're the only member. Delete the household instead.",
+  "householdLeaveOnlyMember": "You're the only member.",
   "@householdLeaveOnlyMember": {
-    "description": "Second line of the disabled Leave household row, when the person is the household's only member, so there is no one to hand it to. Deleting the household, the next row in the Danger zone (#477), is their way out."
+    "description": "Second line of the disabled Leave household row, when the person is the household's only member, so there is no one to hand it to, and the screen offers no Delete household row (householdLeaveOnlyMemberDelete is used when it does)."
+  },
+  "householdLeaveOnlyMemberDelete": "You're the only member. Delete the household instead.",
+  "@householdLeaveOnlyMemberDelete": {
+    "description": "Second line of the disabled Leave household row, when the person is the household's only member, so there is no one to hand it to, and the Delete household row, the next row in the Danger zone (#477), is their way out."
   },
   "householdLeaving": "Leaving…",
   "@householdLeaving": {
@@ -856,9 +860,9 @@
       }
     }
   },
-  "householdDeleteConfirmBody": "Everyone in it loses the household, and its pending invites are cancelled. Owners can restore it for 30 days.",
+  "householdDeleteConfirmBody": "Everyone in it loses the household, and its pending invites are cancelled. Owners can usually restore it for 30 days.",
   "@householdDeleteConfirmBody": {
-    "description": "Body of the dialog asking the owner to confirm deleting the household: every member loses it, its pending invites are cancelled for good, and any of its owners can restore it for 30 days (the server's restore window)."
+    "description": "Body of the dialog asking the owner to confirm deleting the household: every member loses it, its pending invites are cancelled for good, and its owners can restore it for 30 days (the server's restore window). Usually, not always: the server's operator can deny an owner the restore, and only the server's answer to the delete says whether there is one, so the dialog can't."
   },
   "householdDeleteConfirm": "Delete",
   "@householdDeleteConfirm": {

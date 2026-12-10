@@ -23,6 +23,10 @@ const _gone = HouseholdNotFoundException('gone', statusCode: 404);
 const _refused = HouseholdRemotePermanentException('no', statusCode: 403);
 const _offline = HouseholdRemoteTransientException('down');
 
+/// What the transport throws for a 2xx whose body is not a JSON object, such
+/// as a captive portal's page.
+const _unread = HouseholdRemotePermanentException('html', statusCode: 200);
+
 void main() {
   late MockHouseholdRemote remote;
   late MockHouseholdRepository repository;
@@ -154,6 +158,21 @@ void main() {
       DeleteHouseholdState(phase: DeletePhase.sending),
       DeleteHouseholdState(
         failure: (result: HouseholdMemberActionResult.refused, error: _refused),
+      ),
+    ],
+    verify: (_) => expect(calls, ['onChanged']),
+  );
+
+  blocTest<DeleteHouseholdBloc, DeleteHouseholdState>(
+    'a 2xx whose body could not be read is failed, not refused, and '
+    'refreshes',
+    setUp: () => when(() => remote.deleteHousehold('h-1')).thenThrow(_unread),
+    build: build,
+    act: (bloc) => bloc.add(request),
+    expect: () => const [
+      DeleteHouseholdState(phase: DeletePhase.sending),
+      DeleteHouseholdState(
+        failure: (result: HouseholdMemberActionResult.failed, error: _unread),
       ),
     ],
     verify: (_) => expect(calls, ['onChanged']),

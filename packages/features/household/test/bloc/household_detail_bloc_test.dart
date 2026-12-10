@@ -1370,6 +1370,42 @@ void main() {
       );
     });
 
+    test("a roster that closed before the move does not close the new id's "
+        'roster: an error on it is one a refresh may clear', () async {
+      final bloc = build(withHydration: false);
+      addTearDown(bloc.close);
+      await openAndRender(bloc);
+
+      // The old id's roster ends while the screen still reads it.
+      await members.close();
+      await settle();
+      expect(bloc.state, isA<HouseholdDetailReady>());
+
+      reconciledTo = serverId;
+      households.add([_household(serverId)]);
+      serverMembers.add([
+        _member(
+          'u-me',
+          role: HouseholdRole.householdOwner,
+          householdId: serverId,
+        ),
+      ]);
+      await settle();
+      expect(bloc.state, ownerOnServerId);
+
+      serverMembers.addError(StateError('locked'));
+      await settle();
+
+      expect(
+        bloc.state,
+        isA<HouseholdDetailError>().having(
+          (s) => s.recoverable,
+          'recoverable',
+          isTrue,
+        ),
+      );
+    });
+
     test('an open screen keeps the household rendered when the household '
         'list answers first, and ignores the old roster emptying', () async {
       final bloc = build(withHydration: false);

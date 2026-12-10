@@ -96,12 +96,16 @@ final class SessionMessenger {
     );
     bar.holdIn(said);
     if (ended != null) {
+      // The listener takes the map, never this: the session's `ended`
+      // outlives the screen, and this holds the screen's callbacks, which
+      // would keep every screen that said a bar until the session ends.
+      final showing = _showing;
       bar.holdIn(
-        _showing.putIfAbsent(ended, () {
+        showing.putIfAbsent(ended, () {
           final bars = <_SessionBar>{};
           unawaited(
             ended.then((_) {
-              _showing.remove(ended);
+              showing.remove(ended);
               for (final bar in [...bars]) {
                 bar.sessionEnded();
               }

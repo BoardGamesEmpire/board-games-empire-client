@@ -116,13 +116,15 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// keeping focus, while its own request is on its way (#607). Its
 /// confirmation is titled with the household's name, says that everyone in
 /// it loses it, that its pending invites are cancelled and that owners can
-/// restore it for 30 days, and opens with the focus on Cancel. The request
-/// goes straight to the server, never queued (#122). Once the server says
-/// yes, the screen holds, says and goes as for a leave, and the snack bar
-/// reads "Deleted ‹name›", with an Undo that restores the household through
-/// the session's [restorer] (#413). The Undo is left out where the server
-/// gives no restore window, as only a staff delete does, and where the
-/// composition passes no [restorer].
+/// usually restore it for 30 days, and opens with the focus on Cancel. The
+/// request goes straight to the server, never queued (#122). Once the server
+/// says yes, the screen holds, says and goes as for a leave, and the snack
+/// bar reads "Deleted ‹name›", with an Undo that restores the household
+/// through the session's [restorer] (#413). The Undo is left out where the
+/// answer gives no restore window it can read: a staff delete, a delete by
+/// an owner the server's operator denied the restore, or a window absent or
+/// not a time. It is left out too where the composition passes no
+/// [restorer].
 ///
 /// A refusal or a failure shows in a banner directly above the row, with
 /// Leave's focus rules (#742). A refusal starts a refresh, which can take the
@@ -563,8 +565,8 @@ class _HouseholdSettingsBlocsState extends State<_HouseholdSettingsBlocs> {
 
   /// The Undo on "Deleted ‹name›" (#413): offered once the household is
   /// deleted, while the server gives a window to restore it in and there is
-  /// a restorer. A null window is a delete with no undo, as only a staff
-  /// delete gives.
+  /// a restorer. A null window is a delete with no undo: a staff delete, an
+  /// owner denied the restore, or an answer with no window it could read.
   ///
   /// Everything it needs is taken now, from the delete, not the cache, which
   /// may have dropped the household by the time it is pressed (#413), and
@@ -998,6 +1000,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 state: state,
                 lastHeading: _dangerHeading,
                 unavailable: deleting,
+                deleteShown: showsDelete,
               ),
             if (showsDelete)
               HouseholdDeleteRow(

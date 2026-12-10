@@ -58,7 +58,9 @@ const _leaveCopy = 'Leave household';
 const _leavingCopy = 'Leaving\u{2026}';
 const _lastOwnerCopy = 'Make another member the owner first.';
 // #477: Delete is the next row, and the way out for an owner alone.
-const _onlyMemberCopy = "You're the only member. Delete the household instead.";
+/// With no households client the screen shows no Delete row, so Leave's
+/// reason does not point to it.
+const _onlyMemberCopy = "You're the only member.";
 const _beneathCopy = 'The page beneath';
 
 final HouseholdMember _owner = _member(

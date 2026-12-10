@@ -386,6 +386,25 @@ void main() {
   }
 
   group('who is offered Delete (#477)', () {
+    testWidgets('an owner alone sees Leave point to Delete, the next row', (
+      tester,
+    ) async {
+      await tester.pumpWidget(withDelete());
+      await settleWith(tester, roster: [_owner]);
+
+      expect(leaveTile(tester).enabled, isFalse);
+      expect(
+        find.descendant(
+          of: leaveRow(),
+          matching: find.text(
+            "You're the only member. Delete the household instead.",
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(deleteTile(tester).enabled, isTrue);
+    });
+
     testWidgets('an owner sees Delete after Leave in the Danger zone; an '
         'admin, member or guest does not', (tester) async {
       await tester.pumpWidget(withDelete());
@@ -671,7 +690,7 @@ void main() {
       expect(
         find.text(
           'Everyone in it loses the household, and its pending invites are '
-          'cancelled. Owners can restore it for 30 days.',
+          'cancelled. Owners can usually restore it for 30 days.',
         ),
         findsOneWidget,
       );

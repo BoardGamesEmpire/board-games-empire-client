@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:leak_tracker/leak_tracker.dart' show forceGC;
 import 'package:ui/ui.dart';
 
 Future<BuildContext> _pumpHost(
@@ -312,6 +313,36 @@ void main() {
   });
 
   group('what it holds', () {
+    testWidgets('a screen it said a bar for is let go once the bar has '
+        'closed, though its session lives on', (tester) async {
+      final session = _Session();
+      final host = await _pumpHost(tester);
+
+      // Stands for the screen State whose callbacks the messenger holds.
+      WeakReference<Object> sayFromAScreen() {
+        final screen = Object();
+        SessionMessenger(
+            sessionIsLive: () => identical(screen, screen) && session.live,
+            sessionEnded: session.ended,
+          )
+          ..attach(host)
+          ..say('Saved');
+        return WeakReference(screen);
+      }
+
+      final screen = sayFromAScreen();
+      await tester.pumpAndSettle();
+      // The bar times out and closes; the session is still live.
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.text('Saved'), findsNothing);
+      expect(session.live, isTrue);
+
+      await tester.runAsync(() => forceGC(fullGcCycles: 3));
+
+      expect(screen.target, isNull);
+    });
+
     testWidgets('a bar a later one drops from the queue is let go', (
       tester,
     ) async {

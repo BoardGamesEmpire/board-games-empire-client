@@ -24,7 +24,7 @@ import 'package:household/src/widgets/household_action_widgets.dart';
 ///   Leave on the way out.
 /// - **The last owner**, with others in the household or alone: disabled,
 ///   with the reason as its second line. Alone, the reason points to Delete,
-///   the next row (#477).
+///   the next row (#477), when [deleteShown] says the screen shows it.
 /// - **Offline**: disabled, with the online-only reason (#49).
 /// - **[unavailable]**: disabled while a delete is on its way, so the two
 ///   don't race (#477).
@@ -39,6 +39,7 @@ class HouseholdLeaveRow extends StatelessWidget {
     required this.state,
     required this.lastHeading,
     this.unavailable = false,
+    this.deleteShown = false,
     super.key,
   });
 
@@ -54,6 +55,10 @@ class HouseholdLeaveRow extends StatelessWidget {
   /// Whether the Danger zone's other row is on its way, which leaves this
   /// one disabled.
   final bool unavailable;
+
+  /// Whether the Danger zone shows the Delete row, which the reason given to
+  /// the household's only member then points to.
+  final bool deleteShown;
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +78,10 @@ class HouseholdLeaveRow extends StatelessWidget {
             members: state.members,
           )) {
             HouseholdLeaveBlock.lastOwner => l10n.householdLeaveLastOwner,
-            HouseholdLeaveBlock.onlyMember => l10n.householdLeaveOnlyMember,
+            HouseholdLeaveBlock.onlyMember =>
+              deleteShown
+                  ? l10n.householdLeaveOnlyMemberDelete
+                  : l10n.householdLeaveOnlyMember,
             null => null,
           },
           unavailable: unavailable,

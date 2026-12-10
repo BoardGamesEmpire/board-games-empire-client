@@ -23,12 +23,15 @@ import 'package:observability/observability.dart';
 /// |---|---|---|---|
 /// | 200 | the person's own row deleted | deleting, then deleted | started |
 /// | An enveloped 404 | untouched | idle, gone | started |
-/// | Any permanent refusal (see below) | untouched | idle, refused | started |
+/// | A refusal (see below) | untouched | idle, refused | started |
 /// | Transient | untouched | idle, failed | none |
 /// | Anything else | untouched | idle, failed | started |
 ///
-/// A permanent refusal is every [HouseholdRemotePermanentException]: a 400, an
-/// enveloped 403, another 4xx, and a 2xx whose body can't be read.
+/// A refusal is a [HouseholdRemotePermanentException] with a 4xx: a 400, an
+/// enveloped 403 or another 4xx. A 2xx whose body can't be read is permanent
+/// too, but no refusal: something other than the API, such as a captive
+/// portal, may have answered it, so it says nothing about who may delete,
+/// and it is failed, as anything else is.
 ///
 /// The phase is deleting from the moment the server says yes until the cache
 /// write ends, so the screen is held from popping before the household goes
@@ -78,9 +81,18 @@ class DeleteHouseholdBloc
       _startRefresh();
       emit(_failed(HouseholdMemberActionResult.gone, error));
       return;
-    } on HouseholdRemotePermanentException catch (error) {
+    } on HouseholdRemotePermanentException catch (error, stackTrace) {
       _startRefresh();
-      emit(_failed(HouseholdMemberActionResult.refused, error));
+      if ((error.statusCode ?? 0) >= 400) {
+        emit(_failed(HouseholdMemberActionResult.refused, error));
+        return;
+      }
+      _logger.warn(
+        'Household delete got an answer it could not read',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      emit(_failed(HouseholdMemberActionResult.failed, error));
       return;
     } on HouseholdRemoteTransientException catch (error, stackTrace) {
       // Nothing is written here and no refresh starts (#122). The server may

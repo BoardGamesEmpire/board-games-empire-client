@@ -5,20 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
 import 'package:household/l10n/household_localizations.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
 
 class MockHouseholdRemote extends Mock implements HouseholdRemoteDataSource {}
 
 class MockBgeLogger extends Mock implements BgeLogger {}
-
-final _household = Household(
-  id: 'h-1',
-  name: 'Sunday Crew',
-  createdAt: DateTime.utc(2026, 10),
-  updatedAt: DateTime.utc(2026, 10),
-);
 
 void main() {
   late MockHouseholdRemote remote;
@@ -44,7 +36,7 @@ void main() {
     test('a 200 is restored, and the household list is read again', () async {
       when(
         () => remote.restoreHousehold('h-1'),
-      ).thenAnswer((_) async => _household);
+      ).thenAnswer((_) async {});
 
       expect(await build().restore('h-1'), HouseholdRestoreResult.restored);
       await pumpEventQueue();
@@ -167,7 +159,7 @@ void main() {
 
     test('offline while a restore of the household is on its way, it joins '
         'that one, whose answer is the real one', () async {
-      final answer = Completer<Household>();
+      final answer = Completer<void>();
       when(
         () => remote.restoreHousehold('h-1'),
       ).thenAnswer((_) => answer.future);
@@ -176,7 +168,7 @@ void main() {
       final first = restorer.restore('h-1');
       final second = restorer.restore('h-1', online: false);
       expect(second, same(first));
-      answer.complete(_household);
+      answer.complete();
 
       expect(await second, HouseholdRestoreResult.restored);
       verify(() => remote.restoreHousehold('h-1')).called(1);
@@ -184,7 +176,7 @@ void main() {
 
     test('an answer landing after the session ended reads as ended, with no '
         'refresh (#694)', () async {
-      final answer = Completer<Household>();
+      final answer = Completer<void>();
       when(
         () => remote.restoreHousehold('h-1'),
       ).thenAnswer((_) => answer.future);
@@ -192,7 +184,7 @@ void main() {
       final result = build().restore('h-1');
       await pumpEventQueue();
       live = false;
-      answer.complete(_household);
+      answer.complete();
 
       expect(await result, HouseholdRestoreResult.sessionEnded);
       await pumpEventQueue();
@@ -201,7 +193,7 @@ void main() {
     });
 
     test('two calls while the first is on its way send one request', () async {
-      final answer = Completer<Household>();
+      final answer = Completer<void>();
       when(
         () => remote.restoreHousehold('h-1'),
       ).thenAnswer((_) => answer.future);
@@ -210,7 +202,7 @@ void main() {
       final first = restorer.restore('h-1');
       final second = restorer.restore('h-1');
       expect(second, same(first));
-      answer.complete(_household);
+      answer.complete();
 
       expect(await first, HouseholdRestoreResult.restored);
       expect(await second, HouseholdRestoreResult.restored);
@@ -229,14 +221,14 @@ void main() {
 
       when(
         () => remote.restoreHousehold('h-1'),
-      ).thenAnswer((_) async => _household);
+      ).thenAnswer((_) async {});
 
       expect(await restorer.restore('h-1'), HouseholdRestoreResult.restored);
       verify(() => remote.restoreHousehold('h-1')).called(2);
     });
 
     test('different households are sent each in their own request', () async {
-      final answers = <String, Completer<Household>>{
+      final answers = <String, Completer<void>>{
         'h-1': Completer(),
         'h-2': Completer(),
       };
@@ -247,8 +239,8 @@ void main() {
 
       final first = restorer.restore('h-1');
       final second = restorer.restore('h-2');
-      answers['h-1']!.complete(_household);
-      answers['h-2']!.complete(_household);
+      answers['h-1']!.complete();
+      answers['h-2']!.complete();
 
       expect(await first, HouseholdRestoreResult.restored);
       expect(await second, HouseholdRestoreResult.restored);
@@ -259,7 +251,7 @@ void main() {
     test('a refresh that throws is logged, never thrown', () async {
       when(
         () => remote.restoreHousehold('h-1'),
-      ).thenAnswer((_) async => _household);
+      ).thenAnswer((_) async {});
       final restorer = HouseholdRestorer(
         remote: remote,
         onChanged: () async => throw StateError('refresh'),

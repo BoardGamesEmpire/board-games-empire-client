@@ -330,6 +330,10 @@ class HouseholdDetailBloc
     _householdId = movedTo;
     unawaited(_members.cancel());
     _members = _watchMembers(movedTo);
+    // A new stream, open until it says otherwise. The old one's end, if it
+    // had ended, says nothing about it, and an end still on its way from
+    // the old one is stale by its id.
+    _membersDone = false;
     // Not knowing which member row is ours was an answer about the id the
     // reconcile moved the rows off, as when a screen is built on the old id
     // before its repository has read the move (#442). Ask about this one —
