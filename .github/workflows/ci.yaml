@@ -101,6 +101,8 @@ jobs:
         run: flutter pub get
       - name: Palette must satisfy its own contrast and hue targets
         run: dart run tool/derive_palette.dart
+      - name: Committed app icons must match their source (#1085)
+        run: dart run tool/generate_app_icons.dart --check
 
   # ── Golden baselines (#159) ──────────────────────────────────────
   # Compares every package's golden suites against the committed

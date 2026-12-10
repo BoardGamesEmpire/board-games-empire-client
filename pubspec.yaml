@@ -225,6 +225,17 @@ melos:
       run: dart run tool/derive_palette.dart
       description: Re-derive the palette and check every contrast target and the ember/error hue separation. Exits 1 on failure. Requires a resolved workspace.
 
+    # ── App icons (#1085) ─────────────────────────────────────────
+    # The launcher icons are generated from assets/images/app_icon.png by
+    # tool/generate_app_icons.dart. Replace the source, or hand-edit one
+    # icon, without rerunning it and every shell ships a stale asset. The
+    # check compares decoded pixels, not bytes: zlib output differs between
+    # the macOS machines that commit icons and the Linux runners. CI runs
+    # this on every PR. Needs a resolved workspace (package:image).
+    check:app-icons:
+      run: dart run tool/generate_app_icons.dart --check
+      description: Regenerate the app icons in memory and compare them with the committed files by decoded pixels. Names each file that differs and exits 1. Requires a resolved workspace.
+
     # ── Test file names (#197) ────────────────────────────────────
     # `flutter test` runs only `*_test.dart`, so a suite under `test/`
     # named anything else is skipped without a word. models' achievement
