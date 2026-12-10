@@ -32,6 +32,10 @@ Future<BuildContext> _pumpHost(
 
 SnackBarAction _undo() => SnackBarAction(label: 'Undo', onPressed: () {});
 
+/// `sessionEnded` for a session that never ends, as an unscoped lease's.
+final Future<void> _never = Completer<void>().future;
+Future<void> _noEnd() => _never;
+
 /// Settles a bar hidden once it came in. The hide waits for a timer (see
 /// `SessionMessenger`), and one started in the frame that brought the bar in
 /// runs at the next pump, which `pumpAndSettle` doesn't ask for once nothing
@@ -62,7 +66,7 @@ final class _Session {
 
 void main() {
   testWidgets('says a message while the session is live', (tester) async {
-    SessionMessenger(sessionIsLive: () => true)
+    SessionMessenger(sessionIsLive: () => true, sessionEnded: _noEnd)
       ..attach(await _pumpHost(tester))
       ..say('Saved');
     await tester.pump();
@@ -71,7 +75,7 @@ void main() {
   });
 
   testWidgets('a new message replaces the one showing', (tester) async {
-    SessionMessenger(sessionIsLive: () => true)
+    SessionMessenger(sessionIsLive: () => true, sessionEnded: _noEnd)
       ..attach(await _pumpHost(tester))
       ..say('First')
       ..say('Second');
@@ -85,8 +89,10 @@ void main() {
     tester,
   ) async {
     var live = true;
-    final messenger = SessionMessenger(sessionIsLive: () => live)
-      ..attach(await _pumpHost(tester));
+    final messenger = SessionMessenger(
+      sessionIsLive: () => live,
+      sessionEnded: _noEnd,
+    )..attach(await _pumpHost(tester));
 
     live = false;
     messenger.say('Saved');
@@ -99,7 +105,7 @@ void main() {
     tester,
   ) async {
     var pressed = 0;
-    SessionMessenger(sessionIsLive: () => true)
+    SessionMessenger(sessionIsLive: () => true, sessionEnded: _noEnd)
       ..attach(await _pumpHost(tester))
       ..say('First')
       ..say(
@@ -123,8 +129,10 @@ void main() {
     tester,
   ) async {
     var live = true;
-    final messenger = SessionMessenger(sessionIsLive: () => live)
-      ..attach(await _pumpHost(tester));
+    final messenger = SessionMessenger(
+      sessionIsLive: () => live,
+      sessionEnded: _noEnd,
+    )..attach(await _pumpHost(tester));
 
     live = false;
     messenger
@@ -273,9 +281,9 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
     });
 
-    testWidgets('without an end signal the bar stays', (tester) async {
+    testWidgets('a session that never ends keeps its bar', (tester) async {
       var live = true;
-      SessionMessenger(sessionIsLive: () => live)
+      SessionMessenger(sessionIsLive: () => live, sessionEnded: _noEnd)
         ..attach(await _pumpHost(tester))
         ..say('Deleted Home.', action: _undo());
       await tester.pumpAndSettle();
@@ -288,7 +296,7 @@ void main() {
   });
 
   testWidgets('says nothing for no message', (tester) async {
-    SessionMessenger(sessionIsLive: () => true)
+    SessionMessenger(sessionIsLive: () => true, sessionEnded: _noEnd)
       ..attach(await _pumpHost(tester))
       ..say(null);
     await tester.pump();
@@ -297,8 +305,10 @@ void main() {
   });
 
   testWidgets('says nothing once the messenger has gone', (tester) async {
-    final messenger = SessionMessenger(sessionIsLive: () => true)
-      ..attach(await _pumpHost(tester));
+    final messenger = SessionMessenger(
+      sessionIsLive: () => true,
+      sessionEnded: _noEnd,
+    )..attach(await _pumpHost(tester));
 
     await tester.pumpWidget(const SizedBox());
     messenger.say('Saved');
@@ -307,7 +317,10 @@ void main() {
   });
 
   test('says nothing before a messenger is attached', () {
-    final messenger = SessionMessenger(sessionIsLive: () => true);
+    final messenger = SessionMessenger(
+      sessionIsLive: () => true,
+      sessionEnded: _noEnd,
+    );
 
     expect(() => messenger.say('Saved'), returnsNormally);
   });
@@ -391,6 +404,47 @@ void main() {
       expect(find.text('Third'), findsOneWidget);
       expect(first.debugHeld, (bars: 0, sessions: 1));
       expect(second.debugHeld, (bars: 1, sessions: 1));
+    });
+
+    testWidgets('a bar a replace straight on the messenger drops from the '
+        'queue is let go once its session ends', (tester) async {
+      final session = _Session();
+      final host = await _pumpHost(tester);
+      final messenger = SessionMessenger(
+        sessionIsLive: () => session.live,
+        sessionEnded: session.ended,
+      )..attach(host);
+
+      // Stands for the screen State that the bar's action calls back into.
+      WeakReference<Object> sayWaiting() {
+        final screen = Object();
+        messenger.say(
+          'Second',
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => identical(screen, screen),
+          ),
+        );
+        return WeakReference(screen);
+      }
+
+      messenger.say('First', action: _undo());
+      // Partly in: a bar replaced at its start is gone at once.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // Waits behind First, on its way out, until a replace said around the
+      // messenger drops it: it never comes in, nor completes `closed`.
+      final screen = sayWaiting();
+      ScaffoldMessenger.of(host).replaceSnackBar('Third');
+      await tester.pumpAndSettle();
+      expect(find.text('Third'), findsOneWidget);
+
+      session.end();
+      await _settleHide(tester);
+      await tester.runAsync(() => forceGC(fullGcCycles: 3));
+
+      expect(screen.target, isNull);
+      expect(messenger.debugHeld, (bars: 0, sessions: 0));
     });
 
     testWidgets('a session that has ended is let go, with its bars', (

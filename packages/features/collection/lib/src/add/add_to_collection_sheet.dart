@@ -72,8 +72,10 @@ Future<CollectionSync?> showAddToCollectionSheet(
     'The platform chosen must be one the sheet offers.',
   );
   // Taken now: the sheet's own context is gone by the time the add settles.
-  final messenger = SessionMessenger(sessionIsLive: () => session.isLive)
-    ..attach(context);
+  final messenger = SessionMessenger(
+    sessionIsLive: () => session.isLive,
+    sessionEnded: () => session.ended,
+  )..attach(context);
   final l10n = GameCollectionLocalizations.of(context);
   // Held here rather than by the sheet, so an add still running when the
   // sheet is dismissed settles and says so.

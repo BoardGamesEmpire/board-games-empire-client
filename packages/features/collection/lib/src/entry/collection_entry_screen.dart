@@ -218,6 +218,7 @@ class _CollectionEntryScreenState extends State<CollectionEntryScreen> {
   /// can't look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late GameCollectionLocalizations _l10n;
 

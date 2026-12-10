@@ -160,6 +160,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   /// can't look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late EventsLocalizations _l10n;
 

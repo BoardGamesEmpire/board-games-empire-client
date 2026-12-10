@@ -18,21 +18,25 @@ import 'package:ui/src/banners/bge_snack_bars.dart';
 /// through its exit transition, so a bar said then without asking would
 /// reach the next account (#694).
 ///
-/// A bar said while the session was live is hidden when it ends, given
-/// `sessionEnded`. A bar with an action, such as a delete's Undo, stays until
-/// someone acts on it (#413), so without this it would still be up, naming
-/// the last account's household, for whoever signs in next. Only the bar
-/// this said is hidden, never one shown after it. One still coming in, or
-/// waiting behind another, is hidden once it is up.
+/// A bar said while the session was live is hidden when it ends. A bar with
+/// an action, such as a delete's Undo, stays until someone acts on it (#413),
+/// and one without stays for its few seconds, so without this either would
+/// still be up, naming the last account's data, for whoever signs in next.
+/// Only the bar this said is hidden, never one shown after it. One still
+/// coming in, or waiting behind another, is hidden once it is up.
 ///
 /// `ui` depends on neither the lease nor bloc, so the lease comes in as
 /// callbacks: `sessionIsLive`, and `sessionEnded`, which gives the future
-/// that completes when the session a bar is said in ends.
+/// that completes when the session a bar is said in ends. Both are required,
+/// so no screen can say a bar that outlives its session.
 final class SessionMessenger {
-  SessionMessenger({required this._sessionIsLive, this._sessionEnded});
+  SessionMessenger({
+    required this._sessionIsLive,
+    required this._sessionEnded,
+  });
 
   final bool Function() _sessionIsLive;
-  final Future<void> Function()? _sessionEnded;
+  final Future<void> Function() _sessionEnded;
 
   ScaffoldMessengerState? _messenger;
 
@@ -42,13 +46,20 @@ final class SessionMessenger {
   /// every bar said in it. A session's entry goes once it has ended.
   final Map<Future<void>, Set<_SessionBar>> _showing = {};
 
-  /// The bars said on each messenger, by any [SessionMessenger], and not let
-  /// go. The next one said there lets them all go: its replace hides the one
-  /// in front and drops the rest from the queue, so a session's end has
-  /// nothing left to hide, and a dropped bar never completes its `closed`,
-  /// which is the only other thing that lets a bar go.
-  static final Expando<Set<_SessionBar>> _saidOn = Expando(
-    'SessionMessenger bars',
+  /// The last bar said on each messenger, by any [SessionMessenger]. The next
+  /// one said there lets it go: its replace hides the one in front and drops
+  /// the rest from the queue, so a session's end has nothing left to hide,
+  /// and a dropped bar never completes its `closed`, which is the only other
+  /// thing that lets a bar go.
+  ///
+  /// Held weakly. A replace said straight on the messenger, not through
+  /// this, drops a bar waiting in the queue just the same, and nothing here
+  /// hears of it. A strong hold would keep that bar, and the screen its
+  /// action calls back into, for as long as the app's messenger lives. Held
+  /// weakly, it goes with its session's entry in [_showing]. A bar that can
+  /// still come in is reachable through the messenger's queue anyway.
+  static final Expando<WeakReference<_SessionBar>> _lastOn = Expando(
+    'SessionMessenger last bar',
   );
 
   /// How many bars this holds for their sessions' ends, and for how many
@@ -82,11 +93,8 @@ final class SessionMessenger {
     }
     // Asked before the bar is shown, so it names the session the bar is
     // said in, even if the screen takes another lease later.
-    final ended = _sessionEnded?.call();
-    final said = _saidOn[messenger] ??= <_SessionBar>{};
-    for (final earlier in [...said]) {
-      earlier.release();
-    }
+    final ended = _sessionEnded();
+    _lastOn[messenger]?.target?.release();
     final bar = _SessionBar(messenger);
     bar.controller = messenger.replaceSnackBar(
       message,
@@ -94,27 +102,25 @@ final class SessionMessenger {
       duration: duration,
       onVisible: bar.cameIn,
     );
-    bar.holdIn(said);
-    if (ended != null) {
-      // The listener takes the map, never this: the session's `ended`
-      // outlives the screen, and this holds the screen's callbacks, which
-      // would keep every screen that said a bar until the session ends.
-      final showing = _showing;
-      bar.holdIn(
-        showing.putIfAbsent(ended, () {
-          final bars = <_SessionBar>{};
-          unawaited(
-            ended.then((_) {
-              showing.remove(ended);
-              for (final bar in [...bars]) {
-                bar.sessionEnded();
-              }
-            }),
-          );
-          return bars;
-        }),
-      );
-    }
+    _lastOn[messenger] = WeakReference(bar);
+    // The listener takes the map, never this: the session's `ended` outlives
+    // the screen, and this holds the screen's callbacks, which would keep
+    // every screen that said a bar until the session ends.
+    final showing = _showing;
+    bar.holdIn(
+      showing.putIfAbsent(ended, () {
+        final bars = <_SessionBar>{};
+        unawaited(
+          ended.then((_) {
+            showing.remove(ended);
+            for (final bar in [...bars]) {
+              bar.sessionEnded();
+            }
+          }),
+        );
+        return bars;
+      }),
+    );
     unawaited(
       bar.controller.closed.then((_) {
         bar
@@ -139,7 +145,8 @@ final class SessionMessenger {
 /// microtask of the turn: by then a bar that has left the front has heard
 /// that it is `closed`, and is left alone. One that has not come in yet waits
 /// until it has; one dropped from the queue never comes in, and is let go
-/// when the bar that dropped it is said.
+/// when the next bar is said through a [SessionMessenger] on its messenger,
+/// or when its session ends, whichever is first.
 final class _SessionBar {
   _SessionBar(this._messenger);
 

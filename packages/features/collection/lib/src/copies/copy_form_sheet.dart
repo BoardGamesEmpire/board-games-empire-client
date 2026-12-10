@@ -47,8 +47,10 @@ Future<void> showAddCopySheet(
   bool Function()? canOpen,
 }) async {
   // Taken now: the sheet's own context is gone by the time the add settles.
-  final messenger = SessionMessenger(sessionIsLive: () => session.isLive)
-    ..attach(context);
+  final messenger = SessionMessenger(
+    sessionIsLive: () => session.isLive,
+    sessionEnded: () => session.ended,
+  )..attach(context);
   final l10n = GameCollectionLocalizations.of(context);
   final currencies = await _currencies(context, repository);
   if (!context.mounted || anyRouteOver(context)) return;

@@ -1285,6 +1285,7 @@ class _EventDetailBlocsState extends State<_EventDetailBlocs> {
   /// look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late EventsLocalizations _l10n;
 

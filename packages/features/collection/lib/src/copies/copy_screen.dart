@@ -267,6 +267,7 @@ class _CopyScreenState extends State<CopyScreen> {
   /// outcome that settles after it is gone is said with them.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late GameCollectionLocalizations _l10n;
 
