@@ -13,16 +13,16 @@ import 'package:household/src/bloc/leave_household_state.dart';
 import 'package:household/src/members/leave_message.dart';
 import 'package:household/src/members/send_member_request.dart';
 import 'package:household/src/permissions/household_actions.dart';
-import 'package:household/src/screens/household_detail_screen.dart';
 import 'package:household/src/settings/household_leave_outcome.dart';
+import 'package:household/src/settings/household_settings_screen.dart';
 import 'package:household/src/widgets/household_action_widgets.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// The Leave row (#479), with the banner saying why the last request to
-/// leave did not go through directly above it. The pop once one did is
-/// [HouseholdLeaveOutcome]'s. The screen's class doc says who is offered it
-/// and when it is disabled.
+/// leave did not go through directly above it. The exit once one did is
+/// [HouseholdLeaveOutcome]'s. [HouseholdSettingsScreen]'s class doc says who
+/// is offered it and when it is disabled.
 ///
 /// Its states, first match wins:
 ///
@@ -73,8 +73,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// The Dismiss goes with its banner, and focus with it. Pressed with focus on
 /// it, it hands focus to the row after the frame that takes the banner away,
-/// or, while the row can't take it, to the last section heading above the
-/// row (#742). Not if the user has moved focus meanwhile. Pressed with focus
+/// or, while the row can't take it, to the last heading above the row
+/// (#742). Not if the user has moved focus meanwhile. Pressed with focus
 /// elsewhere, as a touch or a screen reader's tap does, it leaves focus where
 /// it is.
 class HouseholdLeaveRow extends StatefulWidget {
@@ -88,8 +88,9 @@ class HouseholdLeaveRow extends StatefulWidget {
   /// accepted.
   final HouseholdDetailReady state;
 
-  /// The last section heading above the row, where the failure banner's
-  /// Dismiss hands focus while the row can't take it (#742).
+  /// The last heading above the row, where the failure banner's Dismiss
+  /// hands focus while the row can't take it (#742): the Danger zone's, on
+  /// the settings screen (#1272).
   final FocusNode lastHeading;
 
   @override
@@ -257,7 +258,7 @@ class _HouseholdLeaveRowState extends State<HouseholdLeaveRow> {
             outsideSides: true,
             focusNode: _row,
             builder: (context, row) => ListTile(
-              key: HouseholdDetailScreen.leaveKey,
+              key: HouseholdSettingsScreen.leaveKey,
               focusNode: row.focusNode,
               onFocusChange: row.onFocusChange,
               focusColor: row.focusColor,
@@ -301,7 +302,7 @@ class _HouseholdLeaveRowState extends State<HouseholdLeaveRow> {
       title: l10n.householdLeaveConfirmTitle(household.name),
       body: l10n.householdLeaveConfirmBody,
       confirmLabel: l10n.householdLeaveConfirm,
-      confirmKey: HouseholdDetailScreen.leaveConfirmKey,
+      confirmKey: HouseholdSettingsScreen.leaveConfirmKey,
       destructive: true,
     );
     if (!confirmed || bloc.isClosed) return;
@@ -336,7 +337,7 @@ class HouseholdLeaveFailureBanner extends StatelessWidget {
     final l10n = HouseholdLocalizations.of(context);
 
     return BgeInlineBanner(
-      key: HouseholdDetailScreen.leaveFailureKey,
+      key: HouseholdSettingsScreen.leaveFailureKey,
       // A warning when the server answered no, and an error when nobody can
       // say.
       tone: failure.result == HouseholdMemberActionResult.failed

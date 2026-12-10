@@ -796,7 +796,7 @@
   },
   "householdLeave": "Leave household",
   "@householdLeave": {
-    "description": "Row at the end of the household screen that takes the signed-in person out of the household, after asking. Shown to every role, in the error colour."
+    "description": "Row in the Danger zone at the end of the household settings screen that takes the signed-in person out of the household, after asking (#1272). Shown to every role, in the error colour."
   },
   "householdLeaveLastOwner": "Make another member the owner first.",
   "@householdLeaveLastOwner": {
@@ -830,7 +830,7 @@
   },
   "householdLeaveDone": "You left {household}.",
   "@householdLeaveDone": {
-    "description": "Snack bar shown once the server accepted the person leaving the household, as the household screen closes and returns to the list. Also shown over whatever page the user went to, when they left the household screen while the leave was on its way and it then went through (#464).",
+    "description": "Snack bar shown once the server accepted the person leaving the household, as the household settings screen and the household screen beneath it close and return to the list (#1272). Also shown over whatever page the user went to, when they left the household settings screen while the leave was on its way and it then went through (#464).",
     "placeholders": {
       "household": {
         "type": "String",
@@ -840,11 +840,23 @@
   },
   "householdLeaveGone": "You're no longer in this household. It's being read again.",
   "@householdLeaveGone": {
-    "description": "Warning banner by the Leave household row when the server answered that the person is not in the household (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household screen while the leave was on its way (#464)."
+    "description": "Warning banner by the Leave household row when the server answered that the person is not in the household (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
   },
   "householdLeaveErrorLastOwner": "You're the household's only owner. Make another member the owner first.",
   "@householdLeaveErrorLastOwner": {
-    "description": "Warning banner by the Leave household row when the server refused because the person is its only owner (a 400), for instance because another owner left on another device. Also a snack bar over whatever page the user went to, when they left the household screen while the leave was on its way (#464)."
+    "description": "Warning banner by the Leave household row when the server refused because the person is its only owner (a 400), for instance because another owner left on another device. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
+  },
+  "householdSettingsTitle": "Household settings",
+  "@householdSettingsTitle": {
+    "description": "Title of the household settings screen, which holds Edit household, the household's invites, the user's own sharing and the Danger zone (#1272). Also the tooltip and accessible name of the button on the household screen that opens it."
+  },
+  "householdSettingsEdit": "Edit household",
+  "@householdSettingsEdit": {
+    "description": "Row on the household settings screen that opens the form for editing the household's name, description and settings (#1272). Shown to its owners and admins."
+  },
+  "householdSettingsDangerZone": "Danger zone",
+  "@householdSettingsDangerZone": {
+    "description": "Heading of the red-outlined section that ends the household settings screen and holds the actions that can't be taken lightly, such as leaving the household (#1272)."
   },
   "adminHouseholdsTitle": "Households",
   "@adminHouseholdsTitle": {

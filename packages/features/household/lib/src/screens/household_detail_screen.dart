@@ -8,14 +8,9 @@ import 'package:household/src/bloc/household_detail_state.dart';
 import 'package:household/src/bloc/household_member_actions_bloc.dart';
 import 'package:household/src/bloc/household_member_actions_event.dart';
 import 'package:household/src/bloc/household_member_actions_state.dart';
-import 'package:household/src/bloc/leave_household_bloc.dart';
-import 'package:household/src/bloc/leave_household_state.dart';
-import 'package:household/src/members/leave_message.dart';
 import 'package:household/src/members/member_action_message.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:household/src/settings/household_invites_entry.dart';
-import 'package:household/src/settings/household_leave_outcome.dart';
-import 'package:household/src/settings/household_leave_row.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
 import 'package:household/src/widgets/household_action_widgets.dart';
 import 'package:household/src/widgets/household_message_pages.dart';
@@ -81,51 +76,8 @@ typedef HouseholdBlockBuilder = Widget Function(
 ///
 /// ## Leaving (#479)
 ///
-/// The page ends with a Leave row, in the error colour, offered to every
-/// role the role table gives `leave` (#483). It is left out for a household
-/// the server does not know yet (`isLocalOnly`), where the composition
-/// passes no [members] client, and where it passes no [onBack], since the
-/// screen has to go once the person has left.
-///
-/// An owner who is the household's last is shown it disabled, with the
-/// reason as its second line: with others in it, to make one of them the
-/// owner first, which Make owner on their row does (#478), and alone, that
-/// they are the only member. That reason comes before the online-only one,
-/// since coming back online would not lift it. Otherwise the row is
-/// disabled while offline, as every direct write is (#49). The row is one
-/// tile in every state, so the connection coming and going changes only
-/// its online-only note.
-///
-/// It asks first, then sends the request straight to the server, never
-/// queued. While the request is on its way the row stays enabled and inert,
-/// so it keeps focus (#607), and says it is leaving. That comes before both
-/// reasons: whatever the roster or the connection does meanwhile, the answer
-/// settles the row. Once the server says yes, the page is held: it goes on
-/// drawing the household as it last was, rather than the not-found page the
-/// membership gate turns it into, so nothing flashes on the way out. Then
-/// the screen pops, and a snack bar says the person left. A refusal or a
-/// failure stays on the page, in a banner directly above the row until
-/// dismissed.
-///
-/// The screen holds the leave's bloc, not a `BlocProvider`, so a leave the
-/// user walks away from still ends (#464). Gone while one is on its way, the
-/// screen keeps the bloc until the answer lands, says it in a snack bar over
-/// the page the user went to, that they left or, since the banner went with
-/// the page, why they didn't, and then closes it, through
-/// `closeWhenSettled`. An answer that lands while the route is still on its
-/// way out is said the same way. That late answer never calls [onBack]: the
-/// user has already gone. No answer is said once [session] has ended,
-/// whether the screen is gone or still leaving: it is no news to whoever
-/// signs in next (#694). The bloc closes either way.
-///
-/// A failure can leave the row disabled: offline by the time it lands, or
-/// the last owner once a co-owner has gone, while the request was on its way
-/// or with the refresh a refusal starts. A disabled row can't hold focus, so
-/// while a failure shows, focus that was on it moves to the banner's Dismiss,
-/// unless the user has moved it meanwhile (#479). Pressing that Dismiss sends
-/// focus back to the row, or to the last heading above it while the row is
-/// still disabled (#742). With no failure, the row disabled keeps the user's
-/// place (#741). The row's own doc has the details.
+/// Leave is in the Danger zone of the household settings screen, not on
+/// this page (#1272).
 ///
 /// ## What this screen does not show
 ///
@@ -184,9 +136,9 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// knows shows a "Your sharing" block to every member, guests included: a
 /// heading and the section the composition builds for this household, the
 /// viewer's own collection sharing and excluded games. It comes after the
-/// Games entry and the New event row, and before the Leave row. It is left
-/// out for a household the server does not know yet, whose membership the
-/// server hasn't confirmed, and where the composition passes none.
+/// Games entry and the New event row, and ends the page. It is left out for
+/// a household the server does not know yet, whose membership the server
+/// hasn't confirmed, and where the composition passes none.
 ///
 /// ## Not-found is an answer, not an error
 ///
@@ -310,16 +262,6 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// Key on the New event row.
   static const Key newEventKey = Key('household_detail.new_event');
 
-  /// Key on the Leave row (#479).
-  static const Key leaveKey = Key('household_detail.leave');
-
-  /// Key on the leave dialog's confirm button (#479).
-  static const Key leaveConfirmKey = Key('household_detail.leave_confirm');
-
-  /// Key on the banner saying why the last request to leave did not go
-  /// through (#479).
-  static const Key leaveFailureKey = Key('household_detail.leave_failure');
-
   /// The household to show. A literal `create` never reaches the
   /// repository — see the class doc.
   final String householdId;
@@ -328,8 +270,7 @@ class HouseholdDetailScreen extends StatelessWidget {
   final HouseholdRepository repository;
 
   /// The user session this screen was opened in, from the same container as
-  /// [repository] and [members]. A leave that settles after the screen is
-  /// gone is said only while it is live (#694).
+  /// [repository] and [members].
   final SessionLease session;
 
   /// What the hydrate is doing, when this composition runs one. Null reads
@@ -340,10 +281,6 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// surface's primary action: with no household to show, leaving is the
   /// likely intent, so it is offered in the body rather than left to the
   /// app bar's back button alone. Null offers no such button.
-  ///
-  /// Also how the screen goes once the person has left the household
-  /// (#479), but not when the leave lands once the user has left the screen
-  /// (#464). Null leaves the Leave row out.
   ///
   /// Called with this screen's own context, mirroring the list's
   /// `onCreate` — the feature package does not know the route table.
@@ -393,15 +330,13 @@ class HouseholdDetailScreen extends StatelessWidget {
   final HouseholdBlockBuilder? sharingSection;
 
   /// The per-server member client, for changing a member's role, removing
-  /// them or making them owner (#480, #478), and for leaving the household
-  /// (#479). Null, or a null [onMembershipChanged], leaves every row
-  /// without a menu and leaves the Leave row out.
+  /// them or making them owner (#480, #478). Null, or a null
+  /// [onMembershipChanged], leaves every row without a menu.
   final HouseholdMemberRemoteDataSource? members;
 
   /// Marks the household list stale and reads it again after a member
-  /// action or a leave, as `refreshAfterMembershipChange` does. Null leaves
-  /// every row without a menu and the Leave row out, as a null [members]
-  /// does.
+  /// action, as `refreshAfterMembershipChange` does. Null leaves every row
+  /// without a menu, as a null [members] does.
   final Future<void> Function()? onMembershipChanged;
 
   /// The reserved create segment. `/household/create` is a route of its
@@ -426,166 +361,24 @@ class HouseholdDetailScreen extends StatelessWidget {
   }
 }
 
-/// The screen's blocs for one household (#466), and what is said of a leave.
-///
-/// The leave's bloc is held here, so it outlives the route (#464), while
-/// the detail's and the member actions' stay on their providers. The
-/// household's name and the wording of a leave's outcome are kept here too,
-/// so a leave that lands while the screen is up and one that lands after it
-/// has gone are worded in one place.
-class _HouseholdDetailBlocs extends StatefulWidget {
+/// The screen's blocs for one household (#466).
+class _HouseholdDetailBlocs extends StatelessWidget {
   const _HouseholdDetailBlocs({required this.screen, super.key});
 
   final HouseholdDetailScreen screen;
-
-  @override
-  State<_HouseholdDetailBlocs> createState() => _HouseholdDetailBlocsState();
-}
-
-class _HouseholdDetailBlocsState extends State<_HouseholdDetailBlocs> {
-  /// Held here rather than by a `BlocProvider`, which would close it with
-  /// the route: a leave still on its way then would never say how it ended.
-  /// Null without a member client and a refresh, which offers no Leave row.
-  /// See [dispose].
-  LeaveHouseholdBloc? _leave;
-
-  /// The lease of the session the leave's bloc came from: taken from the
-  /// same build as its repository and member client, whenever the bloc is
-  /// made, since [dispose] can't trust a later build's.
-  late SessionLease _session;
-
-  /// The messenger above the route, which says a bar only while [_session] is
-  /// live, and this screen's strings, captured while the screen is mounted: a
-  /// leave that settles after it is gone is said with them, and [dispose] can't
-  /// look them up.
-  late final SessionMessenger _messenger = SessionMessenger(
-    sessionIsLive: () => _session.isLive,
-  );
-  late HouseholdLocalizations _l10n;
-
-  /// The household's name as the page last drew it, for saying the person
-  /// left it. The cache may have let the household go by the time the leave
-  /// is accepted, and the screen may be gone. Always set by then: Leave is
-  /// offered only on a page that drew it.
-  String? _name;
-
-  @override
-  void initState() {
-    super.initState();
-    _makeLeave();
-  }
-
-  @override
-  void didUpdateWidget(_HouseholdDetailBlocs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // A member client and a refresh that arrive later bring the Leave row,
-    // as a provider list that grew would have.
-    if (_leave == null) _makeLeave();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _messenger.attach(context);
-    _l10n = HouseholdLocalizations.of(context);
-  }
-
-  @override
-  void dispose() {
-    // Gone with a leave on its way: it settles, is said while the session
-    // lives, and the bloc closes then. Otherwise the screen has already
-    // shown whatever there was, and the bloc closes now.
-    final leave = _leave;
-    if (leave != null) {
-      unawaited(
-        closeWhenSettled<LeaveHouseholdState>(
-          current: leave.state,
-          states: leave.stream,
-          underWay: (state) => state.busy,
-          outcomeOf: _leaveOutcome,
-          say: _messenger.say,
-          close: leave.close,
-        ),
-      );
-    }
-    super.dispose();
-  }
 
   /// Both or neither: without the refresh, a 404 would leave the member on
   /// the list, and the banners that say the household is being read again
   /// would be wrong.
   ({HouseholdMemberRemoteDataSource remote, Future<void> Function() onChanged})?
-  get _memberActions => switch ((
-    widget.screen.members,
-    widget.screen.onMembershipChanged,
-  )) {
+  get _memberActions => switch ((screen.members, screen.onMembershipChanged)) {
     (final remote?, final onChanged?) => (remote: remote, onChanged: onChanged),
     _ => null,
   };
 
-  /// Makes the leave's bloc from this build's member client, or none
-  /// without one, and takes this build's lease with it.
-  void _makeLeave() {
-    final screen = widget.screen;
-    final actions = _memberActions;
-    _session = screen.session;
-    _leave = actions == null
-        ? null
-        : LeaveHouseholdBloc(
-            remote: actions.remote,
-            repository: screen.repository,
-            onChanged: actions.onChanged,
-          );
-  }
-
-  /// Keeps the household's name from a page drawn, while not held.
-  void _remember(HouseholdDetailState state) {
-    if (state is HouseholdDetailReady) _name = state.household.name;
-  }
-
-  /// Says [state]'s outcome in a snack bar on the messenger above the route,
-  /// so it shows on the page beneath once the screen pops. Nothing when it
-  /// has none to say, or [_messenger] holds it back.
-  void _sayLeave(LeaveHouseholdState state) =>
-      _messenger.say(_leaveOutcome(state));
-
-  /// What a snack bar says of a leave: that the person left the household,
-  /// or why they didn't, as the banner above the Leave row words it. While
-  /// the screen is up only the first is asked for, since a failure is the
-  /// banner's to show; once the user has left it, either is (#464).
-  String? _leaveOutcome(LeaveHouseholdState state) {
-    if (state.phase == LeavePhase.left) {
-      final name = _name;
-      return name == null ? null : _l10n.householdLeaveDone(name);
-    }
-    final failure = state.failure;
-    return failure == null ? null : leaveFailureMessage(_l10n, failure);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final screen = widget.screen;
-    // Both or neither: the leave's bloc is made once there is a member
-    // client, and a later build without one offers no member actions.
-    final member = switch ((_memberActions, _leave)) {
-      (final actions?, final leave?) => (actions: actions, leave: leave),
-      _ => null,
-    };
-
-    final view = _HouseholdDetailView(
-      onBack: screen.onBack,
-      canRetry: screen.onRetry != null,
-      invites: screen.invites,
-      onOpenInvites: screen.onOpenInvites,
-      onEdit: screen.onEdit,
-      onInvite: screen.onInvite,
-      onNewEvent: screen.onNewEvent,
-      eventsSection: screen.eventsSection,
-      gamesEntry: screen.gamesEntry,
-      sharingSection: screen.sharingSection,
-      hasMemberActionsBloc: member != null,
-    );
-    final back = screen.onBack;
+    final actions = _memberActions;
 
     return MultiBlocProvider(
       providers: [
@@ -598,29 +391,31 @@ class _HouseholdDetailBlocsState extends State<_HouseholdDetailBlocs> {
           ),
         ),
         // None without a member client and a refresh, and then no row has a
-        // menu and there is no Leave row.
-        if (member != null) ...[
+        // menu.
+        if (actions != null)
           BlocProvider<HouseholdMemberActionsBloc>(
             create: (_) => HouseholdMemberActionsBloc(
-              remote: member.actions.remote,
+              remote: actions.remote,
               repository: screen.repository,
-              onChanged: member.actions.onChanged,
+              onChanged: actions.onChanged,
             ),
           ),
-          BlocProvider<LeaveHouseholdBloc>.value(value: member.leave),
-        ],
       ],
-      // The callbacks stay with the blocs; the view only needs to know
-      // whether there is one, to decide whether to draw a control. The Leave
-      // row is offered only with a way back.
-      child: member == null || back == null
-          ? view
-          : HouseholdLeaveOutcome(
-              onBack: back,
-              onDrawn: _remember,
-              say: _sayLeave,
-              child: view,
-            ),
+      // The callbacks stay with the bloc; the view only needs to know
+      // whether there is one, to decide whether to draw a control.
+      child: _HouseholdDetailView(
+        onBack: screen.onBack,
+        canRetry: screen.onRetry != null,
+        invites: screen.invites,
+        onOpenInvites: screen.onOpenInvites,
+        onEdit: screen.onEdit,
+        onInvite: screen.onInvite,
+        onNewEvent: screen.onNewEvent,
+        eventsSection: screen.eventsSection,
+        gamesEntry: screen.gamesEntry,
+        sharingSection: screen.sharingSection,
+        hasMemberActionsBloc: actions != null,
+      ),
     );
   }
 }
@@ -664,22 +459,15 @@ class _HouseholdDetailView extends StatelessWidget {
   /// current id (#493). Null leaves the block out.
   final HouseholdBlockBuilder? sharingSection;
 
-  /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
-  /// provided above, which is whether the composition passed a member
-  /// client. The two come together or not at all.
+  /// Whether a [HouseholdMemberActionsBloc] is provided above, which is
+  /// whether the composition passed a member client.
   final bool hasMemberActionsBloc;
 
   @override
   Widget build(BuildContext context) {
     final l10n = HouseholdLocalizations.of(context);
-    final leave = hasMemberActionsBloc
-        ? context.read<LeaveHouseholdBloc>()
-        : null;
 
     return BlocBuilder<HouseholdDetailBloc, HouseholdDetailState>(
-      // The hold (#479). The builder keeps the last state it was given, so
-      // a rebuild from above draws the held page too.
-      buildWhen: (_, _) => !isLeaveHeld(leave),
       builder: (context, state) {
         return switch (state) {
           HouseholdDetailLoading() => HouseholdMessagePage(
@@ -706,7 +494,6 @@ class _HouseholdDetailView extends StatelessWidget {
             ),
           HouseholdDetailReady() => _ReadyPage(
             state: state,
-            onBack: onBack,
             canRetry: canRetry,
             invites: invites,
             onOpenInvites: onOpenInvites,
@@ -728,7 +515,6 @@ class _HouseholdDetailView extends StatelessWidget {
 class _ReadyPage extends StatefulWidget {
   const _ReadyPage({
     required this.state,
-    this.onBack,
     this.canRetry = false,
     this.invites,
     this.onOpenInvites,
@@ -742,10 +528,6 @@ class _ReadyPage extends StatefulWidget {
   });
 
   final HouseholdDetailReady state;
-
-  /// Where the screen goes once the person has left — see
-  /// [HouseholdDetailScreen.onBack].
-  final void Function(BuildContext context)? onBack;
 
   /// Whether a retry can be offered — see [HouseholdDetailScreen.onRetry].
   final bool canRetry;
@@ -769,8 +551,7 @@ class _ReadyPage extends StatefulWidget {
   /// current id (#493). Null leaves the block out.
   final HouseholdBlockBuilder? sharingSection;
 
-  /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
-  /// provided above.
+  /// Whether a [HouseholdMemberActionsBloc] is provided above.
   final bool hasMemberActionsBloc;
 
   @override
@@ -785,25 +566,9 @@ class _ReadyPageState extends State<_ReadyPage> {
     skipTraversal: true,
   );
 
-  /// On the Events heading, where the failure banner's Dismiss hands focus
-  /// when the Leave row can't take it (#742). It is no Tab stop.
-  final FocusNode _eventsHeading = FocusNode(
-    debugLabel: 'household events heading',
-    skipTraversal: true,
-  );
-
-  /// On the Your sharing heading, the last heading above the Leave row
-  /// where it shows (#493). It is no Tab stop.
-  final FocusNode _sharingHeading = FocusNode(
-    debugLabel: 'household sharing heading',
-    skipTraversal: true,
-  );
-
   @override
   void dispose() {
     _membersHeading.dispose();
-    _eventsHeading.dispose();
-    _sharingHeading.dispose();
     super.dispose();
   }
 
@@ -824,7 +589,6 @@ class _ReadyPageState extends State<_ReadyPage> {
     final eventsSection = widget.eventsSection;
     final gamesEntry = widget.gamesEntry;
     final sharingSection = widget.sharingSection;
-    final back = widget.onBack;
     final hasMemberActionsBloc = widget.hasMemberActionsBloc;
     final showsEvents = eventsSection != null && !state.household.isLocalOnly;
     final showsSharing = sharingSection != null && !state.household.isLocalOnly;
@@ -907,6 +671,7 @@ class _ReadyPageState extends State<_ReadyPage> {
               invites: invites,
               onOpen: openInvites,
               hasMemberActionsBloc: hasMemberActionsBloc,
+              tileKey: HouseholdDetailScreen.invitesKey,
             ),
           ],
           // In the entry's place, for a member who may invite but can't
@@ -933,13 +698,10 @@ class _ReadyPageState extends State<_ReadyPage> {
           // Every role sees the events of a household the server knows (#503).
           if (eventsSection != null && showsEvents) ...[
             const BgeGap.lg(),
-            Focus(
-              focusNode: _eventsHeading,
-              child: BgeHeading(
-                key: HouseholdDetailScreen.eventsHeadingKey,
-                l10n.householdDetailEvents,
-                headingLevel: 2,
-              ),
+            BgeHeading(
+              key: HouseholdDetailScreen.eventsHeadingKey,
+              l10n.householdDetailEvents,
+              headingLevel: 2,
             ),
             const BgeGap.xs(),
             // Keyed on the id, which a reconcile changes (#306): the events
@@ -986,33 +748,15 @@ class _ReadyPageState extends State<_ReadyPage> {
           // reconcile changes (#306), and tagged, as the events block is.
           if (sharingSection != null && showsSharing) ...[
             const BgeGap.lg(),
-            Focus(
-              focusNode: _sharingHeading,
-              child: BgeHeading(
-                key: HouseholdDetailScreen.sharingHeadingKey,
-                l10n.householdDetailSharing,
-                headingLevel: 2,
-              ),
+            BgeHeading(
+              key: HouseholdDetailScreen.sharingHeadingKey,
+              l10n.householdDetailSharing,
+              headingLevel: 2,
             ),
             const BgeGap.xs(),
             KeyedSubtree(
               key: ValueKey<(String, String)>(('sharing', state.household.id)),
               child: sharingSection(context, state.household.id),
-            ),
-          ],
-          // Last, after every other row: the one that ends the person's
-          // place here (#479).
-          if (hasMemberActionsBloc &&
-              back != null &&
-              actions.contains(HouseholdAction.leave)) ...[
-            const BgeGap.lg(),
-            HouseholdLeaveRow(
-              state: state,
-              lastHeading: showsSharing
-                  ? _sharingHeading
-                  : showsEvents
-                  ? _eventsHeading
-                  : _membersHeading,
             ),
           ],
         ],
@@ -1072,10 +816,6 @@ Set<HouseholdMemberAction> _menuActionsOn(
 /// roster is still drawn on the way out: a hand-off then would pull focus
 /// off a menu still on screen.
 ///
-/// Nor while the page is held after a leave (#479). The roster then drawn is
-/// the one it last had, menus and all, whatever the bloc now holds: the
-/// person's own row can go before the household does.
-///
 /// ## Where focus goes when the banner is dismissed (#742)
 ///
 /// The Dismiss goes with its banner, and focus with it. Pressed with focus on
@@ -1093,12 +833,10 @@ class _Roster extends StatefulWidget {
   final HouseholdDetailReady state;
 
   /// On the member count, which takes focus only when sent there: it is no
-  /// Tab stop. The page owns it, as the failure banner's Dismiss may send
-  /// focus there too (#742).
+  /// Tab stop. The page owns it.
   final FocusNode headingFocus;
 
-  /// Whether a [HouseholdMemberActionsBloc] and a [LeaveHouseholdBloc] are
-  /// provided above.
+  /// Whether a [HouseholdMemberActionsBloc] is provided above.
   final bool hasMemberActionsBloc;
 
   @override
@@ -1243,15 +981,10 @@ class _RosterState extends State<_Roster> {
     // Without a member client no row has a menu, so there is nothing to hand
     // focus on from.
     if (!widget.hasMemberActionsBloc) return _build(context, null);
-    final leave = context.read<LeaveHouseholdBloc>();
 
     return MultiBlocListener(
       listeners: [
         BlocListener<HouseholdDetailBloc, HouseholdDetailState>(
-          // A held page draws the roster as it last was, so a state it does
-          // not draw says nothing about which menus are on screen, and a
-          // member gone from it still has their node in use.
-          listenWhen: (_, _) => !isLeaveHeld(leave),
           listener: (context, state) {
             // In this order: the hand-off looks for the focused menu among
             // the nodes, and a member gone takes their node with them.

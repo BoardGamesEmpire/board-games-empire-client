@@ -7,7 +7,6 @@ import 'package:household/src/bloc/awaiting_approval_count_cubit.dart';
 import 'package:household/src/bloc/household_member_actions_bloc.dart';
 import 'package:household/src/bloc/household_member_actions_state.dart';
 import 'package:household/src/permissions/household_actions.dart';
-import 'package:household/src/screens/household_detail_screen.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 
@@ -19,6 +18,7 @@ class HouseholdInvitesEntry extends StatelessWidget {
     required this.invites,
     required this.onOpen,
     required this.hasMemberActionsBloc,
+    required this.tileKey,
     super.key,
   });
 
@@ -28,6 +28,9 @@ class HouseholdInvitesEntry extends StatelessWidget {
 
   /// Whether a [HouseholdMemberActionsBloc] is provided above.
   final bool hasMemberActionsBloc;
+
+  /// The key on the entry's tile: the screen it is drawn on names it.
+  final Key tileKey;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +45,7 @@ class HouseholdInvitesEntry extends StatelessWidget {
           child: BgeRowFocusRing(
             outsideSides: true,
             builder: (context, row) => ListTile(
-              key: HouseholdDetailScreen.invitesKey,
+              key: tileKey,
               focusNode: row.focusNode,
               onFocusChange: row.onFocusChange,
               focusColor: row.focusColor,

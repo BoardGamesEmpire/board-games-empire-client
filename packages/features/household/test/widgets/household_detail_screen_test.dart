@@ -1604,7 +1604,7 @@ void main() {
     );
 
     testWidgets('passes the household id to the events section, after the '
-        'roster and before Leave', (tester) async {
+        'roster', (tester) async {
       await tester.pumpWidget(
         harness(
           eventsSection: section,
@@ -1631,10 +1631,8 @@ void main() {
               .dy,
         ),
       );
-      expect(
-        tester.getTopLeft(find.byKey(HouseholdDetailScreen.leaveKey)).dy,
-        greaterThan(tester.getBottomLeft(find.byKey(sectionKey)).dy),
-      );
+      // Leave has moved to the household settings screen (#1272).
+      expect(find.text('Leave household'), findsNothing);
     });
 
     testWidgets('the heading is a header', (tester) async {
@@ -2041,7 +2039,7 @@ void main() {
     final heading = find.byKey(HouseholdDetailScreen.sharingHeadingKey);
 
     testWidgets('sits after the Games entry and New event, under its '
-        'heading, before Leave, and passes the household id', (tester) async {
+        'heading, and passes the household id', (tester) async {
       const gamesKey = Key('games');
       await tester.pumpWidget(
         harness(
@@ -2066,10 +2064,6 @@ void main() {
         greaterThan(bottom(find.byKey(HouseholdDetailScreen.newEventKey))),
       );
       expect(top(find.byKey(sectionKey)), greaterThan(bottom(heading)));
-      expect(
-        top(find.byKey(HouseholdDetailScreen.leaveKey)),
-        greaterThan(bottom(find.byKey(sectionKey))),
-      );
     });
 
     testWidgets('its heading reads Your sharing, as a heading', (
@@ -3751,8 +3745,8 @@ void main() {
     };
 
     final owner = _member('u-me', role: HouseholdRole.householdOwner);
-    // A co-owner, so the owner's Leave is offered enabled. An owner may only
-    // remove another owner, so her menu holds Remove alone.
+    // A co-owner. An owner may only remove another owner, so her menu holds
+    // Remove alone.
     final amy = _member(
       'u-3',
       role: HouseholdRole.householdOwner,
@@ -3792,19 +3786,12 @@ void main() {
         CollectionSharingSection.rowKey('e-root'),
         CollectionSharingSection.rowKey('e-brass'),
         CollectionSharingSection.excludeGamesKey,
-        HouseholdDetailScreen.leaveKey,
       ]) {
         expect(find.byKey(key), findsOneWidget, reason: '$key');
       }
       expect(menuOf('u-2'), findsOneWidget);
       expect(menuOf('u-3'), findsOneWidget);
       expect(find.text('2 awaiting approval'), findsOneWidget);
-      expect(
-        tester
-            .widget<ListTile>(find.byKey(HouseholdDetailScreen.leaveKey))
-            .enabled,
-        isTrue,
-      );
     }
 
     /// From the owner's page, opens Zed's menu, where the owner's every
@@ -3968,7 +3955,7 @@ void main() {
             ),
           ],
         );
-        // The fewest controls: the events and Leave, nothing else.
+        // The fewest controls: the events, nothing else.
         for (final key in [
           HouseholdDetailScreen.editKey,
           HouseholdDetailScreen.invitesKey,
@@ -3982,7 +3969,6 @@ void main() {
           find.byKey(HouseholdDetailScreen.eventsHeadingKey),
           findsOneWidget,
         );
-        expect(find.byKey(HouseholdDetailScreen.leaveKey), findsOneWidget);
       },
     );
 
@@ -4015,16 +4001,6 @@ void main() {
         await tester.pump();
         // The banner's message and the busy button's own label.
         expect(find.text(_refreshingCopy), findsNWidgets(2));
-      },
-    );
-
-    auditScreen(
-      'offline',
-      build: screen(finished: HydrateOutcome.complete, offline: true),
-      arrange: (tester) async {
-        await settleAsOwner(tester);
-        // The Leave row's online-only note.
-        expect(find.text(_onlineOnlyCopy), findsOneWidget);
       },
     );
 
