@@ -503,22 +503,55 @@ class _HouseholdSettingsBlocsState extends State<_HouseholdSettingsBlocs> {
     if (!identical(screen.session, _session)) return;
     final members = _memberActions;
     if (_leave == null && members != null) {
-      _leave = LeaveHouseholdBloc(
+      final leave = _leave = LeaveHouseholdBloc(
         remote: members.remote,
         repository: screen.repository,
         onChanged: members.onChanged,
       );
+      _followExit(leave, (state) => state.requested, screen.departures);
     }
     final households = _householdActions;
     if (_delete == null && households != null) {
       _restorer = screen.restorer;
       _isOnline = screen.isOnline;
-      _delete = DeleteHouseholdBloc(
+      final delete = _delete = DeleteHouseholdBloc(
         remote: households.remote,
         repository: screen.repository,
         onChanged: households.onChanged,
       );
+      _followExit(delete, (state) => state.requested, screen.departures);
     }
+  }
+
+  /// Tells [departures] while a request of [bloc]'s is on its way, under the
+  /// household's id as the page drew it when the request went. A settings
+  /// screen opened again for the household reads it and disables both of
+  /// its rows (#477). Followed until the bloc closes, which may be after
+  /// this screen has gone (#464), so the count always comes down.
+  void _followExit<S>(
+    BlocBase<S> bloc,
+    bool Function(S state) requested,
+    HouseholdDepartures? departures,
+  ) {
+    if (departures == null) return;
+    String? exiting;
+    void end() {
+      final id = exiting;
+      if (id == null) return;
+      exiting = null;
+      departures.endExit(id);
+    }
+
+    bloc.stream.listen(
+      (state) {
+        if (!requested(state)) return end();
+        final id = _drawnId;
+        if (exiting != null || id == null) return;
+        exiting = id;
+        departures.startExit(id);
+      },
+      onDone: end,
+    );
   }
 
   /// Keeps the household's name and id from a page drawn, while not held.
@@ -643,6 +676,7 @@ class _HouseholdSettingsBlocsState extends State<_HouseholdSettingsBlocs> {
       sharingSection: screen.sharingSection,
       offersLeave: offersLeave,
       offersDelete: offersDelete,
+      departures: departures,
       held: () => isHouseholdHeld(exits),
     );
 
@@ -679,6 +713,7 @@ class _HouseholdSettingsView extends StatelessWidget {
     required this.offersLeave,
     required this.offersDelete,
     required this.held,
+    this.departures,
     this.onBack,
     this.onNotFoundBack,
     this.canRetry = false,
@@ -713,6 +748,10 @@ class _HouseholdSettingsView extends StatelessWidget {
 
   /// Whether the page is held (#479), as [isHouseholdHeld] says.
   final bool Function() held;
+
+  /// The session's departures, which say whether a Leave or a Delete is on
+  /// its way from a settings screen that has gone.
+  final HouseholdDepartures? departures;
 
   @override
   Widget build(BuildContext context) {
@@ -775,6 +814,7 @@ class _HouseholdSettingsView extends StatelessWidget {
             sharingSection: sharingSection,
             leave: offersLeave ? context.read<LeaveHouseholdBloc>() : null,
             delete: offersDelete ? context.read<DeleteHouseholdBloc>() : null,
+            departures: departures,
           ),
         };
       },
@@ -788,6 +828,7 @@ class _SettingsPage extends StatefulWidget {
     required this.state,
     this.leave,
     this.delete,
+    this.departures,
     this.canRetry = false,
     this.invites,
     this.onOpenInvites,
@@ -814,6 +855,9 @@ class _SettingsPage extends StatefulWidget {
   /// The delete's bloc where Delete is offered — see
   /// [_HouseholdSettingsView.offersDelete] — and otherwise null.
   final DeleteHouseholdBloc? delete;
+
+  /// See [_HouseholdSettingsView.departures].
+  final HouseholdDepartures? departures;
 
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
@@ -842,37 +886,54 @@ class _SettingsPageState extends State<_SettingsPage> {
     return BgePage(
       title: Text(l10n.householdSettingsTitle),
       width: BgePageWidth.pane,
-      // Drawn again as Leave or Delete goes and answers, since each row's
-      // place and whether it is enabled follow the other's.
-      child: _following<LeaveHouseholdState>(
-        widget.leave,
-        (leave) => _following<DeleteHouseholdState>(
-          widget.delete,
-          (delete) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (state.refreshFailed || state.refreshing) ...[
-                householdRefreshBanner(
+      // Drawn again as Leave or Delete goes and answers, here or from a
+      // settings screen that has gone, since each row's place and whether it
+      // is enabled follow the other's.
+      child: _followingExits(
+        widget.departures,
+        () => _following<LeaveHouseholdState>(
+          widget.leave,
+          (leave) => _following<DeleteHouseholdState>(
+            widget.delete,
+            (delete) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (state.refreshFailed || state.refreshing) ...[
+                  householdRefreshBanner(
+                    context,
+                    canRetry: widget.canRetry,
+                    refreshing: state.refreshing,
+                  ),
+                  const BgeGap.md(),
+                ],
+                for (final (index, block) in _blocks(
                   context,
-                  canRetry: widget.canRetry,
-                  refreshing: state.refreshing,
-                ),
-                const BgeGap.md(),
+                  leave: leave,
+                  delete: delete,
+                ).indexed) ...[
+                  if (index > 0) const BgeGap.lg(),
+                  block,
+                ],
               ],
-              for (final (index, block) in _blocks(
-                context,
-                leave: leave,
-                delete: delete,
-              ).indexed) ...[
-                if (index > 0) const BgeGap.lg(),
-                block,
-              ],
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  /// Builds again as a request of the household's starts or ends, as
+  /// [departures] tell it, or once where there are none.
+  /// Whether there are doesn't change while the page is up.
+  static Widget _followingExits(
+    HouseholdDepartures? departures,
+    Widget Function() builder,
+  ) => departures == null
+      ? builder()
+      : ListenableBuilder(
+          listenable: departures.exits,
+          builder: (_, _) => builder(),
+        );
 
   /// Builds with [bloc]'s state as it changes, or with null where there is
   /// none. Whether there is one doesn't change while the page is up, so the
@@ -911,6 +972,12 @@ class _SettingsPageState extends State<_SettingsPage> {
     // One way out at a time: a request on its way disables the other row.
     final leaving = leave?.requested ?? false;
     final deleting = delete?.requested ?? false;
+    // And one sent from a settings screen the person went Back from, still
+    // on its way, disables both (#477).
+    final exitingElsewhere =
+        !leaving &&
+        !deleting &&
+        (widget.departures?.isExiting(household.id) ?? false);
     final showsLeave = leave != null && actions.contains(HouseholdAction.leave);
     final mayDelete = actions.contains(HouseholdAction.delete);
     // Kept, disabled, while its own request or the banner saying how it went
@@ -999,14 +1066,14 @@ class _SettingsPageState extends State<_SettingsPage> {
               HouseholdLeaveRow(
                 state: state,
                 lastHeading: _dangerHeading,
-                unavailable: deleting,
+                unavailable: deleting || exitingElsewhere,
                 deleteShown: showsDelete,
               ),
             if (showsDelete)
               HouseholdDeleteRow(
                 state: state,
                 lastHeading: _dangerHeading,
-                unavailable: leaving || !mayDelete,
+                unavailable: leaving || !mayDelete || exitingElsewhere,
               ),
           ],
         ),

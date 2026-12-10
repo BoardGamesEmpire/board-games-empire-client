@@ -27,7 +27,8 @@ import 'package:household/src/widgets/household_action_widgets.dart';
 ///   the next row (#477), when [deleteShown] says the screen shows it.
 /// - **Offline**: disabled, with the online-only reason (#49).
 /// - **[unavailable]**: disabled while a delete is on its way, so the two
-///   don't race (#477).
+///   don't race, and while a Leave or a Delete sent from a settings screen
+///   the person went Back from is (#477).
 /// - Otherwise a press asks, then sends.
 ///
 /// A co-owner who goes, while the request is on its way or with the refresh

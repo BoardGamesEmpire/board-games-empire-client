@@ -25,8 +25,9 @@ import 'package:household/src/widgets/household_action_widgets.dart';
 ///   to Delete on the way out.
 /// - **Offline**: disabled, with the online-only reason (#49).
 /// - **[unavailable]**: disabled, while a leave is on its way, so the two
-///   don't race, and while the screen keeps the row for its banner after the
-///   role table has stopped offering it.
+///   don't race, and so is a Leave or a Delete sent from a settings screen
+///   the person went Back from (#477). Also while the screen keeps the row
+///   for its banner after the role table has stopped offering it.
 /// - Otherwise a press asks, with Cancel as the safe default, then sends.
 class HouseholdDeleteRow extends StatelessWidget {
   const HouseholdDeleteRow({

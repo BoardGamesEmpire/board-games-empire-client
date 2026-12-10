@@ -153,7 +153,9 @@ void main() {
     bool pushed = false,
     SessionLease? session,
   }) {
-    final settings = HouseholdSettingsScreen(
+    // Made for each route, so a screen opened again has its own hydration
+    // stream, as the app's does.
+    Widget settings() => HouseholdSettingsScreen(
       householdId: _id,
       repository: repository,
       session: session ?? lease,
@@ -193,11 +195,11 @@ void main() {
       },
       // Pushed, the screen is a route of its own over a page, as the app has
       // it over the household.
-      home: pushed ? null : settings,
+      home: pushed ? null : settings(),
       routes: pushed
           ? {
               '/': (_) => const Scaffold(body: Text(_beneathCopy)),
-              '/settings': (_) => settings,
+              '/settings': (_) => settings(),
             }
           : const {},
       initialRoute: pushed ? '/settings' : null,
@@ -675,6 +677,90 @@ void main() {
       expect(leaveTile(tester).enabled, isTrue);
       verify(() => memberRemote.leave(_id)).called(1);
       verify(() => remote.deleteHousehold(_id)).called(1);
+    });
+  });
+
+  // Back from a settings screen with a Leave or a Delete on its way leaves
+  // the request running. A settings screen opened again for the household
+  // offers neither until it is answered, so a second request can't race it
+  // and its late bar can't replace the second's Undo (#477).
+  group('a request from a settings screen the person went Back from', () {
+    /// Back to the page beneath, then the settings screen again, landed.
+    Future<void> reopen(WidgetTester tester) async {
+      Navigator.of(tester.element(deleteRow())).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(HouseholdSettingsScreen), findsNothing);
+      Navigator.of(
+        tester.element(find.text(_beneathCopy)),
+      ).pushNamed('/settings');
+      // Built, so the new screen is listening before the household lands.
+      await tester.pump();
+      await settleWith(tester);
+    }
+
+    void expectBothDisabled(WidgetTester tester) {
+      expect(leaveTile(tester).enabled, isFalse);
+      expect(deleteTile(tester).enabled, isFalse);
+      // Neither names a request of its own: this screen sent none.
+      expect(inRow(_deletingCopy), findsNothing);
+      expect(
+        find.descendant(of: leaveRow(), matching: find.text(_leavingCopy)),
+        findsNothing,
+      );
+    }
+
+    testWidgets('a Leave on its way disables both rows until it fails', (
+      tester,
+    ) async {
+      final left = Completer<HouseholdMember>();
+      when(() => memberRemote.leave(any())).thenAnswer((_) => left.future);
+      await tester.pumpWidget(withDelete());
+      await settleWith(tester);
+      await tester.ensureVisible(leaveRow());
+      await tester.pumpAndSettle();
+      await tester.tap(leaveRow());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdSettingsScreen.leaveConfirmKey));
+      await tester.pump();
+
+      await reopen(tester);
+      expectBothDisabled(tester);
+      await tester.tap(deleteRow(), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(confirm(), findsNothing);
+
+      left.completeError(const HouseholdMemberTransientException('down'));
+      await tester.pumpAndSettle();
+
+      expect(leaveTile(tester).enabled, isTrue);
+      expect(deleteTile(tester).enabled, isTrue);
+      verifyNever(() => remote.deleteHousehold(any()));
+    });
+
+    testWidgets('a Delete on its way disables both rows until it fails', (
+      tester,
+    ) async {
+      final deleted = Completer<HouseholdDeletion>();
+      when(
+        () => remote.deleteHousehold(any()),
+      ).thenAnswer((_) => deleted.future);
+      await tester.pumpWidget(withDelete());
+      await settleWith(tester);
+      await confirmPending(tester);
+
+      await reopen(tester);
+      expectBothDisabled(tester);
+      await tester.tap(leaveRow(), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byKey(HouseholdSettingsScreen.leaveConfirmKey), findsNothing);
+
+      deleted.completeError(const HouseholdRemoteTransientException('down'));
+      await tester.pumpAndSettle();
+
+      expect(leaveTile(tester).enabled, isTrue);
+      expect(deleteTile(tester).enabled, isTrue);
+      verify(() => remote.deleteHousehold(_id)).called(1);
+      verifyNever(() => memberRemote.leave(any()));
     });
   });
 
