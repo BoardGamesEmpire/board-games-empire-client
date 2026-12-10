@@ -272,4 +272,15 @@ void main() {
     skip: 2,
     expect: () => const [LeaveHouseholdState()],
   );
+
+  test('a request counts as requested from the moment it goes until the '
+      'screen has gone, so the row never goes back to idle on the way out', () {
+    for (final phase in LeavePhase.values) {
+      expect(
+        LeaveHouseholdState(phase: phase).requested,
+        phase != LeavePhase.idle,
+        reason: '$phase',
+      );
+    }
+  });
 }

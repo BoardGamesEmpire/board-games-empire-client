@@ -57,7 +57,8 @@ const _onlineOnlyCopy = "Available when you're online";
 const _leaveCopy = 'Leave household';
 const _leavingCopy = 'Leaving\u{2026}';
 const _lastOwnerCopy = 'Make another member the owner first.';
-const _onlyMemberCopy = "You're the only member.";
+// #477: Delete is the next row, and the way out for an owner alone.
+const _onlyMemberCopy = "You're the only member. Delete the household instead.";
 const _beneathCopy = 'The page beneath';
 
 final HouseholdMember _owner = _member(

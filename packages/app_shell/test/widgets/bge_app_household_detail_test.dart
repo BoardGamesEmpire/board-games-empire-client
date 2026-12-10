@@ -13,6 +13,7 @@ import 'package:interfaces/repositories.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
+import 'package:ui/ui.dart' show BgeLoadingState;
 
 import '../support/active_server_fakes.dart';
 import '../support/no_later_recoveries.dart';
@@ -34,6 +35,8 @@ class _MockMemberRemote extends Mock
 
 class _MockInviteRemote extends Mock
     implements HouseholdInviteRemoteDataSource {}
+
+class _MockHouseholdRemote extends Mock implements HouseholdRemoteDataSource {}
 
 const _id = 'hh_1';
 
@@ -109,6 +112,8 @@ void main() {
     HouseholdEventsSync? eventsSync,
     HouseholdDepartures? departures,
     HouseholdInviteRemoteDataSource? inviteRemote,
+    HouseholdRemoteDataSource? householdRemote,
+    HouseholdRestorer? restorer,
     Future<void> Function()? onCacheWrite,
   }) async {
     final repository = _MockHouseholdRepository();
@@ -137,13 +142,15 @@ void main() {
       FakeActiveServerScope(
         buildActiveServer(
           FakeAuthRepository(initialSession: testAuthResponse()),
-          // No household remote anywhere in this file: the detail route
-          // must not need one. A member client is optional, and only the
-          // member-menu tests pass one.
+          // The detail route must not need a household remote: only the
+          // settings screen's Delete passes one. A member client is
+          // optional, and only the member-menu and Leave tests pass one.
           householdRepository: withRepository ? repository : null,
+          householdRemoteDataSource: householdRemote,
           householdMemberRemoteDataSource: memberRemote,
           householdRefresher: refresher,
           householdDepartures: departures,
+          householdRestorer: restorer,
           householdInviteRemoteDataSource: inviteRemote,
           householdHydrationStatus: status,
           eventRepository: eventRepository,
@@ -631,6 +638,152 @@ void main() {
       );
       expect(find.byType(HouseholdListScreen), findsOneWidget);
       expect(routerOf(tester).state.uri.path, AppRoutes.household);
+    });
+
+    testWidgets('a cold go to settings with an empty cache shows its '
+        'loading page, then the settings once the hydrate lands the '
+        'household', (tester) async {
+      // A deep link or a web reload before the first pass has filled the
+      // cache, as Edit's cold-cache case (#572).
+      final status = HouseholdHydrationStatus()..started();
+      addTearDown(status.close);
+      await pumpHome(
+        tester,
+        households: const [],
+        rosters: rosters,
+        laterCache: cache.stream,
+        memberRemote: memberRemote,
+        refresher: HouseholdRefresher(() async => refreshes++),
+        departures: departures,
+        status: status,
+      );
+      routerOf(tester).go(AppRoutes.householdSettingsOf(_id));
+      // A spinner never settles, so the route's transition is pumped by
+      // time.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final settings = find.byType(HouseholdSettingsScreen);
+      expect(settings, findsOneWidget);
+      expect(
+        find.descendant(of: settings, matching: find.byType(BgeLoadingState)),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(HouseholdDetailScreen.notFoundKey, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byKey(HouseholdSettingsScreen.leaveKey), findsNothing);
+
+      cache.add([_household(_id)]);
+      status.finished(HydrateOutcome.complete);
+      await tester.pumpAndSettle();
+
+      expect(settings, findsOneWidget);
+      expect(
+        find.descendant(of: settings, matching: find.byType(BgeLoadingState)),
+        findsNothing,
+      );
+      expect(
+        find.byKey(HouseholdSettingsScreen.dangerZoneKey),
+        findsOneWidget,
+      );
+      expect(find.byKey(HouseholdSettingsScreen.leaveKey), findsOneWidget);
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Delete from settings lands on the list, then Undo brings '
+        'the household back after the refresh', (tester) async {
+      final householdRemote = _MockHouseholdRemote();
+      when(() => householdRemote.deleteHousehold(_id)).thenAnswer(
+        (_) async =>
+            HouseholdDeletion(restorableUntil: DateTime.utc(2027, 1, 8)),
+      );
+      when(
+        () => householdRemote.restoreHousehold(_id),
+      ).thenAnswer((_) async {});
+      // The session's restorer, as the hydrate installer registers it. Its
+      // refresh reads the household back, as the hydrate does after a
+      // restore (#413).
+      final restorer = HouseholdRestorer(
+        remote: householdRemote,
+        onChanged: () async => cache.add([_household(_id)]),
+        sessionIsLive: () => true,
+      );
+      // The viewer owns the household, alone, so Delete is offered.
+      await pumpHome(
+        tester,
+        laterCache: cache.stream,
+        memberRemote: memberRemote,
+        householdRemote: householdRemote,
+        restorer: restorer,
+        refresher: HouseholdRefresher(() async => refreshes++),
+        departures: departures,
+        onCacheWrite: () async => cache.add(const []),
+      );
+      await openDetailFromTheList(tester);
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+
+      final delete = find.byKey(HouseholdSettingsScreen.deleteKey);
+      await tester.ensureVisible(delete);
+      await tester.pumpAndSettle();
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdSettingsScreen.deleteConfirmKey));
+      final notFound = find.byKey(
+        HouseholdDetailScreen.notFoundKey,
+        skipOffstage: false,
+      );
+      for (var frame = 0; frame < 90; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(notFound, findsNothing, reason: 'frame $frame');
+      }
+      await tester.pumpAndSettle();
+
+      verify(() => householdRemote.deleteHousehold(_id)).called(1);
+      expect(
+        find.byType(HouseholdSettingsScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byType(HouseholdListScreen), findsOneWidget);
+      expect(routerOf(tester).state.uri.path, AppRoutes.household);
+      expect(find.byKey(HouseholdListScreen.rowKey(_id)), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text('Deleted Sunday Crew.'),
+        ),
+        findsOneWidget,
+      );
+      expect(refreshes, 1);
+      expect(departures.isHeld(_id), isFalse);
+      expect(departures.hasDeparted(_id), isFalse);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.byKey(HouseholdSettingsScreen.undoKey),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      verify(() => householdRemote.restoreHousehold(_id)).called(1);
+      expect(find.byKey(HouseholdListScreen.rowKey(_id)), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text('Sunday Crew is back.'),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets("the settings button's badge counts through the "

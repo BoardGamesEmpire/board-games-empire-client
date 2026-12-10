@@ -3,9 +3,10 @@ import 'package:flutter/foundation.dart';
 /// Households whose screens hold their last drawing while a Leave or
 /// Delete takes them away (#1272). One per user session.
 ///
-/// Leave is on the household settings screen, above the household's own
-/// screen, and both go once the person has left. The settings screen tells
-/// the screens beneath it through this:
+/// Leave and Delete are on the household settings screen, above the
+/// household's own screen, and both go once the person has left or deleted
+/// the household. The settings screen tells the screens beneath it through
+/// this:
 ///
 /// - [hold], once the server has said yes while the settings screen is still
 ///   up. A screen showing the household goes on drawing it as it last was,

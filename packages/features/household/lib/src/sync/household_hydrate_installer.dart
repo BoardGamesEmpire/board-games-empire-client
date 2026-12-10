@@ -216,11 +216,11 @@ class HouseholdHydrateInstaller implements UserScopeInstaller {
     );
     container
       ..registerSingleton<HouseholdRefresher>(refresher)
-      // The households a Leave is taking away (#1272), which the household
-      // screen and its settings screen share while both go. One per session:
-      // the next user's screens start with none held. Disposed on teardown,
-      // so a screen still on its way out lets go into a disposed one, which
-      // takes nothing in.
+      // The households a Leave or a Delete is taking away (#1272, #477),
+      // which the household screen and its settings screen share while both
+      // go. One per session: the next user's screens start with none held.
+      // Disposed on teardown, so a screen still on its way out lets go into a
+      // disposed one, which takes nothing in.
       ..registerSingleton<HouseholdDepartures>(
         HouseholdDepartures(),
         dispose: (d) => d.dispose(),
