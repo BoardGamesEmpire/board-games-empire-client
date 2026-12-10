@@ -8,6 +8,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:observability/observability.dart';
+import 'package:ui/ui.dart' show closeWhenSettled;
 
 class MockMemberRemote extends Mock
     implements HouseholdMemberRemoteDataSource {}
@@ -216,6 +217,48 @@ void main() {
 
     verify(() => remote.leave('h-1')).called(1);
   });
+
+  test(
+    'an answer after the screen closed is still cached and refreshed',
+    () async {
+      final gate = Completer<HouseholdMember>();
+      when(() => remote.leave('h-1')).thenAnswer((_) => gate.future);
+      final bloc = build();
+      addTearDown(bloc.close);
+
+      bloc.add(const LeaveHouseholdRequested('h-1'));
+      await pumpEventQueue();
+      expect(bloc.state.phase, LeavePhase.sending);
+
+      // The screen goes while the request is on its way. Its `dispose` hands
+      // the bloc to `closeWhenSettled`, which keeps it open until the answer
+      // lands (#464).
+      final said = <String?>[];
+      LeavePhase? phaseAtClose;
+      final closing = closeWhenSettled<LeaveHouseholdState>(
+        current: bloc.state,
+        states: bloc.stream,
+        underWay: (state) => state.busy,
+        outcomeOf: (state) => state.phase.name,
+        say: said.add,
+        close: () {
+          phaseAtClose = bloc.state.phase;
+          return bloc.close();
+        },
+      );
+      await pumpEventQueue();
+      expect(bloc.isClosed, isFalse);
+      expect(said, isEmpty);
+
+      gate.complete(_mine);
+      await closing;
+
+      expect(calls, ['removeCachedMember(h-1, u-me)', 'onChanged']);
+      expect(said, ['left']);
+      expect(phaseAtClose, LeavePhase.left);
+      expect(bloc.isClosed, isTrue);
+    },
+  );
 
   blocTest<LeaveHouseholdBloc, LeaveHouseholdState>(
     'dismissing a failure clears it',
