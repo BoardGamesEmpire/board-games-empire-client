@@ -319,6 +319,7 @@ class HouseholdSettingsScreen extends StatelessWidget {
 
   /// The reserved create segment, as on the household screen (#270).
   static const String _reservedCreateId = 'create';
+
   /// Whether the device has a connection, asked when the delete's Undo is
   /// pressed. Without one the Undo says that restoring needs a connection at
   /// once, rather than once the request has timed out (#413). Null counts as
