@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:household/src/settings/household_departures.dart';
 import 'package:household/src/sync/excluded_games_sync.dart';
 import 'package:household/src/sync/household_game_pool_sync.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
@@ -207,9 +208,19 @@ class HouseholdHydrateInstaller implements UserScopeInstaller {
     // than routed through the [SessionRehydrator]: that seam skips an
     // entry a pass is already running for, which is right for a trigger and
     // wrong for a button someone is waiting on.
-    container.registerSingleton<HouseholdRefresher>(
-      HouseholdRefresher(pass.run, afterChange: pass.runAfterSettled),
-    );
+    container
+      ..registerSingleton<HouseholdRefresher>(
+        HouseholdRefresher(pass.run, afterChange: pass.runAfterSettled),
+      )
+      // The households a Leave is taking away (#1272), which the household
+      // screen and its settings screen share while both go. One per session:
+      // the next user's screens start with none held. Disposed on teardown,
+      // so a screen still on its way out lets go into a disposed one, which
+      // takes nothing in.
+      ..registerSingleton<HouseholdDepartures>(
+        HouseholdDepartures(),
+        dispose: (d) => d.dispose(),
+      );
 
     // A household's game pool is read when its page opens, not here (#492):
     // see [HouseholdGamePoolSync]. Registered once, as the sync the page

@@ -32,6 +32,9 @@ class _MockEventRemote extends Mock implements EventRemoteDataSource {}
 class _MockMemberRemote extends Mock
     implements HouseholdMemberRemoteDataSource {}
 
+class _MockInviteRemote extends Mock
+    implements HouseholdInviteRemoteDataSource {}
+
 const _id = 'hh_1';
 
 Household _household(String id, {String name = 'Sunday Crew'}) => Household(
@@ -104,6 +107,9 @@ void main() {
     HouseholdHydrationStatus? status,
     EventRepository? eventRepository,
     HouseholdEventsSync? eventsSync,
+    HouseholdDepartures? departures,
+    HouseholdInviteRemoteDataSource? inviteRemote,
+    Future<void> Function()? onCacheWrite,
   }) async {
     final repository = _MockHouseholdRepository();
     when(repository.watchHouseholds).thenAnswer((_) async* {
@@ -118,8 +124,9 @@ void main() {
         rosterOf(invocation.positionalArguments.first as String),
       ),
     );
-    when(() => repository.removeCachedMember(any(), any()))
-        .thenAnswer((_) async {});
+    when(() => repository.removeCachedMember(any(), any())).thenAnswer(
+      (_) async => onCacheWrite?.call(),
+    );
     when(() => repository.getCurrentUserMember(any())).thenAnswer(
       (invocation) async =>
           rosterOf(invocation.positionalArguments.first as String)
@@ -136,6 +143,8 @@ void main() {
           householdRepository: withRepository ? repository : null,
           householdMemberRemoteDataSource: memberRemote,
           householdRefresher: refresher,
+          householdDepartures: departures,
+          householdInviteRemoteDataSource: inviteRemote,
           householdHydrationStatus: status,
           eventRepository: eventRepository,
           householdEventsSync: eventsSync,
@@ -415,6 +424,225 @@ void main() {
 
       expect(find.byType(NotYetAvailableScreen), findsOneWidget);
       expect(find.byType(HouseholdDetailScreen), findsNothing);
+    });
+  });
+
+  group('BgeApp household settings (#1272)', () {
+    late _MockMemberRemote memberRemote;
+    late HouseholdDepartures departures;
+    late StreamController<List<Household>> cache;
+    late int refreshes;
+
+    /// The viewer is a member of [_id], beside its owner, so Leave is
+    /// offered and enabled.
+    final rosters = {
+      _id: [
+        _member('u-owner'),
+        _member('u-me', role: HouseholdRole.householdMember),
+      ],
+    };
+
+    setUp(() {
+      memberRemote = _MockMemberRemote();
+      departures = HouseholdDepartures();
+      addTearDown(departures.dispose);
+      cache = StreamController<List<Household>>.broadcast();
+      addTearDown(cache.close);
+      refreshes = 0;
+      // The server's yes: the viewer's own member row, which the cache
+      // write then takes out, and with it the household.
+      when(() => memberRemote.leave(_id)).thenAnswer(
+        (_) async => _member('u-me', role: HouseholdRole.householdMember),
+      );
+    });
+
+    Future<void> pumpWithSettings(WidgetTester tester) => pumpHome(
+      tester,
+      rosters: rosters,
+      laterCache: cache.stream,
+      memberRemote: memberRemote,
+      refresher: HouseholdRefresher(() async => refreshes++),
+      departures: departures,
+      // The cache write drops the household from every read, which is what
+      // would draw the not-found page on both screens if they weren't held.
+      onCacheWrite: () async => cache.add(const []),
+    );
+
+    GoRouter routerOf(WidgetTester tester) =>
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).routerConfig!
+            as GoRouter;
+
+    /// Leaves through the settings screen's Danger zone, then pumps frame
+    /// by frame through both exits, checking that no frame draws either
+    /// screen's not-found page, before settling.
+    Future<void> leaveAndWatchTheExit(WidgetTester tester) async {
+      final leave = find.byKey(HouseholdSettingsScreen.leaveKey);
+      await tester.ensureVisible(leave);
+      await tester.pumpAndSettle();
+      await tester.tap(leave);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdSettingsScreen.leaveConfirmKey));
+
+      final notFound = find.byKey(
+        HouseholdDetailScreen.notFoundKey,
+        skipOffstage: false,
+      );
+      for (var frame = 0; frame < 90; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(notFound, findsNothing, reason: 'frame $frame');
+      }
+      await tester.pumpAndSettle();
+      expect(notFound, findsNothing);
+    }
+
+    /// Both screens went, and the list is what shows.
+    void expectOnTheListWithBothGone() {
+      verify(() => memberRemote.leave(_id)).called(1);
+      expect(
+        find.byType(HouseholdSettingsScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byType(HouseholdListScreen), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text('You left Sunday Crew.'),
+        ),
+        findsOneWidget,
+      );
+      expect(refreshes, 1);
+      // Nothing stays held for the next time the household is opened.
+      expect(departures.isHeld(_id), isFalse);
+      expect(departures.hasDeparted(_id), isFalse);
+    }
+
+    testWidgets('the settings button opens the settings screen above the '
+        'household', (tester) async {
+      await pumpWithSettings(tester);
+      await openDetailFromTheList(tester);
+
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+      expect(routerOf(tester).state.uri.path, '/household/$_id/settings');
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HouseholdSettingsScreen), findsNothing);
+      expect(find.byType(HouseholdDetailScreen), findsOneWidget);
+    });
+
+    testWidgets('Leave from settings lands on the list, with settings and '
+        'household both gone', (tester) async {
+      await pumpWithSettings(tester);
+      await openDetailFromTheList(tester);
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+
+      await leaveAndWatchTheExit(tester);
+
+      expectOnTheListWithBothGone();
+      expect(routerOf(tester).state.uri.path, AppRoutes.household);
+    });
+
+    testWidgets('Leave from a cold go to settings lands on the list, with '
+        'settings and household both gone', (tester) async {
+      // A deep link or a web reload: go_router builds the list and the
+      // household beneath the settings screen, and the household's page
+      // takes both away as it does when they were pushed.
+      await pumpWithSettings(tester);
+      routerOf(tester).go(AppRoutes.householdSettingsOf(_id));
+      await tester.pumpAndSettle();
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+
+      await leaveAndWatchTheExit(tester);
+
+      expectOnTheListWithBothGone();
+      expect(routerOf(tester).state.uri.path, AppRoutes.household);
+    });
+
+    testWidgets("the settings button's badge counts through the "
+        "composition's invite client", (tester) async {
+      final inviteRemote = _MockInviteRemote();
+      when(
+        () => inviteRemote.fetchHouseholdInvites(
+          any(),
+          status: any(named: 'status'),
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer(
+        (_) async => const PaginatedResult<HouseholdInvite>(
+          items: [],
+          meta: PaginationMeta(
+            page: 1,
+            limit: 1,
+            total: 2,
+            totalPages: 2,
+            hasMore: true,
+          ),
+        ),
+      );
+      // The viewer owns it, so the count is read.
+      await pumpHome(tester, inviteRemote: inviteRemote);
+
+      await openDetailFromTheList(tester);
+
+      verify(
+        () => inviteRemote.fetchHouseholdInvites(
+          _id,
+          status: HouseholdInviteStatus.awaitingApproval,
+          page: any(named: 'page'),
+          limit: 1,
+        ),
+      ).called(greaterThanOrEqualTo(1));
+      expect(
+        find.byTooltip('Household settings, 2 awaiting approval'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('without the session departures there is no Leave: nothing '
+        'could take the household away with the settings screen', (
+      tester,
+    ) async {
+      await pumpHome(
+        tester,
+        rosters: rosters,
+        memberRemote: memberRemote,
+        refresher: HouseholdRefresher(() async {}),
+      );
+      routerOf(tester).go(AppRoutes.householdSettingsOf(_id));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+      expect(find.byKey(HouseholdSettingsScreen.leaveKey), findsNothing);
+    });
+
+    testWidgets('falls back to NotYetAvailable when the per-user repository '
+        'is absent', (tester) async {
+      await pumpHome(tester, withRepository: false);
+
+      routerOf(tester).go(AppRoutes.householdSettingsOf(_id));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+      expect(find.byType(HouseholdSettingsScreen), findsNothing);
     });
   });
 

@@ -144,10 +144,9 @@ void main() {
   }
 
   // Edit left the household's page for its settings screen (#1272), so each
-  // of these goes through that screen. Skipped until the app routes it.
+  // of these goes through that screen.
   group(
     'from the household settings screen (#1272)',
-    skip: '#1272: the household settings screen has no route yet',
     () {
       testWidgets('Edit opens the edit screen', (tester) async {
         final router = await pumpApp(tester);
@@ -178,13 +177,15 @@ void main() {
     },
   );
 
-  testWidgets('a save pops back to the detail screen showing the new name', (
-    tester,
-  ) async {
+  testWidgets('a save from settings pops back to settings, and the '
+      'household screen beneath shows the new name', (tester) async {
     when(() => remote.updateHousehold('hh_a', any()))
         .thenAnswer((_) async => _household('Beta Crew'));
     final router = await pumpApp(tester);
-    await openEdit(tester, router);
+    await openSettings(tester, router);
+    await tester.tap(find.byKey(HouseholdSettingsScreen.editKey));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditHouseholdScreen), findsOneWidget);
 
     await tester.enterText(
       find.byKey(EditHouseholdForm.nameFieldKey),
@@ -195,6 +196,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(EditHouseholdScreen), findsNothing);
+    expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+    expect(find.text('Household updated.'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HouseholdSettingsScreen), findsNothing);
     expect(find.byType(HouseholdDetailScreen), findsOneWidget);
     expect(
       find.descendant(
@@ -203,7 +211,6 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Household updated.'), findsOneWidget);
     final update =
         verify(() => remote.updateHousehold('hh_a', captureAny()))
                 .captured

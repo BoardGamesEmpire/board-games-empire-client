@@ -231,11 +231,9 @@ void main() {
   }
 
   // "Your sharing" left the household's page for its settings screen
-  // (#1272), so each of these goes through that screen. Skipped until the
-  // app routes it.
+  // (#1272), so each of these goes through that screen.
   group(
     'on the household settings screen (#1272)',
-    skip: '#1272: the household settings screen has no route yet',
     () {
       /// Opens the settings screen of hh_a from its page.
       Future<void> openSettings(WidgetTester tester, GoRouter router) async {

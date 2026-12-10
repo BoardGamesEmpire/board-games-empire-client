@@ -531,6 +531,7 @@ class _BgeAppState extends State<BgeApp> {
       householdInvitesBuilder: _buildHouseholdInvitesRoute,
       sendHouseholdInviteBuilder: _buildSendHouseholdInviteRoute,
       editHouseholdBuilder: _buildEditHouseholdRoute,
+      householdSettingsBuilder: _buildHouseholdSettingsRoute,
       householdGamesBuilder: _buildHouseholdGamesRoute,
       householdExcludeGamesBuilder: _buildHouseholdExcludeGamesRoute,
       inviteInboxBuilder: _buildInviteInboxRoute,
@@ -1668,6 +1669,15 @@ class _BgeAppState extends State<BgeApp> {
       // path, where a `go` would also have dropped home, and the one
       // go_router builds for a `go` straight here.
       onBack: (ctx) => ctx.pop(),
+      // #1272: the settings button, for every role. The screen leaves it out
+      // for a household the server does not know yet. The settings route is
+      // this one's child, so it is pushed onto this screen's navigator, where
+      // a departure's `popUntil` finds it.
+      onOpenSettings: (ctx, id) =>
+          unawaited(ctx.push<void>(AppRoutes.householdSettingsOf(id))),
+      // #1272: a Leave on the settings screen holds this screen on its last
+      // drawing, and then this screen pops both.
+      departures: _householdDepartures(container),
       // #489: the count of invites awaiting approval, which the screen
       // shows on its settings button (#1272) to a viewer who may manage
       // invites.
@@ -1701,6 +1711,99 @@ class _BgeAppState extends State<BgeApp> {
       gamesEntry: _householdGamesEntry(container),
     );
   }
+
+  /// The #1272 household-settings wiring: what left the household screen to
+  /// keep it to its members, its events and its games. Resolves the same
+  /// user-session [HouseholdRepository] and optional
+  /// [HouseholdHydrationStatus] as [_buildHouseholdDetailRoute], and guards on
+  /// the repository alone for the same reason: the screen reads the local
+  /// cache to show itself. Each action it offers calls the server, and is
+  /// left out where its client is not registered.
+  ///
+  /// The route is the household's child, so the household's screen is always
+  /// beneath this one, on the same navigator, including after a `go` straight
+  /// here. A Leave holds both on their last drawing through the session's
+  /// [HouseholdDepartures], and the household's screen pops both once the
+  /// cache is written. Without the departures nothing could take the
+  /// household's screen away with this one, and it would draw the not-found
+  /// page as it came back into view, so Leave is offered only with them.
+  ///
+  /// Captured-instance lifetime is the detail route's. A leave that lands
+  /// after the screen has gone is said only while the session's lease is
+  /// live (#694).
+  Widget? _buildHouseholdSettingsRoute(
+    BuildContext context,
+    String householdId,
+  ) {
+    final active = widget.bootstrapCubit.activeServerScope?.active;
+    if (active == null) return null;
+
+    final container = active.container;
+    if (!container.isRegistered<HouseholdRepository>()) return null;
+
+    final hydration = container.isRegistered<HouseholdHydrationStatus>()
+        ? container.get<HouseholdHydrationStatus>().watch()
+        : null;
+    final departures = _householdDepartures(container);
+
+    return HouseholdSettingsScreen(
+      householdId: householdId,
+      repository: container.get<HouseholdRepository>(),
+      session: _sessionLease(container),
+      hydration: hydration,
+      onRetry: _householdRetry(container),
+      // A pop, as the household screen's (#308): the household is always
+      // beneath. The not-found page's way back; after a Leave the household
+      // screen pops this one instead.
+      onBack: (ctx) => ctx.pop(),
+      departures: departures,
+      // #455, #489: the invites entry with its awaiting-approval count. The
+      // screen itself hides it from a viewer who may not manage invites and
+      // for a household the server does not know yet; here it is only
+      // whether this composition can reach them.
+      invites: _inviteClient(container),
+      onOpenInvites: (ctx, id) =>
+          unawaited(ctx.push<void>(AppRoutes.householdInvitesOf(id))),
+      // #476: Edit. The screen itself hides it from a viewer who may not
+      // edit and for a household the server does not know yet; here it is
+      // only whether this composition can build the form, so a composition
+      // that can't is not offered a way to a placeholder. Pushed, so it
+      // lands above this screen.
+      onEdit: _canEditHouseholds(container)
+          ? (ctx, id) =>
+                unawaited(ctx.push<void>(AppRoutes.householdEditOf(id)))
+          : null,
+      // #569: a member's Invite row. The screen itself offers it only to a
+      // member whose household's policy lets members invite; here it is
+      // only whether this composition can build the send form.
+      onInvite: _canSendInvites(container)
+          ? (ctx, id) =>
+                unawaited(ctx.push<void>(AppRoutes.householdInviteSendOf(id)))
+          : null,
+      // #493: the viewer's own collection sharing and excluded games. The
+      // screen itself leaves the block out for a household the server does
+      // not know yet; here it is only whether this composition has a
+      // sharing store and a signed-in user to write it for.
+      sharingSection: _householdSharingSection(container),
+      // #479: Leave, in the Danger zone. The screen itself decides who sees
+      // it, by the role table (#483), and for a household the server does
+      // not know yet; here it is whether this composition can send it, read
+      // the households again after it, and take both screens away. A leave
+      // is sent straight to the server (#122), so the household list is read
+      // again afterwards, as after a join.
+      members: departures == null ? null : _memberClient(container),
+      onMembershipChanged: _afterMembershipChange(container),
+    );
+  }
+
+  /// The session's households on their way out (#1272), or null where
+  /// [container] registers none. The household hydrate installer registers
+  /// them with the user's session.
+  static HouseholdDepartures? _householdDepartures(
+    DependencyContainer container,
+  ) => container.isRegistered<HouseholdDepartures>()
+      ? container.get<HouseholdDepartures>()
+      : null;
 
   /// The household screen's events block (#503), or null where [container]
   /// holds no user-session [EventRepository], which leaves the block out.
@@ -1761,10 +1864,6 @@ class _BgeAppState extends State<BgeApp> {
   /// inputs once, so another user's session must be a new one. The sync is
   /// optional: without it the section shows the store and reads nothing.
   /// With it, showing the section reads the viewer's excluded games.
-  ///
-  /// Nothing builds it until the settings screen has its route: the section
-  /// left the household screen with the rest of its settings (#1272).
-  // ignore: unused_element, kept for the settings screen's route (#1272).
   HouseholdBlockBuilder? _householdSharingSection(
     DependencyContainer container,
   ) {
@@ -5871,12 +5970,13 @@ class _SendHouseholdInviteRouteState extends State<_SendHouseholdInviteRoute> {
       session: widget.session,
       onRefresh: widget.onRefresh,
       onSent: (ctx) => leaveIfCurrent(ctx, widget.session, () => ctx.pop()),
-      // Back from Sent returns to the household, even under a form opened
-      // from its invites by a viewer who has since lost them (#569). Pops,
-      // rather than a `go`, keep the household and what is beneath it.
+      // Back from Sent returns to where the form was opened from: the
+      // household's settings (#1272) or the household, even under a form
+      // opened from its invites by a viewer who has since lost them (#569).
+      // Pops, rather than a `go`, keep that page and what is beneath it.
       onMemberSent: (ctx) => leaveIfCurrent(ctx, widget.session, () {
         final router = GoRouter.of(ctx);
-        while (router.state.fullPath != AppRoutes.householdDetail &&
+        while (!_memberSentLandings.contains(router.state.fullPath) &&
             router.canPop()) {
           router.pop();
         }
@@ -5885,6 +5985,14 @@ class _SendHouseholdInviteRouteState extends State<_SendHouseholdInviteRoute> {
     );
   }
 }
+
+/// The pages a member's sent invite pops back to, beneath Sent (#569): the
+/// household's settings, where the Invite row is (#1272), or the household,
+/// where a deep link to the form opens it.
+const Set<String> _memberSentLandings = {
+  AppRoutes.householdSettings,
+  AppRoutes.householdDetail,
+};
 
 /// Puts [location], what a create made, in place of the spent create form
 /// at [context], so back can never land on the form again (#162, #271).

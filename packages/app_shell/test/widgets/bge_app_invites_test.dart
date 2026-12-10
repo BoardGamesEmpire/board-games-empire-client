@@ -453,10 +453,9 @@ void main() {
 
   // The invites entry and a member's Invite row left the household's page
   // for its settings screen (#1272), so each of these goes through that
-  // screen. Skipped until the app routes it.
+  // screen.
   group(
     'from the household settings screen (#1272)',
-    skip: '#1272: the household settings screen has no route yet',
     () {
       /// Opens the settings screen of hh_a from its page.
       Future<void> openSettings(WidgetTester tester, GoRouter router) async {
@@ -621,6 +620,79 @@ void main() {
 
       expect(find.byType(HouseholdDetailScreen), findsOneWidget);
       expect(find.byType(SentInvitesScreen), findsNothing);
+    });
+
+    testWidgets("a member's send from settings lands on Sent with the "
+        'settings beneath (#1272)', (tester) async {
+      final router = await pumpApp(
+        tester,
+        stub: asMember(MemberInvitePolicy.direct),
+      );
+      router.go(AppRoutes.householdDetailOf('hh_a'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdSettingsScreen.inviteKey));
+      await tester.pumpAndSettle();
+
+      await sendTo(tester, 'ana@example.com');
+
+      expect(find.byType(SentInvitesScreen), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HouseholdDetailScreen), findsOneWidget);
+    });
+
+    testWidgets('a viewer made a member under a form opened from the invites '
+        'in settings lands on Sent with the settings beneath', (tester) async {
+      var role = HouseholdRole.householdOwner;
+      final members = StreamController<List<HouseholdMember>>.broadcast();
+      addTearDown(members.close);
+      final router = await pumpApp(
+        tester,
+        stub: (repository) {
+          asMember(MemberInvitePolicy.direct)(repository);
+          when(() => repository.watchMembers(any())).thenAnswer((_) async* {
+            yield [_viewer('hh_a', role)];
+            yield* members.stream;
+          });
+          when(
+            () => repository.getCurrentUserMember(any()),
+          ).thenAnswer((_) async => _viewer('hh_a', role));
+        },
+      );
+      router.go(AppRoutes.householdDetailOf('hh_a'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdSettingsScreen.invitesKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdInviteListScreen.inviteKey));
+      await tester.pumpAndSettle();
+
+      role = HouseholdRole.householdMember;
+      members.add([_viewer('hh_a', role)]);
+      await tester.pumpAndSettle();
+
+      await sendTo(tester, 'ana@example.com');
+
+      expect(find.byType(SentInvitesScreen), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+      expect(
+        find.byType(HouseholdInviteListScreen, skipOffstage: false),
+        findsNothing,
+      );
     });
 
     testWidgets("an owner's send goes back to the invites", (tester) async {

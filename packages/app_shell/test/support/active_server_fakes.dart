@@ -259,6 +259,7 @@ ActiveServer buildActiveServer(
   SyncOperationSender? syncOperationSender,
   HouseholdHydrationStatus? householdHydrationStatus,
   HouseholdRefresher? householdRefresher,
+  HouseholdDepartures? householdDepartures,
   GameCollectionRepository? gameCollectionRepository,
   GameCollectionHydrationStatus? gameCollectionHydrationStatus,
   GameCollectionRefresher? gameCollectionRefresher,
@@ -304,6 +305,9 @@ ActiveServer buildActiveServer(
   }
   if (householdRefresher != null) {
     container.registerSingleton<HouseholdRefresher>(householdRefresher);
+  }
+  if (householdDepartures != null) {
+    container.registerSingleton<HouseholdDepartures>(householdDepartures);
   }
   if (householdRemoteDataSource != null) {
     container.registerSingleton<HouseholdRemoteDataSource>(

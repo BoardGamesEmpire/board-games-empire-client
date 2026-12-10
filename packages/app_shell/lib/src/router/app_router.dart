@@ -116,6 +116,13 @@ abstract final class AppRoutes {
 
   static const _householdEditSegment = 'edit';
 
+  /// One household's settings (#1272), beneath its detail screen beside
+  /// its edit form. Build a concrete location with [householdSettingsOf].
+  static const householdSettings =
+      '$householdDetail/$_householdSettingsSegment';
+
+  static const _householdSettingsSegment = 'settings';
+
   /// One household's game pool (#492), beneath its detail screen beside its
   /// invites and its edit form. Build a concrete location with
   /// [householdGamesOf].
@@ -167,6 +174,10 @@ abstract final class AppRoutes {
   /// The location of one household's edit form.
   static String householdEditOf(String householdId) =>
       '${householdDetailOf(householdId)}/$_householdEditSegment';
+
+  /// The location of one household's settings screen.
+  static String householdSettingsOf(String householdId) =>
+      '${householdDetailOf(householdId)}/$_householdSettingsSegment';
 
   /// The location of one household's game pool page.
   static String householdGamesOf(String householdId) =>
@@ -913,6 +924,21 @@ typedef EditHouseholdScreenBuilder = Widget? Function(
   String householdId,
 );
 
+/// Builds one household's settings screen (#1272) for the
+/// [AppRoutes.householdSettings] route, given the `:householdId` the path
+/// carried. Supplied by `BgeApp`; the same null contract as
+/// [HouseholdDetailScreenBuilder], guarded on the `HouseholdRepository`
+/// alone: the screen reads the local cache to show itself, and each action
+/// it offers is left out where its client is not registered.
+///
+/// Not gated on the viewer's role, as the edit route isn't: the screen shows
+/// each block under the role table's rules (#483), and a deep link by
+/// someone outside the household reaches its not-found page.
+typedef HouseholdSettingsScreenBuilder = Widget? Function(
+  BuildContext context,
+  String householdId,
+);
+
 /// Builds one household's game pool page (#492) for the
 /// [AppRoutes.householdGames] route. Supplied by `BgeApp`; returns null when
 /// no active server is resolvable, or its container carries no user-session
@@ -1282,6 +1308,7 @@ GoRouter buildAppRouter({
   HouseholdInvitesScreenBuilder? householdInvitesBuilder,
   SendHouseholdInviteScreenBuilder? sendHouseholdInviteBuilder,
   EditHouseholdScreenBuilder? editHouseholdBuilder,
+  HouseholdSettingsScreenBuilder? householdSettingsBuilder,
   HouseholdGamesScreenBuilder? householdGamesBuilder,
   HouseholdExcludeGamesScreenBuilder? householdExcludeGamesBuilder,
   InviteInboxScreenBuilder? inviteInboxBuilder,
@@ -1726,12 +1753,12 @@ GoRouter buildAppRouter({
                       );
                     },
                     // #455: the household's invites, its send form (#569), its
-                    // edit form (#476) and its game pool (#492), side by side
-                    // and nested for the reason the household children are
-                    // (#308): a `go` to any of them builds the household
-                    // beneath it, so leaving is a plain pop. A member's send
-                    // is the exception, which leaves for the Sent screen above
-                    // the household.
+                    // edit form (#476), its settings (#1272) and its game pool
+                    // (#492), side by side and nested for the reason the
+                    // household children are (#308): a `go` to any of them
+                    // builds the household beneath it, so leaving is a plain
+                    // pop. A member's send is the exception, which leaves for
+                    // the Sent screen above the household.
                     routes: [
                       GoRoute(
                         path: AppRoutes._householdInvitesSegment,
@@ -1791,6 +1818,27 @@ GoRouter buildAppRouter({
                           return _materialPage(
                             state,
                             editHouseholdBuilder?.call(context, id) ??
+                                const NotYetAvailableScreen(),
+                          );
+                        },
+                      ),
+                      // #1272: the household's settings, from its page's
+                      // settings button. Beside Edit, so on the same
+                      // navigator as the household: a Leave there pops both
+                      // with the household's own `popUntil`, and Edit pushed
+                      // from it lands above it. A `go` here, a deep link or a
+                      // web reload, builds the list and the household
+                      // beneath it.
+                      GoRoute(
+                        path: AppRoutes._householdSettingsSegment,
+                        pageBuilder: (context, state) {
+                          final id =
+                              state.pathParameters[AppRoutes
+                                  .householdIdParam] ??
+                              '';
+                          return _materialPage(
+                            state,
+                            householdSettingsBuilder?.call(context, id) ??
                                 const NotYetAvailableScreen(),
                           );
                         },
