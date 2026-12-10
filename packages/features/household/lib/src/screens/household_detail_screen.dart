@@ -186,6 +186,12 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// Key on the not-found surface.
   static const Key notFoundKey = Key('household_detail.not_found');
 
+  /// Key on the not-found surface's heading, which takes focus when the page
+  /// replaces one that had it (#743).
+  static const Key notFoundHeadingKey = Key(
+    'household_detail.not_found_heading',
+  );
+
   /// Key on the not-found surface's return-to-list button.
   static const Key notFoundBackKey = Key('household_detail.not_found_back');
 
