@@ -1,25 +1,24 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show KeyRepeatEvent, LogicalKeyboardKey;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:household/l10n/household_localizations.dart';
-import 'package:household/src/bloc/awaiting_approval_count_cubit.dart';
 import 'package:household/src/bloc/household_detail_bloc.dart';
-import 'package:household/src/bloc/household_detail_event.dart';
 import 'package:household/src/bloc/household_detail_state.dart';
 import 'package:household/src/bloc/household_member_actions_bloc.dart';
 import 'package:household/src/bloc/household_member_actions_event.dart';
 import 'package:household/src/bloc/household_member_actions_state.dart';
 import 'package:household/src/bloc/leave_household_bloc.dart';
-import 'package:household/src/bloc/leave_household_event.dart';
 import 'package:household/src/bloc/leave_household_state.dart';
 import 'package:household/src/members/leave_message.dart';
 import 'package:household/src/members/member_action_message.dart';
-import 'package:household/src/members/send_member_request.dart';
 import 'package:household/src/permissions/household_actions.dart';
+import 'package:household/src/settings/household_invites_entry.dart';
+import 'package:household/src/settings/household_leave_outcome.dart';
+import 'package:household/src/settings/household_leave_row.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
+import 'package:household/src/widgets/household_action_widgets.dart';
+import 'package:household/src/widgets/household_message_pages.dart';
 import 'package:household/src/widgets/household_reach_copy.dart';
 import 'package:household/src/widgets/household_role_label.dart';
 import 'package:hydration/hydration.dart';
@@ -415,7 +414,7 @@ class HouseholdDetailScreen extends StatelessWidget {
     // under us. Answer it locally rather than asking the repository about
     // a household nobody can have created with that id.
     if (householdId == _reservedCreateId) {
-      return _NotFoundPage(onBack: onBack);
+      return HouseholdNotFoundPage(onBack: onBack);
     }
 
     return _HouseholdDetailBlocs(
@@ -616,7 +615,7 @@ class _HouseholdDetailBlocsState extends State<_HouseholdDetailBlocs> {
       // row is offered only with a way back.
       child: member == null || back == null
           ? view
-          : _LeaveOutcome(
+          : HouseholdLeaveOutcome(
               onBack: back,
               onDrawn: _remember,
               say: _sayLeave,
@@ -625,15 +624,6 @@ class _HouseholdDetailBlocsState extends State<_HouseholdDetailBlocs> {
     );
   }
 }
-
-/// Whether the page is held (#479): the server has accepted a leave, so the
-/// page goes on drawing the household as it last was while the screen pops,
-/// rather than the not-found page the membership gate turns it into. A
-/// detail state that arrives meanwhile is neither drawn nor acted on.
-///
-/// [leave] is null where no [LeaveHouseholdBloc] is provided, and then the
-/// page is never held.
-bool _isHeld(LeaveHouseholdBloc? leave) => leave?.state.accepted ?? false;
 
 class _HouseholdDetailView extends StatelessWidget {
   const _HouseholdDetailView({
@@ -689,17 +679,17 @@ class _HouseholdDetailView extends StatelessWidget {
     return BlocBuilder<HouseholdDetailBloc, HouseholdDetailState>(
       // The hold (#479). The builder keeps the last state it was given, so
       // a rebuild from above draws the held page too.
-      buildWhen: (_, _) => !_isHeld(leave),
+      buildWhen: (_, _) => !isLeaveHeld(leave),
       builder: (context, state) {
         return switch (state) {
-          HouseholdDetailLoading() => _MessagePage(
+          HouseholdDetailLoading() => HouseholdMessagePage(
             title: l10n.householdListTitle,
             child: BgeLoadingState(
               key: HouseholdDetailScreen.loadingKey,
               label: l10n.householdDetailLoading,
             ),
           ),
-          HouseholdDetailError() => _MessagePage(
+          HouseholdDetailError() => HouseholdMessagePage(
             title: l10n.householdListTitle,
             child: BgeInlineBanner(
               key: HouseholdDetailScreen.errorKey,
@@ -708,7 +698,7 @@ class _HouseholdDetailView extends StatelessWidget {
             ),
           ),
           HouseholdDetailNotFound(:final refreshFailed, :final refreshing) =>
-            _NotFoundPage(
+            HouseholdNotFoundPage(
               onBack: onBack,
               refreshFailed: refreshFailed,
               refreshing: refreshing,
@@ -731,99 +721,6 @@ class _HouseholdDetailView extends StatelessWidget {
         };
       },
     );
-  }
-}
-
-/// Says the person left, then pops the screen, once a leave has gone through
-/// (#479). On the route's way out, says how any leave ended, and goes
-/// nowhere (#464).
-///
-/// Above the page rather than in the Leave row, so it happens even when the
-/// row has gone from under the request: a hydrate that read the list after
-/// the server let the person go turns the page into the not-found one while
-/// the answer is on its way. The hold then keeps that page drawn until the
-/// screen has gone.
-///
-/// The words are the screen's, through [say], which also words a leave that
-/// lands after the screen has gone (#464). So is the household's name they
-/// use, which this keeps current through [onDrawn].
-class _LeaveOutcome extends StatefulWidget {
-  const _LeaveOutcome({
-    required this.onBack,
-    required this.onDrawn,
-    required this.say,
-    required this.child,
-  });
-
-  /// Where the screen goes once the person has left.
-  final void Function(BuildContext context) onBack;
-
-  /// Given each household state the page draws, from the one it is first
-  /// built with, but none while it is held: the name in the snack bar is
-  /// the household as the page last drew it.
-  final void Function(HouseholdDetailState state) onDrawn;
-
-  /// Says how a leave ended, through the screen's lease (#694).
-  final void Function(LeaveHouseholdState state) say;
-
-  final Widget child;
-
-  @override
-  State<_LeaveOutcome> createState() => _LeaveOutcomeState();
-}
-
-class _LeaveOutcomeState extends State<_LeaveOutcome> {
-  @override
-  void initState() {
-    super.initState();
-    widget.onDrawn(context.read<HouseholdDetailBloc>().state);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MultiBlocListener(
-      listeners: [
-        BlocListener<HouseholdDetailBloc, HouseholdDetailState>(
-          // Not while the page is held, which draws none of them.
-          listenWhen: (_, _) => !_isHeld(context.read<LeaveHouseholdBloc>()),
-          listener: (_, state) => widget.onDrawn(state),
-        ),
-        BlocListener<LeaveHouseholdBloc, LeaveHouseholdState>(
-          // A leave's end, either way.
-          listenWhen: (previous, current) => previous.busy && !current.busy,
-          listener: _onEnded,
-        ),
-      ],
-      child: widget.child,
-    );
-  }
-
-  /// Once the person has left, says so, then goes. [_LeaveOutcome.say] uses
-  /// the messenger above the route, so the snack bar shows on the page
-  /// beneath. A refusal or a failure is the banner's to show.
-  ///
-  /// A route already on its way out, by its back button say, says how the
-  /// leave ended, a failure too, since its banner is on a page the user has
-  /// left, and goes nowhere: popping then would take the page beneath with
-  /// it (#464). By the screen's `dispose` the leave has ended, so
-  /// `closeWhenSettled` says nothing more. One already gone hears no answer
-  /// here: the screen says it as it closes the bloc.
-  ///
-  /// The page stays live while a leave is on its way, so a dialog or a route
-  /// can be open over it when the answer lands, and an [_LeaveOutcome.onBack]
-  /// that pops would take whichever is on top. Those go first.
-  void _onEnded(BuildContext context, LeaveHouseholdState state) {
-    final route = ModalRoute.of(context);
-    if (route != null && !route.isActive) {
-      widget.say(state);
-      return;
-    }
-    if (state.phase != LeavePhase.left) return;
-    if (route != null && !route.isCurrent) {
-      Navigator.of(context).popUntil((r) => r == route);
-    }
-    widget.say(state);
-    widget.onBack(context);
   }
 }
 
@@ -954,7 +851,7 @@ class _ReadyPageState extends State<_ReadyPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (state.refreshFailed || state.refreshing) ...[
-            _refreshBanner(
+            householdRefreshBanner(
               context,
               canRetry: widget.canRetry,
               refreshing: state.refreshing,
@@ -1002,7 +899,7 @@ class _ReadyPageState extends State<_ReadyPage> {
               openInvites != null &&
               actions.contains(HouseholdAction.manageInvites)) ...[
             const BgeGap.lg(),
-            _InvitesEntry(
+            HouseholdInvitesEntry(
               // Keyed on the id, which a reconcile changes (#306): the count
               // belongs to the household the server knows by that id.
               key: ValueKey<String>(state.household.id),
@@ -1109,7 +1006,7 @@ class _ReadyPageState extends State<_ReadyPage> {
               back != null &&
               actions.contains(HouseholdAction.leave)) ...[
             const BgeGap.lg(),
-            _LeaveRow(
+            HouseholdLeaveRow(
               state: state,
               lastHeading: showsSharing
                   ? _sharingHeading
@@ -1120,84 +1017,6 @@ class _ReadyPageState extends State<_ReadyPage> {
           ],
         ],
       ),
-    );
-  }
-}
-
-/// The way to the household's invites, with how many await approval
-/// (#455, #489).
-class _InvitesEntry extends StatelessWidget {
-  const _InvitesEntry({
-    required this.householdId,
-    required this.invites,
-    required this.onOpen,
-    required this.hasMemberActionsBloc,
-    super.key,
-  });
-
-  final String householdId;
-  final HouseholdInviteRemoteDataSource invites;
-  final void Function(BuildContext context, String householdId) onOpen;
-
-  /// Whether a [HouseholdMemberActionsBloc] is provided above.
-  final bool hasMemberActionsBloc;
-
-  @override
-  Widget build(BuildContext context) {
-    final entry = BlocBuilder<AwaitingApprovalCountCubit, int?>(
-      builder: (context, count) {
-        final l10n = HouseholdLocalizations.of(context);
-        // Read again on the way back from the invites, or from any
-        // route above this screen: approving there changes the count.
-        return ReadAgainWhenUncovered(
-          onUncovered: () =>
-              unawaited(context.read<AwaitingApprovalCountCubit>().load()),
-          child: BgeRowFocusRing(
-            outsideSides: true,
-            builder: (context, row) => ListTile(
-              key: HouseholdDetailScreen.invitesKey,
-              focusNode: row.focusNode,
-              onFocusChange: row.onFocusChange,
-              focusColor: row.focusColor,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.mail_outline),
-              title: Text(l10n.householdDetailInvites),
-              subtitle: count == null || count == 0
-                  ? null
-                  : Text(l10n.householdDetailInvitesAwaiting(count)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: row.onTap(() => onOpen(context, householdId)),
-            ),
-          ),
-        );
-      },
-    );
-
-    return BlocProvider<AwaitingApprovalCountCubit>(
-      create: (_) {
-        final cubit = AwaitingApprovalCountCubit(
-          householdId: householdId,
-          remote: invites,
-        );
-        unawaited(cubit.load());
-        return cubit;
-      },
-      child: !hasMemberActionsBloc
-          ? entry
-          // Removing a member revokes the invites they sent, those awaiting
-          // approval among them (backend#747), and the dialogs that start
-          // it never cover this screen. So every removal's outcome reads
-          // the count again. Only a request's end emits one.
-          : BlocListener<
-              HouseholdMemberActionsBloc,
-              HouseholdMemberActionsState
-            >(
-              listenWhen: (_, current) =>
-                  current.outcome?.action == HouseholdMemberAction.remove,
-              listener: (context, _) =>
-                  unawaited(context.read<AwaitingApprovalCountCubit>().load()),
-              child: entry,
-            ),
     );
   }
 }
@@ -1432,7 +1251,7 @@ class _RosterState extends State<_Roster> {
           // A held page draws the roster as it last was, so a state it does
           // not draw says nothing about which menus are on screen, and a
           // member gone from it still has their node in use.
-          listenWhen: (_, _) => !_isHeld(leave),
+          listenWhen: (_, _) => !isLeaveHeld(leave),
           listener: (context, state) {
             // In this order: the hand-off looks for the focused menu among
             // the nodes, and a member gone takes their node with them.
@@ -1684,7 +1503,9 @@ class _MemberMenu extends StatelessWidget {
           builder: (context, focusNode, onPressed) => IconButton(
             key: HouseholdDetailScreen.memberActionsKey(member.userId),
             focusNode: focusNode,
-            icon: busy ? const _BusyIconSpinner() : const Icon(Icons.more_vert),
+            icon: busy
+                ? const HouseholdBusyIconSpinner()
+                : const Icon(Icons.more_vert),
             // Every row has one, so the name says whose it is to a pointer
             // user hovering one after another.
             tooltip: busy ? busyLabel : actionsLabel,
@@ -1714,7 +1535,7 @@ class _MemberMenu extends StatelessWidget {
     final bloc = context.read<HouseholdMemberActionsBloc>();
     final l10n = HouseholdLocalizations.of(context);
     final name = member.name;
-    final confirmed = await _confirm(
+    final confirmed = await confirmHouseholdAction(
       context,
       title: name == null
           ? l10n.householdMemberRemoveConfirmTitleUnnamed
@@ -1732,7 +1553,7 @@ class _MemberMenu extends StatelessWidget {
     final bloc = context.read<HouseholdMemberActionsBloc>();
     final l10n = HouseholdLocalizations.of(context);
     final name = member.name;
-    final confirmed = await _confirm(
+    final confirmed = await confirmHouseholdAction(
       context,
       title: name == null
           ? l10n.householdMemberMakeOwnerConfirmTitleUnnamed
@@ -1746,63 +1567,6 @@ class _MemberMenu extends StatelessWidget {
     if (!confirmed || bloc.isClosed) return;
     bloc.add(HouseholdMemberOwnershipTransferRequested(member));
   }
-}
-
-/// Asks before an action, and answers whether the user confirmed it: a
-/// member's removal or transfer (#480, #478), or leaving (#479).
-/// [destructive] colours the confirm button as an error.
-Future<bool> _confirm(
-  BuildContext context, {
-  required String title,
-  required String body,
-  required String confirmLabel,
-  required Key confirmKey,
-  required bool destructive,
-}) async {
-  final l10n = HouseholdLocalizations.of(context);
-  final confirmed = await showBgeDialog<bool>(
-    context,
-    semanticLabel: title,
-    builder: (dialogContext) => AlertDialog(
-      // At 2.0 text the title and body can outgrow a phone's height.
-      scrollable: true,
-      semanticLabel: title,
-      title: Text(title),
-      content: Text(body),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text(l10n.householdMemberCancel),
-        ),
-        TextButton(
-          key: confirmKey,
-          style: destructive
-              ? TextButton.styleFrom(
-                  foregroundColor: Theme.of(dialogContext).colorScheme.error,
-                )
-              : null,
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(confirmLabel),
-        ),
-      ],
-    ),
-  );
-  return confirmed ?? false;
-}
-
-/// A busy control's icon: a spinner the size of the icon it replaces, silent
-/// to a screen reader because the control's label says what is running
-/// (#607). The member menu's (#480) and the Leave row's (#479).
-class _BusyIconSpinner extends StatelessWidget {
-  const _BusyIconSpinner();
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: SizedBox.square(
-      dimension: IconTheme.of(context).size,
-      child: const CircularProgressIndicator(strokeWidth: 2),
-    ),
-  );
 }
 
 /// Picks a member's new role from the ones the viewer may give (#480), and
@@ -1981,454 +1745,4 @@ class _RoleBlock extends StatelessWidget {
       ),
     );
   }
-}
-
-/// The Leave row (#479), with the banner saying why the last request to
-/// leave did not go through directly above it. The pop once one did is
-/// [_LeaveOutcome]'s. The screen's class doc says who is offered it and when
-/// it is disabled.
-///
-/// Its states, first match wins:
-///
-/// - **Busy**, from the moment a request goes until the screen has gone:
-///   enabled and inert, so it keeps focus (#607), with a spinner, and named
-///   as leaving. Whatever the roster or the connection does meanwhile, since
-///   a row busy with its own press keeps its focus, and the answer is what
-///   settles the row. The left phase counts, so the row does not go back to
-///   Leave on the way out.
-/// - **The last owner**, with others in the household or alone: disabled,
-///   with the reason as its second line. Coming back online would not lift
-///   it, so it comes before offline, and the row has no online-only note.
-/// - **Offline**: disabled, with the online-only reason (#49).
-/// - Otherwise a press asks, then sends.
-///
-/// Every state is the one [ListTile], with a focus node the row owns, under
-/// one semantics node the row builds. So a request going and answering, the
-/// roster changing and the connection coming and going keep the row's
-/// element, its focus node and its semantics node, as STYLE_GUIDE's
-/// online-only controls require. Only the reason line, the online-only note
-/// and the spinner come and go.
-///
-/// The node is built here rather than by [BgeInertButton], whose node says
-/// it can take focus in every state: over a disabled tile it would offer a
-/// focus action the tile can't take. Otherwise it is built as that one is:
-/// not enabled and with no tap action while inert, still focusable while
-/// busy, and with the tile's own semantics left out, so its label carries
-/// the second line itself.
-///
-/// ## Where focus goes when the row turns disabled
-///
-/// A disabled tile can't hold focus, so a [BgeFocusPark] round the row holds
-/// its place: the row reads as focused and not enabled, and has the focus
-/// again once it is enabled, if the user is still there (#741, #742). That is
-/// for the connection, and for a co-owner who goes.
-///
-/// A failure can leave the row disabled too, since busy outranks the rest
-/// only until the answer. If the connection drops while the request is on
-/// its way, the row is idle and offline once the failure lands. If the
-/// co-owner who let the person leave goes, while the request is on its way
-/// or with the refresh a refusal starts, the person is the last owner once
-/// it has answered. So while a failure shows, focus moves to its banner's
-/// Dismiss instead (#479).
-///
-/// Decided before the frame that disables the row, while it still has focus,
-/// and done after that frame, as the roster's hand-off is, and after the
-/// park has taken the focus. Not if the user has moved focus meanwhile.
-///
-/// The Dismiss goes with its banner, and focus with it. Pressed with focus on
-/// it, it hands focus to the row after the frame that takes the banner away,
-/// or, while the row can't take it, to the last section heading above the
-/// row (#742). Not if the user has moved focus meanwhile. Pressed with focus
-/// elsewhere, as a touch or a screen reader's tap does, it leaves focus where
-/// it is.
-class _LeaveRow extends StatefulWidget {
-  const _LeaveRow({required this.state, required this.lastHeading});
-
-  /// The household as the page draws it. It is the held one once a leave is
-  /// accepted.
-  final HouseholdDetailReady state;
-
-  /// The last section heading above the row, where the failure banner's
-  /// Dismiss hands focus while the row can't take it (#742).
-  final FocusNode lastHeading;
-
-  @override
-  State<_LeaveRow> createState() => _LeaveRowState();
-}
-
-class _LeaveRowState extends State<_LeaveRow> {
-  /// On the row's tile in every state, so focus stays put from one to the
-  /// next until the tile is disabled, and comes back to it after.
-  final FocusNode _row = FocusNode(
-    debugLabel: 'household leave row',
-    onKeyEvent: _ignoreActivationRepeat,
-  );
-
-  static final Set<LogicalKeyboardKey> _activationKeys = {
-    LogicalKeyboardKey.enter,
-    LogicalKeyboardKey.numpadEnter,
-    LogicalKeyboardKey.space,
-  };
-
-  /// A held Enter or Space presses the row once, as [BgeInertButton] has it:
-  /// the repeats still arriving as the confirmation opens would open it
-  /// again.
-  static KeyEventResult _ignoreActivationRepeat(FocusNode _, KeyEvent event) =>
-      event is KeyRepeatEvent && _activationKeys.contains(event.logicalKey)
-      ? KeyEventResult.handled
-      : KeyEventResult.ignored;
-
-  /// The failure banner's Dismiss.
-  final FocusNode _dismiss = FocusNode(debugLabel: 'household leave dismiss');
-
-  /// Whether the row was disabled when last built. Null before the first
-  /// build.
-  bool? _wasDisabled;
-
-  @override
-  void dispose() {
-    _row.dispose();
-    _dismiss.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocBuilder<LeaveHouseholdBloc, LeaveHouseholdState>(
-      builder: (context, leave) {
-        final failure = leave.failure;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (failure != null) ...[
-              _LeaveFailureBanner(
-                failure: failure,
-                dismissFocus: _dismiss,
-                onDismiss: () => _dismissFailure(context),
-              ),
-              const BgeGap.xs(),
-            ],
-            _tile(context, leave),
-          ],
-        );
-      },
-    );
-  }
-
-  /// Dismisses the failure banner. With focus on its Dismiss, hands focus on
-  /// after the frame that takes the banner away, as the class doc says. A
-  /// press with focus elsewhere, such as a touch or a screen reader's, leaves
-  /// focus where it is.
-  void _dismissFailure(BuildContext context) {
-    final leave = context.read<LeaveHouseholdBloc>();
-    if (_dismiss.hasPrimaryFocus) {
-      handFocusOnAfterFrame(
-        this.context,
-        untouched: _dismiss,
-        // A new failure can land before the frame, and the banner then
-        // stays, with the Dismiss and its focus.
-        to: () => leave.state.failure != null
-            ? null
-            : _row.canRequestFocus
-            ? _row
-            : widget.lastHeading,
-      );
-    }
-    leave.add(const LeaveHouseholdFailureDismissed());
-  }
-
-  /// When the row turns disabled with focus on it, hands focus on while a
-  /// failure shows, as the class doc says. Called as the row is built, while
-  /// it still has focus.
-  void _onShape({required bool disabled}) {
-    final wasDisabled = _wasDisabled;
-    _wasDisabled = disabled;
-    if (!disabled || wasDisabled != false || !_row.hasFocus) return;
-
-    final focused = FocusManager.instance.primaryFocus;
-    handFocusOnAfterFrame(
-      context,
-      untouched: focused,
-      to: () => context.read<LeaveHouseholdBloc>().state.failure == null
-          ? null
-          : _dismiss,
-    );
-  }
-
-  Widget _tile(BuildContext context, LeaveHouseholdState leave) {
-    final l10n = HouseholdLocalizations.of(context);
-    final theme = Theme.of(context);
-    final state = widget.state;
-    // Plain colours: a disabled tile resolves them to its own disabled one.
-    final error = theme.colorScheme.error;
-    // In the class doc's order: busy, then the last owner, then offline.
-    final busy = leave.phase != LeavePhase.idle;
-    final reason = busy
-        ? null
-        : switch (householdLeaveBlock(
-            viewerRole: state.role,
-            currentUserId: state.currentUserId,
-            members: state.members,
-          )) {
-            HouseholdLeaveBlock.lastOwner => l10n.householdLeaveLastOwner,
-            HouseholdLeaveBlock.onlyMember => l10n.householdLeaveOnlyMember,
-            null => null,
-          };
-    final offline =
-        !busy && reason == null && BgeConnectivityScope.offlineOf(context);
-    final disabled = reason != null || offline;
-    final inert = busy || disabled;
-    _onShape(disabled: disabled);
-
-    final label = busy ? l10n.householdLeaving : l10n.householdLeave;
-    void press() {
-      if (!inert) unawaited(_confirmLeave(context));
-    }
-
-    // The merge makes the one node, so that the park's flag is on it.
-    return MergeSemantics(
-      child: BgeFocusPark(
-        child: ListenableBuilder(
-          listenable: _row,
-          builder: (context, tile) => Semantics(
-            // In every state: on the web a node that loses its role loses its
-            // element, and the browser's focus with it.
-            button: true,
-            enabled: !inert,
-            // Only while the tile can take focus. While the park holds its
-            // place, the park says it has focus.
-            focused: disabled ? null : _row.hasPrimaryFocus,
-            // The tile's own semantics are left out, so the label carries its
-            // second line, as a merged tile would read it.
-            label: [
-              label,
-              ?reason,
-              if (offline) ?BgeConnectivityScope.onlineOnlyReasonOf(context),
-            ].join('\n'),
-            onTap: inert ? null : press,
-            // As `Focus` has it: withheld on iOS (flutter/flutter#150030).
-            onFocus: disabled || defaultTargetPlatform == TargetPlatform.iOS
-                ? null
-                : _row.requestFocus,
-            excludeSemantics: true,
-            child: tile,
-          ),
-          child: BgeRowFocusRing(
-            outsideSides: true,
-            focusNode: _row,
-            builder: (context, row) => ListTile(
-              key: HouseholdDetailScreen.leaveKey,
-              focusNode: row.focusNode,
-              onFocusChange: row.onFocusChange,
-              focusColor: row.focusColor,
-              contentPadding: EdgeInsets.zero,
-              enabled: !disabled,
-              iconColor: error,
-              textColor: error,
-              leading: const Icon(Icons.logout),
-              // A last owner's row has no online-only note, and nor does a busy
-              // one: neither changes when the connection does.
-              title: busy || reason != null
-                  ? Text(label)
-                  : BgeOnlineOnlyLabel(label),
-              // In the online-only reason's style, `bodySmall` in
-              // `onSurfaceVariant`, so the two reason lines match and this one
-              // stays legible on the disabled row.
-              subtitle: reason == null
-                  ? null
-                  : Text(
-                      reason,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-              trailing: busy ? const _BusyIconSpinner() : null,
-              onTap: row.onTap(press),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _confirmLeave(BuildContext context) async {
-    // Read before the dialog opens: the page can change under it.
-    final bloc = context.read<LeaveHouseholdBloc>();
-    final l10n = HouseholdLocalizations.of(context);
-    final household = widget.state.household;
-    final confirmed = await _confirm(
-      context,
-      title: l10n.householdLeaveConfirmTitle(household.name),
-      body: l10n.householdLeaveConfirmBody,
-      confirmLabel: l10n.householdLeaveConfirm,
-      confirmKey: HouseholdDetailScreen.leaveConfirmKey,
-      destructive: true,
-    );
-    if (!confirmed || bloc.isClosed) return;
-    bloc.add(LeaveHouseholdRequested(household.id));
-  }
-}
-
-/// Why the last request to leave did not go through (#479), directly above
-/// the Leave row until dismissed or replaced. A live region, as every
-/// [BgeInlineBanner] is.
-class _LeaveFailureBanner extends StatelessWidget {
-  const _LeaveFailureBanner({
-    required this.failure,
-    required this.dismissFocus,
-    required this.onDismiss,
-  });
-
-  /// Gone, refused or failed.
-  final MemberRequestOutcome failure;
-
-  /// For the Dismiss button, which takes focus when the failure leaves the
-  /// row disabled.
-  final FocusNode dismissFocus;
-
-  /// What the Dismiss button does: it hands focus on, as the row's doc says
-  /// (#742).
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
-
-    return BgeInlineBanner(
-      key: HouseholdDetailScreen.leaveFailureKey,
-      // A warning when the server answered no, and an error when nobody can
-      // say.
-      tone: failure.result == HouseholdMemberActionResult.failed
-          ? BgeBannerTone.error
-          : BgeBannerTone.warning,
-      message: leaveFailureMessage(l10n, failure),
-      action: TextButton(
-        focusNode: dismissFocus,
-        onPressed: onDismiss,
-        child: Text(l10n.householdMemberDismiss),
-      ),
-    );
-  }
-}
-
-/// No readable household at this id — see [HouseholdDetailScreen].
-class _NotFoundPage extends StatelessWidget {
-  const _NotFoundPage({
-    this.onBack,
-    this.refreshFailed = false,
-    this.refreshing = false,
-    this.canRetry = false,
-  });
-
-  final void Function(BuildContext context)? onBack;
-
-  /// Whether a retry can be offered. This is the surface where it is worth
-  /// the most (#300): a household absent from a cache whose last pass failed
-  /// may well be on the server, so asking again can change what is on screen
-  /// rather than only how fresh it is.
-  ///
-  /// Once the pass reports `running`, the bloc stops asserting an absence
-  /// no pass has confirmed, and this page gives way to the spinner, which
-  /// is the feedback. An absence an earlier pass confirmed stays on this
-  /// page through the pass, so the banner narrates it — see [refreshing].
-  final bool canRetry;
-
-  /// The last pass to finish failed, so the absence is unverified or may be
-  /// out of date. The screen says both things: we could not find it, and we
-  /// could not check.
-  final bool refreshFailed;
-
-  /// A pass the user asked for is running. The banner shows while this or
-  /// [refreshFailed] holds, as it does over the household: in-progress
-  /// copy, and a retry that is disabled but keeps its place and its name,
-  /// so a press is answered and a second one is not invited.
-  final bool refreshing;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = HouseholdLocalizations.of(context);
-    final theme = Theme.of(context);
-    final back = onBack;
-
-    return BgePage(
-      title: Text(l10n.householdListTitle),
-      width: BgePageWidth.pane,
-      centerVertically: true,
-      child: Column(
-        key: HouseholdDetailScreen.notFoundKey,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (refreshFailed || refreshing) ...[
-            _refreshBanner(context, canRetry: canRetry, refreshing: refreshing),
-            const BgeGap.lg(),
-          ],
-          Text(
-            l10n.householdDetailNotFoundTitle,
-            style: theme.textTheme.titleMedium,
-            textAlign: TextAlign.center,
-          ),
-          const BgeGap.sm(),
-          Text(
-            l10n.householdDetailNotFoundBody,
-            style: theme.textTheme.bodyMedium,
-            textAlign: TextAlign.center,
-          ),
-          // The app bar's back button does the same thing. This one is here
-          // because leaving is the likely intent on this surface.
-          if (back != null) ...[
-            const BgeGap.lg(),
-            FilledButton.icon(
-              key: HouseholdDetailScreen.notFoundBackKey,
-              onPressed: () => back(context),
-              icon: const Icon(Icons.groups_outlined),
-              label: Text(l10n.householdDetailNotFoundAction),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// This screen's half of the shared refresh banner (#300): its own copy and
-/// key, and a press routed to its own bloc.
-///
-/// [canRetry] is threaded down rather than the callback itself, because
-/// the dispatch needs a context under the [BlocProvider] — which the
-/// reserved-`create` path deliberately does not have.
-Widget _refreshBanner(
-  BuildContext context, {
-  required bool canRetry,
-  bool refreshing = false,
-}) {
-  final l10n = HouseholdLocalizations.of(context);
-  return BgeRefreshBanner(
-    key: HouseholdDetailScreen.refreshBannerKey,
-    retryKey: HouseholdDetailScreen.refreshRetryKey,
-    failedMessage: l10n.householdDetailRefreshFailed,
-    inProgressLabel: l10n.householdRefreshInProgress,
-    retryLabel: l10n.householdRefreshRetry,
-    refreshing: refreshing,
-    onRetry: canRetry
-        ? () => context.read<HouseholdDetailBloc>().add(
-            const HouseholdDetailRetryRequested(),
-          )
-        : null,
-  );
-}
-
-/// A centred single message on an otherwise empty page.
-class _MessagePage extends StatelessWidget {
-  const _MessagePage({required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => BgePage(
-    title: Text(title),
-    width: BgePageWidth.pane,
-    centerVertically: true,
-    child: child,
-  );
 }
