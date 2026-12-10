@@ -161,6 +161,7 @@ export 'src/images/bge_cover_tile.dart';
 export 'src/images/bge_image_source.dart';
 export 'src/images/bge_stack_marker.dart';
 export 'src/images/bge_thumbnail.dart';
+export 'src/layout/bge_danger_zone.dart';
 export 'src/layout/bge_heading.dart';
 export 'src/layout/bge_keyed_sliver_grid.dart';
 export 'src/layout/bge_keyed_sliver_list.dart';
