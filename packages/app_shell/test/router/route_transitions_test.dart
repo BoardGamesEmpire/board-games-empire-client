@@ -143,6 +143,7 @@ void main() {
       AppRoutes.settings,
       AppRoutes.household,
       AppRoutes.householdCreate,
+      AppRoutes.householdRecentlyDeleted,
       AppRoutes.householdDetailOf('h1'),
       AppRoutes.householdInvitesOf('h1'),
       AppRoutes.householdInviteSendOf('h1'),

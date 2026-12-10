@@ -790,6 +790,18 @@ void main() {
       verifyNever(repository.watchHouseholds);
       verifyNever(() => repository.watchMembers(any()));
     });
+
+    testWidgets('a household detail with id deleted shows not-found without '
+        'a read', (tester) async {
+      // `/household/deleted` is the Recently deleted page (#461), declared
+      // before the id route as create is. The same belt.
+      await tester.pumpWidget(harness(householdId: 'deleted'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+      verifyNever(repository.watchHouseholds);
+      verifyNever(() => repository.watchMembers(any()));
+    });
   });
 
   group('staleness', () {

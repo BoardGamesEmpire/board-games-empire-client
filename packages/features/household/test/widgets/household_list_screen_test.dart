@@ -124,6 +124,7 @@ void main() {
   Widget harness({
     void Function(BuildContext context)? onCreate,
     void Function(BuildContext context, String householdId)? onOpen,
+    void Function(BuildContext context)? onOpenRecentlyDeleted,
     Future<void> Function()? onRetry,
     VoidCallback? onEnter,
     TextScaler? textScaler,
@@ -154,6 +155,7 @@ void main() {
       hydration: status.watch(),
       onCreate: onCreate,
       onOpen: onOpen,
+      onOpenRecentlyDeleted: onOpenRecentlyDeleted,
       onRetry: onRetry,
       onEnter: onEnter,
     ),
@@ -637,6 +639,238 @@ void main() {
 
       expect(created, equals(1));
     });
+  });
+
+  group('the Recently deleted row (#461)', () {
+    const recentlyDeletedCopy = 'Recently deleted';
+    final row = find.byKey(HouseholdListScreen.recentlyDeletedKey);
+
+    /// The row's focus node, the one its tile's ink well holds.
+    FocusNode rowFocus(WidgetTester tester) => Focus.of(
+      tester.element(
+        find.descendant(of: row, matching: find.text(recentlyDeletedCopy)),
+      ),
+    );
+
+    /// The row shows whole without a scroll, and a tap on it reaches it
+    /// rather than whatever floats over it, such as Create.
+    void expectOnScreen(WidgetTester tester) {
+      final view =
+          Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+      final rect = tester.getRect(row);
+      expect(
+        view.top <= rect.top && rect.bottom <= view.bottom,
+        isTrue,
+        reason: 'the row $rect should be inside the view $view',
+      );
+      expect(row.hitTestable(), findsOneWidget);
+      final create = find.byKey(HouseholdListScreen.createFabKey);
+      if (create.evaluate().isNotEmpty) {
+        expect(
+          tester.getRect(create).overlaps(rect),
+          isFalse,
+          reason: 'Create sits over the row',
+        );
+      }
+    }
+
+    testWidgets('a Recently deleted row ends the list, after the rows and in '
+        'the empty state too', (tester) async {
+      status.finished(HydrateOutcome.complete);
+      await tester.pumpWidget(
+        harness(
+          onCreate: (_) {},
+          onOpen: (_, _) {},
+          onOpenRecentlyDeleted: (_) {},
+        ),
+      );
+      households.add([
+        _household('h-1', name: 'Alpha'),
+        _household('h-2', name: 'Bravo'),
+      ]);
+      await tester.pump();
+
+      expect(row, findsOneWidget);
+      expect(find.text(recentlyDeletedCopy), findsOneWidget);
+      expect(
+        tester.getTopLeft(row).dy,
+        greaterThanOrEqualTo(
+          tester
+              .getBottomLeft(find.byKey(HouseholdListScreen.rowKey('h-2')))
+              .dy,
+        ),
+      );
+      expectOnScreen(tester);
+
+      households.add(const []);
+      await tester.pump();
+
+      expect(find.byKey(HouseholdListScreen.emptyKey), findsOneWidget);
+      expect(row, findsOneWidget);
+      expect(
+        tester.getTopLeft(row).dy,
+        greaterThanOrEqualTo(
+          tester.getBottomLeft(find.byKey(HouseholdListScreen.emptyKey)).dy,
+        ),
+      );
+      // The empty state fills the page, so a row after it in the scroll
+      // would start below the fold.
+      expectOnScreen(tester);
+    });
+
+    testWidgets('it opens onOpenRecentlyDeleted', (tester) async {
+      var opened = 0;
+      await tester.pumpWidget(
+        harness(onOpen: (_, _) {}, onOpenRecentlyDeleted: (_) => opened++),
+      );
+      households.add([_household('h-1')]);
+      await tester.pump();
+
+      await tester.tap(row);
+      await tester.pump();
+      expect(opened, 1);
+
+      // From the keyboard too.
+      rowFocus(tester).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(opened, 2);
+    });
+
+    testWidgets('ends the page while the cache fills, and when it could not '
+        'be read', (tester) async {
+      // The list it opens is the server's, not the cache's, so neither
+      // surface is a reason to take the way there away.
+      status.started();
+      await tester.pumpWidget(
+        harness(onCreate: (_) {}, onOpenRecentlyDeleted: (_) {}),
+      );
+      households.add(const []);
+      await tester.pump();
+
+      expect(find.byKey(HouseholdListScreen.loadingKey), findsOneWidget);
+      expect(
+        tester.getTopLeft(row).dy,
+        greaterThanOrEqualTo(
+          tester.getBottomLeft(find.byKey(HouseholdListScreen.loadingKey)).dy,
+        ),
+      );
+      expectOnScreen(tester);
+
+      households.addError(StateError('no authenticated user'));
+      await tester.pump();
+
+      expect(find.byKey(HouseholdListScreen.errorKey), findsOneWidget);
+      expect(
+        tester.getTopLeft(row).dy,
+        greaterThanOrEqualTo(
+          tester.getBottomLeft(find.byKey(HouseholdListScreen.errorKey)).dy,
+        ),
+      );
+      expectOnScreen(tester);
+    });
+
+    testWidgets('is left out where there is nowhere for it to go', (
+      tester,
+    ) async {
+      await tester.pumpWidget(harness(onOpen: (_, _) {}));
+      households.add([_household('h-1')]);
+      await tester.pump();
+      expect(row, findsNothing);
+
+      households.add(const []);
+      await tester.pump();
+      expect(find.byKey(HouseholdListScreen.emptyKey), findsOneWidget);
+      expect(row, findsNothing);
+    });
+
+    testWidgets('is one button named Recently deleted', (tester) async {
+      await tester.pumpWidget(harness(onOpenRecentlyDeleted: (_) {}));
+      households.add([_household('h-1')]);
+      await tester.pump();
+
+      final semantics = tester.getSemantics(find.text(recentlyDeletedCopy));
+      expect(
+        semantics,
+        isSemantics(
+          label: recentlyDeletedCopy,
+          isButton: true,
+          hasTapAction: true,
+        ),
+      );
+    });
+
+    testWidgets('a focused row is ringed (#758)', (tester) async {
+      await tester.pumpWidget(harness(onOpenRecentlyDeleted: (_) {}));
+      households.add([_household('h-1')]);
+      await tester.pump();
+
+      expect(
+        await keyboardFocusShowsRing(tester, find.text(recentlyDeletedCopy)),
+        isTrue,
+      );
+    });
+
+    testWidgets('keeps its focus as the cache fills the list, and as the '
+        'last household leaves it', (tester) async {
+      status.started();
+      await tester.pumpWidget(harness(onOpenRecentlyDeleted: (_) {}));
+      households.add(const []);
+      await tester.pump();
+      expect(find.byKey(HouseholdListScreen.loadingKey), findsOneWidget);
+      final focus = rowFocus(tester)..requestFocus();
+      await tester.pump();
+      expect(focus.hasPrimaryFocus, isTrue);
+
+      households.add([_household('h-1', name: 'Alpha')]);
+      status.finished(HydrateOutcome.complete);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(rowFocus(tester), same(focus));
+      expect(focus.hasPrimaryFocus, isTrue);
+
+      households.add(const []);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(HouseholdListScreen.emptyKey), findsOneWidget);
+      expect(rowFocus(tester), same(focus));
+      expect(focus.hasPrimaryFocus, isTrue);
+    });
+
+    // Create floats over the end of the list (#467), and the row is now
+    // what ends it.
+    for (final (label, window) in [
+      ('a phone', const Size(360, 640)),
+      ('a phone on its side', const Size(640, 360)),
+      ('a desktop window', const Size(1024, 768)),
+    ]) {
+      testWidgets('on $label, at the end of a long list, it opens rather '
+          'than Create', (tester) async {
+        useViewSize(tester, window);
+        var opened = 0;
+        var created = 0;
+        await tester.pumpWidget(
+          harness(
+            onOpen: (_, _) {},
+            onCreate: (_) => created++,
+            onOpenRecentlyDeleted: (_) => opened++,
+          ),
+        );
+        households.add([
+          for (var i = 1; i <= 20; i++) _household('h-$i', name: 'Home $i'),
+        ]);
+        await tester.pump();
+
+        await _tapLastRowUnderCreate(tester, lastRow: row);
+
+        expect(created, 0, reason: 'Create took the tap');
+        expect(opened, 1);
+      });
+    }
   });
 
   group('focus after the household a row opened is gone (#479)', () {
@@ -1761,9 +1995,10 @@ void main() {
     ];
 
     /// The screen as the shell composes it: with `onOpen`, so each row is
-    /// the button the app draws, held to the tap-target and label checks. An
-    /// inert row is what a composition with no detail route gets, and the
-    /// shell always has one. With a retry too, so the app bar's refresh
+    /// the button the app draws, held to the tap-target and label checks, and
+    /// with the Recently deleted row on every surface (#461). An inert row is
+    /// what a composition with no detail route gets, and the shell always has
+    /// one. With a retry too, so the app bar's refresh
     /// button is held to the same checks in every state (#314); the shell
     /// passes one wherever it has a household client.
     Widget Function(ThemeData) screen({
@@ -1778,6 +2013,7 @@ void main() {
         theme: theme,
         onCreate: (_) {},
         onOpen: (_, _) {},
+        onOpenRecentlyDeleted: (_) {},
         onRetry: seam ? onRetry ?? () async {} : null,
       );
     };
@@ -1835,7 +2071,8 @@ void main() {
         await tester.pumpAndSettle();
         await scrollListToEnd(
           tester,
-          find.byKey(HouseholdListScreen.rowKey('h-10')),
+          // The Recently deleted row ends the list (#461).
+          find.byKey(HouseholdListScreen.recentlyDeletedKey),
           // The wider, taller view holds all ten rows; only the narrow one
           // has anything below the fold.
           mustScroll:

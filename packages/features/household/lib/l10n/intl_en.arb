@@ -930,7 +930,7 @@
   },
   "householdRecentlyDeletedTitle": "Recently deleted",
   "@householdRecentlyDeletedTitle": {
-    "description": "Title of the page that lists the deleted households the user can still restore, read from the server when it opens (#461)."
+    "description": "Title of the page that lists the deleted households the user can still restore, read from the server when it opens, and the label of the row at the end of the household list that opens it (#461)."
   },
   "householdRecentlyDeletedLoading": "Loading recently deleted households…",
   "@householdRecentlyDeletedLoading": {
