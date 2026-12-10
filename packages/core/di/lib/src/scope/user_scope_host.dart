@@ -174,12 +174,17 @@ class UserScopeHost {
 /// The lease [UserScopeHost] registers in each user-session scope. It ends
 /// when the host closes the scope; ending twice is harmless.
 class _SessionLease implements SessionLease {
-  bool _live = true;
+  final Completer<void> _ended = Completer<void>();
 
   @override
-  bool get isLive => _live;
+  bool get isLive => !_ended.isCompleted;
 
-  void end() => _live = false;
+  @override
+  Future<void> get ended => _ended.future;
+
+  void end() {
+    if (!_ended.isCompleted) _ended.complete();
+  }
 }
 
 /// The container view handed to a user-scope installer (#135): registrations

@@ -5595,6 +5595,9 @@ final class _NoSessionLease implements SessionLease {
 
   @override
   bool get isLive => false;
+
+  @override
+  Future<void> get ended => Future<void>.value();
 }
 
 /// Whose session home is built for and on which server, and whether a

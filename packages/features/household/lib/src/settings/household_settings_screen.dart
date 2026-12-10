@@ -308,6 +308,7 @@ class _HouseholdSettingsBlocsState extends State<_HouseholdSettingsBlocs> {
   /// look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late HouseholdLocalizations _l10n;
 

@@ -224,6 +224,7 @@ class _EditHouseholdViewState extends State<_EditHouseholdView> {
   /// look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late HouseholdLocalizations _l10n;
 

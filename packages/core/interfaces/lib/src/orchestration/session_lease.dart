@@ -1,3 +1,5 @@
+import 'dart:async';
+
 /// Says whether a user session is still live.
 ///
 /// Live from the moment its user-session scope opens until the session is
@@ -13,6 +15,14 @@ abstract interface class SessionLease {
   /// True until its session is ended, then false for good: a later session
   /// gets a new lease rather than reviving this one.
   bool get isLive;
+
+  /// Completes once, when [isLive] turns false, or at once for a lease that
+  /// has already ended. Never, for a session that never ends.
+  ///
+  /// For what has to be undone when the session ends rather than checked
+  /// before acting, such as a SnackBar that stays until someone acts on it
+  /// (#413).
+  Future<void> get ended;
 }
 
 /// The lease for compositions that register no `UserSessionScope`, which
@@ -23,6 +33,11 @@ abstract interface class SessionLease {
 final class UnscopedSessionLease implements SessionLease {
   const UnscopedSessionLease();
 
+  static final Future<void> _never = Completer<void>().future;
+
   @override
   bool get isLive => true;
+
+  @override
+  Future<void> get ended => _never;
 }

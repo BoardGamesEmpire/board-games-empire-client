@@ -387,6 +387,22 @@ void main() {
       expect(host.maybeGet<SessionLease>(), same(lease));
     });
 
+    test('the lease says when it ends, once, by closing or by endLease '
+        '(#413)', () async {
+      await host.open((_) async {});
+      final lease = host.maybeGet<SessionLease>()!;
+      var ended = 0;
+      unawaited(lease.ended.then((_) => ended++));
+      await pumpEventQueue();
+      expect(ended, 0);
+
+      host.endLease();
+      await host.close();
+      await pumpEventQueue();
+
+      expect(ended, 1);
+    });
+
     test('endLease with no scope open does nothing', () {
       expect(host.endLease, returnsNormally);
     });

@@ -72,5 +72,68 @@ void main() {
 
       expect(find.byType(SnackBar), findsNothing);
     });
+
+    testWidgets('carries an action and a duration', (tester) async {
+      final messenger = await _pumpHost(tester);
+      var pressed = 0;
+
+      messenger.replaceSnackBar(
+        'Deleted Home.',
+        action: SnackBarAction(label: 'Undo', onPressed: () => pressed++),
+        duration: const Duration(seconds: 10),
+      );
+      // Settled, so the tap lands on the bar once it has come in.
+      await tester.pumpAndSettle();
+
+      final bar = tester.widget<SnackBar>(find.byType(SnackBar));
+      expect(bar.duration, const Duration(seconds: 10));
+      await tester.tap(find.widgetWithText(SnackBarAction, 'Undo'));
+      expect(pressed, 1);
+    });
+
+    testWidgets('a bar with an action shows its close icon, which dismisses '
+        'it without the action', (tester) async {
+      final messenger = await _pumpHost(tester);
+      var pressed = 0;
+
+      messenger.replaceSnackBar(
+        'Deleted Home.',
+        action: SnackBarAction(label: 'Undo', onPressed: () => pressed++),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<SnackBar>(find.byType(SnackBar)).showCloseIcon,
+        isTrue,
+      );
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnackBar), findsNothing);
+      expect(pressed, 0);
+    });
+
+    testWidgets('a bar with no action shows no close icon', (tester) async {
+      final messenger = await _pumpHost(tester);
+
+      messenger.replaceSnackBar('Saved');
+      await tester.pump();
+
+      expect(find.byIcon(Icons.close), findsNothing);
+    });
+
+    testWidgets("with no duration, the bar keeps Flutter's own", (
+      tester,
+    ) async {
+      final messenger = await _pumpHost(tester);
+
+      messenger.replaceSnackBar('Saved');
+      await tester.pump();
+
+      expect(
+        tester.widget<SnackBar>(find.byType(SnackBar)).duration,
+        const SnackBar(content: SizedBox()).duration,
+      );
+    });
   });
 }

@@ -1255,6 +1255,19 @@ void main() {
         expect(await closed(tester), isTrue);
       });
 
+      testWidgets('left mid-leave, the outcome said goes when the session '
+          'ends (#413)', (tester) async {
+        await confirmThenGo(tester);
+        reply.complete(_member('u-me'));
+        await tester.pumpAndSettle();
+        expect(inSnackBar('You left Sunday Crew.'), findsOneWidget);
+
+        lease.isLive = false;
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SnackBar), findsNothing);
+      });
+
       testWidgets('left mid-leave, a failure is still said', (tester) async {
         await confirmThenGo(tester);
 

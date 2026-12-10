@@ -850,6 +850,40 @@
   "@householdDeleteFailed": {
     "description": "Banner by the Delete household row on the household settings screen when the request to delete got no usable answer from the server: no connection, a timeout, a server error or an expired session. Also a snack bar over whatever page the user went to, when they left the household settings screen while the delete was on its way (#464)."
   },
+  "householdRestoreDone": "{household} is back.",
+  "@householdRestoreDone": {
+    "description": "Snack bar once a deleted household has been restored, from the Undo on the snack bar that said it was deleted (#413). Also shown when the server answered that the household was already live, which means an earlier restore went through. The household list is being read again.",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdRestoreGone": "{household} can't be restored any more.",
+  "@householdRestoreGone": {
+    "description": "Snack bar when the server answered that a deleted household can no longer be restored (a 404): its restore window has ended, or the person is no longer one of its owners (#413).",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdRestoreOffline": "Restoring needs a connection. Try again once you're online.",
+  "@householdRestoreOffline": {
+    "description": "Snack bar when restoring a deleted household got no answer at all: no connection, or the request timed out (#413). The restore is not queued: the person tries again once online."
+  },
+  "householdRestoreFailed": "Couldn't restore {household}.",
+  "@householdRestoreFailed": {
+    "description": "Snack bar when restoring a deleted household got an answer that was not a restore, and the app has no other message for it: a server error, an expired session, or a refusal (#413).",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
   "householdLeaveErrorLastOwner": "You're the household's only owner. Make another member the owner first.",
   "@householdLeaveErrorLastOwner": {
     "description": "Warning banner by the Leave household row when the server refused because the person is its only owner (a 400), for instance because another owner left on another device. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
