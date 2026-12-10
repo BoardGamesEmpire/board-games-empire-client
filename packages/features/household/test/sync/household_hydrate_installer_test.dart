@@ -926,6 +926,63 @@ void main() {
     });
   });
 
+  group('the household departures (#1272)', () {
+    setUp(() {
+      when(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) async => _emptyPage());
+    });
+
+    test('registers one for the session', () async {
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      expect(container.isRegistered<HouseholdDepartures>(), isTrue);
+      expect(
+        container.get<HouseholdDepartures>(),
+        same(container.get<HouseholdDepartures>()),
+      );
+    });
+
+    test('is disposed with the scope', () async {
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      final departures = container.get<HouseholdDepartures>();
+      var notified = 0;
+      departures.addListener(() => notified++);
+
+      await container.dispose();
+
+      // A disposed one takes nothing in and says nothing.
+      departures.hold('h1');
+      expect(departures.isHeld('h1'), isFalse);
+      expect(notified, 0);
+    });
+
+    test('registers none where there is no household client', () async {
+      final bare = DependencyContainerImpl()
+        ..registerSingleton<HouseholdRepository>(repo);
+      addTearDown(bare.dispose);
+
+      await const HouseholdHydrateInstaller().install(
+        bare,
+        _server(),
+        'user-1',
+      );
+
+      expect(bare.isRegistered<HouseholdDepartures>(), isFalse);
+    });
+  });
+
   group('the game pool sync (#492)', () {
     setUp(() {
       when(

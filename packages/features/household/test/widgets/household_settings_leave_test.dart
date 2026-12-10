@@ -71,9 +71,10 @@ final HouseholdMember _coOwner = _member(
 );
 final HouseholdMember _zed = _member('u-2', displayName: 'Zed');
 
-/// Pins the Leave row on the household detail screen (#479): who is offered
-/// it, why it is disabled, its confirmation, the request it sends, and what
-/// the screen does with each answer.
+/// Pins the Leave row in the household settings screen's Danger zone (#479,
+/// #1272): who is offered it, why it is disabled, its confirmation, the
+/// request it sends, what the screen does with each answer, and how it tells
+/// the screens beneath through the session's departures.
 void main() {
   late _MockHouseholdRepository repository;
   late _MockMemberRemote remote;
@@ -83,6 +84,7 @@ void main() {
   late int backs;
   late int refreshes;
   late FakeSessionLease lease;
+  late HouseholdDepartures departures;
 
   setUp(() {
     repository = _MockHouseholdRepository();
@@ -93,6 +95,7 @@ void main() {
     backs = 0;
     refreshes = 0;
     lease = FakeSessionLease();
+    departures = HouseholdDepartures();
     when(repository.watchHouseholds).thenAnswer((_) => households.stream);
     when(() => repository.watchMembers(any()))
         .thenAnswer((_) => members.stream);
@@ -106,27 +109,30 @@ void main() {
     unawaited(households.close());
     unawaited(members.close());
     unawaited(status.close());
+    departures.dispose();
   });
 
   Widget harness({
     void Function(BuildContext context)? onBack,
+    HouseholdDepartures? departures,
     TextScaler? textScaler,
     ThemeData? theme,
-    void Function(BuildContext context, String householdId)? onNewEvent,
-    HouseholdBlockBuilder? eventsSection,
+    void Function(BuildContext context, String householdId)? onEdit,
+    HouseholdBlockBuilder? sharingSection,
     HouseholdMemberRemoteDataSource? members,
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
     bool pushed = false,
   }) {
-    final detail = HouseholdDetailScreen(
+    final settings = HouseholdSettingsScreen(
       householdId: _id,
       repository: repository,
       session: lease,
       hydration: status.watch(),
       onBack: onBack,
-      onNewEvent: onNewEvent,
-      eventsSection: eventsSection,
+      departures: departures,
+      onEdit: onEdit,
+      sharingSection: sharingSection,
       members: members,
       onMembershipChanged: onMembershipChanged,
     );
@@ -156,15 +162,15 @@ void main() {
         );
       },
       // Pushed, the screen is a route of its own over a page, as the app has
-      // it over the household list.
-      home: pushed ? null : detail,
+      // it over the household.
+      home: pushed ? null : settings,
       routes: pushed
           ? {
               '/': (_) => const Scaffold(body: Text(_beneathCopy)),
-              '/household': (_) => detail,
+              '/settings': (_) => settings,
             }
           : const {},
-      initialRoute: pushed ? '/household' : null,
+      initialRoute: pushed ? '/settings' : null,
     );
   }
 
@@ -173,14 +179,14 @@ void main() {
     TextScaler? textScaler,
     ThemeData? theme,
     ValueListenable<bool>? offline,
-    void Function(BuildContext context, String householdId)? onNewEvent,
-    HouseholdBlockBuilder? eventsSection,
+    void Function(BuildContext context, String householdId)? onEdit,
+    HouseholdBlockBuilder? sharingSection,
   }) => harness(
     onBack: (_) => backs++,
     textScaler: textScaler,
     theme: theme,
-    onNewEvent: onNewEvent,
-    eventsSection: eventsSection,
+    onEdit: onEdit,
+    sharingSection: sharingSection,
     members: remote,
     onMembershipChanged: () async => refreshes++,
     offline: offline,
@@ -198,7 +204,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder leaveRow() => find.byKey(HouseholdDetailScreen.leaveKey);
+  Finder leaveRow() => find.byKey(HouseholdSettingsScreen.leaveKey);
 
   ListTile leaveTile(WidgetTester tester) =>
       tester.widget<ListTile>(leaveRow());
@@ -206,9 +212,9 @@ void main() {
   Finder inRow(String text) =>
       find.descendant(of: leaveRow(), matching: find.text(text));
 
-  Finder confirm() => find.byKey(HouseholdDetailScreen.leaveConfirmKey);
+  Finder confirm() => find.byKey(HouseholdSettingsScreen.leaveConfirmKey);
 
-  Finder failure() => find.byKey(HouseholdDetailScreen.leaveFailureKey);
+  Finder failure() => find.byKey(HouseholdSettingsScreen.leaveFailureKey);
 
   Finder inFailure(String text) =>
       find.descendant(of: failure(), matching: find.text(text));
@@ -267,6 +273,16 @@ void main() {
 
   /// Whether the primary focus is the row's own.
   bool rowFocused() => focusedIn(leaveRow());
+
+  /// The settings page itself, not a spinner, an error or the not-found
+  /// page.
+  void expectReady() {
+    expect(find.text('Household settings'), findsOneWidget);
+    expect(find.byType(BgeLoadingState), findsNothing);
+    expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsNothing);
+    // The read-error page has the same title, and no spinner either.
+    expect(find.text("We couldn't open this household."), findsNothing);
+  }
 
   /// Puts focus on the row.
   Future<void> focusRow(WidgetTester tester) async {
@@ -327,17 +343,29 @@ void main() {
       expect(await keyboardFocusShowsRing(tester, inRow(_leaveCopy)), isTrue);
     });
 
-    testWidgets('the row comes last, after New event, in the error colour', (
-      tester,
-    ) async {
-      await tester.pumpWidget(withLeave(onNewEvent: (_, _) {}));
+    testWidgets('the row comes last, in the Danger zone after Your sharing, '
+        'in the error colour', (tester) async {
+      const sectionKey = Key('sharing');
+      await tester.pumpWidget(
+        withLeave(
+          sharingSection: (_, _) =>
+              const Placeholder(key: sectionKey, fallbackHeight: 40),
+        ),
+      );
       await settleWith(tester, roster: [_member('u-me'), _coOwner]);
 
-      final newEvent = find.byKey(HouseholdDetailScreen.newEventKey);
-      expect(newEvent, findsOneWidget);
+      final section = find.byKey(sectionKey);
+      expect(section, findsOneWidget);
       expect(
         tester.getTopLeft(leaveRow()).dy,
-        greaterThan(tester.getBottomLeft(newEvent).dy),
+        greaterThan(tester.getBottomLeft(section).dy),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(HouseholdSettingsScreen.dangerZoneKey),
+          matching: leaveRow(),
+        ),
+        findsOneWidget,
       );
 
       final error = BgeTheme.light().colorScheme.error;
@@ -358,15 +386,15 @@ void main() {
     });
 
     testWidgets(
-      'no Leave without a member client, without onBack, or for a local-only '
-      'household',
+      'no Leave without a member client, without onBack or departures, or for '
+      'a local-only household',
       (tester) async {
         final roster = [_member('u-me'), _coOwner];
 
         // No member client, so no bloc to leave with.
         await tester.pumpWidget(harness(onBack: (_) => backs++));
         await settleWith(tester, roster: roster);
-        expect(find.text('Sunday Crew'), findsOneWidget);
+        expectReady();
         expect(leaveRow(), findsNothing);
 
         // A member client without its refresh is no member client.
@@ -375,7 +403,7 @@ void main() {
           harness(onBack: (_) => backs++, members: remote),
         );
         await settleWith(tester, roster: roster);
-        expect(find.text('Sunday Crew'), findsOneWidget);
+        expectReady();
         expect(leaveRow(), findsNothing);
 
         // Nowhere to go once it has left.
@@ -384,8 +412,20 @@ void main() {
           harness(members: remote, onMembershipChanged: () async {}),
         );
         await settleWith(tester, roster: roster);
-        expect(find.text('Sunday Crew'), findsOneWidget);
+        expectReady();
         expect(leaveRow(), findsNothing);
+
+        // The screens beneath take it away once it has left (#1272).
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(
+          harness(
+            departures: departures,
+            members: remote,
+            onMembershipChanged: () async {},
+          ),
+        );
+        await settleWith(tester, roster: roster);
+        expect(leaveRow(), findsOneWidget);
 
         // The server does not know the household yet.
         await tester.pumpWidget(const SizedBox.shrink());
@@ -395,7 +435,7 @@ void main() {
           household: _household(_id).copyWith(isLocalOnly: true),
           roster: roster,
         );
-        expect(find.text('Sunday Crew'), findsOneWidget);
+        expectReady();
         expect(leaveRow(), findsNothing);
       },
     );
@@ -670,7 +710,7 @@ void main() {
       verify(() => remote.leave(_id)).called(1);
       // The second tap took nothing else with it, the page included.
       expect(confirm(), findsNothing);
-      expect(find.text('Sunday Crew'), findsOneWidget);
+      expectReady();
       expect(tester.takeException(), isNull);
 
       reply.complete(_member('u-me'));
@@ -795,9 +835,8 @@ void main() {
         expect(backs, 1);
         expect(find.text('You left Sunday Crew.'), findsOneWidget);
         // Held: the last ready page, not the not-found one the gate gives.
-        expect(find.text('Sunday Crew'), findsOneWidget);
-        expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsNothing);
-        expect(find.byKey(HouseholdDetailScreen.memberKey('u-me')), findsOne);
+        expectReady();
+        expect(find.byKey(HouseholdSettingsScreen.dangerZoneKey), findsOne);
         // Nothing flashes on the way out.
         expect(inRow(_leavingCopy), findsOneWidget);
         expect(leaveTile(tester).enabled, isTrue);
@@ -820,7 +859,7 @@ void main() {
       );
       expect(toneOf(tester), BgeBannerTone.warning);
       expect(backs, 0);
-      expect(find.text('Sunday Crew'), findsOneWidget);
+      expectReady();
       expect(leaveTile(tester).enabled, isTrue);
       expect(refreshes, 1);
       verifyNever(() => repository.removeCachedMember(any(), any()));
@@ -889,7 +928,7 @@ void main() {
           verifyNever(() => repository.removeCachedMember(any(), any()));
           expect(backs, 0);
           expect(refreshes, 0);
-          expect(find.text('Sunday Crew'), findsOneWidget);
+          expectReady();
         },
       );
     });
@@ -968,68 +1007,54 @@ void main() {
     });
   });
 
-  group("focus on a member's menu while the page is held (#478)", () {
-    FocusNode menuFocus(WidgetTester tester, String userId) => tester
-        .widget<IconButton>(
-          find.byKey(HouseholdDetailScreen.memberActionsKey(userId)),
-        )
-        .focusNode!;
-
-    testWidgets('stays on the menu, not the member count, once a leave is '
-        'accepted', (tester) async {
+  group('focus while the page is held (#479)', () {
+    testWidgets('stays on the Leave row once a leave is accepted, as the '
+        'cache lets the household go', (tester) async {
       when(() => remote.leave(any())).thenAnswer((_) async => _member('u-me'));
-      // The roster drops the viewer, which takes every menu away from what
-      // the bloc now holds, while the page still draws them.
+      // The roster drops the viewer, then the membership gate hides the
+      // household, while the page still draws it as it was.
       when(() => repository.removeCachedMember(any(), any()))
           .thenAnswer((_) async => members.add([_coOwner]));
       await tester.pumpWidget(withLeave());
       await settleWith(tester, roster: [_owner, _coOwner]);
 
-      // From the keyboard, onto Zed's menu.
-      for (var i = 0; i < 5 && !menuFocus(tester, 'u-2').hasPrimaryFocus; i++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await tester.pump();
-      }
-      expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
-
-      BlocProvider.of<LeaveHouseholdBloc>(
-        tester.element(find.byKey(HouseholdDetailScreen.memberCountKey)),
-      ).add(const LeaveHouseholdRequested(_id));
+      await leaveFromKeyboard(tester);
       await pumpPastLeft(tester);
 
       expect(backs, 1);
-      final count = find.byKey(HouseholdDetailScreen.memberCountKey);
-      expect(Focus.of(tester.element(count)).hasFocus, isFalse);
-      expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+      expect(rowFocused(), isTrue);
 
-      // The membership gate then hides the household: still held.
       households.add(const []);
       await pumpPastLeft(tester);
 
-      expect(find.text('Sunday Crew'), findsOneWidget);
-      expect(Focus.of(tester.element(count)).hasFocus, isFalse);
-      expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+      expectReady();
+      expect(inRow(_leavingCopy), findsOneWidget);
+      expect(rowFocused(), isTrue);
     });
   });
 
+  // Without the session's departures, the screen goes itself through
+  // `onBack`, as a composition without them has it.
   group('a 200 pops the screen as a real route', () {
-    /// The detail screen pushed over [_beneathCopy], with an `onBack` that
+    /// The settings screen pushed over [_beneathCopy], with an `onBack` that
     /// pops, as the app's does.
     Widget pushedOver({
-      void Function(BuildContext context, String householdId)? onNewEvent,
+      void Function(BuildContext context, String householdId)? onEdit,
+      HouseholdBlockBuilder? sharingSection,
     }) => harness(
       onBack: (context) {
         backs++;
         Navigator.of(context).pop();
       },
-      onNewEvent: onNewEvent,
+      onEdit: onEdit,
+      sharingSection: sharingSection,
       members: remote,
       onMembershipChanged: () async => refreshes++,
       pushed: true,
     );
 
     void expectBackBeneath() {
-      expect(find.byType(HouseholdDetailScreen), findsNothing);
+      expect(find.byType(HouseholdSettingsScreen), findsNothing);
       expect(find.text(_beneathCopy), findsOneWidget);
       expect(find.text('You left Sunday Crew.'), findsOneWidget);
       expect(backs, 1);
@@ -1050,55 +1075,58 @@ void main() {
 
     testWidgets('a dialog open over the screen closes first, so the screen '
         'still goes', (tester) async {
-      final reply = Completer<HouseholdMember>();
-      when(() => remote.leave(any())).thenAnswer((_) => reply.future);
-      await tester.pumpWidget(pushedOver());
-      await settleWith(tester, roster: [_owner, _coOwner]);
-
-      await confirmPending(tester);
-      // The page stays live while the leave is on its way: Zed's menu opens
-      // the remove dialog.
-      await tester.tap(
-        find.byKey(HouseholdDetailScreen.memberActionsKey('u-2')),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byKey(HouseholdDetailScreen.removeKey));
-      // A menu item's onPressed runs after the frame, so two pumps.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      final removeConfirm = find.byKey(HouseholdDetailScreen.removeConfirmKey);
-      expect(removeConfirm, findsOneWidget);
-
-      reply.complete(_member('u-me'));
-      await pumpPastLeft(tester);
-
-      expect(removeConfirm, findsNothing);
-      expectBackBeneath();
-      verifyNever(() => remote.remove(any(), any()));
-    });
-
-    testWidgets('a route pushed over the screen goes first, so the screen '
-        'still goes', (tester) async {
-      const form = 'The new event form';
+      const dialog = 'A dialog from Your sharing';
       final reply = Completer<HouseholdMember>();
       when(() => remote.leave(any())).thenAnswer((_) => reply.future);
       await tester.pumpWidget(
         pushedOver(
-          onNewEvent: (context, _) => Navigator.of(context).push<void>(
+          sharingSection: (context, _) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => const AlertDialog(content: Text(dialog)),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      );
+      await settleWith(tester, roster: [_owner, _coOwner]);
+
+      await confirmPending(tester);
+      // The page stays live while the leave is on its way: Your sharing opens
+      // a dialog.
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text(dialog), findsOneWidget);
+
+      reply.complete(_member('u-me'));
+      await pumpPastLeft(tester);
+
+      expect(find.text(dialog), findsNothing);
+      expectBackBeneath();
+    });
+
+    testWidgets('a route pushed over the screen goes first, so the screen '
+        'still goes', (tester) async {
+      const form = 'The edit form';
+      final reply = Completer<HouseholdMember>();
+      when(() => remote.leave(any())).thenAnswer((_) => reply.future);
+      await tester.pumpWidget(
+        pushedOver(
+          onEdit: (context, _) => Navigator.of(context).push<void>(
             MaterialPageRoute(
               builder: (_) => const Scaffold(body: Text(form)),
             ),
           ),
         ),
       );
-      await settleWith(tester, roster: [_member('u-me'), _coOwner]);
+      await settleWith(tester, roster: [_owner, _coOwner]);
 
       await confirmPending(tester);
-      final newEvent = find.byKey(HouseholdDetailScreen.newEventKey);
-      await tester.ensureVisible(newEvent);
+      final edit = find.byKey(HouseholdSettingsScreen.editKey);
+      await tester.ensureVisible(edit);
       await tester.pump();
-      await tester.tap(newEvent);
+      await tester.tap(edit);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.text(form), findsOneWidget);
@@ -1151,7 +1179,7 @@ void main() {
       await pumpPastLeft(tester);
 
       expect(tester.takeException(), isNull);
-      expect(find.byType(HouseholdDetailScreen), findsNothing);
+      expect(find.byType(HouseholdSettingsScreen), findsNothing);
       expect(find.text(_beneathCopy), findsOneWidget);
       expect(find.text('You left Sunday Crew.'), findsOneWidget);
       expect(backs, 0);
@@ -1183,7 +1211,7 @@ void main() {
         if (endSession) lease.isLive = false;
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
-        expect(find.byType(HouseholdDetailScreen), findsOneWidget);
+        expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
       }
 
       /// Confirms a leave whose answer waits on [reply], then goes back to
@@ -1191,7 +1219,7 @@ void main() {
       Future<void> confirmThenGo(WidgetTester tester) async {
         await confirmThenPop(tester);
         await tester.pumpAndSettle();
-        expect(find.byType(HouseholdDetailScreen), findsNothing);
+        expect(find.byType(HouseholdSettingsScreen), findsNothing);
       }
 
       Future<bool> closed(WidgetTester tester) async {
@@ -1277,7 +1305,7 @@ void main() {
           }
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 50));
-          expect(find.byType(HouseholdDetailScreen), findsOneWidget);
+          expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
         }
 
         /// The keys of the bars showing: a bar said again is a new key.
@@ -1329,6 +1357,189 @@ void main() {
           });
         }
       });
+    });
+  });
+
+  // With the session's departures, the household's own screen beneath pops
+  // this one: the settings screen holds the household, then departs it.
+  group("with the session's departures (#1272)", () {
+    /// What each notification said of the household: held, then departed.
+    late List<(bool, bool)> heard;
+
+    setUp(() {
+      heard = [];
+      departures.addListener(
+        () => heard.add((departures.isHeld(_id), departures.hasDeparted(_id))),
+      );
+    });
+
+    /// The settings screen pushed over [_beneathCopy], with the session's
+    /// departures and an `onBack` that pops, as the app's does.
+    Widget withDepartures({
+      void Function(BuildContext context, String householdId)? onEdit,
+    }) => harness(
+      onBack: (context) {
+        backs++;
+        Navigator.of(context).pop();
+      },
+      departures: departures,
+      onEdit: onEdit,
+      members: remote,
+      onMembershipChanged: () async => refreshes++,
+      pushed: true,
+    );
+
+    Finder inSnackBar(String copy) =>
+        find.descendant(of: find.byType(SnackBar), matching: find.text(copy));
+
+    testWidgets('a leave accepted while the screen is current holds the '
+        'household and departs it once cached', (tester) async {
+      bool? heldAtWrite;
+      bool? departedAtWrite;
+      when(() => remote.leave(any())).thenAnswer((_) async => _member('u-me'));
+      // As the cache does: the write lands a turn later, then the person's
+      // own row goes, and the membership gate hides the household.
+      when(() => repository.removeCachedMember(any(), any())).thenAnswer((
+        _,
+      ) async {
+        await Future<void>.value();
+        heldAtWrite = departures.isHeld(_id);
+        departedAtWrite = departures.hasDeparted(_id);
+        members.add([_coOwner]);
+        households.add(const []);
+      });
+      await tester.pumpWidget(withDepartures());
+      await settleWith(tester, roster: [_member('u-me'), _coOwner]);
+
+      await openLeave(tester);
+      await tester.tap(confirm());
+      await pumpPastLeft(tester);
+
+      // Held by the time the cache write takes the household away, and
+      // departed once it has.
+      expect(heldAtWrite, isTrue);
+      expect(departedAtWrite, isFalse);
+      expect(heard, [(true, false), (true, true)]);
+      expect(inSnackBar('You left Sunday Crew.'), findsOneWidget);
+      expect(refreshes, 1);
+      // The screen beneath pops this one, so it never goes by itself.
+      expect(backs, 0);
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+      // Held: the last ready page, not the not-found one the gate gives.
+      expectReady();
+      expect(inRow(_leavingCopy), findsOneWidget);
+
+      // Popped from beneath, it leaves the hold to the screen that popped
+      // it.
+      Navigator.of(tester.element(leaveRow())).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(HouseholdSettingsScreen), findsNothing);
+      expect(departures.isHeld(_id), isTrue);
+      expect(heard, hasLength(2));
+    });
+
+    testWidgets('a leave accepted under a route pushed over the screen still '
+        'holds, and departs', (tester) async {
+      const form = 'The edit form';
+      final reply = Completer<HouseholdMember>();
+      when(() => remote.leave(any())).thenAnswer((_) => reply.future);
+      await tester.pumpWidget(
+        withDepartures(
+          onEdit: (context, _) => Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) => const Scaffold(body: Text(form)),
+            ),
+          ),
+        ),
+      );
+      await settleWith(tester, roster: [_owner, _coOwner]);
+
+      await confirmPending(tester);
+      await tester.tap(find.byKey(HouseholdSettingsScreen.editKey));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(form), findsOneWidget);
+
+      reply.complete(_member('u-me'));
+      await pumpPastLeft(tester);
+
+      // The pop is the screen beneath's: it closes the form with the rest.
+      expect(heard, [(true, false), (true, true)]);
+      expect(find.text(form), findsOneWidget);
+      expect(backs, 0);
+    });
+
+    testWidgets('a leave accepted after Back releases instead of holding', (
+      tester,
+    ) async {
+      final reply = Completer<HouseholdMember>();
+      when(() => remote.leave(any())).thenAnswer((_) => reply.future);
+      await tester.pumpWidget(withDepartures());
+      await settleWith(tester, roster: [_member('u-me'), _coOwner]);
+
+      await confirmPending(tester);
+      Navigator.of(tester.element(leaveRow())).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      // The answer lands while the screen is on its way out.
+      reply.complete(_member('u-me'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+      expect(departures.isHeld(_id), isFalse);
+      expect(departures.hasDeparted(_id), isFalse);
+
+      await tester.pumpAndSettle();
+
+      // The user has gone already, so nothing is held for a pop.
+      expect(heard, isEmpty);
+      expect(inSnackBar('You left Sunday Crew.'), findsOneWidget);
+      expect(find.text(_beneathCopy), findsOneWidget);
+      expect(backs, 0);
+    });
+
+    testWidgets('Back between the yes and the cache write lets go of the hold '
+        'as the screen goes', (tester) async {
+      final write = Completer<void>();
+      when(() => remote.leave(any())).thenAnswer((_) async => _member('u-me'));
+      when(
+        () => repository.removeCachedMember(any(), any()),
+      ).thenAnswer((_) => write.future);
+      await tester.pumpWidget(withDepartures());
+      await settleWith(tester, roster: [_member('u-me'), _coOwner]);
+
+      await confirmPending(tester);
+      // Accepted, and the cache write is on its way.
+      expect(heard, [(true, false)]);
+
+      Navigator.of(tester.element(leaveRow())).pop();
+      await tester.pumpAndSettle();
+
+      // Gone without a departure: the screens beneath draw the cache again.
+      expect(find.byType(HouseholdSettingsScreen), findsNothing);
+      expect(heard, [(true, false), (false, false)]);
+
+      write.complete();
+      await tester.pumpAndSettle();
+
+      // The late answer is still said, and departs nothing.
+      expect(inSnackBar('You left Sunday Crew.'), findsOneWidget);
+      expect(heard, [(true, false), (false, false)]);
+      expect(backs, 0);
+    });
+
+    testWidgets('a refused leave holds nothing', (tester) async {
+      when(
+        () => remote.leave(any()),
+      ).thenThrow(const HouseholdMemberRefusedException('no', statusCode: 400));
+      await tester.pumpWidget(withDepartures());
+      await settleWith(tester, roster: [_owner, _coOwner]);
+
+      await confirmLeave(tester);
+
+      expect(failure(), findsOneWidget);
+      expect(heard, isEmpty);
+      expect(backs, 0);
     });
   });
 
@@ -1464,30 +1675,30 @@ void main() {
       matching: find.widgetWithText(TextButton, 'Dismiss'),
     );
 
-    FocusNode headingFocus(WidgetTester tester, Key key) =>
-        Focus.of(tester.element(find.byKey(key)));
+    /// The Danger zone's heading, the last heading above the Leave row.
+    Finder dangerHeading() => find.descendant(
+      of: find.byKey(HouseholdSettingsScreen.dangerZoneKey),
+      matching: find.text('Danger zone'),
+    );
 
-    bool onHeading(WidgetTester tester, Key key) =>
-        FocusManager.instance.primaryFocus == headingFocus(tester, key);
+    FocusNode dangerFocus(WidgetTester tester) =>
+        Focus.of(tester.element(dangerHeading()));
+
+    bool onDangerHeading(WidgetTester tester) =>
+        FocusManager.instance.primaryFocus == dangerFocus(tester);
 
     /// A transient failure with the connection up: the row stays enabled.
-    /// Focus goes to the member count, then to Dismiss, so that the page's
-    /// focus history doesn't point at the row.
+    /// Focus goes to the Danger zone's heading, then to Dismiss, so that the
+    /// page's focus history doesn't point at the row. [sharing] is drawn
+    /// above the Danger zone.
     Future<void> failOnlineThenFocusDismiss(
       WidgetTester tester, {
-      double? eventsHeight,
+      Widget sharing = const Text('Sharing here'),
     }) async {
       when(
         () => remote.leave(any()),
       ).thenThrow(const HouseholdMemberTransientException('down'));
-      await tester.pumpWidget(
-        withLeave(
-          eventsSection: (_, _) => SizedBox(
-            height: eventsHeight,
-            child: const Text('Events here'),
-          ),
-        ),
-      );
+      await tester.pumpWidget(withLeave(sharingSection: (_, _) => sharing));
       await settleWith(tester, roster: [_member('u-me'), _coOwner]);
       await leaveFromKeyboard(tester);
       await tester.pumpAndSettle();
@@ -1496,7 +1707,7 @@ void main() {
         findsOneWidget,
       );
       expect(leaveTile(tester).enabled, isTrue);
-      headingFocus(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      dangerFocus(tester).requestFocus();
       await tester.pump();
       tester.widget<TextButton>(dismiss()).focusNode!.requestFocus();
       await tester.pump();
@@ -1505,17 +1716,12 @@ void main() {
 
     /// A failure that lands with the connection down: the row turns
     /// disabled, and focus goes to Dismiss.
-    Future<void> failOfflineWithFocusOnDismiss(
-      WidgetTester tester, {
-      HouseholdBlockBuilder? eventsSection,
-    }) async {
+    Future<void> failOfflineWithFocusOnDismiss(WidgetTester tester) async {
       final offline = ValueNotifier(false);
       addTearDown(offline.dispose);
       final reply = Completer<HouseholdMember>();
       when(() => remote.leave(any())).thenAnswer((_) => reply.future);
-      await tester.pumpWidget(
-        withLeave(offline: offline, eventsSection: eventsSection),
-      );
+      await tester.pumpWidget(withLeave(offline: offline));
       await settleWith(tester, roster: [_member('u-me'), _coOwner]);
       await leaveFromKeyboard(tester);
       offline.value = true;
@@ -1548,40 +1754,25 @@ void main() {
       );
     });
 
-    testWidgets('pressed from the keyboard with the row disabled, it hands '
-        'focus to the events heading', (tester) async {
-      await failOfflineWithFocusOnDismiss(
-        tester,
-        eventsSection: (_, _) => const Text('Events here'),
-      );
-
-      await press(tester, LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-
-      expect(failure(), findsNothing);
-      expect(onHeading(tester, HouseholdDetailScreen.eventsHeadingKey), isTrue);
-      expect(
-        tester.getSemantics(
-          find.byKey(HouseholdDetailScreen.eventsHeadingKey),
-        ),
-        isSemantics(label: 'Events', isHeader: true, isFocused: true),
-      );
-      // The same node is the level 2 heading, and it holds the focus (#1101).
-      expect(
-        headingNode(tester, 'Events', level: 2).flagsCollection.isFocused,
-        Tristate.isTrue,
-      );
-    });
-
-    testWidgets('pressed from the keyboard with the row disabled and no '
-        'events section, it hands focus to the member count', (tester) async {
+    testWidgets("the Danger zone heading is the Leave row's last heading: "
+        'pressed from the keyboard with the row disabled, it hands focus '
+        'there', (tester) async {
       await failOfflineWithFocusOnDismiss(tester);
 
       await press(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
 
       expect(failure(), findsNothing);
-      expect(onHeading(tester, HouseholdDetailScreen.memberCountKey), isTrue);
+      expect(onDangerHeading(tester), isTrue);
+      expect(
+        tester.getSemantics(dangerHeading()),
+        isSemantics(label: 'Danger zone', isHeader: true, isFocused: true),
+      );
+      // The same node is the level 2 heading, and it holds the focus (#1101).
+      expect(
+        headingNode(tester, 'Danger zone', level: 2).flagsCollection.isFocused,
+        Tristate.isTrue,
+      );
     });
 
     for (final (strategy, shown) in [
@@ -1591,12 +1782,14 @@ void main() {
       final does = shown ? 'is brought into view' : 'is left out of view';
 
       /// Presses the Dismiss by key with [target] out of view, above it or,
-      /// with [below], under it, and expects focus on [target].
+      /// with [below], under it, and expects focus on [target]. The view is
+      /// [height] tall, short enough for the page to scroll [target] out.
       Future<void> pressWithTargetOutOfView(
         WidgetTester tester,
         Finder target, {
         required bool Function() focused,
         bool below = false,
+        double height = 300,
       }) async {
         FocusManager.instance.highlightStrategy = strategy;
         addTearDown(
@@ -1605,7 +1798,7 @@ void main() {
         );
         tester.view
           ..devicePixelRatio = 1
-          ..physicalSize = const Size(800, 300);
+          ..physicalSize = Size(800, height);
         addTearDown(tester.view.reset);
         await tester.pumpAndSettle();
         final page = find.byType(Scrollable).first;
@@ -1641,7 +1834,10 @@ void main() {
       testWidgets('under ${strategy.name}, a row out of view $does', (
         tester,
       ) async {
-        await failOnlineThenFocusDismiss(tester, eventsHeight: 600);
+        await failOnlineThenFocusDismiss(
+          tester,
+          sharing: const SizedBox(height: 600, child: Text('Sharing here')),
+        );
 
         await pressWithTargetOutOfView(
           tester,
@@ -1651,48 +1847,35 @@ void main() {
         );
       });
 
-      testWidgets('under ${strategy.name}, an events heading out of view '
+      testWidgets('under ${strategy.name}, a Danger zone heading out of view '
           '$does', (tester) async {
-        await failOfflineWithFocusOnDismiss(
-          tester,
-          eventsSection: (_, _) => const SizedBox(height: 600),
-        );
-
-        await pressWithTargetOutOfView(
-          tester,
-          find.byKey(HouseholdDetailScreen.eventsHeadingKey),
-          focused: () =>
-              onHeading(tester, HouseholdDetailScreen.eventsHeadingKey),
-        );
-      });
-
-      testWidgets('under ${strategy.name}, a member count out of view $does', (
-        tester,
-      ) async {
         await failOfflineWithFocusOnDismiss(tester);
 
+        // The banner and the row are all the page has under the heading, so
+        // the view is short enough for the row alone to keep it out of
+        // sight once the banner has gone.
         await pressWithTargetOutOfView(
           tester,
-          find.byKey(HouseholdDetailScreen.memberCountKey),
-          focused: () =>
-              onHeading(tester, HouseholdDetailScreen.memberCountKey),
+          dangerHeading(),
+          focused: () => onDangerHeading(tester),
+          height: 150,
         );
       });
     }
 
-    testWidgets('the events heading can take focus but is no Tab stop', (
+    testWidgets('the Danger zone heading can take focus but is no Tab stop', (
       tester,
     ) async {
-      await failOnlineThenFocusDismiss(tester);
-      final events = headingFocus(
+      await failOnlineThenFocusDismiss(
         tester,
-        HouseholdDetailScreen.eventsHeadingKey,
+        sharing: TextButton(onPressed: () {}, child: const Text('Sharing')),
       );
-      expect(events.canRequestFocus, isTrue);
+      final heading = dangerFocus(tester);
+      expect(heading.canRequestFocus, isTrue);
 
-      // From the member count, Tab goes past the Events heading to the
-      // Dismiss, then the row.
-      headingFocus(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      // From Your sharing's control, Tab goes past the Danger zone heading to
+      // the Dismiss, then the row.
+      Focus.of(tester.element(find.text('Sharing'))).requestFocus();
       await tester.pump();
       final visited = <FocusNode?>[];
       for (var i = 0; i < 2; i++) {
@@ -1700,7 +1883,7 @@ void main() {
         visited.add(FocusManager.instance.primaryFocus);
       }
 
-      expect(visited, isNot(contains(events)));
+      expect(visited, isNot(contains(heading)));
       expect(
         tester.widget<TextButton>(dismiss()).focusNode,
         same(visited.first),
@@ -1711,9 +1894,9 @@ void main() {
     testWidgets('pressed by a screen reader while focus is elsewhere, it '
         'moves nothing', (tester) async {
       await failOnlineThenFocusDismiss(tester);
-      // Focus is on the member count, not the Dismiss; a screen reader's
-      // tap moves no keyboard focus.
-      headingFocus(tester, HouseholdDetailScreen.memberCountKey).requestFocus();
+      // Focus is on the Danger zone heading, not the Dismiss; a screen
+      // reader's tap moves no keyboard focus.
+      dangerFocus(tester).requestFocus();
       await tester.pump();
       final before = FocusManager.instance.primaryFocus;
 
@@ -1744,12 +1927,11 @@ void main() {
       await failOnlineThenFocusDismiss(tester);
 
       tester.widget<TextButton>(dismiss()).onPressed!();
-      final count = headingFocus(tester, HouseholdDetailScreen.memberCountKey)
-        ..requestFocus();
+      final heading = dangerFocus(tester)..requestFocus();
       await tester.pumpAndSettle();
 
       expect(failure(), findsNothing);
-      expect(count.hasPrimaryFocus, isTrue);
+      expect(heading.hasPrimaryFocus, isTrue);
     });
 
     testWidgets('a new failure that lands before the frame keeps the banner, '
@@ -1867,6 +2049,12 @@ void main() {
         await confirmLeave(tester);
         expect(failure(), findsOneWidget);
         expect(toneOf(tester), BgeBannerTone.warning);
+        // At 320dp and twice the text, the banner and the row don't fit in
+        // one view of the Danger zone's narrower column: each in turn, the
+        // banner last, for the audit.
+        await tester.ensureVisible(leaveRow());
+        await tester.pumpAndSettle();
+        expect(leaveRow().hitTestable(), findsOneWidget);
         await tester.ensureVisible(failure());
         await tester.pumpAndSettle();
         expect(
@@ -1875,7 +2063,6 @@ void main() {
               .hitTestable(),
           findsOneWidget,
         );
-        expect(leaveRow().hitTestable(), findsOneWidget);
       },
     );
   });

@@ -22,7 +22,7 @@
   },
   "householdListCouldNotSync": "Couldn't sync",
   "@householdListCouldNotSync": {
-    "description": "Badge on a household row whose change the server refused or that ran out of attempts, so it will not send on its own; the user retries or discards it from the stuck changes screen. Also under the collection sharing switch, on an excluded game's row on the household screen, and on a game's row on the Exclude games page, for the same reason (#493)."
+    "description": "Badge on a household row whose change the server refused or that ran out of attempts, so it will not send on its own; the user retries or discards it from the stuck changes screen. Also under the collection sharing switch, on an excluded game's row on the household settings screen, and on a game's row on the Exclude games page, for the same reason (#493)."
   },
   "householdListRefreshFailed": "This list may be out of date \u2014 we couldn't refresh it.",
   "@householdListRefreshFailed": {
@@ -34,7 +34,7 @@
   },
   "householdRefreshInProgress": "Refreshing\u2026",
   "@householdRefreshInProgress": {
-    "description": "Shown while a refresh the user asked for runs: from the banner's retry, a pull on the list, or the app bar refresh button of the household list or of a household's game pool page (#492), or the retry over the user's excluded games on the household screen (#493). It replaces the couldn't-refresh banner copy, and is the label of the retry and the refresh button meanwhile. Both buttons stay available and keep focus while it shows, though a press does nothing until the refresh ends, so word it as busy, not as unavailable. A refresh triggered by reconnecting or by resuming the app is not narrated."
+    "description": "Shown while a refresh the user asked for runs: from the banner's retry, a pull on the list, or the app bar refresh button of the household list or of a household's game pool page (#492), or the retry over the user's excluded games on the household settings screen (#493). It replaces the couldn't-refresh banner copy, and is the label of the retry and the refresh button meanwhile. Both buttons stay available and keep focus while it shows, though a press does nothing until the refresh ends, so word it as busy, not as unavailable. A refresh triggered by reconnecting or by resuming the app is not narrated."
   },
   "householdListRefreshAction": "Refresh",
   "@householdListRefreshAction": {
@@ -231,7 +231,7 @@
   },
   "householdInvitesTitle": "Invites",
   "@householdInvitesTitle": {
-    "description": "Title of the screen listing a household's invites, and of the entry on the household screen that opens it."
+    "description": "Title of the screen listing a household's invites, and of the entry on the household settings screen that opens it."
   },
   "householdInvitesLoading": "Loading invites…",
   "@householdInvitesLoading": {
@@ -459,11 +459,11 @@
   },
   "householdDetailInvites": "Invites",
   "@householdDetailInvites": {
-    "description": "Entry on the household screen that opens the household's invites. Shown to its owners and admins."
+    "description": "Entry on the household settings screen that opens the household's invites. Shown to its owners and admins."
   },
   "householdDetailInvite": "Invite someone",
   "@householdDetailInvite": {
-    "description": "Row on the household screen that opens the form for inviting someone. Shown to a member when the household's policy lets members invite; owners and admins invite from the household's invites instead."
+    "description": "Row on the household settings screen that opens the form for inviting someone. Shown to a member when the household's policy lets members invite; owners and admins invite from the household's invites instead."
   },
   "householdDetailInvitesAwaiting": "{count, plural, =1{1 awaiting approval} other{{count} awaiting approval}}",
   "@householdDetailInvitesAwaiting": {
@@ -473,10 +473,6 @@
         "type": "int"
       }
     }
-  },
-  "householdDetailEdit": "Edit household",
-  "@householdDetailEdit": {
-    "description": "Tooltip and accessible name of the button on the household screen that opens the edit form. Shown to its owners and admins."
   },
   "householdDetailEvents": "Events",
   "@householdDetailEvents": {
@@ -664,15 +660,15 @@
   },
   "householdMemberErrorRejected": "The server didn't accept that change. The household is being read again.",
   "@householdMemberErrorRejected": {
-    "description": "Banner on the household screen when the server turned down a role change, removal or ownership transfer (400 or 409), or a request to leave (403 or 409), for instance because the household no longer stands as the screen showed it. The household is being read again. For a request to leave, also a snack bar over whatever page the user went to, when they left the household screen while it was on its way (#464)."
+    "description": "Banner on the household screen, or for a request to leave on the household settings screen, when the server turned down a role change, removal or ownership transfer (400 or 409), or a request to leave (403 or 409), for instance because the household no longer stands as the screen showed it. The household is being read again. For a request to leave, also a snack bar over whatever page the user went to, when they left that screen while it was on its way (#464)."
   },
   "householdMemberErrorOffline": "Couldn't reach the server. Try again.",
   "@householdMemberErrorOffline": {
-    "description": "Banner on the household screen when a role change, removal, ownership transfer or request to leave got no usable answer from the server: no connection, a timeout, a server error or an expired session. Nothing on the device was changed, but the server may or may not have made the change, so the text must not say either way. Must not say the device is offline. For a request to leave, also a snack bar over whatever page the user went to, when they left the household screen while it was on its way (#464)."
+    "description": "Banner on the household screen, or for a request to leave on the household settings screen, when a role change, removal, ownership transfer or request to leave got no usable answer from the server: no connection, a timeout, a server error or an expired session. Nothing on the device was changed, but the server may or may not have made the change, so the text must not say either way. Must not say the device is offline. For a request to leave, also a snack bar over whatever page the user went to, when they left that screen while it was on its way (#464)."
   },
   "householdMemberErrorUnexpected": "Something went wrong. The household is being read again to show where things stand.",
   "@householdMemberErrorUnexpected": {
-    "description": "Banner on the household screen when a role change, removal, ownership transfer or request to leave failed in a way the app could not read, including an answer it could not understand. The change may or may not have been made, so the household is being read again. For a request to leave, also a snack bar over whatever page the user went to, when they left the household screen while it was on its way (#464)."
+    "description": "Banner on the household screen, or for a request to leave on the household settings screen, when a role change, removal, ownership transfer or request to leave failed in a way the app could not read, including an answer it could not understand. The change may or may not have been made, so the household is being read again. For a request to leave, also a snack bar over whatever page the user went to, when they left that screen while it was on its way (#464)."
   },
   "householdMemberActions": "Member actions",
   "@householdMemberActions": {
@@ -732,7 +728,7 @@
   },
   "householdMemberCancel": "Cancel",
   "@householdMemberCancel": {
-    "description": "Button in the household screen's change-role, remove-member, make-owner and leave dialogs that closes the dialog without changing anything."
+    "description": "Button in the household screen's change-role, remove-member and make-owner dialogs, and in the household settings screen's leave dialog, that closes the dialog without changing anything."
   },
   "householdMemberRemoveConfirmTitle": "Remove {name}?",
   "@householdMemberRemoveConfirmTitle": {
@@ -792,11 +788,11 @@
   },
   "householdMemberDismiss": "Dismiss",
   "@householdMemberDismiss": {
-    "description": "Button on the banners that report how a role change, removal or ownership transfer went, or why leaving did not go through, on the household screen. Closes the banner."
+    "description": "Button on the banners that report how a role change, removal or ownership transfer went, on the household screen, or why leaving did not go through, on the household settings screen. Closes the banner."
   },
   "householdLeave": "Leave household",
   "@householdLeave": {
-    "description": "Row at the end of the household screen that takes the signed-in person out of the household, after asking. Shown to every role, in the error colour."
+    "description": "Row in the Danger zone at the end of the household settings screen that takes the signed-in person out of the household, after asking (#1272). Shown to every role, in the error colour."
   },
   "householdLeaveLastOwner": "Make another member the owner first.",
   "@householdLeaveLastOwner": {
@@ -830,7 +826,7 @@
   },
   "householdLeaveDone": "You left {household}.",
   "@householdLeaveDone": {
-    "description": "Snack bar shown once the server accepted the person leaving the household, as the household screen closes and returns to the list. Also shown over whatever page the user went to, when they left the household screen while the leave was on its way and it then went through (#464).",
+    "description": "Snack bar shown once the server accepted the person leaving the household, as the household settings screen and the household screen beneath it close and return to the list (#1272). Also shown over whatever page the user went to, when they left the household settings screen while the leave was on its way and it then went through (#464).",
     "placeholders": {
       "household": {
         "type": "String",
@@ -840,11 +836,32 @@
   },
   "householdLeaveGone": "You're no longer in this household. It's being read again.",
   "@householdLeaveGone": {
-    "description": "Warning banner by the Leave household row when the server answered that the person is not in the household (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household screen while the leave was on its way (#464)."
+    "description": "Warning banner by the Leave household row when the server answered that the person is not in the household (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
   },
   "householdLeaveErrorLastOwner": "You're the household's only owner. Make another member the owner first.",
   "@householdLeaveErrorLastOwner": {
-    "description": "Warning banner by the Leave household row when the server refused because the person is its only owner (a 400), for instance because another owner left on another device. Also a snack bar over whatever page the user went to, when they left the household screen while the leave was on its way (#464)."
+    "description": "Warning banner by the Leave household row when the server refused because the person is its only owner (a 400), for instance because another owner left on another device. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
+  },
+  "householdSettingsTitle": "Household settings",
+  "@householdSettingsTitle": {
+    "description": "Title of the household settings screen, which holds Edit household, the household's invites, the user's own sharing and the Danger zone (#1272). Also the tooltip and accessible name of the button on the household screen that opens it, while no invites are known to await approval (householdSettingsWithApprovals otherwise)."
+  },
+  "householdSettingsWithApprovals": "{count, plural, =1{Household settings, 1 awaiting approval} other{Household settings, {count} awaiting approval}}",
+  "@householdSettingsWithApprovals": {
+    "description": "Tooltip and accessible name of the button on the household screen that opens the household settings screen (householdSettingsTitle), while invites wait for an owner or admin to approve them (#1272, #489). The button then shows the count as a badge, which a screen reader does not read, so this says it. Shown to owners and admins only, and never for a count of zero.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "householdSettingsEdit": "Edit household",
+  "@householdSettingsEdit": {
+    "description": "Row on the household settings screen that opens the form for editing the household's name, description and settings (#1272). Shown to its owners and admins."
+  },
+  "householdSettingsDangerZone": "Danger zone",
+  "@householdSettingsDangerZone": {
+    "description": "Heading of the red-outlined section that ends the household settings screen and holds the actions that can't be taken lightly, such as leaving the household (#1272)."
   },
   "adminHouseholdsTitle": "Households",
   "@adminHouseholdsTitle": {
@@ -1383,43 +1400,43 @@
   },
   "householdDetailSharing": "Your sharing",
   "@householdDetailSharing": {
-    "description": "Heading of the household screen's block about the user's own collection sharing with this household (#493): whether their games are in its game pool, and the games they keep out of it. Shown to every member, guests included, for a household the server knows. About the user alone, never about other members."
+    "description": "Heading of the household settings screen's block about the user's own collection sharing with this household (#493): whether their games are in its game pool, and the games they keep out of it. Shown to every member, guests included, for a household the server knows. About the user alone, never about other members."
   },
   "householdSharingSwitch": "Share my games with this household",
   "@householdSharingSwitch": {
-    "description": "Switch under householdDetailSharing on the household screen. On, the user's games are in this household's game pool, the games its members can pick from for game night; off, none of them are. The change is stored on this device first and sent when the server can be reached, so it works offline."
+    "description": "Switch under householdDetailSharing on the household settings screen. On, the user's games are in this household's game pool, the games its members can pick from for game night; off, none of them are. The change is stored on this device first and sent when the server can be reached, so it works offline."
   },
   "householdSharingSwitchNote": "Puts your games in this household's game pool. Excluded games stay out either way.",
   "@householdSharingSwitchNote": {
-    "description": "Under householdSharingSwitch on the household screen: what the switch does, and that the games the user excluded from this household (householdExcludedGamesHeading) stay out of its game pool whether the switch is on or off."
+    "description": "Under householdSharingSwitch on the household settings screen: what the switch does, and that the games the user excluded from this household (householdExcludedGamesHeading) stay out of its game pool whether the switch is on or off."
   },
   "householdSharingWaiting": "Waiting to sync",
   "@householdSharingWaiting": {
-    "description": "Under householdSharingSwitch, and on a game's row under householdExcludedGamesHeading, on the household screen: the user's change is stored on this device and waits to be sent to the server, which happens on its own once it can be reached. The switch and the row still work meanwhile."
+    "description": "Under householdSharingSwitch, and on a game's row under householdExcludedGamesHeading, on the household settings screen: the user's change is stored on this device and waits to be sent to the server, which happens on its own once it can be reached. The switch and the row still work meanwhile."
   },
   "householdExcludedGamesHeading": "Excluded games",
   "@householdExcludedGamesHeading": {
-    "description": "Subheading in the household screen's Your sharing block (householdDetailSharing), above the user's own games they keep out of this household's game pool, whether or not their collection sharing is on. Each can be put back."
+    "description": "Subheading in the household settings screen's Your sharing block (householdDetailSharing), above the user's own games they keep out of this household's game pool, whether or not their collection sharing is on. Each can be put back."
   },
   "householdExcludedGamesEmpty": "None of your games are excluded.",
   "@householdExcludedGamesEmpty": {
-    "description": "Under householdExcludedGamesHeading on the household screen when the user keeps none of their games out of this household's game pool. Read out by a screen reader when it appears, as after the first read or the last game put back."
+    "description": "Under householdExcludedGamesHeading on the household settings screen when the user keeps none of their games out of this household's game pool. Read out by a screen reader when it appears, as after the first read or the last game put back."
   },
   "householdExcludedGamesNotLoaded": "Not loaded yet",
   "@householdExcludedGamesNotLoaded": {
-    "description": "Under householdExcludedGamesHeading on the household screen when this device has never read which of the user's games are excluded from the household, and no read of them is running or has just failed: those show householdExcludedGamesLoading and householdExcludedGamesLoadFailed instead. Read out by a screen reader when it appears."
+    "description": "Under householdExcludedGamesHeading on the household settings screen when this device has never read which of the user's games are excluded from the household, and no read of them is running or has just failed: those show householdExcludedGamesLoading and householdExcludedGamesLoadFailed instead. Read out by a screen reader when it appears."
   },
   "householdExcludedGamesLoading": "Loading your excluded games\u2026",
   "@householdExcludedGamesLoading": {
-    "description": "Announced by a screen reader, and drawn as a spinner, under householdExcludedGamesHeading on the household screen while the first read of the user's excluded games from the server runs and this device has none to show (#493)."
+    "description": "Announced by a screen reader, and drawn as a spinner, under householdExcludedGamesHeading on the household settings screen while the first read of the user's excluded games from the server runs and this device has none to show (#493)."
   },
   "householdExcludedGamesLoadFailed": "We couldn't load your excluded games.",
   "@householdExcludedGamesLoadFailed": {
-    "description": "Banner under householdExcludedGamesHeading on the household screen when the first read of the user's excluded games from the server failed, for any reason, and this device has none to show. Its button reads them again (householdRefreshRetry). Deliberately names no cause."
+    "description": "Banner under householdExcludedGamesHeading on the household settings screen when the first read of the user's excluded games from the server failed, for any reason, and this device has none to show. Its button reads them again (householdRefreshRetry). Deliberately names no cause."
   },
   "householdExcludedGameReason": "Reason: {reason}",
   "@householdExcludedGameReason": {
-    "description": "On a game's row under householdExcludedGamesHeading on the household screen: the user's own note on why they keep the game out of this household's game pool. Shown only where they wrote one.",
+    "description": "On a game's row under householdExcludedGamesHeading on the household settings screen: the user's own note on why they keep the game out of this household's game pool. Shown only where they wrote one.",
     "placeholders": {
       "reason": {
         "type": "String",
@@ -1429,7 +1446,7 @@
   },
   "householdExcludedGameActions": "Actions for {title}",
   "@householdExcludedGameActions": {
-    "description": "Tooltip and accessible name of the button beside an excluded game's row on the household screen, by the game's title. Opens a menu with householdExcludedGameEditReason and householdExcludedGamePutBack. Every row has one, so the name tells a screen-reader user which game's menu it is.",
+    "description": "Tooltip and accessible name of the button beside an excluded game's row on the household settings screen, by the game's title. Opens a menu with householdExcludedGameEditReason and householdExcludedGamePutBack. Every row has one, so the name tells a screen-reader user which game's menu it is.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -1439,19 +1456,19 @@
   },
   "householdExcludedGameEditReason": "Edit reason",
   "@householdExcludedGameEditReason": {
-    "description": "Item in an excluded game's menu on the household screen (householdExcludedGameActions). Opens a pop-up to write, change or clear the user's own note on why the game is kept out of this household's game pool. Works offline."
+    "description": "Item in an excluded game's menu on the household settings screen (householdExcludedGameActions). Opens a pop-up to write, change or clear the user's own note on why the game is kept out of this household's game pool. Works offline."
   },
   "householdExcludedGamePutBack": "Put back",
   "@householdExcludedGamePutBack": {
-    "description": "Item in an excluded game's menu on the household screen (householdExcludedGameActions). Stops excluding the game, so it is in this household's game pool again while the user's collection sharing is on. The row goes at once; works offline. The game can be excluded again from householdExcludeGamesEntry."
+    "description": "Item in an excluded game's menu on the household settings screen (householdExcludedGameActions). Stops excluding the game, so it is in this household's game pool again while the user's collection sharing is on. The row goes at once; works offline. The game can be excluded again from householdExcludeGamesEntry."
   },
   "householdExcludeGamesEntry": "Exclude games",
   "@householdExcludeGamesEntry": {
-    "description": "Row at the end of the household screen's Your sharing block. Opens the page where the user picks games from their own collection to keep out of this household's game pool (householdExcludeGamesTitle)."
+    "description": "Row at the end of the household settings screen's Your sharing block. Opens the page where the user picks games from their own collection to keep out of this household's game pool (householdExcludeGamesTitle)."
   },
   "householdExcludeGamesTitle": "Exclude games",
   "@householdExcludeGamesTitle": {
-    "description": "Title of the page, opened from householdExcludeGamesEntry on the household screen, that lists the user's collection, less the games already excluded, so they can pick games to keep out of this household's game pool."
+    "description": "Title of the page, opened from householdExcludeGamesEntry on the household settings screen, that lists the user's collection, less the games already excluded, so they can pick games to keep out of this household's game pool."
   },
   "householdExcludeGamesSearchLabel": "Search your collection",
   "@householdExcludeGamesSearchLabel": {
@@ -1473,7 +1490,7 @@
   },
   "householdExcludeGamesSend": "{count, plural, =0{Exclude games} =1{Exclude 1 game} other{Exclude {count} games}}",
   "@householdExcludeGamesSend": {
-    "description": "Button at the foot of the Exclude games page that keeps the games picked there out of the household's game pool and goes back to the household screen; {count} is how many are picked, those the filters hide included. It can't be pressed with none picked. Stored on this device first, so it works offline.",
+    "description": "Button at the foot of the Exclude games page that keeps the games picked there out of the household's game pool and goes back to the page it was opened from, usually the household settings screen; {count} is how many are picked, those the filters hide included. It can't be pressed with none picked. Stored on this device first, so it works offline.",
     "placeholders": {
       "count": {
         "type": "int",
@@ -1511,11 +1528,11 @@
   },
   "householdExcludeGamesFailedBody": "Go back to the household and try again.",
   "@householdExcludeGamesFailedBody": {
-    "description": "Under householdExcludeGamesFailedTitle, above the button that goes back to the household screen (householdExcludeGamesBack). Opening the page again reads the collection again."
+    "description": "Under householdExcludeGamesFailedTitle, above the button that goes back to the page it was opened from, usually the household settings screen (householdExcludeGamesBack). Opening the page again reads the collection again."
   },
   "householdExcludeGamesBack": "Back to the household",
   "@householdExcludeGamesBack": {
-    "description": "Button under householdExcludeGamesFailedBody on the Exclude games page: leaves the page without excluding anything, back to the household screen."
+    "description": "Button under householdExcludeGamesFailedBody on the Exclude games page: leaves the page without excluding anything, back to the page it was opened from, usually the household settings screen."
   },
   "householdExcludeGamesTitleWithSubtitle": "{title}: {subtitle}",
   "@householdExcludeGamesTitleWithSubtitle": {
@@ -1573,11 +1590,11 @@
   },
   "householdExcludeGamesFailedWrite": "Nothing was excluded. Go back to the household and try again.",
   "@householdExcludeGamesFailedWrite": {
-    "description": "Under householdExcludeGamesFailedWriteTitle on the Exclude games page: none of the picked games were excluded. Opening the page again from the household screen starts afresh."
+    "description": "Under householdExcludeGamesFailedWriteTitle on the Exclude games page: none of the picked games were excluded. Opening the page again from the household settings screen starts afresh."
   },
   "householdExclusionReasonTitle": "Reason for excluding {title}",
   "@householdExclusionReasonTitle": {
-    "description": "Title of the pop-up opened by householdExcludedGameEditReason on the household screen, by the game's title, and its name to a screen reader. The reason is the user's own note on why they keep the game out of this household's game pool.",
+    "description": "Title of the pop-up opened by householdExcludedGameEditReason on the household settings screen, by the game's title, and its name to a screen reader. The reason is the user's own note on why they keep the game out of this household's game pool.",
     "placeholders": {
       "title": {
         "type": "String",
