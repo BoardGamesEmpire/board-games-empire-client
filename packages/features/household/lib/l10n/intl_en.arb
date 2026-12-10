@@ -1490,7 +1490,7 @@
   },
   "householdExcludeGamesSend": "{count, plural, =0{Exclude games} =1{Exclude 1 game} other{Exclude {count} games}}",
   "@householdExcludeGamesSend": {
-    "description": "Button at the foot of the Exclude games page that keeps the games picked there out of the household's game pool and goes back to the household settings screen; {count} is how many are picked, those the filters hide included. It can't be pressed with none picked. Stored on this device first, so it works offline.",
+    "description": "Button at the foot of the Exclude games page that keeps the games picked there out of the household's game pool and goes back to the page it was opened from, usually the household settings screen; {count} is how many are picked, those the filters hide included. It can't be pressed with none picked. Stored on this device first, so it works offline.",
     "placeholders": {
       "count": {
         "type": "int",
@@ -1528,11 +1528,11 @@
   },
   "householdExcludeGamesFailedBody": "Go back to the household and try again.",
   "@householdExcludeGamesFailedBody": {
-    "description": "Under householdExcludeGamesFailedTitle, above the button that goes back to the household settings screen (householdExcludeGamesBack). Opening the page again reads the collection again."
+    "description": "Under householdExcludeGamesFailedTitle, above the button that goes back to the page it was opened from, usually the household settings screen (householdExcludeGamesBack). Opening the page again reads the collection again."
   },
   "householdExcludeGamesBack": "Back to the household",
   "@householdExcludeGamesBack": {
-    "description": "Button under householdExcludeGamesFailedBody on the Exclude games page: leaves the page without excluding anything, back to the household settings screen."
+    "description": "Button under householdExcludeGamesFailedBody on the Exclude games page: leaves the page without excluding anything, back to the page it was opened from, usually the household settings screen."
   },
   "householdExcludeGamesTitleWithSubtitle": "{title}: {subtitle}",
   "@householdExcludeGamesTitleWithSubtitle": {

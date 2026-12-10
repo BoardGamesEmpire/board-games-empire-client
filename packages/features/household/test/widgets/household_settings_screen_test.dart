@@ -88,6 +88,7 @@ void main() {
     String householdId = _id,
     ThemeData? theme,
     void Function(BuildContext context)? onBack,
+    void Function(BuildContext context)? onBackToHouseholds,
     Future<void> Function()? onRetry,
     HouseholdDepartures? departures,
     HouseholdInviteRemoteDataSource? invites,
@@ -122,6 +123,7 @@ void main() {
       session: FakeSessionLease(),
       hydration: status.watch(),
       onBack: onBack,
+      onBackToHouseholds: onBackToHouseholds,
       onRetry: onRetry,
       departures: departures,
       invites: invites,
@@ -465,6 +467,36 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    testWidgets('the count is read again when a member leaves the roster, as '
+        'a removal sent from the household screen beneath does', (
+      tester,
+    ) async {
+      // The removed guest's invite was the one awaiting approval: the server
+      // revoked it with the removal.
+      var awaiting = 1;
+      invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
+          pageOf(const [], limit: limit, total: awaiting);
+      final guest = _member('u-guest', role: HouseholdRole.householdGuest);
+      final owner = _member('u-me', role: HouseholdRole.householdOwner);
+      await tester.pumpWidget(withInvites());
+      await settleWith(tester, roster: [owner, guest]);
+      expect(find.text('1 awaiting approval'), findsOneWidget);
+      final reads = invites.calls.length;
+
+      // A roster that only changes reads nothing more.
+      members.add([owner, guest]);
+      await tester.pumpAndSettle();
+      expect(invites.calls.length, reads);
+
+      awaiting = 0;
+      members.add([owner]);
+      await tester.pumpAndSettle();
+
+      expect(invites.calls.length, reads + 1);
+      expect(invitesEntry, findsOneWidget);
+      expect(find.textContaining('awaiting approval'), findsNothing);
     });
 
     testWidgets('no count is shown when nothing awaits approval', (
@@ -833,6 +865,44 @@ void main() {
       await tester.tap(find.byKey(HouseholdDetailScreen.notFoundBackKey));
       await tester.pump();
       expect(backs, 1);
+    });
+
+    testWidgets("the not-found page's button is the way back to the "
+        'households, where the composition passes one', (tester) async {
+      var backs = 0;
+      var toHouseholds = 0;
+      await tester.pumpWidget(
+        harness(
+          onBack: (_) => backs++,
+          onBackToHouseholds: (_) => toHouseholds++,
+        ),
+      );
+      await settleWith(tester);
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(HouseholdDetailScreen.notFoundBackKey));
+      await tester.pump();
+      expect(toHouseholds, 1);
+      expect(backs, 0);
+    });
+
+    testWidgets('the reserved create id goes back to the households too', (
+      tester,
+    ) async {
+      var toHouseholds = 0;
+      await tester.pumpWidget(
+        harness(
+          householdId: 'create',
+          onBack: (_) {},
+          onBackToHouseholds: (_) => toHouseholds++,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(HouseholdDetailScreen.notFoundBackKey));
+      await tester.pump();
+      expect(toHouseholds, 1);
     });
 
     testWidgets('a co-owner deleting the household while the screen is open '

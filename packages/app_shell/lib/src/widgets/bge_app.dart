@@ -1753,9 +1753,14 @@ class _BgeAppState extends State<BgeApp> {
       hydration: hydration,
       onRetry: _householdRetry(container),
       // A pop, as the household screen's (#308): the household is always
-      // beneath. The not-found page's way back; after a Leave the household
-      // screen pops this one instead.
+      // beneath. After a Leave the household screen pops this one instead.
       onBack: (ctx) => ctx.pop(),
+      // The not-found page's Back to households. The household screen
+      // beneath reads the same cache and would only show that page again,
+      // so both go, by pops, which keep whatever is beneath the list.
+      onBackToHouseholds: (ctx) => GoRouter.of(ctx)
+        ..pop()
+        ..pop(),
       departures: departures,
       // #455, #489: the invites entry with its awaiting-approval count. The
       // screen itself hides it from a viewer who may not manage invites and

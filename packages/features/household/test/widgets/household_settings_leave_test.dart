@@ -280,6 +280,8 @@ void main() {
     expect(find.text('Household settings'), findsOneWidget);
     expect(find.byType(BgeLoadingState), findsNothing);
     expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsNothing);
+    // The read-error page has the same title, and no spinner either.
+    expect(find.text("We couldn't open this household."), findsNothing);
   }
 
   /// Puts focus on the row.

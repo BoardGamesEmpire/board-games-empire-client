@@ -122,8 +122,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// ## Not-found is an answer, not an error
 ///
 /// As on the household screen: an id the current user cannot read renders
-/// the not-found page, whose button is [onBack], and so does the literal id
-/// `create`, without asking the repository.
+/// the not-found page, and so does the literal id `create`, without asking
+/// the repository. Its button says it goes back to the households, and the
+/// household screen beneath would only show the same page, so it is
+/// [onBackToHouseholds], which takes both away, or [onBack] without one.
 class HouseholdSettingsScreen extends StatelessWidget {
   const HouseholdSettingsScreen({
     required this.householdId,
@@ -131,6 +133,7 @@ class HouseholdSettingsScreen extends StatelessWidget {
     required this.session,
     this.hydration,
     this.onBack,
+    this.onBackToHouseholds,
     this.onRetry,
     this.departures,
     this.invites,
@@ -196,6 +199,18 @@ class HouseholdSettingsScreen extends StatelessWidget {
   /// Called with this screen's own context.
   final void Function(BuildContext context)? onBack;
 
+  /// The not-found page's button, Back to households: takes this screen and
+  /// the household screen beneath it away, to the list. The household screen
+  /// would only show the same not-found page. Null leaves the button to
+  /// [onBack].
+  ///
+  /// Called with this screen's own context.
+  final void Function(BuildContext context)? onBackToHouseholds;
+
+  /// The not-found page's button: [onBackToHouseholds], or else [onBack].
+  void Function(BuildContext context)? get _notFoundBack =>
+      onBackToHouseholds ?? onBack;
+
   /// Runs one more hydrate pass, or null where this composition has none
   /// (#300), as on the household screen.
   final Future<void> Function()? onRetry;
@@ -247,7 +262,7 @@ class HouseholdSettingsScreen extends StatelessWidget {
     // under us. Answer it locally rather than asking the repository about
     // a household nobody can have created with that id.
     if (householdId == _reservedCreateId) {
-      return HouseholdNotFoundPage(onBack: onBack);
+      return HouseholdNotFoundPage(onBack: _notFoundBack);
     }
 
     return _HouseholdSettingsBlocs(
@@ -408,6 +423,7 @@ class _HouseholdSettingsBlocsState extends State<_HouseholdSettingsBlocs> {
 
     final view = _HouseholdSettingsView(
       onBack: back,
+      onNotFoundBack: screen._notFoundBack,
       canRetry: screen.onRetry != null,
       invites: screen.invites,
       onOpenInvites: screen.onOpenInvites,
@@ -447,6 +463,7 @@ class _HouseholdSettingsView extends StatelessWidget {
   const _HouseholdSettingsView({
     required this.offersLeave,
     this.onBack,
+    this.onNotFoundBack,
     this.canRetry = false,
     this.invites,
     this.onOpenInvites,
@@ -456,6 +473,9 @@ class _HouseholdSettingsView extends StatelessWidget {
   });
 
   final void Function(BuildContext context)? onBack;
+
+  /// The not-found page's button, as the screen's class doc says.
+  final void Function(BuildContext context)? onNotFoundBack;
 
   /// Whether this composition can re-run the drain at all (#300).
   final bool canRetry;
@@ -494,7 +514,7 @@ class _HouseholdSettingsView extends StatelessWidget {
           ),
           HouseholdDetailNotFound(:final refreshFailed, :final refreshing) =>
             HouseholdNotFoundPage(
-              onBack: onBack,
+              onBack: onNotFoundBack,
               refreshFailed: refreshFailed,
               refreshing: refreshing,
               canRetry: canRetry,

@@ -507,6 +507,8 @@ void main() {
         findsNothing,
       );
       expect(find.byType(HouseholdListScreen), findsOneWidget);
+      // The list has the cache write too: the household is off it.
+      expect(find.byKey(HouseholdListScreen.rowKey(_id)), findsNothing);
       expect(
         find.descendant(
           of: find.byType(SnackBar),
@@ -573,6 +575,61 @@ void main() {
       await leaveAndWatchTheExit(tester);
 
       expectOnTheListWithBothGone();
+      expect(routerOf(tester).state.uri.path, AppRoutes.household);
+    });
+
+    testWidgets('the not-found way back from settings returns to the list, '
+        'with the household screen gone and home still beneath', (
+      tester,
+    ) async {
+      // The household screen beneath reads the same cache, so it would only
+      // show the not-found page again: the button that says it goes back to
+      // the households takes both away.
+      await pumpHome(tester, laterCache: cache.stream);
+      await openDetailFromTheList(tester);
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+
+      cache.add(const []);
+      await tester.pumpAndSettle();
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+
+      await tester.tap(find.byKey(HouseholdDetailScreen.notFoundBackKey));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(HouseholdSettingsScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byType(HouseholdListScreen), findsOneWidget);
+      expect(routerOf(tester).state.uri.path, AppRoutes.household);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+    });
+
+    testWidgets('the not-found way back from a cold go to settings returns to '
+        'the list', (tester) async {
+      await pumpHome(tester);
+      routerOf(tester).go(AppRoutes.householdSettingsOf('missing'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+
+      await tester.tap(find.byKey(HouseholdDetailScreen.notFoundBackKey));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byType(HouseholdListScreen), findsOneWidget);
       expect(routerOf(tester).state.uri.path, AppRoutes.household);
     });
 

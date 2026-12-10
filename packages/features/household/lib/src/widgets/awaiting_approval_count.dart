@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:household/src/bloc/awaiting_approval_count_cubit.dart';
+import 'package:household/src/bloc/household_detail_bloc.dart';
+import 'package:household/src/bloc/household_detail_state.dart';
 import 'package:household/src/bloc/household_member_actions_bloc.dart';
 import 'package:household/src/bloc/household_member_actions_state.dart';
 import 'package:household/src/permissions/household_actions.dart';
@@ -27,6 +29,12 @@ import 'package:ui/ui.dart';
 ///   revokes the invites they sent, those awaiting approval among them
 ///   (backend#747), and the dialogs that start a removal never cover the
 ///   screen. Only a request's end emits an outcome.
+/// - whenever a member leaves the roster, where [afterMemberLeaves] says a
+///   [HouseholdDetailBloc] is provided above. That is how the settings
+///   screen learns of a removal sent from the household screen beneath it,
+///   whose outcome it never hears: the removal writes the cache once the
+///   server has said yes, and the revoked invites are gone by then. A member
+///   who left, or one a hydrate no longer lists, counts the same.
 ///
 /// A new [householdId] starts a new count, as a reconcile moves a household
 /// onto the server's id (#306): the count belongs to the household the
@@ -37,6 +45,7 @@ class AwaitingApprovalCount extends StatelessWidget {
     required this.invites,
     required this.builder,
     this.afterMemberRemoval = false,
+    this.afterMemberLeaves = false,
     super.key,
   });
 
@@ -46,6 +55,10 @@ class AwaitingApprovalCount extends StatelessWidget {
   /// Whether to read again after a member removal. True needs a
   /// [HouseholdMemberActionsBloc] above.
   final bool afterMemberRemoval;
+
+  /// Whether to read again when a member leaves the roster. True needs a
+  /// [HouseholdDetailBloc] above.
+  final bool afterMemberLeaves;
 
   /// Builds what shows the count, which is null while it is not known.
   final Widget Function(BuildContext context, int? count) builder;
@@ -60,6 +73,15 @@ class AwaitingApprovalCount extends StatelessWidget {
       ),
     );
 
+    final reread = !afterMemberLeaves
+        ? count
+        : BlocListener<HouseholdDetailBloc, HouseholdDetailState>(
+            listenWhen: _memberLeft,
+            listener: (context, _) =>
+                unawaited(context.read<AwaitingApprovalCountCubit>().load()),
+            child: count,
+          );
+
     return BlocProvider<AwaitingApprovalCountCubit>(
       key: ValueKey<String>(householdId),
       create: (_) {
@@ -71,7 +93,7 @@ class AwaitingApprovalCount extends StatelessWidget {
         return cubit;
       },
       child: !afterMemberRemoval
-          ? count
+          ? reread
           : BlocListener<
               HouseholdMemberActionsBloc,
               HouseholdMemberActionsState
@@ -80,8 +102,20 @@ class AwaitingApprovalCount extends StatelessWidget {
                   current.outcome?.action == HouseholdMemberAction.remove,
               listener: (context, _) =>
                   unawaited(context.read<AwaitingApprovalCountCubit>().load()),
-              child: count,
+              child: reread,
             ),
     );
+  }
+
+  /// Whether someone on [previous]'s roster is not on [current]'s.
+  static bool _memberLeft(
+    HouseholdDetailState previous,
+    HouseholdDetailState current,
+  ) {
+    if (previous is! HouseholdDetailReady || current is! HouseholdDetailReady) {
+      return false;
+    }
+    final staying = {for (final member in current.members) member.userId};
+    return previous.members.any((member) => !staying.contains(member.userId));
   }
 }

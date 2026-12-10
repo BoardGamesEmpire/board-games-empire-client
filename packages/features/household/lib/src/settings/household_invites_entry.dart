@@ -5,7 +5,9 @@ import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 
 /// The way to the household's invites, with how many await approval
-/// (#455, #489). The count is read as [AwaitingApprovalCount] reads it.
+/// (#455, #489). The count is read as [AwaitingApprovalCount] reads it, and
+/// again when a member leaves the roster of the household bloc above,
+/// which the settings screen provides.
 class HouseholdInvitesEntry extends StatelessWidget {
   const HouseholdInvitesEntry({
     required this.householdId,
@@ -27,6 +29,7 @@ class HouseholdInvitesEntry extends StatelessWidget {
     return AwaitingApprovalCount(
       householdId: householdId,
       invites: invites,
+      afterMemberLeaves: true,
       builder: (context, count) {
         final l10n = HouseholdLocalizations.of(context);
         return BgeRowFocusRing(
