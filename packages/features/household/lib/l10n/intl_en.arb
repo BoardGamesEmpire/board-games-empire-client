@@ -838,6 +838,18 @@
   "@householdLeaveGone": {
     "description": "Warning banner by the Leave household row when the server answered that the person is not in the household (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
   },
+  "householdDeleteGone": "This household was already deleted.",
+  "@householdDeleteGone": {
+    "description": "Warning banner by the Delete household row on the household settings screen when the server answered that the household is unknown or already deleted (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the delete was on its way (#464)."
+  },
+  "householdDeleteRefused": "Only an owner can delete this household.",
+  "@householdDeleteRefused": {
+    "description": "Warning banner by the Delete household row on the household settings screen when the server refused the delete (a 400 or 403), for instance because the person's role changed on another device. The household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the delete was on its way (#464)."
+  },
+  "householdDeleteFailed": "Couldn't delete the household. Check your connection and try again.",
+  "@householdDeleteFailed": {
+    "description": "Banner by the Delete household row on the household settings screen when the request to delete got no usable answer from the server: no connection, a timeout, a server error or an expired session. Also a snack bar over whatever page the user went to, when they left the household settings screen while the delete was on its way (#464)."
+  },
   "householdLeaveErrorLastOwner": "You're the household's only owner. Make another member the owner first.",
   "@householdLeaveErrorLastOwner": {
     "description": "Warning banner by the Leave household row when the server refused because the person is its only owner (a 400), for instance because another owner left on another device. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
