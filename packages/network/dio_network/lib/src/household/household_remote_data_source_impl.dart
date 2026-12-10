@@ -243,6 +243,50 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
     return _withSentLanguage(answer, update.language);
   }
 
+  @override
+  Future<HouseholdDeletion> deleteHousehold(String householdId) async {
+    checkPathId(householdId, name: 'householdId');
+
+    // A JSON object under a 2xx is the API's answer, so the household is
+    // deleted whatever else the body says: nothing of it is required. The
+    // household it carries is not read, and a `restorableUntil` that can't be
+    // read costs the Undo, not the delete (#477). A 2xx that is not a JSON
+    // object stays permanent, as everywhere: something other than the API,
+    // such as a captive portal, may have answered it.
+    final (body: data, status: _) = await sendForJson(
+      () => _dio.delete<String>(
+        '$_basePath/${Uri.encodeComponent(householdId)}',
+        options: _plainBody,
+      ),
+      action: 'Household delete',
+      family: const _HouseholdFailures(rowRoute: true),
+    );
+    return HouseholdDeletion(
+      restorableUntil: _instantOrNull(data['restorableUntil']),
+    );
+  }
+
+  @override
+  Future<void> restoreHousehold(String householdId) async {
+    checkPathId(householdId, name: 'householdId');
+
+    // A JSON object under a 2xx is the API's answer, so the household is
+    // restored, as the delete reads its own (#413). The household it carries
+    // is not read: the refresh after a restore brings it.
+    await sendForJson(
+      () => _dio.post<String>(
+        '$_basePath/${Uri.encodeComponent(householdId)}/restore',
+        options: _plainBody,
+      ),
+      action: 'Household restore',
+      family: const _HouseholdFailures(rowRoute: true, conflictIsLive: true),
+    );
+  }
+
+  /// [value] as a timestamp, or null when it is absent, null or not one.
+  static DateTime? _instantOrNull(Object? value) =>
+      value is String ? DateTime.tryParse(value) : null;
+
   /// Sends [request] and reads the `{ message, household }` answer the
   /// create and the update share. [rowRoute] is passed to
   /// [_HouseholdFailures].
@@ -421,15 +465,24 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
 /// How the household source builds its failures for the shared classifier.
 final class _HouseholdFailures
     extends RemoteFailureFamily<HouseholdRemoteException> {
-  const _HouseholdFailures({this.rowRoute = false})
-    : super(
-        transient: HouseholdRemoteTransientException.new,
-        permanent: HouseholdRemotePermanentException.new,
-      );
+  const _HouseholdFailures({
+    this.rowRoute = false,
+    this.conflictIsLive = false,
+  }) : super(
+         transient: HouseholdRemoteTransientException.new,
+         permanent: HouseholdRemotePermanentException.new,
+       );
 
   /// Whether the route names a household by id, so that an enveloped 404 from
-  /// it is about that household. The update and the game pool read set it.
+  /// it is about that household. The update, the delete, the restore and the
+  /// game pool read set it.
   final bool rowRoute;
+
+  /// Whether an enveloped 409 says the household is live already. Only the
+  /// restore sets it (#413): on every other route a 409 is the application
+  /// rejecting the request, and stays permanent. A 409 saying `retryable:
+  /// true` never reaches the hook, so the deadlock rule still holds.
+  final bool conflictIsLive;
 
   /// On a route that names the household, an enveloped 404 says it is gone
   /// (#476). The envelope is the minimum bar, and why it is accepted though
@@ -452,6 +505,13 @@ final class _HouseholdFailures
     if (refusal.status == 404 && rowRoute) {
       return HouseholdNotFoundException(
         '${refusal.message}; the household is gone',
+        statusCode: refusal.status,
+        cause: refusal.cause,
+      );
+    }
+    if (refusal.status == 409 && conflictIsLive && refusal.fromApi) {
+      return HouseholdAlreadyLiveException(
+        '${refusal.message}; the household is live already',
         statusCode: refusal.status,
         cause: refusal.cause,
       );

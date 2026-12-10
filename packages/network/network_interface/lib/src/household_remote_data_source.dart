@@ -1,3 +1,4 @@
+import 'package:meta/meta.dart';
 import 'package:models/domain.dart';
 
 import 'package:network_interface/src/games_remote_data_source.dart';
@@ -32,12 +33,13 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// session the endpoints require; this interface adds no auth handling
 /// of its own.
 ///
-/// ## Scope today: create + list + update + game pool sample + game pool
+/// ## Scope today: create + list + update + delete + restore + game pool
 ///
 /// [createHousehold] (#39), [fetchHouseholds] (#266), [updateHousehold]
-/// (#476), [fetchGamePoolSample] (#615) and [fetchGamePool] (#492).
+/// (#476), [deleteHousehold] (#477), [restoreHousehold] (#413),
+/// [fetchGamePoolSample] (#615) and [fetchGamePool] (#492).
 /// Membership changes have their own online-only source,
-/// `HouseholdMemberRemoteDataSource` (#122). Delete is still to come (#477).
+/// `HouseholdMemberRemoteDataSource` (#122).
 ///
 /// ## Failure classification
 ///
@@ -53,10 +55,14 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// - [HouseholdRemotePermanentException]: 400 (validation), every 4xx the
 ///   four rules below do not carve out, and a 2xx whose body doesn't carry a
 ///   parseable household — retrying cannot succeed.
-/// - [HouseholdNotFoundException]: a 404 from [updateHousehold] or
-///   [fetchGamePool] that carries the API's error envelope. Permanent: the
-///   household is gone. These are the two per-route clauses, and the 404 rule
-///   below says why only these routes have them.
+/// - [HouseholdNotFoundException]: a 404 from [updateHousehold],
+///   [deleteHousehold], [restoreHousehold] or [fetchGamePool] that carries the
+///   API's error envelope. Permanent: the household is gone. These are the
+///   per-route clauses, and the 404 rule below says why only these routes have
+///   them.
+/// - [HouseholdAlreadyLiveException]: a 409 from [restoreHousehold] that
+///   carries the API's error envelope and does not say `retryable: true`.
+///   Permanent: there is nothing to restore.
 ///
 /// The governing question is not "did this fail" but **"will the same request
 /// fail the same way again?"**, because that is what the drain acts on. So the
@@ -100,18 +106,25 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// envelope — so an envelope-gated rule would still call a partial deploy a
 /// rejection.
 ///
-/// **A 404 from [updateHousehold] or [fetchGamePool] that carries the envelope
-/// is [HouseholdNotFoundException]** (#476, #492). Those routes name a
-/// household by id, and the server answers 404 when it is unknown or deleted,
-/// so they are the household routes whose 404 can be about a row. The
-/// envelope is the minimum bar for that reading, and a 404 without it stays
-/// transient, as everywhere else. The envelope is not proof: Nest's
-/// route-not-found carries it too, so a server without the route reads as
-/// "gone". That is accepted because neither is queued. A misread of an edit
-/// costs the user one message and a refresh. A misread of the game pool read
-/// costs only that household's cached game pool, which the next successful
-/// read restores, not a parked operation. A queued caller of either method
-/// would have to weigh it again.
+/// **A 404 from [updateHousehold], [deleteHousehold], [restoreHousehold] or
+/// [fetchGamePool] that carries the envelope is [HouseholdNotFoundException]**
+/// (#476, #477, #413, #492). Those routes name a household by id, and the
+/// server answers 404 when it is unknown or deleted (or, for the restore, when
+/// the caller may not restore it), so they are the household routes whose 404
+/// can be about a row. The envelope is the minimum bar for that reading, and a
+/// 404 without it stays transient, as everywhere else. The envelope is not
+/// proof: Nest's route-not-found carries it too, so a server without the route
+/// reads as "gone". That is accepted because none of them is queued. A misread
+/// of an edit, a delete or a restore costs the user one message and a refresh.
+/// A misread of the game pool read costs only that household's cached game
+/// pool, which the next successful read restores, not a parked operation. A
+/// queued caller of any of them would have to weigh it again.
+///
+/// **A 409 from [restoreHousehold] that carries the envelope is
+/// [HouseholdAlreadyLiveException]** (#413). The server answers it when the
+/// household is not deleted and the caller can read it, so the restore has
+/// nothing to do. A 409 saying `retryable: true` is the deadlock rule above,
+/// not this. No other household route gives a 409 that reading.
 abstract class HouseholdRemoteDataSource {
   /// The server's `limit` ceiling for the household list. A larger `limit`
   /// is **rejected with a 400**, not clamped.
@@ -248,6 +261,55 @@ abstract class HouseholdRemoteDataSource {
   /// user the edit.
   Future<Household> updateHousehold(String householdId, HouseholdUpdate update);
 
+  /// Deletes a household: it disappears from every read but the restorable
+  /// list, and its owners can restore it for a while (#477).
+  ///
+  /// Wire contract (backend `libs/api/household`): `DELETE
+  /// /api/households/:id` → 200 `{ message, household, restorableUntil }`. The
+  /// roster and the game shares are kept, and pending invites are revoked,
+  /// which a restore does not bring back. `restorableUntil` is an ISO timestamp
+  /// 30 days on when one of the household's owners deleted it, and null when
+  /// this caller has no undo: a delete by server staff, or one by a caller an
+  /// operator denied the restore.
+  ///
+  /// Not queued (#122): the caller sends it and shows the answer, so a failure
+  /// is the user's to retry.
+  ///
+  /// A 2xx whose body is a JSON object is a delete done, whatever the object
+  /// holds: the household in it is not read, and a `restorableUntil` that is
+  /// absent or not a timestamp reads as null, which offers no undo. A failure
+  /// there would tell the user a delete the server made did not happen.
+  ///
+  /// Throws [ArgumentError] before any request when [householdId] is empty,
+  /// `.` or `..`. Throws [HouseholdNotFoundException] for a 404 carrying the
+  /// API's error envelope: the household is unknown or already deleted. A 403
+  /// carrying it is [HouseholdRemotePermanentException]: the caller may not
+  /// delete it. Every other failure is classified as the class doc says.
+  Future<HouseholdDeletion> deleteHousehold(String householdId);
+
+  /// Restores a deleted household, with its roster as it was (#413).
+  ///
+  /// Wire contract (backend `libs/api/household`): `POST
+  /// /api/households/:id/restore` → 200 `{ message, household }`. The owners
+  /// may restore until the `restorableUntil` the delete gave, and server staff
+  /// at any time. Invites the delete revoked stay revoked.
+  ///
+  /// A 2xx whose body is a JSON object is a restore done, as with
+  /// [deleteHousehold]. The household in it is not read: the caller refreshes
+  /// the cache after a restore, which brings it.
+  ///
+  /// Not queued (#413): the caller sends it and shows the answer.
+  ///
+  /// Throws [ArgumentError] before any request when [householdId] is empty,
+  /// `.` or `..`. Throws [HouseholdNotFoundException] for a 404 carrying the
+  /// API's error envelope: nothing this caller may restore, because the id is
+  /// unknown, the window has lapsed or the caller is not an owner. Throws
+  /// [HouseholdAlreadyLiveException] for a 409 carrying it: the household is
+  /// live, which for a retry of a restore whose answer was lost means the
+  /// restore already succeeded. Every other failure is classified as the class
+  /// doc says.
+  Future<void> restoreHousehold(String householdId);
+
   /// A random sample of the games the caller's household members share with
   /// their households, and the count of all of them (#615).
   ///
@@ -313,6 +375,17 @@ abstract class HouseholdRemoteDataSource {
     String householdId, {
     Future<void>? cancelled,
   });
+}
+
+/// The server's answer to a delete (#477): how long its owners can undo it.
+@immutable
+final class HouseholdDeletion {
+  const HouseholdDeletion({required this.restorableUntil});
+
+  /// When the undo window ends, in UTC. Null when this caller has no undo: a
+  /// delete by server staff, or one by a caller an operator denied the restore
+  /// (#413). Null too when the answer gave no time that can be read.
+  final DateTime? restorableUntil;
 }
 
 /// What [HouseholdRemoteDataSource.updateHousehold] changes.
@@ -494,21 +567,42 @@ enum HouseholdErrorCode {
 }
 
 /// The household is gone: a 404 from
-/// [HouseholdRemoteDataSource.updateHousehold] or
+/// [HouseholdRemoteDataSource.updateHousehold],
+/// [HouseholdRemoteDataSource.deleteHousehold],
+/// [HouseholdRemoteDataSource.restoreHousehold] or
 /// [HouseholdRemoteDataSource.fetchGamePool] that carries the API's error
 /// envelope. Permanent.
 ///
 /// Callers refresh rather than delete the cached row: the next hydrate
 /// removes it, so one answer never deletes a row by itself (#476).
 ///
+/// From a restore it says there is nothing this caller may restore: the id is
+/// unknown, the window has lapsed, or the caller is not an owner (#413).
+///
 /// The residual: Nest answers an unmatched route with the same envelope, so
 /// a server that does not have the route yet, as in a partial deploy, reads
-/// as "gone" too. That is accepted because neither route is queued: a misread
-/// of an edit costs one message and one refresh, and one of the game pool
-/// read costs only that household's cached game pool until the next
-/// successful read. See the 404 rule on [HouseholdRemoteDataSource].
+/// as "gone" too. That is accepted because no such route is queued: a misread
+/// of an edit, a delete or a restore costs one message and one refresh, and
+/// one of the game pool read costs only that household's cached game pool
+/// until the next successful read. See the 404 rule on
+/// [HouseholdRemoteDataSource].
 final class HouseholdNotFoundException extends HouseholdRemoteException {
   const HouseholdNotFoundException(
+    super.message, {
+    super.statusCode,
+    super.cause,
+  });
+}
+
+/// The household is live already: a 409 from
+/// [HouseholdRemoteDataSource.restoreHousehold] that carries the API's error
+/// envelope and does not say `retryable: true` (#413). Permanent.
+///
+/// The server answers it when the household is not deleted and the caller can
+/// read it. For a restore sent again after its answer was lost, that means the
+/// first one succeeded, so a caller treats it as done.
+final class HouseholdAlreadyLiveException extends HouseholdRemoteException {
+  const HouseholdAlreadyLiveException(
     super.message, {
     super.statusCode,
     super.cause,
