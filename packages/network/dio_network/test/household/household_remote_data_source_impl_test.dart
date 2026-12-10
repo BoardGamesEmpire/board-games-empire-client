@@ -1958,6 +1958,19 @@ void main() {
       expect(deletion.restorableUntil, isNull);
     });
 
+    test('an absent restorableUntil is no undo, like a null one', () async {
+      stubDelete(
+        _resp(
+          deleteEnvelope()..remove('restorableUntil'),
+          statusCode: 200,
+        ),
+      );
+
+      final deletion = await remote.deleteHousehold('hh_server_1');
+
+      expect(deletion.restorableUntil, isNull);
+    });
+
     // The household is deleted: an Undo not offered is the most a time the
     // client can't read may cost, never a delete reported as refused.
     for (final (label, value) in [
@@ -2321,6 +2334,32 @@ void main() {
           throwsA(isA<HouseholdAlreadyLiveException>()),
         );
       });
+
+      test(
+        'a 409 without the envelope is permanent, not already live',
+        () async {
+          // Something in front of the API answered. It is no statement that the
+          // household is live, so a restore is not read as done.
+          final remote = remoteOver(
+            cannedDio(
+              body: '<html>Conflict</html>',
+              statusCode: 409,
+              contentType: 'text/html',
+            ),
+          );
+
+          await expectLater(
+            () => remote.restoreHousehold('hh_server_1'),
+            throwsA(
+              isA<HouseholdRemotePermanentException>().having(
+                (e) => e.statusCode,
+                'statusCode',
+                409,
+              ),
+            ),
+          );
+        },
+      );
 
       test('a deadlock 409 is transient, not already live', () async {
         final remote = remoteOver(

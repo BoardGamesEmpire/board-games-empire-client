@@ -932,4 +932,317 @@ void main() {
       expect(result.items.first.household.id, 'hh_0');
     });
   });
+
+  group('HouseholdRemoteDataSourceImpl.fetchRestorableHouseholds (#461)', () {
+    /// A row of `GET /api/households/restorable`: the list row, plus the key
+    /// the server always sends. [restorableUntil] is left out of the row when
+    /// [withUntil] is false.
+    Map<String, dynamic> restorableRow({
+      String id = 'hh_1',
+      Object? restorableUntil = '2027-01-08T00:00:00.000Z',
+      bool withUntil = true,
+      List<Map<String, dynamic>> members = const [],
+    }) => {
+      ..._householdRow(
+        id: id,
+        members: members,
+        deletedAt: '2026-12-09T00:00:00.000Z',
+      ),
+      if (withUntil) 'restorableUntil': restorableUntil,
+    };
+
+    void stubRestorableGet(Response<String> response) {
+      when(
+        () => mockDio.get<String>(
+          '/api/households/restorable',
+          options: any(named: 'options'),
+          queryParameters: any(named: 'queryParameters'),
+        ),
+      ).thenAnswer((_) async => response);
+    }
+
+    void stubRestorableThrows(Object error) {
+      when(
+        () => mockDio.get<String>(
+          '/api/households/restorable',
+          options: any(named: 'options'),
+          queryParameters: any(named: 'queryParameters'),
+        ),
+      ).thenThrow(error);
+    }
+
+    DioException dioError(
+      DioExceptionType type, {
+      Response<String>? response,
+    }) => DioException(
+      type: type,
+      requestOptions: RequestOptions(path: '/api/households/restorable'),
+      response: response,
+    );
+
+    Response<String> enveloped(int status, String error) => Response<String>(
+      data: jsonEncode({
+        'statusCode': status,
+        'message': 'refused',
+        'error': error,
+      }),
+      statusCode: status,
+      requestOptions: RequestOptions(path: '/api/households/restorable'),
+    );
+
+    test('reads each row, its roster and the end of its window', () async {
+      stubRestorableGet(
+        _resp(
+          _envelope(
+            [
+              restorableRow(members: [_memberRow()]),
+              restorableRow(id: 'hh_2', restorableUntil: null),
+            ],
+            total: 41,
+            totalPages: 2,
+            hasMore: true,
+          ),
+        ),
+      );
+
+      final page = await remote.fetchRestorableHouseholds();
+
+      expect(page.items.map((e) => e.household.household.id), [
+        'hh_1',
+        'hh_2',
+      ]);
+      expect(page.items.first.household.household.name, 'Game Night HQ');
+      expect(
+        page.items.first.household.household.deletedAt,
+        DateTime.utc(2026, 12, 9),
+      );
+      expect(page.items.first.household.members.single.userId, 'user-abc');
+      expect(page.items.first.household.members.single.isOwner, isTrue);
+      expect(page.items.first.restorableUntil, DateTime.utc(2027, 1, 8));
+      expect(page.items.first.restorableUntil!.isUtc, isTrue);
+      // A null on this list is a window with no end date, which is not
+      // DELETE's null (no undo at all).
+      expect(page.items.last.restorableUntil, isNull);
+      expect(page.meta.total, 41);
+      expect(page.meta.hasMore, isTrue);
+    });
+
+    test('an empty page is a page, not a failure', () async {
+      stubRestorableGet(_resp(_envelope(const [])));
+
+      final page = await remote.fetchRestorableHouseholds();
+
+      expect(page.items, isEmpty);
+      expect(page.meta.total, 0);
+    });
+
+    test('rows are server-confirmed: both sync flags false', () async {
+      stubRestorableGet(_resp(_envelope([restorableRow()])));
+
+      final household =
+          (await remote.fetchRestorableHouseholds()).items.single.household;
+
+      expect(household.household.isDirty, isFalse);
+      expect(household.household.isLocalOnly, isFalse);
+    });
+
+    test('a row with no restorableUntil key is permanent, not no end date', () {
+      // Reading the absence as null would show a household as restorable for
+      // ever.
+      stubRestorableGet(_resp(_envelope([restorableRow(withUntil: false)])));
+
+      expect(
+        () => remote.fetchRestorableHouseholds(),
+        throwsA(isA<HouseholdRemotePermanentException>()),
+      );
+    });
+
+    test('a restorableUntil that is not a timestamp is permanent', () {
+      for (final value in <Object>['soon', 12]) {
+        stubRestorableGet(
+          _resp(_envelope([restorableRow(restorableUntil: value)])),
+        );
+
+        expect(
+          () => remote.fetchRestorableHouseholds(),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+          reason: '$value',
+        );
+      }
+    });
+
+    test('a row that cannot be mapped is permanent', () {
+      final row = restorableRow()..remove('createdAt');
+      stubRestorableGet(_resp(_envelope([row])));
+
+      expect(
+        () => remote.fetchRestorableHouseholds(),
+        throwsA(isA<HouseholdRemotePermanentException>()),
+      );
+    });
+
+    test('a body missing the households array is permanent', () {
+      stubRestorableGet(_resp(const {'rows': <Object?>[]}));
+
+      expect(
+        () => remote.fetchRestorableHouseholds(),
+        throwsA(isA<HouseholdRemotePermanentException>()),
+      );
+    });
+
+    group('the request', () {
+      Map<String, dynamic> capturedQuery() =>
+          verify(
+                () => mockDio.get<String>(
+                  '/api/households/restorable',
+                  options: any(named: 'options'),
+                  queryParameters: captureAny(named: 'queryParameters'),
+                ),
+              ).captured.single
+              as Map<String, dynamic>;
+
+      test('sends page and limit to the restorable route', () async {
+        stubRestorableGet(_resp(_envelope(const [])));
+
+        await remote.fetchRestorableHouseholds(page: 3, limit: 50);
+
+        expect(capturedQuery(), equals({'page': 3, 'limit': 50}));
+      });
+
+      test('defaults to the first page at the maximum size', () async {
+        stubRestorableGet(_resp(_envelope(const [])));
+
+        await remote.fetchRestorableHouseholds();
+
+        expect(capturedQuery(), equals({'page': 1, 'limit': 100}));
+      });
+
+      test('pins the response type', () async {
+        stubRestorableGet(_resp(_envelope(const [])));
+
+        await remote.fetchRestorableHouseholds();
+
+        final options =
+            verify(
+                  () => mockDio.get<String>(
+                    any(),
+                    options: captureAny(named: 'options'),
+                    queryParameters: any(named: 'queryParameters'),
+                  ),
+                ).captured.single
+                as Options;
+        expect(options.responseType, ResponseType.plain);
+      });
+    });
+
+    group('paging the server would reject', () {
+      test('page 0, a zero limit and a limit over the cap throw', () {
+        for (final call in <Future<Object?> Function()>[
+          () => remote.fetchRestorableHouseholds(page: 0),
+          () => remote.fetchRestorableHouseholds(limit: 0),
+          () => remote.fetchRestorableHouseholds(limit: 101),
+          () => remote.fetchRestorableHouseholds(page: 1002),
+        ]) {
+          expect(call, throwsA(isA<ArgumentError>()));
+        }
+        verifyNever(
+          () => mockDio.get<String>(
+            any(),
+            options: any(named: 'options'),
+            queryParameters: any(named: 'queryParameters'),
+          ),
+        );
+      });
+    });
+
+    group('failures are classified as the household list does', () {
+      test('a connection error is transient', () {
+        stubRestorableThrows(dioError(DioExceptionType.connectionError));
+
+        expect(
+          () => remote.fetchRestorableHouseholds(),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+
+      test('a 500 and a 401 are transient', () {
+        for (final status in [500, 401]) {
+          stubRestorableThrows(
+            dioError(
+              DioExceptionType.badResponse,
+              response: _resp(null, statusCode: status),
+            ),
+          );
+
+          expect(
+            () => remote.fetchRestorableHouseholds(),
+            throwsA(
+              isA<HouseholdRemoteTransientException>().having(
+                (e) => e.statusCode,
+                'statusCode',
+                status,
+              ),
+            ),
+          );
+        }
+      });
+
+      test('a 404 is transient, envelope or not: the route is fixed', () {
+        stubRestorableThrows(
+          dioError(
+            DioExceptionType.badResponse,
+            response: enveloped(404, 'Not Found'),
+          ),
+        );
+
+        expect(
+          () => remote.fetchRestorableHouseholds(),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+
+      test('a 403 carrying the envelope is permanent', () {
+        stubRestorableThrows(
+          dioError(
+            DioExceptionType.badResponse,
+            response: enveloped(403, 'Forbidden'),
+          ),
+        );
+
+        expect(
+          () => remote.fetchRestorableHouseholds(),
+          throwsA(
+            isA<HouseholdRemotePermanentException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              403,
+            ),
+          ),
+        );
+      });
+
+      test('a 403 without it is transient', () {
+        stubRestorableThrows(
+          dioError(
+            DioExceptionType.badResponse,
+            response: _resp(null, statusCode: 403),
+          ),
+        );
+
+        expect(
+          () => remote.fetchRestorableHouseholds(),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+
+      test('a 2xx HTML body is permanent', () {
+        stubRestorableGet(_resp('<html><body>Sign in</body></html>'));
+
+        expect(
+          () => remote.fetchRestorableHouseholds(),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+    });
+  });
 }
