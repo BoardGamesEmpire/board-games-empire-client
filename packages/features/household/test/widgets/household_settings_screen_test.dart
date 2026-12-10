@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bge_test_support/session.dart';
 import 'package:bge_test_support/widgets.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
@@ -47,6 +48,7 @@ HouseholdMember _member(
 const _notFoundCopy = "We couldn't find this household";
 const _errorCopy = "We couldn't open this household.";
 const _refreshFailedCopy = "This may be out of date — we couldn't refresh it.";
+const _onlineOnlyCopy = "Available when you're online";
 
 /// A co-owner, so an owner's Leave is offered enabled.
 final HouseholdMember _coOwner = _member(
@@ -95,10 +97,25 @@ void main() {
     HouseholdBlockBuilder? sharingSection,
     HouseholdMemberRemoteDataSource? members,
     Future<void> Function()? onMembershipChanged,
+    ValueListenable<bool>? offline,
   }) => MaterialApp(
     theme: theme ?? BgeTheme.light(),
     localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
     supportedLocales: HouseholdLocalizations.supportedLocales,
+    // As the shell hosts it, above the navigator, so menus and pop-ups read
+    // it too.
+    builder: offline == null
+        ? null
+        : (context, child) => ValueListenableBuilder<bool>(
+            valueListenable: offline,
+            child: child,
+            builder: (context, isOffline, child) => BgeConnectivityScope(
+              offline: isOffline,
+              noticeShowing: isOffline,
+              onlineOnlyReason: _onlineOnlyCopy,
+              child: child!,
+            ),
+          ),
     home: HouseholdSettingsScreen(
       householdId: householdId,
       repository: repository,
@@ -874,9 +891,17 @@ void main() {
     late FakeCollectionSharingRepository sharing;
 
     setUp(() {
+      // The viewer shares, with one game excluded and one on its way.
       sharingMembers = FakeMemberStore()..setRoster(_id, [sharingMember(_id)]);
       sharing = FakeCollectionSharingRepository(members: sharingMembers)
         ..store(_id, [
+          excludedGame(
+            _id,
+            'e-root',
+            'Root',
+            platform: 'Board Game Arena',
+            state: ExcludedGameState.waitingToExclude,
+          ),
           excludedGame(
             _id,
             'e-brass',
@@ -893,16 +918,20 @@ void main() {
     /// [HouseholdSettingsScreen] as the shell composes it, with every block
     /// passed, so the viewer's role alone decides which show. [started] and
     /// [finished] move the hydrate as it is built, which `auditScreen` does
-    /// once per cell.
+    /// once per cell. [offline] holds the connection down through a notifier
+    /// of the cell's own, which goes with it.
     Widget Function(ThemeData) screen({
       bool started = false,
       HydrateOutcome? finished,
       Future<void> Function()? onRetry,
+      bool offline = false,
     }) => (theme) {
       if (started) status.started();
       if (finished != null) status.finished(finished);
       final departures = HouseholdDepartures();
       addTearDown(departures.dispose);
+      final notifier = offline ? ValueNotifier(true) : null;
+      if (notifier != null) addTearDown(notifier.dispose);
       return harness(
         theme: theme,
         onBack: (_) {},
@@ -922,6 +951,7 @@ void main() {
         ),
         members: _MockMemberRemote(),
         onMembershipChanged: () async {},
+        offline: notifier,
       );
     };
 
@@ -939,6 +969,8 @@ void main() {
         invitesEntry,
         sharingHeading,
         find.byKey(CollectionSharingSection.switchKey),
+        find.byKey(CollectionSharingSection.rowKey('e-root')),
+        find.byKey(CollectionSharingSection.rowKey('e-brass')),
         find.byKey(CollectionSharingSection.excludeGamesKey),
         dangerZone,
         leave,
@@ -1054,6 +1086,78 @@ void main() {
         }
         expect(sharingHeading, findsOneWidget);
         expect(leave, findsOneWidget);
+      },
+    );
+
+    /// From the owner's page, opens the menu on Brass, an excluded game.
+    ///
+    /// In a view tall enough to hold the page whole (#50): scrolled to the
+    /// row instead, the page leaves the rows above it half under the top
+    /// edge, where Flutter's tap-target check fails them at their clipped
+    /// size.
+    Future<void> openExcludedMenu(WidgetTester tester) async {
+      final actions = find.byKey(
+        CollectionSharingSection.rowActionsKey('e-brass'),
+      );
+      await useWholePage(tester);
+      expectWholePage(tester);
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      for (final key in [
+        CollectionSharingSection.editReasonKey,
+        CollectionSharingSection.putBackKey,
+      ]) {
+        expect(find.byKey(key).hitTestable(), findsOneWidget, reason: '$key');
+        expect(
+          tester.widget<MenuItemButton>(find.byKey(key)).onPressed,
+          isNotNull,
+          reason: '$key',
+        );
+      }
+    }
+
+    // Every item is a queued write, so the menu is the same offline (#493).
+    for (final offline in [false, true]) {
+      auditScreen(
+        'excluded game menu open${offline ? ', offline' : ''}',
+        build: screen(finished: HydrateOutcome.complete, offline: offline),
+        arrange: (tester) async {
+          await settleAsOwner(tester);
+          await openExcludedMenu(tester);
+        },
+      );
+    }
+
+    auditScreen(
+      'exclusion reason popup',
+      build: screen(finished: HydrateOutcome.complete),
+      arrange: (tester) async {
+        await settleAsOwner(tester);
+        await openExcludedMenu(tester);
+        await tester.tap(find.byKey(CollectionSharingSection.editReasonKey));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Reason for excluding Brass: Birmingham'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    auditScreen(
+      'sharing switch waiting to sync',
+      build: screen(finished: HydrateOutcome.complete, offline: true),
+      arrange: (tester) async {
+        await settleAsOwner(tester);
+        final toggle = find.byKey(CollectionSharingSection.switchKey);
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: toggle, matching: find.text('Waiting to sync')),
+          findsOneWidget,
+        );
       },
     );
   });

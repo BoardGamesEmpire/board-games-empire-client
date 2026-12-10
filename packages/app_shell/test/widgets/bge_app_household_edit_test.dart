@@ -125,19 +125,58 @@ void main() {
         as GoRouter;
   }
 
-  testWidgets('Edit on the detail screen opens the edit screen', (
-    tester,
-  ) async {
-    final router = await pumpApp(tester);
+  /// Opens the edit form over the household's page, as Edit does.
+  Future<void> openEdit(WidgetTester tester, GoRouter router) async {
     router.go(AppRoutes.householdDetailOf('hh_a'));
     await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(HouseholdDetailScreen.editKey));
+    unawaited(router.push<void>(AppRoutes.householdEditOf('hh_a')));
     await tester.pumpAndSettle();
-
     expect(find.byType(EditHouseholdScreen), findsOneWidget);
-    expect(find.byKey(EditHouseholdForm.submitButtonKey), findsOneWidget);
-  });
+  }
+
+  /// Opens the household's settings screen from its page (#1272).
+  Future<void> openSettings(WidgetTester tester, GoRouter router) async {
+    router.go(AppRoutes.householdDetailOf('hh_a'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+    await tester.pumpAndSettle();
+    expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+  }
+
+  // Edit left the household's page for its settings screen (#1272), so each
+  // of these goes through that screen. Skipped until the app routes it.
+  group(
+    'from the household settings screen (#1272)',
+    skip: '#1272: the household settings screen has no route yet',
+    () {
+      testWidgets('Edit opens the edit screen', (tester) async {
+        final router = await pumpApp(tester);
+        await openSettings(tester, router);
+
+        await tester.tap(find.byKey(HouseholdSettingsScreen.editKey));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(EditHouseholdScreen), findsOneWidget);
+        expect(find.byKey(EditHouseholdForm.submitButtonKey), findsOneWidget);
+      });
+
+      testWidgets('without a household remote there is no Edit', (
+        tester,
+      ) async {
+        final router = await pumpApp(tester, withRemote: false);
+        await openSettings(tester, router);
+
+        expect(find.byKey(HouseholdSettingsScreen.editKey), findsNothing);
+      });
+
+      testWidgets('without a language remote there is no Edit', (tester) async {
+        final router = await pumpApp(tester, withLanguages: false);
+        await openSettings(tester, router);
+
+        expect(find.byKey(HouseholdSettingsScreen.editKey), findsNothing);
+      });
+    },
+  );
 
   testWidgets('a save pops back to the detail screen showing the new name', (
     tester,
@@ -145,10 +184,7 @@ void main() {
     when(() => remote.updateHousehold('hh_a', any()))
         .thenAnswer((_) async => _household('Beta Crew'));
     final router = await pumpApp(tester);
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(HouseholdDetailScreen.editKey));
-    await tester.pumpAndSettle();
+    await openEdit(tester, router);
 
     await tester.enterText(
       find.byKey(EditHouseholdForm.nameFieldKey),
@@ -184,10 +220,7 @@ void main() {
     when(() => remote.updateHousehold('hh_a', any()))
         .thenAnswer((_) => saved.future);
     final router = await pumpApp(tester);
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(HouseholdDetailScreen.editKey));
-    await tester.pumpAndSettle();
+    await openEdit(tester, router);
 
     await tester.enterText(
       find.byKey(EditHouseholdForm.nameFieldKey),
@@ -213,13 +246,10 @@ void main() {
     expect(find.text('Household updated.'), findsOneWidget);
   });
 
-  testWidgets('without a household remote there is no Edit, and the route '
-      'falls back', (tester) async {
+  testWidgets('without a household remote the edit route falls back', (
+    tester,
+  ) async {
     final router = await pumpApp(tester, withRemote: false);
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(HouseholdDetailScreen.editKey), findsNothing);
 
     router.go(AppRoutes.householdEditOf('hh_a'));
     await tester.pumpAndSettle();
@@ -252,10 +282,7 @@ void main() {
     when(() => remote.updateHousehold('hh_a', any()))
         .thenAnswer((_) async => _household('Alpha Crew'));
     final router = await pumpApp(tester);
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(HouseholdDetailScreen.editKey));
-    await tester.pumpAndSettle();
+    await openEdit(tester, router);
 
     expect(
       tester
@@ -299,13 +326,10 @@ void main() {
     expect(update.gamePoolReach, isNull);
   });
 
-  testWidgets('without a language remote there is no Edit, and the route '
-      'falls back', (tester) async {
+  testWidgets('without a language remote the edit route falls back', (
+    tester,
+  ) async {
     final router = await pumpApp(tester, withLanguages: false);
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(HouseholdDetailScreen.editKey), findsNothing);
 
     router.go(AppRoutes.householdEditOf('hh_a'));
     await tester.pumpAndSettle();

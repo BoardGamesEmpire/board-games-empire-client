@@ -16,7 +16,6 @@ import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-import '../support/fake_collection_sharing.dart';
 import '../support/fake_game_pool.dart';
 import '../support/fake_household_invite_remote.dart';
 
@@ -69,6 +68,8 @@ const _refreshingCopy = 'Refreshing\u2026';
 const _errorCopy = "We couldn't open this household.";
 const _onlineOnlyCopy = "Available when you're online";
 const _unknownRoleCopy = "A role this app doesn't recognise";
+const _settingsCopy = 'Household settings';
+const _beneathCopy = 'The page beneath';
 
 /// Pins the #270 detail screen against a mocked repository and hand-driven
 /// streams: the four surfaces, the role rendering #270 specifies, the staleness
@@ -107,68 +108,77 @@ void main() {
   /// A status call the screen must hear before the cache's first answer
   /// goes before this is pumped, so the reading is replayed on subscribe
   /// rather than landing a turn after the cache event beside it.
+  ///
+  /// [pushed] makes the screen a route of its own over a page reading
+  /// [_beneathCopy], as the app has it over the household list.
   Widget harness({
     String householdId = _id,
     void Function(BuildContext context)? onBack,
     Future<void> Function()? onRetry,
     TextScaler? textScaler,
     ThemeData? theme,
+    HouseholdDepartures? departures,
     HouseholdInviteRemoteDataSource? invites,
-    void Function(BuildContext context, String householdId)? onOpenInvites,
-    void Function(BuildContext context, String householdId)? onEdit,
-    void Function(BuildContext context, String householdId)? onInvite,
+    void Function(BuildContext context, String householdId)? onOpenSettings,
     void Function(BuildContext context, String householdId)? onNewEvent,
     HouseholdBlockBuilder? eventsSection,
     HouseholdBlockBuilder? gamesEntry,
-    HouseholdBlockBuilder? sharingSection,
     HouseholdMemberRemoteDataSource? members,
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
-  }) => MaterialApp(
-    theme: theme ?? BgeTheme.light(),
-    localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
-    supportedLocales: HouseholdLocalizations.supportedLocales,
-    builder: (context, child) {
-      // No scale of its own unless asked: an audit cell sets the view's.
-      final app = textScaler == null
-          ? child!
-          : MediaQuery(
-              data: MediaQuery.of(context).copyWith(textScaler: textScaler),
-              child: child!,
-            );
-      if (offline == null) return app;
-      // As the shell hosts it, above the navigator, so menus and dialogs
-      // read it too.
-      return ValueListenableBuilder<bool>(
-        valueListenable: offline,
-        child: app,
-        builder: (context, isOffline, app) => BgeConnectivityScope(
-          offline: isOffline,
-          noticeShowing: isOffline,
-          onlineOnlyReason: _onlineOnlyCopy,
-          child: app!,
-        ),
-      );
-    },
-    home: HouseholdDetailScreen(
+    bool pushed = false,
+  }) {
+    final detail = HouseholdDetailScreen(
       householdId: householdId,
       repository: repository,
-      session: FakeSessionLease(),
       hydration: status.watch(),
       onBack: onBack,
       onRetry: onRetry,
+      departures: departures,
       invites: invites,
-      onOpenInvites: onOpenInvites,
-      onEdit: onEdit,
-      onInvite: onInvite,
+      onOpenSettings: onOpenSettings,
       onNewEvent: onNewEvent,
       eventsSection: eventsSection,
       gamesEntry: gamesEntry,
-      sharingSection: sharingSection,
       members: members,
       onMembershipChanged: onMembershipChanged,
-    ),
-  );
+    );
+    return MaterialApp(
+      theme: theme ?? BgeTheme.light(),
+      localizationsDelegates: HouseholdLocalizations.localizationsDelegates,
+      supportedLocales: HouseholdLocalizations.supportedLocales,
+      builder: (context, child) {
+        // No scale of its own unless asked: an audit cell sets the view's.
+        final app = textScaler == null
+            ? child!
+            : MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+                child: child!,
+              );
+        if (offline == null) return app;
+        // As the shell hosts it, above the navigator, so menus and dialogs
+        // read it too.
+        return ValueListenableBuilder<bool>(
+          valueListenable: offline,
+          child: app,
+          builder: (context, isOffline, app) => BgeConnectivityScope(
+            offline: isOffline,
+            noticeShowing: isOffline,
+            onlineOnlyReason: _onlineOnlyCopy,
+            child: app!,
+          ),
+        );
+      },
+      home: pushed ? null : detail,
+      routes: pushed
+          ? {
+              '/': (_) => const Scaffold(body: Text(_beneathCopy)),
+              '/household': (_) => detail,
+            }
+          : const {},
+      initialRoute: pushed ? '/household' : null,
+    );
+  }
 
   /// Lands the household plus its roster and lets the identity future
   /// resolve, which is the ordinary "screen has loaded" position.
@@ -849,7 +859,6 @@ void main() {
                     builder: (_) => HouseholdDetailScreen(
                       householdId: _id,
                       repository: repository,
-                      session: FakeSessionLease(),
                       hydration: status.watch(),
                     ),
                   ),
@@ -1201,257 +1210,6 @@ void main() {
     });
   });
 
-  group('the invites entry (#455, #489)', () {
-    late FakeHouseholdInviteRemote invites;
-    late List<String> opened;
-
-    setUp(() {
-      invites = FakeHouseholdInviteRemote()
-        ..onFetchHouseholdInvites = (_, _, _, limit) async =>
-            pageOf(const [], limit: limit, total: 2, hasMore: true);
-      opened = [];
-    });
-
-    Widget withInvites() => harness(
-      invites: invites,
-      // Pushes a real page, so leaving it uncovers this screen.
-      onOpenInvites: (context, householdId) {
-        opened.add(householdId);
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Text('the invites')),
-          ),
-        );
-      },
-    );
-
-    testWidgets('an owner sees it, with what awaits approval', (tester) async {
-      await tester.pumpWidget(withInvites());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsOneWidget);
-      expect(find.text('2 awaiting approval'), findsOneWidget);
-    });
-
-    testWidgets('a focused invites entry is ringed (#758)', (tester) async {
-      await tester.pumpWidget(withInvites());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(
-        await keyboardFocusShowsRing(
-          tester,
-          find
-              .descendant(
-                of: find.byKey(HouseholdDetailScreen.invitesKey),
-                matching: find.byType(Text),
-              )
-              .first,
-        ),
-        isTrue,
-      );
-    });
-
-    testWidgets('no count is shown when nothing awaits approval', (
-      tester,
-    ) async {
-      invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
-          pageOf(const [], limit: limit, total: 0);
-      await tester.pumpWidget(withInvites());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdAdmin)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsOneWidget);
-      expect(find.textContaining('awaiting approval'), findsNothing);
-    });
-
-    testWidgets('a member does not see it', (tester) async {
-      await tester.pumpWidget(withInvites());
-      await settleWith(tester);
-
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsNothing);
-      expect(invites.calls, isEmpty);
-    });
-
-    testWidgets('a household the server does not know yet has none, and '
-        'nothing is asked', (tester) async {
-      await tester.pumpWidget(withInvites());
-      await settleWith(
-        tester,
-        household: _household(_id).copyWith(isLocalOnly: true),
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsNothing);
-      expect(invites.calls, isEmpty);
-    });
-
-    testWidgets('a composition without invites has none', (tester) async {
-      await tester.pumpWidget(harness());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsNothing);
-    });
-
-    testWidgets("opens the household's invites, and counts again on the "
-        'way back', (tester) async {
-      await tester.pumpWidget(withInvites());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      await tester.tap(find.byKey(HouseholdDetailScreen.invitesKey));
-      await tester.pumpAndSettle();
-      expect(opened, [_id]);
-      expect(find.text('the invites'), findsOneWidget);
-      expect(invites.calls, hasLength(1));
-
-      Navigator.of(tester.element(find.text('the invites'))).pop();
-      await tester.pumpAndSettle();
-
-      expect(invites.calls, hasLength(2));
-    });
-  });
-
-  group('the Invite row (#569)', () {
-    late FakeHouseholdInviteRemote invites;
-    late List<String> invited;
-
-    setUp(() {
-      invites = FakeHouseholdInviteRemote()
-        ..onFetchHouseholdInvites = (_, _, _, limit) async =>
-            pageOf(const [], limit: limit, total: 0);
-      invited = [];
-    });
-
-    Widget withInvite() => harness(
-      invites: invites,
-      onOpenInvites: (_, _) {},
-      onInvite: (_, householdId) => invited.add(householdId),
-    );
-
-    Household under(MemberInvitePolicy? policy) => _household(_id).copyWith(
-      settings: policy == null
-          ? null
-          : HouseholdSettings(memberInvitePolicy: policy),
-    );
-
-    testWidgets('a member under Direct gets the Invite row, not the invites '
-        'entry', (tester) async {
-      await tester.pumpWidget(withInvite());
-      await settleWith(tester, household: under(MemberInvitePolicy.direct));
-
-      expect(
-        find.descendant(
-          of: find.byKey(HouseholdDetailScreen.inviteKey),
-          matching: find.text('Invite someone'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsNothing);
-      expect(invites.calls, isEmpty);
-    });
-
-    testWidgets('a focused Invite row is ringed (#758)', (tester) async {
-      await tester.pumpWidget(withInvite());
-      await settleWith(tester, household: under(MemberInvitePolicy.direct));
-
-      expect(
-        await keyboardFocusShowsRing(tester, find.text('Invite someone')),
-        isTrue,
-      );
-    });
-
-    testWidgets('a member under NeedsApproval gets the Invite row', (
-      tester,
-    ) async {
-      await tester.pumpWidget(withInvite());
-      await settleWith(
-        tester,
-        household: under(MemberInvitePolicy.needsApproval),
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.inviteKey), findsOneWidget);
-    });
-
-    testWidgets('a member under Off gets no Invite row', (tester) async {
-      await tester.pumpWidget(withInvite());
-      await settleWith(tester, household: under(MemberInvitePolicy.off));
-
-      expect(find.byKey(HouseholdDetailScreen.inviteKey), findsNothing);
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsNothing);
-    });
-
-    testWidgets('a member gets no Invite row while the policy is unknown', (
-      tester,
-    ) async {
-      for (final policy in [null, MemberInvitePolicy.unknown]) {
-        await tester.pumpWidget(withInvite());
-        await settleWith(tester, household: under(policy));
-
-        expect(
-          find.byKey(HouseholdDetailScreen.inviteKey),
-          findsNothing,
-          reason: '$policy',
-        );
-      }
-    });
-
-    testWidgets('an owner gets the invites entry, not the Invite row', (
-      tester,
-    ) async {
-      await tester.pumpWidget(withInvite());
-      await settleWith(
-        tester,
-        household: under(MemberInvitePolicy.direct),
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsOneWidget);
-      expect(find.byKey(HouseholdDetailScreen.inviteKey), findsNothing);
-    });
-
-    testWidgets('a local-only household offers no Invite row', (tester) async {
-      await tester.pumpWidget(withInvite());
-      await settleWith(
-        tester,
-        household: under(MemberInvitePolicy.direct).copyWith(isLocalOnly: true),
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.inviteKey), findsNothing);
-    });
-
-    testWidgets('no onInvite, no Invite row', (tester) async {
-      await tester.pumpWidget(harness(invites: invites));
-      await settleWith(tester, household: under(MemberInvitePolicy.direct));
-
-      expect(find.byKey(HouseholdDetailScreen.inviteKey), findsNothing);
-    });
-
-    testWidgets("tapping Invite calls onInvite with the household's id", (
-      tester,
-    ) async {
-      await tester.pumpWidget(withInvite());
-      await settleWith(tester, household: under(MemberInvitePolicy.direct));
-
-      await tester.tap(find.byKey(HouseholdDetailScreen.inviteKey));
-      await tester.pump();
-
-      expect(invited, [_id]);
-    });
-  });
-
   group('the New event row (#499)', () {
     late List<String> created;
 
@@ -1560,24 +1318,15 @@ void main() {
       expect(find.byKey(HouseholdDetailScreen.newEventKey), findsNothing);
     });
 
-    testWidgets('New event comes after the Invite row', (tester) async {
-      await tester.pumpWidget(
-        harness(onInvite: (_, _) {}, onNewEvent: (_, _) {}),
-      );
-      await settleWith(
-        tester,
-        household: _household(_id).copyWith(
-          settings: const HouseholdSettings(
-            memberInvitePolicy: MemberInvitePolicy.direct,
-          ),
-        ),
-      );
+    testWidgets('with no events and no games, New event comes after the '
+        "viewer's role", (tester) async {
+      await tester.pumpWidget(withNewEvent());
+      await settleWith(tester);
 
-      expect(find.byKey(HouseholdDetailScreen.inviteKey), findsOneWidget);
       expect(
         tester.getTopLeft(find.byKey(HouseholdDetailScreen.newEventKey)).dy,
         greaterThan(
-          tester.getBottomLeft(find.byKey(HouseholdDetailScreen.inviteKey)).dy,
+          tester.getBottomLeft(find.byKey(HouseholdDetailScreen.roleKey)).dy,
         ),
       );
     });
@@ -1594,14 +1343,8 @@ void main() {
       return const Placeholder(key: sectionKey, fallbackHeight: 40);
     }
 
-    Widget withSection({
-      void Function(BuildContext, String)? onInvite,
-      void Function(BuildContext, String)? onNewEvent,
-    }) => harness(
-      eventsSection: section,
-      onInvite: onInvite,
-      onNewEvent: onNewEvent ?? (_, _) {},
-    );
+    Widget withSection() =>
+        harness(eventsSection: section, onNewEvent: (_, _) {});
 
     testWidgets('passes the household id to the events section, after the '
         'roster', (tester) async {
@@ -1715,49 +1458,14 @@ void main() {
       expect(find.byKey(sectionKey), findsOneWidget);
     });
 
-    testWidgets('sits beside the invites entry', (tester) async {
-      // Both are keyed on the household's id, in the same Column.
-      final invites = FakeHouseholdInviteRemote()
-        ..onFetchHouseholdInvites = (_, _, _, limit) async =>
-            pageOf(const [], limit: limit, total: 2, hasMore: true);
-      await tester.pumpWidget(
-        harness(
-          eventsSection: section,
-          invites: invites,
-          onOpenInvites: (_, _) {},
-        ),
-      );
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(tester.takeException(), isNull);
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsOneWidget);
-      expect(find.byKey(sectionKey), findsOneWidget);
-    });
-
-    testWidgets('without a section the screen is as before', (tester) async {
-      await tester.pumpWidget(
-        harness(onInvite: (_, _) {}, onNewEvent: (_, _) {}),
-      );
-      await settleWith(
-        tester,
-        household: _household(_id).copyWith(
-          settings: const HouseholdSettings(
-            memberInvitePolicy: MemberInvitePolicy.direct,
-          ),
-        ),
-      );
+    testWidgets('without a section there is no Events heading, and New event '
+        'stays', (tester) async {
+      await tester.pumpWidget(harness(onNewEvent: (_, _) {}));
+      await settleWith(tester);
 
       expect(find.byKey(HouseholdDetailScreen.eventsHeadingKey), findsNothing);
       expect(find.text('Events'), findsNothing);
-      expect(
-        tester.getTopLeft(find.byKey(HouseholdDetailScreen.newEventKey)).dy,
-        greaterThan(
-          tester.getBottomLeft(find.byKey(HouseholdDetailScreen.inviteKey)).dy,
-        ),
-      );
+      expect(find.byKey(HouseholdDetailScreen.newEventKey), findsOneWidget);
     });
 
     testWidgets('lays out at 320dp and 2.0 text', (tester) async {
@@ -1879,20 +1587,13 @@ void main() {
       expect(find.byKey(entryKey), findsOneWidget);
     });
 
-    testWidgets('sits beside the invites entry and the events section', (
-      tester,
-    ) async {
-      // All three are keyed on the household's id, in the same Column.
-      final invites = FakeHouseholdInviteRemote()
-        ..onFetchHouseholdInvites = (_, _, _, limit) async =>
-            pageOf(const [], limit: limit, total: 2, hasMore: true);
+    testWidgets('sits beside the events section', (tester) async {
+      // Both are keyed on the household's id, in the same Column.
       await tester.pumpWidget(
         harness(
           eventsSection: (_, _) =>
               const Placeholder(key: sectionKey, fallbackHeight: 40),
           gamesEntry: entry,
-          invites: invites,
-          onOpenInvites: (_, _) {},
         ),
       );
       await settleWith(
@@ -1901,7 +1602,6 @@ void main() {
       );
 
       expect(tester.takeException(), isNull);
-      expect(find.byKey(HouseholdDetailScreen.invitesKey), findsOneWidget);
       expect(find.byKey(sectionKey), findsOneWidget);
       expect(find.byKey(entryKey), findsOneWidget);
     });
@@ -2022,227 +1722,6 @@ void main() {
         expect(find.byKey(HouseholdGamesEntry.entryKey), findsNothing);
         expect(remote.reads, isEmpty);
       });
-    });
-  });
-
-  group('the "Your sharing" section (#493)', () {
-    const sectionKey = Key('sharing');
-    late List<String> built;
-
-    setUp(() => built = []);
-
-    Widget section(BuildContext context, String householdId) {
-      built.add(householdId);
-      return const Placeholder(key: sectionKey, fallbackHeight: 40);
-    }
-
-    final heading = find.byKey(HouseholdDetailScreen.sharingHeadingKey);
-
-    testWidgets('sits after the Games entry and New event, under its '
-        'heading, and passes the household id', (tester) async {
-      const gamesKey = Key('games');
-      await tester.pumpWidget(
-        harness(
-          onBack: (_) {},
-          gamesEntry: (_, _) =>
-              const Placeholder(key: gamesKey, fallbackHeight: 40),
-          onNewEvent: (_, _) {},
-          sharingSection: section,
-          members: _MockMemberRemote(),
-          onMembershipChanged: () async {},
-        ),
-      );
-      await settleWith(tester);
-
-      expect(built, isNotEmpty);
-      expect(built, everyElement(_id));
-      double top(Finder finder) => tester.getTopLeft(finder).dy;
-      double bottom(Finder finder) => tester.getBottomLeft(finder).dy;
-      expect(top(heading), greaterThan(bottom(find.byKey(gamesKey))));
-      expect(
-        top(heading),
-        greaterThan(bottom(find.byKey(HouseholdDetailScreen.newEventKey))),
-      );
-      expect(top(find.byKey(sectionKey)), greaterThan(bottom(heading)));
-    });
-
-    testWidgets('its heading reads Your sharing, as a heading', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      await tester.pumpWidget(harness(sharingSection: section));
-      await settleWith(tester);
-
-      expect(
-        tester.getSemantics(heading),
-        isSemantics(label: 'Your sharing', isHeader: true),
-      );
-      // iOS and Android read the level, not the flag (#1101).
-      expect(tester.getSemantics(heading).getSemanticsData().headingLevel, 2);
-      handle.dispose();
-    });
-
-    testWidgets('every role sees it, a guest too', (tester) async {
-      await tester.pumpWidget(harness(sharingSection: section));
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdGuest)],
-      );
-
-      expect(heading, findsOneWidget);
-      expect(find.byKey(sectionKey), findsOneWidget);
-    });
-
-    testWidgets("no section for a household the server doesn't know yet", (
-      tester,
-    ) async {
-      await tester.pumpWidget(harness(sharingSection: section));
-      await settleWith(
-        tester,
-        household: _household(_id).copyWith(isLocalOnly: true),
-      );
-
-      expect(heading, findsNothing);
-      expect(find.byKey(sectionKey), findsNothing);
-      expect(built, isEmpty);
-    });
-
-    testWidgets('no section where the composition passes none', (
-      tester,
-    ) async {
-      await tester.pumpWidget(harness());
-      await settleWith(tester);
-
-      expect(heading, findsNothing);
-    });
-
-    testWidgets("a reconcile builds a new section for the server's id", (
-      tester,
-    ) async {
-      String? reconciledTo;
-      when(() => repository.reconciledHouseholdId(_id))
-          .thenAnswer((_) => reconciledTo);
-      status.finished(HydrateOutcome.complete);
-      var disposed = 0;
-      await tester.pumpWidget(
-        harness(
-          sharingSection: (context, id) {
-            built.add(id);
-            return _Probe(key: sectionKey, onDispose: () => disposed++);
-          },
-        ),
-      );
-      await settleWith(tester);
-      expect(built, [_id]);
-
-      reconciledTo = 'h-srv';
-      members.add(const []);
-      await tester.pump();
-      households.add([_household('h-srv')]);
-      await tester.pump();
-      members.add([_member('u-me')]);
-      await tester.pumpAndSettle();
-
-      expect(built, contains('h-srv'));
-      expect(disposed, 1);
-    });
-
-    testWidgets("the real section shows the viewer's switch and excluded "
-        'games', (tester) async {
-      final store = FakeMemberStore()..setRoster(_id, [sharingMember(_id)]);
-      final sharing = FakeCollectionSharingRepository(members: store)
-        ..store(_id, [excludedGame(_id, 'e-1', 'Brass: Birmingham')]);
-      await tester.pumpWidget(
-        harness(
-          sharingSection: (_, id) => CollectionSharingSection(
-            householdId: id,
-            repository: sharing,
-            households: store,
-            sender: FakeSyncOperationSender(),
-            currentUserId: 'u-me',
-            onExcludeGames: () {},
-          ),
-        ),
-      );
-      await settleWith(tester);
-
-      expect(find.text('Share my games with this household'), findsOneWidget);
-      expect(find.text('Brass: Birmingham'), findsOneWidget);
-      expect(
-        find.byKey(CollectionSharingSection.excludeGamesKey),
-        findsOneWidget,
-      );
-    });
-  });
-
-  group('the Edit entry (#476)', () {
-    late List<String> edited;
-
-    setUp(() => edited = []);
-
-    Widget withEdit() =>
-        harness(onEdit: (_, householdId) => edited.add(householdId));
-
-    testWidgets('an owner sees Edit', (tester) async {
-      await tester.pumpWidget(withEdit());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.editKey), findsOneWidget);
-      expect(find.byTooltip('Edit household'), findsOneWidget);
-    });
-
-    testWidgets('an admin sees Edit', (tester) async {
-      await tester.pumpWidget(withEdit());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdAdmin)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.editKey), findsOneWidget);
-    });
-
-    testWidgets('a member does not see Edit', (tester) async {
-      await tester.pumpWidget(withEdit());
-      await settleWith(tester);
-
-      expect(find.byKey(HouseholdDetailScreen.editKey), findsNothing);
-    });
-
-    testWidgets('a household not yet synced has no Edit', (tester) async {
-      await tester.pumpWidget(withEdit());
-      await settleWith(
-        tester,
-        household: _household(_id).copyWith(isLocalOnly: true),
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.editKey), findsNothing);
-    });
-
-    testWidgets('no onEdit, no Edit', (tester) async {
-      await tester.pumpWidget(harness());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      expect(find.byKey(HouseholdDetailScreen.editKey), findsNothing);
-    });
-
-    testWidgets('tapping Edit calls onEdit with the id', (tester) async {
-      await tester.pumpWidget(withEdit());
-      await settleWith(
-        tester,
-        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
-      );
-
-      await tester.tap(find.byKey(HouseholdDetailScreen.editKey));
-      await tester.pump();
-
-      expect(edited, [_id]);
     });
   });
 
@@ -2607,9 +2086,8 @@ void main() {
       expect(outcome(), findsNothing);
     });
 
-    testWidgets('a removal counts the invites awaiting approval again', (
-      tester,
-    ) async {
+    testWidgets('a removal counts the invites awaiting approval again, for '
+        "the settings button's badge (#1272)", (tester) async {
       // The server revokes a removed member's invites, those awaiting
       // approval among them. A role change leaves them be.
       var awaiting = 2;
@@ -2624,13 +2102,16 @@ void main() {
       await tester.pumpWidget(
         harness(
           invites: invites,
-          onOpenInvites: (_, _) {},
+          onOpenSettings: (_, _) {},
           members: remote,
           onMembershipChanged: () async => refreshes++,
         ),
       );
       await settleAsOwner(tester);
-      expect(find.text('2 awaiting approval'), findsOneWidget);
+      expect(
+        find.byTooltip('$_settingsCopy, 2 awaiting approval'),
+        findsOneWidget,
+      );
 
       await changeRoleOfZed(tester, HouseholdRole.householdGuest);
       expect(invites.calls, hasLength(1));
@@ -2639,7 +2120,10 @@ void main() {
       await removeZed(tester);
 
       expect(invites.calls, hasLength(2));
-      expect(find.text('1 awaiting approval'), findsOneWidget);
+      expect(
+        find.byTooltip('$_settingsCopy, 1 awaiting approval'),
+        findsOneWidget,
+      );
     });
 
     /// Both sides of Zed's taking over the household from the viewer.
@@ -3644,14 +3128,1246 @@ void main() {
         });
       });
     });
+
+    group("focus on a member's menu while the page is held (#478)", () {
+      testWidgets('stays on the menu, not the member count, once a leave is '
+          'accepted', (tester) async {
+        final departures = HouseholdDepartures();
+        addTearDown(departures.dispose);
+        final coOwner = _member(
+          'u-2',
+          role: HouseholdRole.householdOwner,
+          displayName: 'Zed',
+        );
+        await tester.pumpWidget(
+          harness(
+            departures: departures,
+            members: remote,
+            onMembershipChanged: () async => refreshes++,
+          ),
+        );
+        await settleWith(
+          tester,
+          roster: [
+            _member('u-me', role: HouseholdRole.householdOwner),
+            coOwner,
+          ],
+        );
+
+        // From the keyboard, onto Zed's menu.
+        for (
+          var i = 0;
+          i < 5 && !menuFocus(tester, 'u-2').hasPrimaryFocus;
+          i++
+        ) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+        }
+        expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+
+        // The settings screen's Leave is accepted, which holds the household
+        // (#1272). The cache write then drops the viewer, which takes every
+        // menu away from what the bloc now holds, while the page still draws
+        // them.
+        departures.hold(_id);
+        members.add([coOwner]);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        final count = find.byKey(HouseholdDetailScreen.memberCountKey);
+        expect(Focus.of(tester.element(count)).hasFocus, isFalse);
+        expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+
+        // The membership gate then hides the household: still held.
+        households.add(const []);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text('Sunday Crew'), findsOneWidget);
+        expect(Focus.of(tester.element(count)).hasFocus, isFalse);
+        expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+      });
+
+      testWidgets('let go without a departure, focus on a menu the roster '
+          'has dropped moves to the member count', (tester) async {
+        final departures = HouseholdDepartures();
+        addTearDown(departures.dispose);
+        final owner = _member('u-me', role: HouseholdRole.householdOwner);
+        await tester.pumpWidget(
+          harness(
+            departures: departures,
+            members: remote,
+            onMembershipChanged: () async => refreshes++,
+          ),
+        );
+        await settleWith(
+          tester,
+          roster: [
+            owner,
+            _member('u-2', displayName: 'Zed'),
+          ],
+        );
+
+        for (
+          var i = 0;
+          i < 5 && !menuFocus(tester, 'u-2').hasPrimaryFocus;
+          i++
+        ) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+        }
+        expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+
+        // Zed goes while the household is held, which the page neither
+        // draws nor acts on.
+        departures.hold(_id);
+        members.add([owner]);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(menuFocus(tester, 'u-2').hasPrimaryFocus, isTrue);
+
+        // Let go, as the settings screen does when it goes without a
+        // departure: the page draws the roster as it is now, and hands
+        // focus on as it would have.
+        departures.release(_id);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        final count = find.byKey(HouseholdDetailScreen.memberCountKey);
+        expect(find.text('1 member'), findsOneWidget);
+        expect(Focus.of(tester.element(count)).hasPrimaryFocus, isTrue);
+      });
+    });
+  });
+
+  group('what the page keeps (#1272)', () {
+    testWidgets('the page shows the roster, Events with New event, and Games, '
+        'and no Edit, invites, Invite, sharing or Leave', (tester) async {
+      const eventsKey = Key('events');
+      const gamesKey = Key('games');
+      final invites = FakeHouseholdInviteRemote()
+        ..onFetchHouseholdInvites = (_, _, _, limit) async =>
+            pageOf(const [], limit: limit, total: 2, hasMore: true);
+      await tester.pumpWidget(
+        harness(
+          onBack: (_) {},
+          invites: invites,
+          onOpenSettings: (_, _) {},
+          onNewEvent: (_, _) {},
+          eventsSection: (_, _) =>
+              const Placeholder(key: eventsKey, fallbackHeight: 40),
+          gamesEntry: (_, _) =>
+              const Placeholder(key: gamesKey, fallbackHeight: 40),
+          members: _MockMemberRemote(),
+          onMembershipChanged: () async {},
+        ),
+      );
+      await settleWith(
+        tester,
+        roster: [
+          _member('u-me', role: HouseholdRole.householdOwner),
+          _member('u-2', displayName: 'Zed'),
+        ],
+      );
+
+      // What stays, from the top down.
+      final kept = [
+        find.byKey(HouseholdDetailScreen.memberCountKey),
+        find.byKey(HouseholdDetailScreen.memberKey('u-me')),
+        find.byKey(HouseholdDetailScreen.memberKey('u-2')),
+        find.byKey(HouseholdDetailScreen.roleKey),
+        find.byKey(HouseholdDetailScreen.eventsHeadingKey),
+        find.byKey(eventsKey),
+        find.byKey(gamesKey),
+        find.byKey(HouseholdDetailScreen.newEventKey),
+      ];
+      var above = double.negativeInfinity;
+      for (final finder in kept) {
+        expect(finder, findsOneWidget, reason: '$finder');
+        final top = tester.getTopLeft(finder).dy;
+        expect(top, greaterThan(above), reason: '$finder');
+        above = top;
+      }
+      expect(
+        find.byKey(HouseholdDetailScreen.memberActionsKey('u-2')),
+        findsOneWidget,
+      );
+
+      // What has gone to the settings screen, for an owner...
+      void expectNoneOfTheMoved() {
+        for (final copy in [
+          'Edit household',
+          'Invites',
+          'Invite someone',
+          'Your sharing',
+          'Danger zone',
+          'Leave household',
+        ]) {
+          expect(find.text(copy), findsNothing, reason: copy);
+          expect(find.byTooltip(copy), findsNothing, reason: copy);
+        }
+        expect(find.textContaining('awaiting approval'), findsNothing);
+        for (final key in [
+          HouseholdSettingsScreen.editKey,
+          HouseholdSettingsScreen.invitesKey,
+          HouseholdSettingsScreen.inviteKey,
+          HouseholdSettingsScreen.sharingHeadingKey,
+          HouseholdSettingsScreen.dangerZoneKey,
+          HouseholdSettingsScreen.leaveKey,
+        ]) {
+          expect(find.byKey(key), findsNothing, reason: '$key');
+        }
+      }
+
+      expectNoneOfTheMoved();
+
+      // ...and for a member who may invite, who had the Invite row.
+      await settleWith(
+        tester,
+        household: _household(_id).copyWith(
+          settings: const HouseholdSettings(
+            memberInvitePolicy: MemberInvitePolicy.direct,
+          ),
+        ),
+        roster: [
+          _member('u-me'),
+          _member(
+            'u-2',
+            role: HouseholdRole.householdOwner,
+            displayName: 'Zed',
+          ),
+        ],
+      );
+      expect(find.byKey(HouseholdDetailScreen.newEventKey), findsOneWidget);
+      expectNoneOfTheMoved();
+    });
+  });
+
+  group('the settings button (#1272)', () {
+    late FakeHouseholdInviteRemote invites;
+    late List<String> opened;
+
+    final settings = find.byKey(HouseholdDetailScreen.settingsKey);
+    final badge = find.descendant(of: settings, matching: find.byType(Badge));
+    final owner = _member('u-me', role: HouseholdRole.householdOwner);
+
+    setUp(() {
+      invites = FakeHouseholdInviteRemote()
+        ..onFetchHouseholdInvites = (_, _, _, limit) async =>
+            pageOf(const [], limit: limit, total: 2, hasMore: true);
+      opened = [];
+    });
+
+    Widget withSettings({
+      bool withInvites = true,
+      HouseholdMemberRemoteDataSource? members,
+      TextScaler? textScaler,
+    }) => harness(
+      textScaler: textScaler,
+      invites: withInvites ? invites : null,
+      onOpenSettings: (_, householdId) => opened.add(householdId),
+      members: members,
+      onMembershipChanged: members == null ? null : () async {},
+    );
+
+    /// The button's node, named [name]: its tooltip is its name, and the
+    /// badge's digits add nothing to it.
+    void expectNamed(WidgetTester tester, String name) {
+      expect(find.byTooltip(name), findsOneWidget);
+      final node = tester.getSemantics(settings);
+      expect(
+        node,
+        isSemantics(
+          tooltip: name,
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true,
+        ),
+      );
+      expect(node.label, isEmpty);
+    }
+
+    testWidgets('every role sees the settings button, and it opens '
+        'onOpenSettings', (tester) async {
+      await tester.pumpWidget(withSettings(withInvites: false));
+
+      for (final role in [...HouseholdRole.values, null]) {
+        opened.clear();
+        await settleWith(tester, roster: [_member('u-me', role: role)]);
+
+        expect(settings, findsOneWidget, reason: '$role');
+        expect(
+          find.descendant(
+            of: settings,
+            matching: find.byIcon(Icons.settings_outlined),
+          ),
+          findsOneWidget,
+          reason: '$role',
+        );
+        expectNamed(tester, _settingsCopy);
+
+        await tester.tap(settings);
+        await tester.pump();
+        expect(opened, [_id], reason: '$role');
+      }
+    });
+
+    testWidgets('the settings button is not for a household the server does '
+        'not know yet', (tester) async {
+      await tester.pumpWidget(withSettings());
+      await settleWith(
+        tester,
+        household: _household(_id).copyWith(isLocalOnly: true),
+        roster: [owner],
+      );
+
+      expect(settings, findsNothing);
+      expect(find.byTooltip(_settingsCopy), findsNothing);
+      // Nor is its count read.
+      expect(invites.calls, isEmpty);
+    });
+
+    testWidgets('no onOpenSettings, no settings button', (tester) async {
+      await tester.pumpWidget(harness(invites: invites));
+      await settleWith(tester, roster: [owner]);
+
+      expect(settings, findsNothing);
+      expect(invites.calls, isEmpty);
+    });
+
+    testWidgets('an owner with two invites awaiting approval sees a badge '
+        "reading 2, and the button's name says so", (tester) async {
+      await tester.pumpWidget(withSettings());
+      await settleWith(tester, roster: [owner]);
+
+      expect(
+        find.descendant(of: badge, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expectNamed(tester, '$_settingsCopy, 2 awaiting approval');
+      // Read as the settings screen's invites entry reads it: one row asked
+      // for, and the page's total taken.
+      expect(invites.calls, [
+        'fetchHouseholdInvites($_id, awaitingApproval, 1, 1)',
+      ]);
+
+      await tester.tap(settings);
+      await tester.pump();
+      expect(opened, [_id]);
+    });
+
+    testWidgets('an admin sees the badge too, and one invite reads in the '
+        'singular', (tester) async {
+      invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
+          pageOf(const [], limit: limit, total: 1);
+      await tester.pumpWidget(withSettings());
+      await settleWith(
+        tester,
+        roster: [_member('u-me', role: HouseholdRole.householdAdmin)],
+      );
+
+      expect(
+        find.descendant(of: badge, matching: find.text('1')),
+        findsOneWidget,
+      );
+      expectNamed(tester, '$_settingsCopy, 1 awaiting approval');
+    });
+
+    testWidgets('the button keeps its focus when the viewer gains or loses '
+        'the invites', (tester) async {
+      FocusNode buttonFocus() =>
+          Focus.of(tester.element(find.byIcon(Icons.settings_outlined)));
+
+      await tester.pumpWidget(withSettings());
+      await settleWith(tester, roster: [owner]);
+      final focus = buttonFocus()..requestFocus();
+      await tester.pump();
+      expect(focus.hasPrimaryFocus, isTrue);
+
+      // Demoted to member: no invites, so no count around the button.
+      await settleWith(tester, roster: [_member('u-me')]);
+      expect(badge, findsNothing);
+      expect(buttonFocus(), same(focus));
+      expect(focus.hasPrimaryFocus, isTrue);
+
+      // Promoted again: the count wraps the button once more.
+      await settleWith(tester, roster: [owner]);
+      expect(badge, findsOneWidget);
+      expect(buttonFocus(), same(focus));
+      expect(focus.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('the badge is in the tertiary colours, not the error ones', (
+      tester,
+    ) async {
+      await tester.pumpWidget(withSettings());
+      await settleWith(tester, roster: [owner]);
+
+      final scheme = Theme.of(tester.element(settings)).colorScheme;
+      final drawn = tester.widget<Badge>(badge);
+      expect(drawn.backgroundColor, scheme.tertiary);
+      expect(drawn.textColor, scheme.onTertiary);
+    });
+
+    testWidgets('no badge when nothing awaits approval', (tester) async {
+      invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
+          pageOf(const [], limit: limit, total: 0);
+      await tester.pumpWidget(withSettings());
+      await settleWith(tester, roster: [owner]);
+
+      expect(invites.calls, hasLength(1));
+      expect(badge, findsNothing);
+      expectNamed(tester, _settingsCopy);
+    });
+
+    for (final role in [
+      HouseholdRole.householdMember,
+      HouseholdRole.householdGuest,
+    ]) {
+      testWidgets('a ${role.name} gets no badge, and no count is read', (
+        tester,
+      ) async {
+        await tester.pumpWidget(withSettings());
+        await settleWith(tester, roster: [_member('u-me', role: role)]);
+
+        expect(settings, findsOneWidget);
+        expect(badge, findsNothing);
+        expectNamed(tester, _settingsCopy);
+        expect(invites.calls, isEmpty);
+      });
+    }
+
+    testWidgets('a composition without an invite client shows the button '
+        'with no badge', (tester) async {
+      await tester.pumpWidget(withSettings(withInvites: false));
+      await settleWith(tester, roster: [owner]);
+
+      expect(badge, findsNothing);
+      expectNamed(tester, _settingsCopy);
+    });
+
+    testWidgets('a count that could not be read shows no badge', (
+      tester,
+    ) async {
+      invites.onFetchHouseholdInvites = (_, _, _, _) async =>
+          throw StateError('offline');
+      await tester.pumpWidget(withSettings());
+      await settleWith(tester, roster: [owner]);
+
+      expect(invites.calls, hasLength(1));
+      expect(badge, findsNothing);
+      expectNamed(tester, _settingsCopy);
+    });
+
+    testWidgets('counts again on the way back from the settings screen', (
+      tester,
+    ) async {
+      var awaiting = 2;
+      invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
+          pageOf(const [], limit: limit, total: awaiting);
+      await tester.pumpWidget(
+        harness(
+          invites: invites,
+          // Pushes a real page, so leaving it uncovers this screen.
+          onOpenSettings: (context, _) => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('the settings')),
+            ),
+          ),
+        ),
+      );
+      await settleWith(tester, roster: [owner]);
+      expectNamed(tester, '$_settingsCopy, 2 awaiting approval');
+
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(find.text('the settings'), findsOneWidget);
+      expect(invites.calls, hasLength(1));
+
+      // Both were approved there.
+      awaiting = 0;
+      Navigator.of(tester.element(find.text('the settings'))).pop();
+      await tester.pumpAndSettle();
+
+      expect(invites.calls, hasLength(2));
+      expect(badge, findsNothing);
+      expectNamed(tester, _settingsCopy);
+    });
+
+    testWidgets('a role that loses the invites loses the badge', (
+      tester,
+    ) async {
+      await tester.pumpWidget(withSettings());
+      await settleWith(tester, roster: [owner]);
+      expect(badge, findsOneWidget);
+
+      await settleWith(tester, roster: [_member('u-me')]);
+
+      expect(settings, findsOneWidget);
+      expect(badge, findsNothing);
+      expectNamed(tester, _settingsCopy);
+    });
+
+    // Not `99+`, which the test font draws wider than the badge has room
+    // for: its every glyph is a whole em wide.
+    testWidgets('at normal text the badge is drawn at its own size, with one '
+        'digit or two', (tester) async {
+      for (final total in [2, 12]) {
+        invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
+            pageOf(const [], limit: limit, total: total);
+        await tester.pumpWidget(withSettings());
+        await settleWith(tester, roster: [owner]);
+
+        final drawn = tester.getRect(
+          find.descendant(of: badge, matching: find.byType(Container)),
+        );
+        final laidOut = tester.getSize(
+          find.descendant(of: badge, matching: find.byType(Container)),
+        );
+        expect(drawn.size, laidOut, reason: '$total: scaled down');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('past 99 the badge reads 99+, and the name says how many', (
+      tester,
+    ) async {
+      invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
+          pageOf(const [], limit: limit, total: 1234, hasMore: true);
+      await tester.pumpWidget(withSettings());
+      await settleWith(tester, roster: [owner]);
+
+      expect(
+        find.descendant(of: badge, matching: find.text('99+')),
+        findsOneWidget,
+      );
+      expectNamed(tester, '$_settingsCopy, 1234 awaiting approval');
+    });
+
+    // The button is the last in the app bar, at the window's edge, where a
+    // badge that reached past the button's end would be cut off. A badge as
+    // tall as large text makes it would cover the icon whole.
+    // A long count is the widest badge, and a short one the tallest for its
+    // width: scaled to the button's width, a long one is never tall.
+    for (final (scale, total) in [
+      (1.0, 2),
+      (1.0, 1234),
+      (2.0, 2),
+      (2.0, 1234),
+    ]) {
+      testWidgets('at $scale text a badge of $total never widens the button, '
+          'stays inside it and leaves the icon showing, at 320dp', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        invites.onFetchHouseholdInvites = (_, _, _, limit) async =>
+            pageOf(const [], limit: limit, total: total);
+
+        await tester.pumpWidget(
+          withSettings(textScaler: TextScaler.linear(scale)),
+        );
+        await settleWith(
+          tester,
+          household: _household(
+            _id,
+            name: 'The Sunday afternoon board game and biscuit society',
+          ),
+          roster: [owner],
+        );
+
+        expect(tester.takeException(), isNull);
+        final button = tester.getRect(settings);
+        expect(button.size, const Size.square(48));
+        expect(button.right, lessThanOrEqualTo(320));
+        final drawn = tester.getRect(
+          find.descendant(of: badge, matching: find.byType(Container)),
+        );
+        expect(
+          button.inflate(0.5).contains(drawn.topLeft) &&
+              button.inflate(0.5).contains(drawn.bottomRight),
+          isTrue,
+          reason: 'the badge $drawn reaches outside the button $button',
+        );
+        final icon = tester.getRect(
+          find.descendant(
+            of: settings,
+            matching: find.byIcon(Icons.settings_outlined),
+          ),
+        );
+        expect(
+          drawn.bottom,
+          lessThanOrEqualTo(icon.top + icon.height * 2 / 3 + 0.5),
+          reason: 'the badge $drawn covers the icon $icon',
+        );
+        expect(settings.hitTestable(), findsOneWidget);
+      });
+    }
+  });
+
+  group('held on its last drawing (#1272)', () {
+    late HouseholdDepartures departures;
+
+    final notFound = find.byKey(
+      HouseholdDetailScreen.notFoundKey,
+      skipOffstage: false,
+    );
+
+    setUp(() {
+      departures = HouseholdDepartures();
+      status.finished(HydrateOutcome.complete);
+    });
+
+    tearDown(() => departures.dispose());
+
+    testWidgets('held while its household is held: the cache dropping it '
+        'draws no not-found page', (tester) async {
+      await tester.pumpWidget(harness(departures: departures));
+      await settleWith(tester);
+
+      departures.hold(_id);
+      // The cache write that follows the server's yes: the person's own row
+      // goes, and the membership gate hides the household.
+      members.add(const []);
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sunday Crew'), findsOneWidget);
+      expect(find.text('1 member'), findsOneWidget);
+      expect(notFound, findsNothing);
+    });
+
+    testWidgets('without a hold, the cache dropping it draws the not-found '
+        'page', (tester) async {
+      await tester.pumpWidget(harness(departures: departures));
+      await settleWith(tester);
+
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(notFound, findsOneWidget);
+    });
+
+    testWidgets('a hold on another household holds nothing', (tester) async {
+      await tester.pumpWidget(harness(departures: departures));
+      await settleWith(tester);
+
+      departures.hold('h-2');
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(notFound, findsOneWidget);
+    });
+
+    testWidgets('let go without a departure, it draws what the cache holds '
+        'now', (tester) async {
+      await tester.pumpWidget(harness(departures: departures));
+      await settleWith(tester);
+
+      departures.hold(_id);
+      households.add([_household(_id, name: 'Monday Crew')]);
+      await tester.pumpAndSettle();
+      expect(find.text('Sunday Crew'), findsOneWidget);
+      expect(find.text('Monday Crew'), findsNothing);
+
+      // As the settings screen does when it goes between the server's yes
+      // and the cache write.
+      departures.release(_id);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Monday Crew'), findsOneWidget);
+      expect(find.text('Sunday Crew'), findsNothing);
+
+      // And it follows the cache from there on.
+      households.add(const []);
+      await tester.pumpAndSettle();
+      expect(notFound, findsOneWidget);
+    });
+
+    testWidgets('let go while another screen is disposed, it draws the cache '
+        'after that frame', (tester) async {
+      // The settings screen lets go of its hold in its `dispose`, where no
+      // widget may be marked for building.
+      await tester.pumpWidget(
+        harness(
+          departures: departures,
+          onOpenSettings: (context, id) => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                body: _Probe(onDispose: () => departures.release(id)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleWith(tester);
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+
+      departures.hold(_id);
+      households.add(const []);
+      await tester.pumpAndSettle();
+      expect(notFound, findsNothing);
+
+      Navigator.of(tester.element(find.byType(_Probe))).pop();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(departures.isHeld(_id), isFalse);
+      expect(notFound, findsOneWidget);
+    });
+
+    testWidgets('held under the id a reconcile moved it to (#306)', (
+      tester,
+    ) async {
+      // Open under its local id when the server confirms it. The settings
+      // screen is then opened with the server's id, and holds that one.
+      String? reconciledTo;
+      when(() => repository.reconciledHouseholdId(_id))
+          .thenAnswer((_) => reconciledTo);
+      final opened = <String>[];
+      var backs = 0;
+      await tester.pumpWidget(
+        harness(
+          pushed: true,
+          departures: departures,
+          onBack: (context) {
+            backs++;
+            Navigator.of(context).pop();
+          },
+          onOpenSettings: (_, id) => opened.add(id),
+        ),
+      );
+      await settleWith(tester);
+      reconciledTo = 'h-srv';
+      members.add(const []);
+      await tester.pump();
+      households.add([_household('h-srv')]);
+      await tester.pump();
+      members.add([_member('u-me')]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pump();
+      expect(opened, ['h-srv']);
+
+      departures.hold('h-srv');
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sunday Crew'), findsOneWidget);
+      expect(notFound, findsNothing);
+
+      departures.depart('h-srv');
+      await tester.pumpAndSettle();
+
+      expect(backs, 1);
+      expect(find.byType(HouseholdDetailScreen), findsNothing);
+      expect(find.text(_beneathCopy), findsOneWidget);
+      expect(departures.isHeld('h-srv'), isFalse);
+      expect(departures.hasDeparted('h-srv'), isFalse);
+    });
+  });
+
+  group('on a departure (#1272)', () {
+    const settingsCopy = 'The settings';
+    const formCopy = 'The form';
+    late HouseholdDepartures departures;
+    late int backs;
+
+    final notFound = find.byKey(
+      HouseholdDetailScreen.notFoundKey,
+      skipOffstage: false,
+    );
+
+    setUp(() {
+      departures = HouseholdDepartures();
+      backs = 0;
+      status.finished(HydrateOutcome.complete);
+    });
+
+    tearDown(() => departures.dispose());
+
+    /// The screen over [_beneathCopy], with an `onBack` that pops, as the
+    /// app's does, and a settings button that pushes a page over it.
+    Widget pushedDetail() => harness(
+      pushed: true,
+      departures: departures,
+      onBack: (context) {
+        backs++;
+        Navigator.of(context).pop();
+      },
+      onOpenSettings: (context, _) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text(settingsCopy)),
+        ),
+      ),
+    );
+
+    /// Opens the settings page over the screen, and a form over that, as the
+    /// edit form is over the settings screen.
+    Future<void> openSettingsAndForm(WidgetTester tester) async {
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.text(settingsCopy))).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text(formCopy)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(formCopy), findsOneWidget);
+    }
+
+    void expectGone() {
+      expect(find.text(formCopy, skipOffstage: false), findsNothing);
+      expect(find.text(settingsCopy, skipOffstage: false), findsNothing);
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.text(_beneathCopy), findsOneWidget);
+    }
+
+    testWidgets('on a departure, pops anything above it, then itself via '
+        'onBack', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+      await openSettingsAndForm(tester);
+
+      departures
+        ..hold(_id)
+        ..depart(_id);
+      await tester.pumpAndSettle();
+
+      expect(backs, 1);
+      expectGone();
+    });
+
+    testWidgets('with nothing above it, pops itself alone', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+
+      departures
+        ..hold(_id)
+        ..depart(_id);
+      await tester.pumpAndSettle();
+
+      expect(backs, 1);
+      expectGone();
+    });
+
+    testWidgets('a departure of another household does nothing', (
+      tester,
+    ) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+      await openSettingsAndForm(tester);
+
+      departures
+        ..hold('h-2')
+        ..depart('h-2');
+      await tester.pumpAndSettle();
+
+      expect(backs, 0);
+      expect(find.text(formCopy), findsOneWidget);
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+      // Nor is the page held: it goes on drawing the cache.
+      households.add([_household(_id, name: 'Monday Crew')]);
+      await tester.pumpAndSettle();
+      expect(find.text('Monday Crew', skipOffstage: false), findsOneWidget);
+      // The other household's hold is not this screen's to let go.
+      expect(departures.hasDeparted('h-2'), isTrue);
+    });
+
+    testWidgets('after a departure the hold is released', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+
+      departures
+        ..hold(_id)
+        ..depart(_id);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // On its way out, and held until it has gone.
+      expect(backs, 1);
+      expect(find.byType(HouseholdDetailScreen), findsOneWidget);
+      expect(departures.isHeld(_id), isTrue);
+      expect(departures.hasDeparted(_id), isTrue);
+
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(departures.isHeld(_id), isFalse);
+      expect(departures.hasDeparted(_id), isFalse);
+    });
+
+    testWidgets('a refresh that lands during the exit draws no not-found '
+        'page', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+
+      departures
+        ..hold(_id)
+        ..depart(_id);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      households.add(const []);
+
+      // Frame by frame, to the end of the exit.
+      for (var frame = 0; frame < 30; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(notFound, findsNothing, reason: 'frame $frame');
+      }
+      await tester.pumpAndSettle();
+
+      expect(backs, 1);
+      expectGone();
+    });
+
+    testWidgets('a departure with no hold before it freezes the page as it '
+        'goes', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+
+      departures.depart(_id);
+      households.add(const []);
+      for (var frame = 0; frame < 30; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(notFound, findsNothing, reason: 'frame $frame');
+      }
+      await tester.pumpAndSettle();
+
+      expect(backs, 1);
+      expectGone();
+      expect(departures.hasDeparted(_id), isFalse);
+    });
+
+    testWidgets('goes once, whatever the departures say next', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+
+      departures
+        ..hold(_id)
+        ..depart(_id);
+      await tester.pump();
+      // Another household's departure, while this screen is on its way out.
+      departures
+        ..hold('h-2')
+        ..depart('h-2');
+      await tester.pump(const Duration(milliseconds: 50));
+      departures.release('h-2');
+      await tester.pumpAndSettle();
+
+      expect(backs, 1);
+      expectGone();
+    });
+
+    testWidgets('an onBack that pops nothing is still called once, and the '
+        'page stays held', (tester) async {
+      await tester.pumpWidget(
+        harness(departures: departures, onBack: (_) => backs++),
+      );
+      await settleWith(tester);
+
+      departures
+        ..hold(_id)
+        ..depart(_id)
+        ..hold('h-2')
+        ..release('h-2');
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(backs, 1);
+      expect(notFound, findsNothing);
+      expect(find.text('Sunday Crew'), findsOneWidget);
+      // Until the screen has gone.
+      expect(departures.hasDeparted(_id), isTrue);
+    });
+
+    testWidgets('a departure that finds the screen already on its way out '
+        'pops nothing, and is let go as the screen goes', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+
+      // The late case: Back, then the departure.
+      Navigator.of(tester.element(find.byType(HouseholdDetailScreen))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      departures
+        ..hold(_id)
+        ..depart(_id);
+      await tester.pump();
+      expect(departures.hasDeparted(_id), isTrue);
+      await tester.pumpAndSettle();
+
+      // The page beneath is still there: nothing was popped a second time.
+      expect(backs, 0);
+      expectGone();
+      expect(departures.isHeld(_id), isFalse);
+      expect(departures.hasDeparted(_id), isFalse);
+    });
+
+    testWidgets('with no way back, it lets go and draws the cache again', (
+      tester,
+    ) async {
+      await tester.pumpWidget(harness(departures: departures));
+      await settleWith(tester);
+
+      departures.hold(_id);
+      households.add(const []);
+      await tester.pumpAndSettle();
+      expect(notFound, findsNothing);
+
+      departures.depart(_id);
+      await tester.pumpAndSettle();
+
+      expect(departures.isHeld(_id), isFalse);
+      expect(departures.hasDeparted(_id), isFalse);
+      expect(notFound, findsOneWidget);
+    });
+
+    testWidgets('departures that outlive the screen hear nothing of its '
+        'going', (tester) async {
+      await tester.pumpWidget(pushedDetail());
+      await settleWith(tester);
+      Navigator.of(tester.element(find.byType(HouseholdDetailScreen))).pop();
+      await tester.pumpAndSettle();
+      expectGone();
+
+      // The screen no longer listens.
+      departures
+        ..hold(_id)
+        ..depart(_id);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(backs, 0);
+      expect(find.text(_beneathCopy), findsOneWidget);
+    });
+  });
+
+  group('under the settings screen (#1272)', () {
+    late HouseholdDepartures departures;
+    late _MockMemberRemote remote;
+    late int backs;
+    late int settingsBacks;
+
+    final zed = _member(
+      'u-2',
+      role: HouseholdRole.householdOwner,
+      displayName: 'Zed',
+    );
+    final leave = find.byKey(HouseholdSettingsScreen.leaveKey);
+    final notFoundCopy = find.text(_notFoundCopy, skipOffstage: false);
+
+    setUp(() {
+      departures = HouseholdDepartures();
+      remote = _MockMemberRemote();
+      backs = 0;
+      settingsBacks = 0;
+      status.finished(HydrateOutcome.complete);
+      when(() => remote.leave(any())).thenAnswer((_) async => _member('u-me'));
+    });
+
+    tearDown(() => departures.dispose());
+
+    /// The screen over [_beneathCopy], whose settings button pushes the real
+    /// settings screen over it, on the same repository and departures.
+    Widget detailUnderSettings() => harness(
+      pushed: true,
+      departures: departures,
+      onBack: (context) {
+        backs++;
+        Navigator.of(context).pop();
+      },
+      onOpenSettings: (context, householdId) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => HouseholdSettingsScreen(
+            householdId: householdId,
+            repository: repository,
+            session: FakeSessionLease(),
+            hydration: status.watch(),
+            onBack: (context) {
+              settingsBacks++;
+              Navigator.of(context).pop();
+            },
+            departures: departures,
+            members: remote,
+            onMembershipChanged: () async {},
+          ),
+        ),
+      ),
+    );
+
+    /// Opens the settings screen and confirms its Leave, up to the request.
+    /// [land] lands the household on both screens: the streams replay
+    /// nothing to the settings screen's own read.
+    Future<void> confirmLeave(
+      WidgetTester tester, {
+      required void Function() land,
+    }) async {
+      land();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      land();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(leave);
+      await tester.pumpAndSettle();
+      await tester.tap(leave);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(HouseholdSettingsScreen.leaveConfirmKey));
+    }
+
+    testWidgets('a leave there takes both screens away, and neither draws '
+        'the not-found page', (tester) async {
+      // The hardest cache to hold against: its write takes the household
+      // out of both reads at once, each read is delivered as it is taken
+      // out, and the write itself takes a while to end. The settings
+      // screen's hold still lands first.
+      final syncHouseholds = StreamController<List<Household>>.broadcast(
+        sync: true,
+      );
+      final syncMembers = StreamController<List<HouseholdMember>>.broadcast(
+        sync: true,
+      );
+      addTearDown(syncHouseholds.close);
+      addTearDown(syncMembers.close);
+      when(repository.watchHouseholds).thenAnswer((_) => syncHouseholds.stream);
+      when(
+        () => repository.watchMembers(any()),
+      ).thenAnswer((_) => syncMembers.stream);
+      final write = Completer<void>();
+      bool? heldAtWrite;
+      when(() => repository.removeCachedMember(any(), any())).thenAnswer((_) {
+        heldAtWrite = departures.isHeld(_id);
+        syncMembers.add([zed]);
+        syncHouseholds.add(const []);
+        return write.future;
+      });
+      await tester.pumpWidget(detailUnderSettings());
+
+      await confirmLeave(
+        tester,
+        land: () {
+          syncHouseholds.add([_household(_id)]);
+          syncMembers.add([_member('u-me'), zed]);
+        },
+      );
+      // Frame by frame while the cache has dropped the household and both
+      // screens are still up: held, under the settings screen.
+      for (var frame = 0; frame < 30; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(notFoundCopy, findsNothing, reason: 'held, frame $frame');
+      }
+      // This test's own premise, not a rule: the write found the household
+      // not yet held. The hold was on its way from the settings screen's
+      // listener, and landed before either screen's read did.
+      expect(heldAtWrite, isFalse);
+      expect(departures.isHeld(_id), isTrue);
+      expect(departures.hasDeparted(_id), isFalse);
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+
+      // Then to the end of both exits.
+      write.complete();
+      for (var frame = 0; frame < 60; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(notFoundCopy, findsNothing, reason: 'going, frame $frame');
+      }
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(HouseholdSettingsScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.text(_beneathCopy), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text('You left Sunday Crew.'),
+        ),
+        findsOneWidget,
+      );
+      // This screen took both away; the settings screen went nowhere itself.
+      expect(backs, 1);
+      expect(settingsBacks, 0);
+      expect(departures.isHeld(_id), isFalse);
+      expect(departures.hasDeparted(_id), isFalse);
+    });
+
+    testWidgets('Back there between the yes and the cache write: the page '
+        'draws the cache again', (tester) async {
+      final write = Completer<void>();
+      when(
+        () => repository.removeCachedMember(any(), any()),
+      ).thenAnswer((_) => write.future);
+      await tester.pumpWidget(detailUnderSettings());
+
+      await confirmLeave(
+        tester,
+        land: () {
+          households.add([_household(_id)]);
+          members.add([_member('u-me'), zed]);
+        },
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(departures.isHeld(_id), isTrue);
+
+      // A rename lands while the household is held, which the page beneath
+      // does not draw.
+      final page = find.byType(HouseholdDetailScreen, skipOffstage: false);
+      Finder onPage(String name) => find.descendant(
+        of: page,
+        matching: find.text(name, skipOffstage: false),
+      );
+      households.add([_household(_id, name: 'Monday Crew')]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(onPage('Sunday Crew'), findsOneWidget);
+      expect(onPage('Monday Crew'), findsNothing);
+
+      Navigator.of(tester.element(leave)).pop();
+      await tester.pumpAndSettle();
+
+      // The settings screen let go as it went, with no departure, so the
+      // page stays, and draws the household as it is now.
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byType(HouseholdSettingsScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(departures.isHeld(_id), isFalse);
+      expect(backs, 0);
+      expect(onPage('Monday Crew'), findsOneWidget);
+      expect(onPage('Sunday Crew'), findsNothing);
+
+      // The late answer departs nothing.
+      write.complete();
+      await tester.pumpAndSettle();
+      expect(departures.hasDeparted(_id), isFalse);
+      expect(backs, 0);
+      expect(page, findsOneWidget);
+    });
   });
 
   group('accessibility audit', () {
     late _MockMemberRemote remote;
     late FakeHouseholdInviteRemote invites;
     late FakeGamePoolRepository gamePool;
-    late FakeMemberStore sharingMembers;
-    late FakeCollectionSharingRepository sharing;
 
     setUpAll(() {
       registerFallbackValue(_member('u-fallback'));
@@ -3669,25 +4385,7 @@ void main() {
             owners: [gamePoolOwner('sam', 'Tabletop', name: 'Sam')],
           ),
         ]);
-      // The viewer shares, with one game excluded and one on its way.
-      sharingMembers = FakeMemberStore()..setRoster(_id, [sharingMember(_id)]);
-      sharing = FakeCollectionSharingRepository(members: sharingMembers)
-        ..store(_id, [
-          excludedGame(
-            _id,
-            'e-root',
-            'Root',
-            platform: 'Board Game Arena',
-            state: ExcludedGameState.waitingToExclude,
-          ),
-          excludedGame(
-            _id,
-            'e-brass',
-            'Brass: Birmingham',
-            platform: 'Tabletop',
-            reason: 'Too long for game night',
-          ),
-        ]);
+      // Two invites await approval, which an owner's settings button says.
       invites = FakeHouseholdInviteRemote()
         ..onFetchHouseholdInvites = (_, _, _, limit) async =>
             pageOf(const [], limit: limit, total: 2, hasMore: true);
@@ -3703,7 +4401,8 @@ void main() {
     /// events section is a stand-in: the household package can't build the
     /// real one. [started] and [finished] move the hydrate as it is built,
     /// which `auditScreen` does once per cell. [offline] holds the connection
-    /// down through a notifier of the cell's own, which goes with it.
+    /// down through a notifier of the cell's own, which goes with it, as the
+    /// cell's departures do.
     Widget Function(ThemeData) screen({
       bool started = false,
       HydrateOutcome? finished,
@@ -3714,14 +4413,15 @@ void main() {
       if (finished != null) status.finished(finished);
       final notifier = offline ? ValueNotifier(true) : null;
       if (notifier != null) addTearDown(notifier.dispose);
+      final departures = HouseholdDepartures();
+      addTearDown(departures.dispose);
       return harness(
         theme: theme,
         onBack: (_) {},
         onRetry: onRetry,
+        departures: departures,
         invites: invites,
-        onOpenInvites: (_, _) {},
-        onEdit: (_, _) {},
-        onInvite: (_, _) {},
+        onOpenSettings: (_, _) {},
         onNewEvent: (_, _) {},
         eventsSection: (_, _) =>
             const Text('No upcoming events with a confirmed date.'),
@@ -3729,14 +4429,6 @@ void main() {
           householdId: id,
           repository: gamePool,
           onOpen: () {},
-        ),
-        sharingSection: (_, id) => CollectionSharingSection(
-          householdId: id,
-          repository: sharing,
-          households: sharingMembers,
-          sender: FakeSyncOperationSender(),
-          currentUserId: 'u-me',
-          onExcludeGames: () {},
         ),
         members: remote,
         onMembershipChanged: () async {},
@@ -3776,22 +4468,24 @@ void main() {
 
     void expectOwnersControls(WidgetTester tester) {
       for (final key in [
-        HouseholdDetailScreen.editKey,
-        HouseholdDetailScreen.invitesKey,
+        HouseholdDetailScreen.settingsKey,
         HouseholdDetailScreen.eventsHeadingKey,
         HouseholdGamesEntry.entryKey,
         HouseholdDetailScreen.newEventKey,
-        HouseholdDetailScreen.sharingHeadingKey,
-        CollectionSharingSection.switchKey,
-        CollectionSharingSection.rowKey('e-root'),
-        CollectionSharingSection.rowKey('e-brass'),
-        CollectionSharingSection.excludeGamesKey,
       ]) {
         expect(find.byKey(key), findsOneWidget, reason: '$key');
       }
       expect(menuOf('u-2'), findsOneWidget);
       expect(menuOf('u-3'), findsOneWidget);
-      expect(find.text('2 awaiting approval'), findsOneWidget);
+      // The settings button's badge, and its name.
+      expect(
+        find.descendant(of: find.byType(Badge), matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip('$_settingsCopy, 2 awaiting approval'),
+        findsOneWidget,
+      );
     }
 
     /// From the owner's page, opens Zed's menu, where the owner's every
@@ -3913,33 +4607,6 @@ void main() {
       },
     );
 
-    // A member gets the Invite row in the invites entry's place (#569),
-    // which no owner sees.
-    auditScreen(
-      'ready as member, with the Invite row',
-      build: screen(finished: HydrateOutcome.complete),
-      arrange: (tester) async {
-        await settleWith(
-          tester,
-          household: _household(_id).copyWith(
-            settings: const HouseholdSettings(
-              memberInvitePolicy: MemberInvitePolicy.direct,
-            ),
-          ),
-          roster: [
-            _member('u-me'),
-            _member(
-              'u-2',
-              role: HouseholdRole.householdOwner,
-              displayName: 'Zed',
-            ),
-          ],
-        );
-        expect(find.byKey(HouseholdDetailScreen.inviteKey), findsOneWidget);
-        expect(find.byKey(HouseholdDetailScreen.invitesKey), findsNothing);
-      },
-    );
-
     auditScreen(
       'ready as guest',
       build: screen(finished: HydrateOutcome.complete),
@@ -3955,16 +4622,12 @@ void main() {
             ),
           ],
         );
-        // The fewest controls: the events, nothing else.
-        for (final key in [
-          HouseholdDetailScreen.editKey,
-          HouseholdDetailScreen.invitesKey,
-          HouseholdDetailScreen.inviteKey,
-          HouseholdDetailScreen.newEventKey,
-        ]) {
-          expect(find.byKey(key), findsNothing, reason: '$key');
-        }
+        // The fewest controls: the settings button with no badge, and the
+        // events.
+        expect(find.byKey(HouseholdDetailScreen.newEventKey), findsNothing);
         expect(menuOf('u-2'), findsNothing);
+        expect(find.byTooltip(_settingsCopy), findsOneWidget);
+        expect(find.byType(Badge), findsNothing);
         expect(
           find.byKey(HouseholdDetailScreen.eventsHeadingKey),
           findsOneWidget,
@@ -4026,73 +4689,6 @@ void main() {
               )
               .onPressed,
           isNull,
-        );
-      },
-    );
-
-    /// From the owner's page, opens the menu on Brass, an excluded game.
-    Future<void> openExcludedMenu(WidgetTester tester) async {
-      final actions = find.byKey(
-        CollectionSharingSection.rowActionsKey('e-brass'),
-      );
-      await tester.ensureVisible(actions);
-      await tester.pumpAndSettle();
-      await tester.tap(actions);
-      await tester.pumpAndSettle();
-      for (final key in [
-        CollectionSharingSection.editReasonKey,
-        CollectionSharingSection.putBackKey,
-      ]) {
-        expect(find.byKey(key).hitTestable(), findsOneWidget, reason: '$key');
-        expect(
-          tester.widget<MenuItemButton>(find.byKey(key)).onPressed,
-          isNotNull,
-          reason: '$key',
-        );
-      }
-    }
-
-    // Every item is a queued write, so the menu is the same offline (#493).
-    for (final offline in [false, true]) {
-      auditScreen(
-        'excluded game menu open${offline ? ', offline' : ''}',
-        build: screen(finished: HydrateOutcome.complete, offline: offline),
-        arrange: (tester) async {
-          await settleAsOwner(tester);
-          await openExcludedMenu(tester);
-        },
-      );
-    }
-
-    auditScreen(
-      'exclusion reason popup',
-      build: screen(finished: HydrateOutcome.complete),
-      arrange: (tester) async {
-        await settleAsOwner(tester);
-        await openExcludedMenu(tester);
-        await tester.tap(find.byKey(CollectionSharingSection.editReasonKey));
-        await tester.pump();
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Reason for excluding Brass: Birmingham'),
-          findsOneWidget,
-        );
-      },
-    );
-
-    auditScreen(
-      'sharing switch waiting to sync',
-      build: screen(finished: HydrateOutcome.complete, offline: true),
-      arrange: (tester) async {
-        await settleAsOwner(tester);
-        final toggle = find.byKey(CollectionSharingSection.switchKey);
-        await tester.ensureVisible(toggle);
-        await tester.pumpAndSettle();
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(of: toggle, matching: find.text('Waiting to sync')),
-          findsOneWidget,
         );
       },
     );

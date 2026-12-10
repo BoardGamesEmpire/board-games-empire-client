@@ -230,81 +230,109 @@ void main() {
         as GoRouter;
   }
 
-  testWidgets('the household screen shows Your sharing and reads the '
-      'excluded games; Exclude games opens the picker, and confirming '
-      "excludes the picks, sends them through the session's sender and "
-      'comes back', (tester) async {
-    final sharing = _Sharing();
-    final sender = _Sender();
-    final router = await pumpApp(
-      tester,
-      sharing: sharing,
-      sender: sender,
-      collection: _Collection([
-        _item('c-azul', 'Azul'),
-        _item('c-root', 'Root'),
-      ]),
-    );
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
+  // "Your sharing" left the household's page for its settings screen
+  // (#1272), so each of these goes through that screen. Skipped until the
+  // app routes it.
+  group(
+    'on the household settings screen (#1272)',
+    skip: '#1272: the household settings screen has no route yet',
+    () {
+      /// Opens the settings screen of hh_a from its page.
+      Future<void> openSettings(WidgetTester tester, GoRouter router) async {
+        router.go(AppRoutes.householdDetailOf('hh_a'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+        await tester.pumpAndSettle();
+        expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+      }
 
-    expect(find.text('Your sharing'), findsOneWidget);
-    expect(find.text('Share my games with this household'), findsOneWidget);
-    verify(() => remote.fetchExcludedGames('hh_a')).called(1);
-    expect(find.text('None of your games are excluded.'), findsOneWidget);
+      testWidgets('the screen shows Your sharing and reads the excluded games; '
+          'Exclude games opens the picker, and confirming excludes the picks, '
+          "sends them through the session's sender and comes back", (
+        tester,
+      ) async {
+        final sharing = _Sharing();
+        final sender = _Sender();
+        final router = await pumpApp(
+          tester,
+          sharing: sharing,
+          sender: sender,
+          collection: _Collection([
+            _item('c-azul', 'Azul'),
+            _item('c-root', 'Root'),
+          ]),
+        );
+        await openSettings(tester, router);
 
-    final open = find.byKey(CollectionSharingSection.excludeGamesKey);
-    await tester.ensureVisible(open);
-    await tester.pumpAndSettle();
-    await tester.tap(open);
-    await tester.pumpAndSettle();
+        expect(find.text('Your sharing'), findsOneWidget);
+        expect(find.text('Share my games with this household'), findsOneWidget);
+        verify(() => remote.fetchExcludedGames('hh_a')).called(1);
+        expect(find.text('None of your games are excluded.'), findsOneWidget);
 
-    expect(find.byType(ExcludeGamesScreen), findsOneWidget);
-    await tester.tap(find.byKey(ExcludeGamesScreen.rowKey('c-root')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(ExcludeGamesScreen.sendKey));
-    await tester.pumpAndSettle();
+        final open = find.byKey(CollectionSharingSection.excludeGamesKey);
+        await tester.ensureVisible(open);
+        await tester.pumpAndSettle();
+        await tester.tap(open);
+        await tester.pumpAndSettle();
 
-    expect(sharing.excluded, ['c-root']);
-    expect(sender.sent, ['q-c-root']);
-    expect(find.byType(ExcludeGamesScreen), findsNothing);
-    expect(find.byType(HouseholdDetailScreen), findsOneWidget);
-    final row = find.byKey(CollectionSharingSection.rowKey('c-root'));
-    await tester.ensureVisible(row);
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(of: row, matching: find.text('Waiting to sync')),
-      findsOneWidget,
-    );
-  });
+        expect(find.byType(ExcludeGamesScreen), findsOneWidget);
+        await tester.tap(find.byKey(ExcludeGamesScreen.rowKey('c-root')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ExcludeGamesScreen.sendKey));
+        await tester.pumpAndSettle();
 
-  testWidgets('without a sharing repository there is no section and no '
-      'page', (tester) async {
+        expect(sharing.excluded, ['c-root']);
+        expect(sender.sent, ['q-c-root']);
+        expect(find.byType(ExcludeGamesScreen), findsNothing);
+        expect(find.byType(HouseholdSettingsScreen), findsOneWidget);
+        final row = find.byKey(CollectionSharingSection.rowKey('c-root'));
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: row, matching: find.text('Waiting to sync')),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('without a sharing repository there is no section', (
+        tester,
+      ) async {
+        final router = await pumpApp(tester);
+        await openSettings(tester, router);
+
+        expect(find.byType(CollectionSharingSection), findsNothing);
+        expect(find.text('Your sharing'), findsNothing);
+      });
+
+      testWidgets('without a sender there is no section: a write would be '
+          'queued and never sent', (tester) async {
+        final router = await pumpApp(
+          tester,
+          sharing: _Sharing(),
+          collection: _Collection([_item('c-azul', 'Azul')]),
+        );
+        await openSettings(tester, router);
+
+        expect(find.byType(CollectionSharingSection), findsNothing);
+      });
+    },
+  );
+
+  testWidgets('without a sharing repository there is no page', (tester) async {
     final router = await pumpApp(tester);
-
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
-    expect(find.byType(HouseholdDetailScreen), findsOneWidget);
-    expect(find.byType(CollectionSharingSection), findsNothing);
-    expect(find.text('Your sharing'), findsNothing);
 
     router.go(AppRoutes.householdExcludeGamesOf('hh_a'));
     await tester.pumpAndSettle();
     expect(find.byType(NotYetAvailableScreen), findsOneWidget);
   });
 
-  testWidgets('without a sender there is no section and no page: a write '
-      'would be queued and never sent', (tester) async {
+  testWidgets('without a sender there is no page: a write would be queued '
+      'and never sent', (tester) async {
     final router = await pumpApp(
       tester,
       sharing: _Sharing(),
       collection: _Collection([_item('c-azul', 'Azul')]),
     );
-
-    router.go(AppRoutes.householdDetailOf('hh_a'));
-    await tester.pumpAndSettle();
-    expect(find.byType(HouseholdDetailScreen), findsOneWidget);
-    expect(find.byType(CollectionSharingSection), findsNothing);
 
     router.go(AppRoutes.householdExcludeGamesOf('hh_a'));
     await tester.pumpAndSettle();

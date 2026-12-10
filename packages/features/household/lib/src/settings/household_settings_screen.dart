@@ -602,8 +602,6 @@ class _SettingsPageState extends State<_SettingsPage> {
           householdId: id,
           invites: invites,
           onOpen: openInvites,
-          // No member actions here: the roster is the household screen's.
-          hasMemberActionsBloc: false,
           tileKey: HouseholdSettingsScreen.invitesKey,
         ),
       // In the entry's place, for a member who may invite but can't read the

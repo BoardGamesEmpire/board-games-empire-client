@@ -1634,9 +1634,8 @@ class _BgeAppState extends State<BgeApp> {
   /// [HouseholdRepository] and optional [HouseholdHydrationStatus] as
   /// [_buildHouseholdListRoute], and guards on the repository alone for the
   /// same reason (#269): the detail screen reads the local cache and never
-  /// calls the server to show itself. The invite, edit and member actions it
-  /// offers (#455, #476, #480, #478) and its Leave row (#479) do, and each is
-  /// left out where its client is not registered.
+  /// calls the server to show itself. The member actions it offers (#480,
+  /// #478) do, and are left out where their client is not registered.
   ///
   /// [householdId] arrives from the path, unvalidated. Nothing checks it
   /// here — an unreadable id is exactly what the screen's not-found state
@@ -1662,7 +1661,6 @@ class _BgeAppState extends State<BgeApp> {
     return HouseholdDetailScreen(
       householdId: householdId,
       repository: container.get<HouseholdRepository>(),
-      session: _sessionLease(container),
       hydration: hydration,
       onRetry: _householdRetry(container),
       // A pop, not a `go` to the list (#308). The route is the list's child,
@@ -1670,27 +1668,10 @@ class _BgeAppState extends State<BgeApp> {
       // path, where a `go` would also have dropped home, and the one
       // go_router builds for a `go` straight here.
       onBack: (ctx) => ctx.pop(),
-      // #455: the invites entry. The screen itself hides it from a viewer
-      // who may not manage invites and for a household the server does not
-      // know yet; here it is only whether this composition can reach them.
+      // #489: the count of invites awaiting approval, which the screen
+      // shows on its settings button (#1272) to a viewer who may manage
+      // invites.
       invites: _inviteClient(container),
-      onOpenInvites: (ctx, id) =>
-          unawaited(ctx.push<void>(AppRoutes.householdInvitesOf(id))),
-      // #476: Edit. The screen itself hides it from a viewer who may not
-      // edit and for a household the server does not know yet; here it is
-      // only whether this composition can build the form, so a composition
-      // that can't is not offered a way to a placeholder.
-      onEdit: _canEditHouseholds(container)
-          ? (ctx, id) =>
-                unawaited(ctx.push<void>(AppRoutes.householdEditOf(id)))
-          : null,
-      // #569: a member's Invite row. The screen itself offers it only to a
-      // member whose household's policy lets members invite; here it is
-      // only whether this composition can build the send form.
-      onInvite: _canSendInvites(container)
-          ? (ctx, id) =>
-                unawaited(ctx.push<void>(AppRoutes.householdInviteSendOf(id)))
-          : null,
       // #499: New event, opening the create form in this household. The
       // screen itself offers it only to a viewer whose role may create one,
       // and not for a household the server does not know yet; here it is
@@ -1700,16 +1681,15 @@ class _BgeAppState extends State<BgeApp> {
               ctx.push<void>(AppRoutes.eventCreateOf(householdId: id)),
             )
           : null,
-      // #480, #478, #479: the menu on a member's row, with its Make owner,
-      // and the Leave row. The screen itself decides who sees them, by the
-      // role table (#483), and for a household the server does not know yet;
-      // here it is only whether this composition can send the change and
-      // read the households again after it. The screen offers no menu and no
-      // Leave row without both.
+      // #480, #478: the menu on a member's row, with its Make owner. The
+      // screen itself decides who sees it, by the role table (#483), and for
+      // a household the server does not know yet; here it is only whether
+      // this composition can send the change and read the households again
+      // after it. The screen offers no menu without both.
       members: _memberClient(container),
-      // A role change, a removal, a transfer or a leave is sent straight to
-      // the server (#122), so the household list is read again afterwards,
-      // as after a join.
+      // A role change, a removal or a transfer is sent straight to the
+      // server (#122), so the household list is read again afterwards, as
+      // after a join.
       onMembershipChanged: _afterMembershipChange(container),
       // #503: the household's upcoming events. The screen itself leaves the
       // block out for a household the server does not know yet; here it is
@@ -1719,11 +1699,6 @@ class _BgeAppState extends State<BgeApp> {
       // for a household the server does not know yet; here it is only
       // whether this composition has a game pool cache to count from.
       gamesEntry: _householdGamesEntry(container),
-      // #493: the viewer's own collection sharing and excluded games. The
-      // screen itself leaves the block out for a household the server does
-      // not know yet; here it is only whether this composition has a
-      // sharing store and a signed-in user to write it for.
-      sharingSection: _householdSharingSection(container),
     );
   }
 
@@ -1776,15 +1751,20 @@ class _BgeAppState extends State<BgeApp> {
     );
   }
 
-  /// The household screen's "Your sharing" section (#493), or null where
-  /// [container] holds no user-session [CollectionSharingRepository], no
-  /// [SyncOperationSender] its writes are sent through at once, or no
-  /// signed-in user whose member row it reflects, which leaves it out.
+  /// The household settings screen's "Your sharing" section (#493, #1272),
+  /// or null where [container] holds no user-session
+  /// [CollectionSharingRepository], no [SyncOperationSender] its writes are
+  /// sent through at once, or no signed-in user whose member row it reflects,
+  /// which leaves it out.
   ///
   /// Keyed on the repository, as the Games entry is: the section reads its
   /// inputs once, so another user's session must be a new one. The sync is
   /// optional: without it the section shows the store and reads nothing.
   /// With it, showing the section reads the viewer's excluded games.
+  ///
+  /// Nothing builds it until the settings screen has its route: the section
+  /// left the household screen with the rest of its settings (#1272).
+  // ignore: unused_element, kept for the settings screen's route (#1272).
   HouseholdBlockBuilder? _householdSharingSection(
     DependencyContainer container,
   ) {

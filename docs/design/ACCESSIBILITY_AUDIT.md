@@ -950,9 +950,10 @@ count them; they are listed after the audited screens.
 | `GameDetailScreen` | `packages/features/catalog/test/widgets/game_detail_screen_test.dart` | audited |
 | `GameSearchScreen` | `packages/features/catalog/test/widgets/game_search_screen_test.dart` | audited |
 | `HomeScreen` | `packages/app_shell/test/screens/home_screen_test.dart` | audited |
-| `HouseholdDetailScreen` | `packages/features/household/test/widgets/household_detail_screen_test.dart` and `packages/features/household/test/widgets/household_detail_leave_test.dart` | audited |
+| `HouseholdDetailScreen` | `packages/features/household/test/widgets/household_detail_screen_test.dart` | audited |
 | `HouseholdInviteListScreen` | `packages/features/household/test/widgets/household_invite_list_screen_test.dart` | audited |
 | `HouseholdListScreen` | `packages/features/household/test/widgets/household_list_screen_test.dart` | audited |
+| `HouseholdSettingsScreen` | `packages/features/household/test/widgets/household_settings_screen_test.dart` and, for its Leave, `packages/features/household/test/widgets/household_settings_leave_test.dart` (#1272) | audited |
 | `InviteInboxScreen` | `packages/features/invites/test/widgets/invite_inbox_screen_test.dart` | audited |
 | `InviteToEventScreen` | `packages/features/events/test/widgets/invite_to_event_screen_test.dart` | audited |
 | `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a failed import's row with a long error, at the top and scrolled to its Copy error and Mark read, which the test finds tappable there (#1158), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |

@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:household/l10n/household_localizations.dart';
 import 'package:household/src/bloc/household_detail_bloc.dart';
@@ -10,31 +12,32 @@ import 'package:household/src/bloc/household_member_actions_event.dart';
 import 'package:household/src/bloc/household_member_actions_state.dart';
 import 'package:household/src/members/member_action_message.dart';
 import 'package:household/src/permissions/household_actions.dart';
-import 'package:household/src/settings/household_invites_entry.dart';
+import 'package:household/src/settings/household_departures.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
+import 'package:household/src/widgets/awaiting_approval_count.dart';
 import 'package:household/src/widgets/household_action_widgets.dart';
 import 'package:household/src/widgets/household_message_pages.dart';
 import 'package:household/src/widgets/household_reach_copy.dart';
 import 'package:household/src/widgets/household_role_label.dart';
 import 'package:hydration/hydration.dart';
-import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
 import 'package:models/domain.dart';
 import 'package:network_interface/network_interface.dart';
 import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
-/// Builds a block of the household screen for the household [householdId],
-/// its current id, with the screen's [context]: the events section (#503),
-/// the Games entry (#492), or the "Your sharing" section (#493). The
-/// composition supplies each, or null to leave the block out.
+/// Builds a block of a household's screens for the household [householdId],
+/// its current id, with the screen's [context]: the events section (#503)
+/// or the Games entry (#492) of the household screen, or the "Your sharing"
+/// section of the household settings screen (#493). The composition
+/// supplies each, or null to leave the block out.
 typedef HouseholdBlockBuilder = Widget Function(
   BuildContext context,
   String householdId,
 );
 
-/// One household (#270): its name, its description, who is in it, and what
-/// the current user is in it.
+/// One household (#270): its name, its description, who is in it, what the
+/// current user is in it, its events and its games.
 ///
 /// Decoupled from DI like the list and create screens: the caller resolves
 /// the user-session [HouseholdRepository] and the optional
@@ -70,36 +73,9 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// the viewer has no actions on the new owner, and after a removal the row
 /// goes. Focus that was on it moves to the outcome banner's Dismiss, or,
 /// with no outcome to show, to the member count. It moves only while the
-/// bloc holds a roster, and not if the user has moved it meanwhile. The
+/// page draws a roster, and not if the user has moved it meanwhile. The
 /// roster's own doc has the details. Pressing that Dismiss sends focus to
 /// the member count in turn (#742).
-///
-/// ## Leaving (#479)
-///
-/// Leave is in the Danger zone of the household settings screen, not on
-/// this page (#1272).
-///
-/// ## What this screen does not show
-///
-/// **No avatars** yet (#603), and no opening a member's row yet (#540).
-/// **No deleting** the household yet (#477).
-///
-/// ## Edit and invites are the exceptions
-///
-/// To its owners and admins, the screen offers Edit in the app bar (#476),
-/// and an entry to the household's invites (#455), with how many await
-/// approval (#489). Both are online-only: an edit is sent straight to the
-/// server and its answer cached, and invites are read from the server and
-/// never queued, so neither needs a sync op. Both are left out for a
-/// household the server does not know yet (`isLocalOnly`), whose id it
-/// would not recognise, and where the composition passes no [onEdit] or no
-/// [invites] client.
-///
-/// To a member, the screen offers an Invite row in the entry's place when
-/// the household's member invite policy lets members invite (#569). It
-/// opens the send form, since a member can't read the household's invites.
-/// It is left out for a household the server does not know yet, and where
-/// the composition passes no [onInvite].
 ///
 /// ## Events (#503)
 ///
@@ -109,16 +85,15 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// New event row, after the Games entry where there is one. The household
 /// package doesn't depend on the events package, so the section arrives as
 /// a builder. It is left out for a household the server does not know yet,
-/// and where the composition passes none; the New event row then stays
-/// after the Invite row, or after the Games entry.
+/// and where the composition passes none; the New event row then stays,
+/// after the Games entry or the viewer's role.
 ///
 /// The New event row (#499) goes to an owner, an admin or a member, as the
-/// role table allows (#483), under the section or, without one, after the
-/// Invite row. It opens the form for creating an event with this household
-/// picked. A guest lacks `create:event:household`, so the row is left out for
-/// a guest, and for a role this app does not recognise. It is left out for a
-/// household the server does not know yet, whose id it would not recognise,
-/// and where the composition passes no [onNewEvent].
+/// role table allows (#483). It opens the form for creating an event with
+/// this household picked. A guest lacks `create:event:household`, so the row
+/// is left out for a guest, and for a role this app does not recognise. It
+/// is left out for a household the server does not know yet, whose id it
+/// would not recognise, and where the composition passes no [onNewEvent].
 ///
 /// ## Games (#492)
 ///
@@ -130,15 +105,35 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// It is left out for a household the server does not know yet, which has
 /// no game pool, and where the composition passes none.
 ///
-/// ## Your sharing (#493)
+/// ## Everything else is on the settings screen (#1272)
 ///
-/// Where the composition passes a [sharingSection], a household the server
-/// knows shows a "Your sharing" block to every member, guests included: a
-/// heading and the section the composition builds for this household, the
-/// viewer's own collection sharing and excluded games. It comes after the
-/// Games entry and the New event row, and ends the page. It is left out for
-/// a household the server does not know yet, whose membership the server
-/// hasn't confirmed, and where the composition passes none.
+/// Edit (#476), the household's invites and the member's Invite row (#455,
+/// #569), "Your sharing" (#493) and Leave (#479) are on the household
+/// settings screen, and so will deleting the household be (#477). A settings
+/// button in the app bar opens it, for every role. It is left out for a
+/// household the server does not know yet, which has none of those actions,
+/// and where the composition passes no [onOpenSettings].
+///
+/// To its owners and admins, the button shows how many invites await
+/// approval as a badge, and says so in its name, so an approval is noticed
+/// from this page (#489). The count is read from the server, never queued,
+/// and again whenever this screen comes back into view and after a member
+/// is removed. It is left out where the composition passes no [invites]
+/// client.
+///
+/// ## Held, then gone, when the user leaves the household (#1272)
+///
+/// Leave is on the settings screen, above this one, and both go once the
+/// user has left. The settings screen says so through [departures]: while
+/// the household is held there, this page goes on drawing it as it last
+/// was, rather than the not-found page the cache write turns it into. Once
+/// it has departed, this screen closes whatever is open over it, the
+/// settings screen included, and goes by [onBack], still held until it is
+/// gone.
+///
+/// ## What this screen does not show
+///
+/// No opening a member's row yet (#540).
 ///
 /// ## Not-found is an answer, not an error
 ///
@@ -152,28 +147,25 @@ class HouseholdDetailScreen extends StatelessWidget {
   const HouseholdDetailScreen({
     required this.householdId,
     required this.repository,
-    required this.session,
     this.hydration,
     this.onBack,
     this.onRetry,
+    this.onOpenSettings,
+    this.departures,
     this.invites,
-    this.onOpenInvites,
-    this.onEdit,
-    this.onInvite,
     this.onNewEvent,
     this.eventsSection,
     this.gamesEntry,
-    this.sharingSection,
     this.members,
     this.onMembershipChanged,
     super.key,
   });
 
+  /// Key on the settings button (#1272).
+  static const Key settingsKey = Key('household_detail.settings');
+
   /// Key on the Events heading (#503).
   static const Key eventsHeadingKey = Key('household_detail.events_heading');
-
-  /// Key on the Your sharing heading (#493).
-  static const Key sharingHeadingKey = Key('household_detail.sharing_heading');
 
   /// Key on the first-read spinner.
   static const Key loadingKey = Key('household_detail.loading');
@@ -250,15 +242,6 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// Key on the current user's role.
   static const Key roleKey = Key('household_detail.role');
 
-  /// Key on the entry to the household's invites.
-  static const Key invitesKey = Key('household_detail.invites');
-
-  /// Key on the Edit button.
-  static const Key editKey = Key('household_detail.edit');
-
-  /// Key on a member's Invite row.
-  static const Key inviteKey = Key('household_detail.invite');
-
   /// Key on the New event row.
   static const Key newEventKey = Key('household_detail.new_event');
 
@@ -268,10 +251,6 @@ class HouseholdDetailScreen extends StatelessWidget {
 
   /// The user-session household repository. Read-only here.
   final HouseholdRepository repository;
-
-  /// The user session this screen was opened in, from the same container as
-  /// [repository] and [members].
-  final SessionLease session;
 
   /// What the hydrate is doing, when this composition runs one. Null reads
   /// as settled rather than as forever-loading (#269).
@@ -291,25 +270,21 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// this screen and that one are two views of one refresh.
   final Future<void> Function()? onRetry;
 
-  /// The per-server invite client, for the awaiting-approval count. Null
-  /// leaves the invites entry out.
+  /// Opens the household settings screen, with this screen's context and
+  /// the household's current id (#1272). Offered to every role. Null leaves
+  /// the settings button out.
+  final void Function(BuildContext context, String householdId)? onOpenSettings;
+
+  /// The session's households on their way out (#1272). While this
+  /// household is held there the page goes on drawing it as it last was,
+  /// and once it has departed the screen goes, by [onBack]. Null, and the
+  /// page always draws what the cache holds.
+  final HouseholdDepartures? departures;
+
+  /// The per-server invite client, read only for the settings button's
+  /// count of invites awaiting approval (#489). Null leaves the button
+  /// without a badge.
   final HouseholdInviteRemoteDataSource? invites;
-
-  /// Opens the household's invites, with this screen's context and the
-  /// household's current id. The count is read again whenever this screen
-  /// comes back into view, so it holds after a deep link too. Null leaves
-  /// the invites entry out.
-  final void Function(BuildContext context, String householdId)? onOpenInvites;
-
-  /// Opens the household's edit form, with this screen's context and the
-  /// household's current id. Offered to its owners and admins only. Null
-  /// leaves Edit out.
-  final void Function(BuildContext context, String householdId)? onEdit;
-
-  /// Opens the send-invite form, with this screen's context and the
-  /// household's current id. Offered to a member whose household's policy
-  /// lets members invite. Null leaves the Invite row out.
-  final void Function(BuildContext context, String householdId)? onInvite;
 
   /// Opens the form for a new event in this household, with this screen's
   /// context and the household's current id. Offered to an owner, an admin
@@ -324,10 +299,6 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// Builds the household's Games entry, with the household's current id
   /// (#492). Null leaves it out.
   final HouseholdBlockBuilder? gamesEntry;
-
-  /// Builds the household's "Your sharing" section, with the household's
-  /// current id (#493). Null leaves the block out.
-  final HouseholdBlockBuilder? sharingSection;
 
   /// The per-server member client, for changing a member's role, removing
   /// them or making them owner (#480, #478). Null, or a null
@@ -404,46 +375,84 @@ class _HouseholdDetailBlocs extends StatelessWidget {
       // The callbacks stay with the bloc; the view only needs to know
       // whether there is one, to decide whether to draw a control.
       child: _HouseholdDetailView(
+        householdId: screen.householdId,
         onBack: screen.onBack,
         canRetry: screen.onRetry != null,
+        onOpenSettings: screen.onOpenSettings,
+        departures: screen.departures,
         invites: screen.invites,
-        onOpenInvites: screen.onOpenInvites,
-        onEdit: screen.onEdit,
-        onInvite: screen.onInvite,
         onNewEvent: screen.onNewEvent,
         eventsSection: screen.eventsSection,
         gamesEntry: screen.gamesEntry,
-        sharingSection: screen.sharingSection,
         hasMemberActionsBloc: actions != null,
       ),
     );
   }
 }
 
-class _HouseholdDetailView extends StatelessWidget {
+/// Draws the household as the bloc has it, except while the session's
+/// departures hold it (#1272).
+///
+/// ## Held on its last drawing
+///
+/// Leave is on the household settings screen, above this one. Once the
+/// server says yes there, the cache write turns this household into one the
+/// membership gate hides, and this page into the not-found one: under the
+/// settings screen at first, then in view as both screens go. So while the
+/// household is held, or has departed, nothing the bloc says is drawn, and
+/// the roster acts on none of it.
+///
+/// A hold can end without a departure. The settings screen lets go as it
+/// goes, where Back was pressed between the server's yes and the cache
+/// write, and the page then draws what the bloc holds by now. A
+/// `BlocBuilder` that skipped the states in between could not: it builds
+/// again only on the next state, and there may be none. So the page keeps
+/// the state it draws itself.
+///
+/// ## Gone on a departure
+///
+/// Once the household has departed, the screen closes whatever is open over
+/// it, the settings screen and anything over that, and goes by
+/// [_HouseholdDetailView.onBack]. It stays held all the way out, and lets
+/// go of the departure only as it is disposed: let go any sooner, a refresh
+/// that lands during the exit would draw the not-found page on a screen
+/// still in view. With no `onBack` it has nowhere to go, so it lets go at
+/// once and draws the cache again.
+///
+/// A departure that finds the route already on its way out pops nothing:
+/// the user has gone, and a pop then would take the page beneath (#464).
+/// It is let go as the screen is disposed all the same.
+///
+/// ## Which household
+///
+/// The one the screen was opened for, and the one it draws: a reconcile
+/// moves a household onto the server's id while it is open (#306), and the
+/// settings screen is opened with that id, so that is the one it holds.
+class _HouseholdDetailView extends StatefulWidget {
   const _HouseholdDetailView({
+    required this.householdId,
     this.onBack,
     this.canRetry = false,
+    this.onOpenSettings,
+    this.departures,
     this.invites,
-    this.onOpenInvites,
-    this.onEdit,
-    this.onInvite,
     this.onNewEvent,
     this.eventsSection,
     this.gamesEntry,
-    this.sharingSection,
     this.hasMemberActionsBloc = false,
   });
+
+  /// The id the screen was opened with.
+  final String householdId;
 
   final void Function(BuildContext context)? onBack;
 
   /// Whether this composition can re-run the drain at all (#300).
   final bool canRetry;
 
+  final void Function(BuildContext context, String householdId)? onOpenSettings;
+  final HouseholdDepartures? departures;
   final HouseholdInviteRemoteDataSource? invites;
-  final void Function(BuildContext context, String householdId)? onOpenInvites;
-  final void Function(BuildContext context, String householdId)? onEdit;
-  final void Function(BuildContext context, String householdId)? onInvite;
   final void Function(BuildContext context, String householdId)? onNewEvent;
 
   /// Builds the household's events section, with the household's current id
@@ -455,59 +464,179 @@ class _HouseholdDetailView extends StatelessWidget {
   /// (#492). Null leaves it out.
   final HouseholdBlockBuilder? gamesEntry;
 
-  /// Builds the household's "Your sharing" section, with the household's
-  /// current id (#493). Null leaves the block out.
-  final HouseholdBlockBuilder? sharingSection;
-
   /// Whether a [HouseholdMemberActionsBloc] is provided above, which is
   /// whether the composition passed a member client.
   final bool hasMemberActionsBloc;
 
   @override
+  State<_HouseholdDetailView> createState() => _HouseholdDetailViewState();
+}
+
+class _HouseholdDetailViewState extends State<_HouseholdDetailView> {
+  /// The state the page draws, which the roster follows too: the bloc's,
+  /// or, while the household is held, the last one before the hold.
+  late final ValueNotifier<HouseholdDetailState> _drawn;
+
+  /// Whether a departure has sent the screen away. From then on it draws
+  /// nothing new and pops nothing more.
+  bool _gone = false;
+
+  /// Whether a look at the departures waits for the end of the frame.
+  bool _followScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _drawn = ValueNotifier(context.read<HouseholdDetailBloc>().state);
+    widget.departures?.addListener(_onDeparturesChanged);
+  }
+
+  @override
+  void didUpdateWidget(_HouseholdDetailView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.departures, oldWidget.departures)) {
+      oldWidget.departures?.removeListener(_onDeparturesChanged);
+      widget.departures?.addListener(_onDeparturesChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    final departures = widget.departures?..removeListener(_onDeparturesChanged);
+    // Gone, so nothing is left to hold: the departure is let go here, and
+    // no sooner (see the class doc).
+    if (departures != null) _letGo(departures);
+    _drawn.dispose();
+    super.dispose();
+  }
+
+  /// The ids the household goes by, as the class doc says.
+  Set<String> get _ids => {
+    widget.householdId,
+    if (_drawn.value case HouseholdDetailReady(:final household)) household.id,
+  };
+
+  /// Whether the household is held or has departed.
+  bool get _held {
+    final departures = widget.departures;
+    if (departures == null) return false;
+
+    return _ids.any(
+      (id) => departures.isHeld(id) || departures.hasDeparted(id),
+    );
+  }
+
+  /// Draws [state], unless the household is held or the screen has been
+  /// sent away.
+  void _draw(HouseholdDetailState state) {
+    if (_gone || _held) return;
+    _drawn.value = state;
+  }
+
+  void _onDeparturesChanged() {
+    // The settings screen lets go of its hold as it is disposed, while the
+    // frame is still building, and nothing may be marked for building then.
+    // So this waits for the end of that frame.
+    if (SchedulerBinding.instance.schedulerPhase !=
+        SchedulerPhase.persistentCallbacks) {
+      _followDepartures();
+      return;
+    }
+    if (_followScheduled) return;
+    _followScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _followScheduled = false;
+      if (mounted) _followDepartures();
+    }, debugLabel: 'HouseholdDetailScreen.followDepartures');
+  }
+
+  void _followDepartures() {
+    final departures = widget.departures;
+    if (_gone || departures == null) return;
+    if (_ids.any(departures.hasDeparted)) {
+      _go(departures);
+    } else {
+      // Held, and this draws nothing. Let go, and it draws what the bloc
+      // holds by now.
+      _draw(context.read<HouseholdDetailBloc>().state);
+    }
+  }
+
+  /// Takes the screen away, with whatever is open over it.
+  void _go(HouseholdDepartures departures) {
+    final route = ModalRoute.of(context);
+    // Already on its way out: `dispose` lets go.
+    if (route != null && !route.isActive) return;
+
+    final onBack = widget.onBack;
+    // Before anything is popped, so the page draws nothing on its way out.
+    _gone = onBack != null;
+    if (route != null && !route.isCurrent) {
+      Navigator.of(context).popUntil((above) => above == route);
+    }
+    if (onBack == null) {
+      _letGo(departures);
+    } else {
+      onBack(context);
+    }
+  }
+
+  /// Ends the departure this screen was to act on.
+  void _letGo(HouseholdDepartures departures) {
+    for (final id in _ids) {
+      if (departures.hasDeparted(id)) departures.release(id);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    return BlocListener<HouseholdDetailBloc, HouseholdDetailState>(
+      listener: (_, state) => _draw(state),
+      child: ValueListenableBuilder<HouseholdDetailState>(
+        valueListenable: _drawn,
+        builder: (context, state, _) => _page(context, state),
+      ),
+    );
+  }
+
+  Widget _page(BuildContext context, HouseholdDetailState state) {
     final l10n = HouseholdLocalizations.of(context);
 
-    return BlocBuilder<HouseholdDetailBloc, HouseholdDetailState>(
-      builder: (context, state) {
-        return switch (state) {
-          HouseholdDetailLoading() => HouseholdMessagePage(
-            title: l10n.householdListTitle,
-            child: BgeLoadingState(
-              key: HouseholdDetailScreen.loadingKey,
-              label: l10n.householdDetailLoading,
-            ),
-          ),
-          HouseholdDetailError() => HouseholdMessagePage(
-            title: l10n.householdListTitle,
-            child: BgeInlineBanner(
-              key: HouseholdDetailScreen.errorKey,
-              tone: BgeBannerTone.error,
-              message: l10n.householdDetailError,
-            ),
-          ),
-          HouseholdDetailNotFound(:final refreshFailed, :final refreshing) =>
-            HouseholdNotFoundPage(
-              onBack: onBack,
-              refreshFailed: refreshFailed,
-              refreshing: refreshing,
-              canRetry: canRetry,
-            ),
-          HouseholdDetailReady() => _ReadyPage(
-            state: state,
-            canRetry: canRetry,
-            invites: invites,
-            onOpenInvites: onOpenInvites,
-            onEdit: onEdit,
-            onInvite: onInvite,
-            onNewEvent: onNewEvent,
-            eventsSection: eventsSection,
-            gamesEntry: gamesEntry,
-            sharingSection: sharingSection,
-            hasMemberActionsBloc: hasMemberActionsBloc,
-          ),
-        };
-      },
-    );
+    return switch (state) {
+      HouseholdDetailLoading() => HouseholdMessagePage(
+        title: l10n.householdListTitle,
+        child: BgeLoadingState(
+          key: HouseholdDetailScreen.loadingKey,
+          label: l10n.householdDetailLoading,
+        ),
+      ),
+      HouseholdDetailError() => HouseholdMessagePage(
+        title: l10n.householdListTitle,
+        child: BgeInlineBanner(
+          key: HouseholdDetailScreen.errorKey,
+          tone: BgeBannerTone.error,
+          message: l10n.householdDetailError,
+        ),
+      ),
+      HouseholdDetailNotFound(:final refreshFailed, :final refreshing) =>
+        HouseholdNotFoundPage(
+          onBack: widget.onBack,
+          refreshFailed: refreshFailed,
+          refreshing: refreshing,
+          canRetry: widget.canRetry,
+        ),
+      HouseholdDetailReady() => _ReadyPage(
+        state: state,
+        drawn: _drawn,
+        canRetry: widget.canRetry,
+        onOpenSettings: widget.onOpenSettings,
+        invites: widget.invites,
+        onNewEvent: widget.onNewEvent,
+        eventsSection: widget.eventsSection,
+        gamesEntry: widget.gamesEntry,
+        hasMemberActionsBloc: widget.hasMemberActionsBloc,
+      ),
+    };
   }
 }
 
@@ -515,27 +644,26 @@ class _HouseholdDetailView extends StatelessWidget {
 class _ReadyPage extends StatefulWidget {
   const _ReadyPage({
     required this.state,
+    required this.drawn,
     this.canRetry = false,
+    this.onOpenSettings,
     this.invites,
-    this.onOpenInvites,
-    this.onEdit,
-    this.onInvite,
     this.onNewEvent,
     this.eventsSection,
     this.gamesEntry,
-    this.sharingSection,
     this.hasMemberActionsBloc = false,
   });
 
   final HouseholdDetailReady state;
 
+  /// Each state the page draws, [state] among them, for the roster.
+  final ValueListenable<HouseholdDetailState> drawn;
+
   /// Whether a retry can be offered — see [HouseholdDetailScreen.onRetry].
   final bool canRetry;
 
+  final void Function(BuildContext context, String householdId)? onOpenSettings;
   final HouseholdInviteRemoteDataSource? invites;
-  final void Function(BuildContext context, String householdId)? onOpenInvites;
-  final void Function(BuildContext context, String householdId)? onEdit;
-  final void Function(BuildContext context, String householdId)? onInvite;
   final void Function(BuildContext context, String householdId)? onNewEvent;
 
   /// Builds the household's events section, with the household's current id
@@ -546,10 +674,6 @@ class _ReadyPage extends StatefulWidget {
   /// Builds the household's Games entry, with the household's current id
   /// (#492). Null leaves it out.
   final HouseholdBlockBuilder? gamesEntry;
-
-  /// Builds the household's "Your sharing" section, with the household's
-  /// current id (#493). Null leaves the block out.
-  final HouseholdBlockBuilder? sharingSection;
 
   /// Whether a [HouseholdMemberActionsBloc] is provided above.
   final bool hasMemberActionsBloc;
@@ -581,19 +705,14 @@ class _ReadyPageState extends State<_ReadyPage> {
     final hasDescription = description != null && description.isNotEmpty;
     final reach = householdReachCopy(l10n, state.household.reach);
     final language = state.household.language;
-    final invites = widget.invites;
-    final openInvites = widget.onOpenInvites;
-    final edit = widget.onEdit;
-    final invite = widget.onInvite;
+    final openSettings = widget.onOpenSettings;
     final newEvent = widget.onNewEvent;
     final eventsSection = widget.eventsSection;
     final gamesEntry = widget.gamesEntry;
-    final sharingSection = widget.sharingSection;
     final hasMemberActionsBloc = widget.hasMemberActionsBloc;
     final showsEvents = eventsSection != null && !state.household.isLocalOnly;
-    final showsSharing = sharingSection != null && !state.household.isLocalOnly;
-    // Empty for a household the server does not know yet, so none of the
-    // controls below is offered for one.
+    // Empty for a household the server does not know yet, so the New event
+    // row is not offered for one.
     final actions = householdActionsFor(state.household, state.role);
 
     return BgePage(
@@ -602,12 +721,17 @@ class _ReadyPageState extends State<_ReadyPage> {
       // will land here without the user having walked past the list.
       title: Text(state.household.name),
       actions: [
-        if (edit != null && actions.contains(HouseholdAction.edit))
-          IconButton(
-            key: HouseholdDetailScreen.editKey,
-            icon: const Icon(Icons.edit_outlined),
-            tooltip: l10n.householdDetailEdit,
-            onPressed: () => edit(context, state.household.id),
+        // Every role, for a household the server knows (#1272).
+        if (openSettings != null && !state.household.isLocalOnly)
+          _SettingsButton(
+            householdId: state.household.id,
+            onOpen: () => openSettings(context, state.household.id),
+            // Only for those who may read the household's invites: the
+            // server refuses everyone else the count.
+            invites: actions.contains(HouseholdAction.manageInvites)
+                ? widget.invites
+                : null,
+            afterMemberRemoval: hasMemberActionsBloc,
           ),
       ],
       width: BgePageWidth.pane,
@@ -649,6 +773,7 @@ class _ReadyPageState extends State<_ReadyPage> {
           ],
           _Roster(
             state: state,
+            drawn: widget.drawn,
             hasMemberActionsBloc: hasMemberActionsBloc,
             headingFocus: _membersHeading,
           ),
@@ -658,42 +783,6 @@ class _ReadyPageState extends State<_ReadyPage> {
           if (state.role != null) ...[
             const BgeGap.lg(),
             _RoleBlock(role: state.role!),
-          ],
-          if (invites != null &&
-              openInvites != null &&
-              actions.contains(HouseholdAction.manageInvites)) ...[
-            const BgeGap.lg(),
-            HouseholdInvitesEntry(
-              // Keyed on the id, which a reconcile changes (#306): the count
-              // belongs to the household the server knows by that id.
-              key: ValueKey<String>(state.household.id),
-              householdId: state.household.id,
-              invites: invites,
-              onOpen: openInvites,
-              hasMemberActionsBloc: hasMemberActionsBloc,
-              tileKey: HouseholdDetailScreen.invitesKey,
-            ),
-          ],
-          // In the entry's place, for a member who may invite but can't
-          // read the household's invites (#569).
-          if (invite != null &&
-              actions.contains(HouseholdAction.sendInvite) &&
-              !actions.contains(HouseholdAction.manageInvites)) ...[
-            const BgeGap.lg(),
-            BgeRowFocusRing(
-              outsideSides: true,
-              builder: (context, row) => ListTile(
-                key: HouseholdDetailScreen.inviteKey,
-                focusNode: row.focusNode,
-                onFocusChange: row.onFocusChange,
-                focusColor: row.focusColor,
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.person_add_alt_1_outlined),
-                title: Text(l10n.householdDetailInvite),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: row.onTap(() => invite(context, state.household.id)),
-              ),
-            ),
           ],
           // Every role sees the events of a household the server knows (#503).
           if (eventsSection != null && showsEvents) ...[
@@ -706,7 +795,7 @@ class _ReadyPageState extends State<_ReadyPage> {
             const BgeGap.xs(),
             // Keyed on the id, which a reconcile changes (#306): the events
             // belong to the household the server knows by that id. Tagged,
-            // since the invites entry in this Column is keyed on the id too.
+            // since the Games entry in this Column is keyed on the id too.
             KeyedSubtree(
               key: ValueKey<(String, String)>(('events', state.household.id)),
               child: eventsSection(context, state.household.id),
@@ -722,9 +811,9 @@ class _ReadyPageState extends State<_ReadyPage> {
               child: gamesEntry(context, state.household.id),
             ),
           ],
-          // Under the events and the Games entry, or after the Invite row
-          // where there is neither, for an owner, an admin or a member: a
-          // guest may not create an event here (#499).
+          // Under the events and the Games entry, or after the viewer's
+          // role where there is neither, for an owner, an admin or a member:
+          // a guest may not create an event here (#499).
           if (newEvent != null &&
               actions.contains(HouseholdAction.createEvent)) ...[
             const BgeGap.lg(),
@@ -743,24 +832,146 @@ class _ReadyPageState extends State<_ReadyPage> {
               ),
             ),
           ],
-          // Every member's own collection sharing with a household the
-          // server knows, guests' too (#493). Keyed on the id, which a
-          // reconcile changes (#306), and tagged, as the events block is.
-          if (sharingSection != null && showsSharing) ...[
-            const BgeGap.lg(),
-            BgeHeading(
-              key: HouseholdDetailScreen.sharingHeadingKey,
-              l10n.householdDetailSharing,
-              headingLevel: 2,
-            ),
-            const BgeGap.xs(),
-            KeyedSubtree(
-              key: ValueKey<(String, String)>(('sharing', state.household.id)),
-              child: sharingSection(context, state.household.id),
-            ),
-          ],
         ],
       ),
+    );
+  }
+}
+
+/// The way to the household settings screen, in the app bar (#1272).
+///
+/// To those who may read the household's invites, it shows how many await
+/// approval as a badge, so an approval is noticed from this page (#489). The
+/// count is in the button's name, and the badge's digits are drawn only: a
+/// screen reader would otherwise read the number once more, with nothing to
+/// say what it counts.
+///
+/// A standard 48dp icon button, whose badge takes no room of its own.
+///
+/// The count's widgets wrap the button only while there is a client, which
+/// the viewer's role decides, so a role change moves the button to another
+/// place in the tree. Its element moves with it under a global key, and keeps
+/// the focus the user left on it.
+class _SettingsButton extends StatefulWidget {
+  const _SettingsButton({
+    required this.householdId,
+    required this.onOpen,
+    required this.invites,
+    required this.afterMemberRemoval,
+  });
+
+  /// The household's current id, which the count is read for.
+  final String householdId;
+
+  final VoidCallback onOpen;
+
+  /// The invite client to read the count with, or null to show none.
+  final HouseholdInviteRemoteDataSource? invites;
+
+  /// Whether a [HouseholdMemberActionsBloc] is provided above. Removing a
+  /// member revokes their invites, so the count is read again then.
+  final bool afterMemberRemoval;
+
+  @override
+  State<_SettingsButton> createState() => _SettingsButtonState();
+}
+
+class _SettingsButtonState extends State<_SettingsButton> {
+  final GlobalKey _buttonKey = GlobalKey(debugLabel: 'household settings');
+
+  @override
+  Widget build(BuildContext context) {
+    final invites = widget.invites;
+    if (invites == null) return _button(context, null);
+
+    return AwaitingApprovalCount(
+      householdId: widget.householdId,
+      invites: invites,
+      afterMemberRemoval: widget.afterMemberRemoval,
+      builder: _button,
+    );
+  }
+
+  Widget _button(BuildContext context, int? count) {
+    final l10n = HouseholdLocalizations.of(context);
+    final waiting = count ?? 0;
+
+    return KeyedSubtree(
+      key: _buttonKey,
+      child: IconButton(
+        key: HouseholdDetailScreen.settingsKey,
+        tooltip: waiting > 0
+            ? l10n.householdSettingsWithApprovals(waiting)
+            : l10n.householdSettingsTitle,
+        onPressed: widget.onOpen,
+        icon: _SettingsIcon(waiting: waiting),
+      ),
+    );
+  }
+}
+
+/// The settings icon, with how many invites await approval as a badge over
+/// its top end corner, drawn as the notifications bell's is (#475).
+///
+/// The badge counts to 99, and shows `99+` above that, so it stays narrow.
+/// It is anchored by its end and grows toward the start, and at large text
+/// it scales down to the button's width: the button is the last in the app
+/// bar, at the window's edge, where a badge reaching past its end would be
+/// cut off. It scales down to a height too, which leaves the lower part of
+/// the icon showing: at twice the text size the badge would otherwise cover
+/// the icon whole, and the button would show a number and nothing to say
+/// what it opens. The button's name says the count in full.
+///
+/// In the tertiary colours, which are for what is pending. The error ones
+/// are for failures.
+class _SettingsIcon extends StatelessWidget {
+  const _SettingsIcon({required this.waiting});
+
+  /// How many invites await approval. Zero draws no badge.
+  final int waiting;
+
+  /// The most the badge counts to.
+  static const int _badgeCap = 99;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = BgeTokens.of(context);
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        const Icon(Icons.settings_outlined),
+        // The icon sits in the button with room around it. The badge may use
+        // part of that room, and keeps the rest clear of the button's edge.
+        // It may reach down over the icon's top two thirds and no further.
+        if (waiting > 0)
+          PositionedDirectional(
+            top: -tokens.spaceXs,
+            start: -tokens.spaceSm,
+            end: -tokens.spaceSm,
+            child: Align(
+              alignment: AlignmentDirectional.topEnd,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: tokens.spaceMd + tokens.spaceXs,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.topEnd,
+                  child: ExcludeSemantics(
+                    child: Badge.count(
+                      count: waiting,
+                      maxCount: _badgeCap,
+                      backgroundColor: scheme.tertiary,
+                      textColor: scheme.onTertiary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -779,7 +990,7 @@ Set<HouseholdMemberAction> _menuActionsOn(
   HouseholdMember member,
 ) {
   // A household the server does not know yet has no member ids it issued,
-  // so its rows offer nothing, as Edit and invites are left out (#476).
+  // so its rows offer nothing, as the settings button is left out (#1272).
   if (state.household.isLocalOnly) return const {};
 
   return householdMemberActionsFor(
@@ -816,6 +1027,12 @@ Set<HouseholdMemberAction> _menuActionsOn(
 /// roster is still drawn on the way out: a hand-off then would pull focus
 /// off a menu still on screen.
 ///
+/// The roster follows the states the page draws, not the bloc's. While the
+/// household is held on its way out (#1272) the page draws none, so nothing
+/// is handed on from a menu that is still on screen. A hold let go without
+/// a departure is followed by the state the page draws then, and focus on a
+/// menu that went meanwhile is handed on as above.
+///
 /// ## Where focus goes when the banner is dismissed (#742)
 ///
 /// The Dismiss goes with its banner, and focus with it. Pressed with focus on
@@ -826,11 +1043,16 @@ Set<HouseholdMemberAction> _menuActionsOn(
 class _Roster extends StatefulWidget {
   const _Roster({
     required this.state,
+    required this.drawn,
     required this.hasMemberActionsBloc,
     required this.headingFocus,
   });
 
   final HouseholdDetailReady state;
+
+  /// Each state the page draws, [state] among them: heard before the frame
+  /// that draws it, which is when a hand-off is decided.
+  final ValueListenable<HouseholdDetailState> drawn;
 
   /// On the member count, which takes focus only when sent there: it is no
   /// Tab stop. The page owns it.
@@ -871,9 +1093,36 @@ class _RosterState extends State<_Roster> {
     return member != null && _menuActionsOn(state, member).isNotEmpty;
   }
 
+  @override
+  void initState() {
+    super.initState();
+    widget.drawn.addListener(_onDrawn);
+  }
+
+  @override
+  void didUpdateWidget(_Roster oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.drawn, oldWidget.drawn)) {
+      oldWidget.drawn.removeListener(_onDrawn);
+      widget.drawn.addListener(_onDrawn);
+    }
+  }
+
+  /// The page is about to draw another state.
+  void _onDrawn() {
+    // Without a member client no row has a menu, so there is nothing to hand
+    // focus on from.
+    if (!widget.hasMemberActionsBloc) return;
+    final state = widget.drawn.value;
+    // In this order: the hand-off looks for the focused menu among the
+    // nodes, and a member gone takes their node with them.
+    _onRosterChanged(state);
+    _forgetMembersGone(state);
+  }
+
   /// When the member whose menu has focus is no longer offered one, hands
   /// focus on, as the class doc says.
-  void _onRosterChanged(BuildContext context, HouseholdDetailState state) {
+  void _onRosterChanged(HouseholdDetailState state) {
     if (state is! HouseholdDetailReady) return;
     final memberId = _menus.entries
         .where((entry) => entry.value.hasFocus)
@@ -882,13 +1131,13 @@ class _RosterState extends State<_Roster> {
     if (memberId == null || _offersMenu(state, memberId)) return;
 
     final focused = FocusManager.instance.primaryFocus;
-    final detail = context.read<HouseholdDetailBloc>();
+    final drawn = widget.drawn;
     final actions = context.read<HouseholdMemberActionsBloc>();
     handFocusOnAfterFrame(
-      this.context,
+      context,
       untouched: focused,
       to: () {
-        final now = detail.state;
+        final now = drawn.value;
         // No roster now (see the class doc), or the menu is back.
         if (now is! HouseholdDetailReady || _offersMenu(now, memberId)) {
           return null;
@@ -899,10 +1148,7 @@ class _RosterState extends State<_Roster> {
           // On the page itself, which counts as free, rather than wherever
           // the framework falls back to: the control the page had focused
           // before the menu.
-          FocusScope.of(
-            this.context,
-            createDependency: false,
-          ).requestScopeFocus();
+          FocusScope.of(context, createDependency: false).requestScopeFocus();
           return null;
         }
         return answered.outcome != null ? _dismiss : _heading;
@@ -917,11 +1163,11 @@ class _RosterState extends State<_Roster> {
     HouseholdMemberActionsState state,
   ) {
     _pendingHandOff = null;
-    final detail = context.read<HouseholdDetailBloc>();
+    final drawn = widget.drawn;
     final actions = context.read<HouseholdMemberActionsBloc>();
     handFocusOnAfterFrame(
       this.context,
-      to: () => detail.state is HouseholdDetailReady
+      to: () => drawn.value is HouseholdDetailReady
           ? (actions.state.outcome != null ? _dismiss : _heading)
           : null,
     );
@@ -969,6 +1215,7 @@ class _RosterState extends State<_Roster> {
 
   @override
   void dispose() {
+    widget.drawn.removeListener(_onDrawn);
     _dismiss.dispose();
     for (final node in _menus.values) {
       node.dispose();
@@ -982,24 +1229,15 @@ class _RosterState extends State<_Roster> {
     // focus on from.
     if (!widget.hasMemberActionsBloc) return _build(context, null);
 
-    return MultiBlocListener(
-      listeners: [
-        BlocListener<HouseholdDetailBloc, HouseholdDetailState>(
-          listener: (context, state) {
-            // In this order: the hand-off looks for the focused menu among
-            // the nodes, and a member gone takes their node with them.
-            _onRosterChanged(context, state);
-            _forgetMembersGone(state);
-          },
-        ),
-        BlocListener<HouseholdMemberActionsBloc, HouseholdMemberActionsState>(
-          listenWhen: (_, current) {
-            final pending = _pendingHandOff;
-            return pending != null && !current.busy.contains(pending);
-          },
-          listener: _onPendingAnswered,
-        ),
-      ],
+    return BlocListener<
+      HouseholdMemberActionsBloc,
+      HouseholdMemberActionsState
+    >(
+      listenWhen: (_, current) {
+        final pending = _pendingHandOff;
+        return pending != null && !current.busy.contains(pending);
+      },
+      listener: _onPendingAnswered,
       child:
           BlocBuilder<HouseholdMemberActionsBloc, HouseholdMemberActionsState>(
             builder: _build,
