@@ -62,6 +62,7 @@ jobs:
   # Runs in parallel with everything else; needs no codegen.
   constraints:
     name: Workspace invariants
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,6 +94,7 @@ jobs:
   # shares the hue math and the separation floor with `Oklch` (#172).
   palette:
     name: Palette
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,6 +128,7 @@ jobs:
   # the diff images are uploaded as `golden-failures`.
   goldens:
     name: Goldens
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -193,6 +196,7 @@ jobs:
   # arrangement, and the reason this job does not simply call melos.
   format:
     name: Format
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -216,6 +220,7 @@ jobs:
   # which fails when source cites a decision code instead of the issue.
   test-files:
     name: Test file names
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -260,6 +265,7 @@ jobs:
   #   2. A fresh `schema dump` must byte-match the committed snapshots.
   generate:
     name: Codegen + schema freshness
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -357,6 +363,7 @@ jobs:
   analyze:
     name: Analyze
     needs: generate
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -387,6 +394,7 @@ jobs:
   # answer that can't be had counts as no, so the tests run.
   discover-tests:
     name: Discover test packages
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -458,6 +466,7 @@ jobs:
   test:
     name: Test ${{ matrix.label }}
     needs: [generate, discover-tests]
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -483,6 +492,7 @@ jobs:
         if: needs.discover-tests.outputs.skip-tests != 'true'
         run: flutter pub get
       - name: flutter test
+        timeout-minutes: 15
         if: needs.discover-tests.outputs.skip-tests != 'true'
         env:
           PACKAGE: ${{ matrix.package }}
@@ -606,6 +616,7 @@ jobs:
   test-web:
     name: Browser test ${{ matrix.package }}
     needs: [generate, discover-tests]
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -657,6 +668,7 @@ jobs:
           echo "::error::No Chrome/Chromium on this runner. The browser suites (#288) need one; install it in this job or pin a runner image that ships it."
           exit 1
       - name: flutter test --platform chrome
+        timeout-minutes: 8
         if: needs.discover-tests.outputs.skip-tests != 'true'
         working-directory: ${{ matrix.package }}
         run: flutter test --platform chrome --test-randomize-ordering-seed random
@@ -677,6 +689,7 @@ jobs:
   build-web:
     name: Web build
     needs: generate
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -736,6 +749,7 @@ jobs:
     name: Release tag
     needs: generate
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.find.outputs.tag }}
@@ -779,6 +793,7 @@ jobs:
   build-android:
     name: Android build
     needs: generate
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -814,6 +829,7 @@ jobs:
     name: Gates
     needs: [constraints, palette, goldens, format, test-files, generate, analyze, test, test-web, build-web, build-android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - run: echo "Every gate passed."
@@ -841,6 +857,7 @@ jobs:
     needs: gates
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'BoardGamesEmpire/board-games-empire-client'
     environment: android-release
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
