@@ -36,10 +36,10 @@ SnackBarAction _undo() => SnackBarAction(label: 'Undo', onPressed: () {});
 final Future<void> _never = Completer<void>().future;
 Future<void> _noEnd() => _never;
 
-/// Settles a bar hidden once it came in. The hide waits for a timer (see
-/// `SessionMessenger`), and one started in the frame that brought the bar in
-/// runs at the next pump, which `pumpAndSettle` doesn't ask for once nothing
-/// is animating.
+/// Settles a bar hidden as it reached the front. The hide waits for a timer
+/// (see `SessionMessenger`), and one started in the frame that brought the
+/// bar there runs at the next pump, which `pumpAndSettle` doesn't ask for
+/// once nothing is animating.
 Future<void> _settleHide(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.pump();
@@ -167,7 +167,7 @@ void main() {
         expect(find.byType(SnackBar), findsNothing);
       });
 
-      testWidgets('a bar still coming in is hidden once it is up$variant', (
+      testWidgets('a bar still coming in is hidden at once$variant', (
         tester,
       ) async {
         final session = _Session();
@@ -179,13 +179,15 @@ void main() {
           ..say('Deleted Home.', action: _undo());
         await tester.pump();
 
+        // Well before it would have finished coming in.
         session.end();
-        await _settleHide(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.byType(SnackBar), findsNothing);
       });
 
-      testWidgets('a bar waiting behind another is hidden once it is up'
+      testWidgets('a bar waiting behind another is hidden at the front'
           '$variant', (tester) async {
         final session = _Session();
         final host = await _pumpHost(
@@ -230,6 +232,41 @@ void main() {
         expect(find.text('Later'), findsOneWidget);
       });
     }
+
+    // Without a screen reader alone: with one, the replace takes the bar in
+    // front off at once, so nothing waits behind it.
+    testWidgets('a bar waiting behind another when its session ends is never '
+        'seen', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final session = _Session();
+      final host = await _pumpHost(tester);
+      ScaffoldMessenger.of(host).replaceSnackBar('Earlier');
+      await tester.pumpAndSettle();
+      SessionMessenger(
+          sessionIsLive: () => session.live,
+          sessionEnded: session.ended,
+        )
+        ..attach(host)
+        ..say('Deleted Home.', action: _undo());
+      await tester.pump();
+      expect(find.text('Earlier'), findsOneWidget);
+
+      session.end();
+      // Frame by frame, through the exit of the bar in front and the time
+      // this one would take to come in after it. The tree a screen reader is
+      // sent, not a render object's own node: the frame that first builds the
+      // bar lays it out at no height, and a node with no area is left out.
+      for (var frame = 0; frame < 45; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(find.semantics.byLabel(RegExp('Deleted Home')), findsNothing);
+        expect(find.semantics.byLabel('Undo'), findsNothing);
+        expect(find.text('Undo').hitTestable(), findsNothing);
+      }
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnackBar), findsNothing);
+      semantics.dispose();
+    });
 
     for (final screenReader in [false, true]) {
       final variant = screenReader ? ', with a screen reader on' : '';

@@ -25,8 +25,13 @@ extension BgeSnackBars on ScaffoldMessengerState {
   /// swipe it away, and closing it must not need the action.
   ///
   /// [duration] is how long a bar with no action stays; null is Flutter's
-  /// own. [onVisible] is called once the bar has come in, as
-  /// [SnackBar.onVisible] is.
+  /// own.
+  ///
+  /// [onFront] is called as the bar reaches the front of the queue, once for
+  /// each Scaffold showing it: the messenger builds only the bar there, and
+  /// this is called as it is first built, in the frame its entrance starts.
+  /// Only the bar at the front may be closed through its controller, and it
+  /// stays there until it goes.
   ///
   /// Returns the bar's controller, whose `closed` completes once it has gone.
   /// A bar still waiting when a later one replaces it is dropped without
@@ -35,10 +40,13 @@ extension BgeSnackBars on ScaffoldMessengerState {
     String message, {
     SnackBarAction? action,
     Duration? duration,
-    VoidCallback? onVisible,
+    VoidCallback? onFront,
   }) {
     clearSnackBars();
-    final content = Text(message);
+    final text = Text(message);
+    final content = onFront == null
+        ? text
+        : _AtFront(onFront: onFront, child: text);
     final showCloseIcon = action == null ? null : true;
     return showSnackBar(
       duration == null
@@ -46,15 +54,36 @@ extension BgeSnackBars on ScaffoldMessengerState {
               content: content,
               action: action,
               showCloseIcon: showCloseIcon,
-              onVisible: onVisible,
             )
           : SnackBar(
               content: content,
               action: action,
               showCloseIcon: showCloseIcon,
-              onVisible: onVisible,
               duration: duration,
             ),
     );
   }
+}
+
+/// A bar's content, which tells [onFront] when it is first built: see
+/// [BgeSnackBars.replaceSnackBar].
+class _AtFront extends StatefulWidget {
+  const _AtFront({required this.onFront, required this.child});
+
+  final VoidCallback onFront;
+  final Widget child;
+
+  @override
+  State<_AtFront> createState() => _AtFrontState();
+}
+
+class _AtFrontState extends State<_AtFront> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onFront();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

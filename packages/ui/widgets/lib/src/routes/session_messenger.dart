@@ -23,7 +23,8 @@ import 'package:ui/src/banners/bge_snack_bars.dart';
 /// and one without stays for its few seconds, so without this either would
 /// still be up, naming the last account's data, for whoever signs in next.
 /// Only the bar this said is hidden, never one shown after it. One still
-/// coming in, or waiting behind another, is hidden once it is up.
+/// coming in is hidden at once, and one waiting behind another as it reaches
+/// the front, so it is never seen or heard.
 ///
 /// `ui` depends on neither the lease nor bloc, so the lease comes in as
 /// callbacks: `sessionIsLive`, and `sessionEnded`, which gives the future
@@ -100,7 +101,7 @@ final class SessionMessenger {
       message,
       action: action,
       duration: duration,
-      onVisible: bar.cameIn,
+      onFront: bar.reachedFront,
     );
     _lastOn[messenger] = WeakReference(bar);
     // The listener takes the map, never this: the session's `ended` outlives
@@ -134,19 +135,25 @@ final class SessionMessenger {
 /// One bar a [SessionMessenger] said, and what it needs to hide it, and only
 /// it, once its session has ended.
 ///
-/// A bar that has come in is at the front of the messenger's queue until it
-/// goes, and only its controller's `close` may be called then: called once
-/// it has left the front, it would hide the bar after it, or fail the
-/// messenger's assert in debug. The bar leaves the front before its `closed`
-/// tells anyone: the frame that ends its exit takes it off and moves the next
-/// bar up, and `closed` completes in a microtask after, or, with a screen
-/// reader on, a replace takes it off at once and completes `closed` in that
-/// same call. So the close waits for a timer, which runs after every
-/// microtask of the turn: by then a bar that has left the front has heard
-/// that it is `closed`, and is left alone. One that has not come in yet waits
-/// until it has; one dropped from the queue never comes in, and is let go
-/// when the next bar is said through a [SessionMessenger] on its messenger,
-/// or when its session ends, whichever is first.
+/// A bar that has reached the front of the messenger's queue stays there
+/// until it goes, and only its controller's `close` may be called then:
+/// called while it waits, or once it has left the front, it would hide
+/// another bar, or fail the messenger's assert in debug. The bar leaves the
+/// front before its `closed` tells anyone: the frame that ends its exit
+/// takes it off and moves the next bar up, and `closed` completes in a
+/// microtask after, or, with a screen reader on, a replace takes it off at
+/// once and completes `closed` in that same call. So the close waits for a
+/// timer, which runs after every microtask of the turn: by then a bar that
+/// has left the front has heard that it is `closed`, and is left alone.
+///
+/// One still waiting when its session ends is closed once it reaches the
+/// front, from the frame that first builds it, where its entrance has not
+/// begun: nothing of it is drawn, and it is left out of what a screen
+/// reader is sent. Only without a screen reader does a bar wait: with one,
+/// a replace takes the bar in front off at once. One dropped from the queue
+/// never reaches the front, and is let go when the next bar is said through
+/// a [SessionMessenger] on its messenger, or when its session ends,
+/// whichever is first.
 final class _SessionBar {
   _SessionBar(this._messenger);
 
@@ -154,7 +161,7 @@ final class _SessionBar {
   late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason>
   controller;
 
-  bool _up = false;
+  bool _atFront = false;
   bool _ended = false;
   bool _hiding = false;
   bool _released = false;
@@ -178,21 +185,21 @@ final class _SessionBar {
     _heldIn.clear();
   }
 
-  /// [SnackBar.onVisible], called once per Scaffold showing it.
-  void cameIn() {
-    _up = true;
+  /// Called once per Scaffold showing the bar, as it is first built there.
+  void reachedFront() {
+    _atFront = true;
     if (_ended) _hide();
   }
 
   void sessionEnded() {
     if (_released) return;
     _ended = true;
-    if (_up) _hide();
+    if (_atFront) _hide();
   }
 
   /// After a timer, not in a microtask: see the class doc. Never inside the
-  /// messenger's own animation callback that [cameIn] runs in either: with a
-  /// screen reader on, the bar goes at once, which rebuilds the messenger.
+  /// build that [reachedFront] runs in either: the close rebuilds the
+  /// messenger.
   void _hide() => Timer.run(() {
     if (_hiding || closed || _released || !_messenger.mounted) return;
     _hiding = true;
