@@ -185,8 +185,8 @@ abstract class HouseholdRemoteDataSource {
   /// with the rows under `households`, each the `GET /api/households` row plus
   /// `restorableUntil`. A household leaves the list when the caller's window
   /// ends, when anyone restores it, or when the caller is denied the restore.
-  /// One a staff member deleted, who is not among its household owners, is
-  /// never listed.
+  /// A household deleted by a staff member who is not among its household
+  /// owners is never listed.
   ///
   /// [RestorableHousehold.restorableUntil] is null when the caller's window has
   /// no end date, which is **not** [HouseholdDeletion.restorableUntil]'s null
