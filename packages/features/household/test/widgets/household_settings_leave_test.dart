@@ -57,6 +57,9 @@ const _onlineOnlyCopy = "Available when you're online";
 const _leaveCopy = 'Leave household';
 const _leavingCopy = 'Leaving\u{2026}';
 const _lastOwnerCopy = 'Make another member the owner first.';
+// #477: Delete is the next row, and the way out for an owner alone.
+/// With no households client the screen shows no Delete row, so Leave's
+/// reason does not point to it.
 const _onlyMemberCopy = "You're the only member.";
 const _beneathCopy = 'The page beneath';
 
@@ -1253,6 +1256,19 @@ void main() {
         expect(inSnackBar('You left Sunday Crew.'), findsOneWidget);
         expectStackUnchanged(tester);
         expect(await closed(tester), isTrue);
+      });
+
+      testWidgets('left mid-leave, the outcome said goes when the session '
+          'ends (#413)', (tester) async {
+        await confirmThenGo(tester);
+        reply.complete(_member('u-me'));
+        await tester.pumpAndSettle();
+        expect(inSnackBar('You left Sunday Crew.'), findsOneWidget);
+
+        lease.isLive = false;
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SnackBar), findsNothing);
       });
 
       testWidgets('left mid-leave, a failure is still said', (tester) async {

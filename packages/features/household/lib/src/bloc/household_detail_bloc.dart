@@ -330,6 +330,10 @@ class HouseholdDetailBloc
     _householdId = movedTo;
     unawaited(_members.cancel());
     _members = _watchMembers(movedTo);
+    // A new stream, open until it says otherwise. The old one's end, if it
+    // had ended, says nothing about it, and an end still on its way from
+    // the old one is stale by its id.
+    _membersDone = false;
     // Not knowing which member row is ours was an answer about the id the
     // reconcile moved the rows off, as when a screen is built on the old id
     // before its repository has read the move (#442). Ask about this one —
@@ -518,7 +522,12 @@ class HouseholdDetailBloc
     // failed: a hydrate result is an annotation, not data, and an
     // emission on the *other* stream is not evidence about this one.
     if (_householdFailed || _membersFailed) {
-      return emit(const HouseholdDetailError());
+      return emit(
+        HouseholdDetailError(
+          refreshing: _retrying,
+          recoverable: !_closedOwingAnswer,
+        ),
+      );
     }
 
     // Every wait below is "loading until the stream answers, and an error
@@ -592,10 +601,17 @@ class HouseholdDetailBloc
   }
 
   /// Loading while the answer can still arrive; an error once the stream
-  /// that owed it has closed.
+  /// that owed it has closed, which no refresh can clear.
   HouseholdDetailState _waitingOn(bool sourceDone) => sourceDone
-      ? const HouseholdDetailError()
+      ? HouseholdDetailError(refreshing: _retrying, recoverable: false)
       : const HouseholdDetailLoading();
+
+  /// Whether a stream has closed while it still owed the page an answer:
+  /// with its failure standing, or before it answered at all. Only a new
+  /// emission clears a failure, and a closed stream emits nothing more.
+  bool get _closedOwingAnswer =>
+      (_householdDone && (_householdFailed || !_householdAnswered)) ||
+      (_membersDone && (_membersFailed || _members0 == null));
 
   /// The roster in the order the screen lists it (#304): by role, in
   /// [HouseholdRole]'s order with no role last; then by name, ignoring

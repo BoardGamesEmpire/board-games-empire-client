@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:household/src/settings/household_departures.dart';
+import 'package:household/src/settings/household_restorer.dart';
 import 'package:household/src/sync/excluded_games_sync.dart';
 import 'package:household/src/sync/household_game_pool_sync.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
 import 'package:household/src/sync/household_hydrator.dart';
 import 'package:household/src/sync/household_refresher.dart';
+import 'package:household/src/sync/refresh_after_membership_change.dart';
 import 'package:hydration/hydration.dart';
 import 'package:interfaces/orchestration.dart';
 import 'package:interfaces/repositories.dart';
@@ -208,19 +210,42 @@ class HouseholdHydrateInstaller implements UserScopeInstaller {
     // than routed through the [SessionRehydrator]: that seam skips an
     // entry a pass is already running for, which is right for a trigger and
     // wrong for a button someone is waiting on.
+    final refresher = HouseholdRefresher(
+      pass.run,
+      afterChange: pass.runAfterSettled,
+    );
     container
-      ..registerSingleton<HouseholdRefresher>(
-        HouseholdRefresher(pass.run, afterChange: pass.runAfterSettled),
-      )
-      // The households a Leave is taking away (#1272), which the household
-      // screen and its settings screen share while both go. One per session:
-      // the next user's screens start with none held. Disposed on teardown,
-      // so a screen still on its way out lets go into a disposed one, which
-      // takes nothing in.
+      ..registerSingleton<HouseholdRefresher>(refresher)
+      // The households a Leave or a Delete is taking away (#1272, #477),
+      // which the household screen and its settings screen share while both
+      // go. One per session: the next user's screens start with none held.
+      // Disposed on teardown, so a screen still on its way out lets go into a
+      // disposed one, which takes nothing in.
       ..registerSingleton<HouseholdDepartures>(
         HouseholdDepartures(),
         dispose: (d) => d.dispose(),
       );
+
+    // The restorer behind a delete's Undo and the recently deleted list's
+    // rows (#413, #461). The Undo is pressed after the screens that deleted
+    // the household have gone, so it lives for the session, and asks the
+    // session's lease so that nothing is sent or said once the session has
+    // ended (#694). Where no lease is registered, as in a test scope, none is
+    // registered, which a reader takes as no restore to offer.
+    if (container.isRegistered<SessionLease>()) {
+      final lease = container.get<SessionLease>();
+      container.registerSingleton<HouseholdRestorer>(
+        HouseholdRestorer(
+          remote: container.get<HouseholdRemoteDataSource>(),
+          // As a membership change does (#480): a pass already in flight may
+          // have read the list before the restore. The refresher and the
+          // lease are captured here, not looked up when the restore answers:
+          // by then the session may have ended.
+          onChanged: () => refreshAfterMembershipChange(refresher, status),
+          sessionIsLive: () => lease.isLive,
+        ),
+      );
+    }
 
     // A household's game pool is read when its page opens, not here (#492):
     // see [HouseholdGamePoolSync]. Registered once, as the sync the page

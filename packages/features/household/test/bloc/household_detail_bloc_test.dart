@@ -719,6 +719,49 @@ void main() {
       await expectLater(bloc.stream, emitsThrough(isA<HouseholdDetailError>()));
     });
 
+    test(
+      'an error on a stream still open is one a refresh may clear',
+      () async {
+        final bloc = build();
+        addTearDown(bloc.close);
+
+        households.addError(StateError('unauthenticated'));
+
+        await expectLater(
+          bloc.stream,
+          emitsThrough(
+            isA<HouseholdDetailError>().having(
+              (s) => s.recoverable,
+              'recoverable',
+              isTrue,
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'an error whose stream then closes is one no refresh can clear',
+      () async {
+        final bloc = build();
+        addTearDown(bloc.close);
+
+        households.addError(StateError('unauthenticated'));
+        await settle();
+        await households.close();
+        await settle();
+
+        expect(
+          bloc.state,
+          isA<HouseholdDetailError>().having(
+            (s) => s.recoverable,
+            'recoverable',
+            isFalse,
+          ),
+        );
+      },
+    );
+
     test('a hydrate result does not lift an error', () async {
       // Only fresh rows prove the stream recovered. Letting an annotation
       // clear the error would show a household nobody could read.
@@ -793,7 +836,14 @@ void main() {
       await members.close();
       await settle();
 
-      expect(bloc.state, isA<HouseholdDetailError>());
+      expect(
+        bloc.state,
+        isA<HouseholdDetailError>().having(
+          (s) => s.recoverable,
+          'recoverable',
+          isFalse,
+        ),
+      );
     });
 
     test(
@@ -1317,6 +1367,42 @@ void main() {
             .having((s) => s.household.id, 'household.id', serverId)
             .having((s) => s.memberCount, 'memberCount', 1)
             .having((s) => s.role, 'role', HouseholdRole.householdOwner),
+      );
+    });
+
+    test("a roster that closed before the move does not close the new id's "
+        'roster: an error on it is one a refresh may clear', () async {
+      final bloc = build(withHydration: false);
+      addTearDown(bloc.close);
+      await openAndRender(bloc);
+
+      // The old id's roster ends while the screen still reads it.
+      await members.close();
+      await settle();
+      expect(bloc.state, isA<HouseholdDetailReady>());
+
+      reconciledTo = serverId;
+      households.add([_household(serverId)]);
+      serverMembers.add([
+        _member(
+          'u-me',
+          role: HouseholdRole.householdOwner,
+          householdId: serverId,
+        ),
+      ]);
+      await settle();
+      expect(bloc.state, ownerOnServerId);
+
+      serverMembers.addError(StateError('locked'));
+      await settle();
+
+      expect(
+        bloc.state,
+        isA<HouseholdDetailError>().having(
+          (s) => s.recoverable,
+          'recoverable',
+          isTrue,
+        ),
       );
     });
 

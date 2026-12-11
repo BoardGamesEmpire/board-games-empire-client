@@ -108,11 +108,11 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// ## Everything else is on the settings screen (#1272)
 ///
 /// Edit (#476), the household's invites and the member's Invite row (#455,
-/// #569), "Your sharing" (#493) and Leave (#479) are on the household
-/// settings screen, and so will deleting the household be (#477). A settings
-/// button in the app bar opens it, for every role. It is left out for a
-/// household the server does not know yet, which has none of those actions,
-/// and where the composition passes no [onOpenSettings].
+/// #569), "Your sharing" (#493), Leave (#479) and Delete (#477) are on the
+/// household settings screen. A settings button in the app bar opens it, for
+/// every role. It is left out for a household the server does not know yet,
+/// which has none of those actions, and where the composition passes no
+/// [onOpenSettings].
 ///
 /// To its owners and admins, the button shows how many invites await
 /// approval as a badge, and says so in its name, so an approval is noticed
@@ -121,15 +121,15 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// is removed. It is left out where the composition passes no [invites]
 /// client.
 ///
-/// ## Held, then gone, when the user leaves the household (#1272)
+/// ## Held, then gone, when the user leaves or deletes the household (#1272)
 ///
-/// Leave is on the settings screen, above this one, and both go once the
-/// user has left. The settings screen says so through [departures]: while
-/// the household is held there, this page goes on drawing it as it last
-/// was, rather than the not-found page the cache write turns it into. Once
-/// it has departed, this screen closes whatever is open over it, the
-/// settings screen included, and goes by [onBack], still held until it is
-/// gone.
+/// Leave and Delete are on the settings screen, above this one, and both go
+/// once the user has left or deleted the household. The settings screen says
+/// so through [departures]: while the household is held there, this page
+/// goes on drawing it as it last was, rather than the not-found page the
+/// cache write turns it into. Once it has departed, this screen closes
+/// whatever is open over it, the settings screen included, and goes by
+/// [onBack], still held until it is gone.
 ///
 /// ## What this screen does not show
 ///
@@ -395,12 +395,12 @@ class _HouseholdDetailBlocs extends StatelessWidget {
 ///
 /// ## Held on its last drawing
 ///
-/// Leave is on the household settings screen, above this one. Once the
-/// server says yes there, the cache write turns this household into one the
-/// membership gate hides, and this page into the not-found one: under the
-/// settings screen at first, then in view as both screens go. So while the
-/// household is held, or has departed, nothing the bloc says is drawn, and
-/// the roster acts on none of it.
+/// Leave and Delete are on the household settings screen, above this one.
+/// Once the server says yes there, the cache write turns this household into
+/// one the membership gate hides, and this page into the not-found one:
+/// under the settings screen at first, then in view as both screens go. So
+/// while the household is held, or has departed, nothing the bloc says is
+/// drawn, and the roster acts on none of it.
 ///
 /// A hold can end without a departure. The settings screen lets go as it
 /// goes, where Back was pressed between the server's yes and the cache

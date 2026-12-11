@@ -16,6 +16,25 @@ void main() {
 
       expect(lease.isLive, isFalse);
     });
+
+    test('says it has ended once a test ends it (#413)', () async {
+      final lease = FakeSessionLease();
+      var ended = 0;
+      unawaited(lease.ended.then((_) => ended++));
+      await pumpEventQueue();
+      expect(ended, 0);
+
+      lease
+        ..isLive = false
+        ..isLive = false;
+      await pumpEventQueue();
+
+      expect(ended, 1);
+    });
+
+    test('started ended, has ended', () async {
+      await expectLater(FakeSessionLease(isLive: false).ended, completes);
+    });
   });
 
   group('ScriptedSessionGuard', () {

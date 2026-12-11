@@ -1888,4 +1888,544 @@ void main() {
       });
     });
   });
+
+  group('HouseholdRemoteDataSourceImpl.deleteHousehold (#477)', () {
+    Map<String, dynamic> deleteEnvelope({
+      Object? restorableUntil = '2027-01-08T00:00:00.000Z',
+    }) => {
+      'message': 'success.household.deleted',
+      'household': _householdJson(deletedAt: '2026-12-09T00:00:00.000Z'),
+      'restorableUntil': restorableUntil,
+    };
+
+    void stubDelete(Response<String> response) {
+      when(
+        () => mockDio.delete<String>(any(), options: any(named: 'options')),
+      ).thenAnswer((_) async => response);
+    }
+
+    String envelope(int status, String message, String error) =>
+        jsonEncode({'statusCode': status, 'message': message, 'error': error});
+
+    HouseholdRemoteDataSource remoteOver(Dio dio) =>
+        HouseholdRemoteDataSourceImpl(dio);
+
+    test('deletes the household by its encoded id', () async {
+      stubDelete(_resp(deleteEnvelope(), statusCode: 200));
+
+      await remote.deleteHousehold('hh 1/x');
+
+      verify(
+        () => mockDio.delete<String>(
+          '/api/households/hh%201%2Fx',
+          options: any(named: 'options'),
+        ),
+      ).called(1);
+    });
+
+    test('pins the response type', () async {
+      stubDelete(_resp(deleteEnvelope(), statusCode: 200));
+
+      await remote.deleteHousehold('hh_server_1');
+
+      final options =
+          verify(
+                () => mockDio.delete<String>(
+                  any(),
+                  options: captureAny(named: 'options'),
+                ),
+              ).captured.single
+              as Options;
+      expect(options.responseType, ResponseType.plain);
+    });
+
+    test('reads the end of the undo window', () async {
+      stubDelete(_resp(deleteEnvelope(), statusCode: 200));
+
+      final deletion = await remote.deleteHousehold('hh_server_1');
+
+      expect(deletion.restorableUntil, DateTime.utc(2027, 1, 8));
+      expect(deletion.restorableUntil!.isUtc, isTrue);
+    });
+
+    test('a null restorableUntil is no undo', () async {
+      stubDelete(
+        _resp(deleteEnvelope(restorableUntil: null), statusCode: 200),
+      );
+
+      final deletion = await remote.deleteHousehold('hh_server_1');
+
+      expect(deletion.restorableUntil, isNull);
+    });
+
+    // The household is deleted: an Undo not offered is the most a time the
+    // client can't read may cost, never a delete reported as refused.
+    for (final (label, value) in [
+      ('a string that is not a timestamp', 'soon'),
+      ('a number', 1767830400000),
+      ('an object', {'at': '2027-01-08T00:00:00.000Z'}),
+    ]) {
+      test('a restorableUntil that is $label is no undo, and the delete is '
+          'done', () async {
+        stubDelete(
+          _resp(deleteEnvelope(restorableUntil: value), statusCode: 200),
+        );
+
+        final deletion = await remote.deleteHousehold('hh_server_1');
+
+        expect(deletion.restorableUntil, isNull);
+      });
+    }
+
+    test('an answer with no household, or one that is not read, is still a '
+        'delete done', () async {
+      stubDelete(
+        _resp({
+          'message': 'success.household.deleted',
+          'restorableUntil': '2027-01-08T00:00:00.000Z',
+        }, statusCode: 200),
+      );
+      expect(
+        (await remote.deleteHousehold('hh_server_1')).restorableUntil,
+        DateTime.utc(2027, 1, 8),
+      );
+
+      stubDelete(
+        _resp(
+          deleteEnvelope()..['household'] = {'id': 'hh_server_1'},
+          statusCode: 200,
+        ),
+      );
+      expect(
+        (await remote.deleteHousehold('hh_server_1')).restorableUntil,
+        DateTime.utc(2027, 1, 8),
+      );
+    });
+
+    test('a 2xx that is not a JSON object stays permanent: something other '
+        'than the API may have answered it', () async {
+      final remote = remoteOver(
+        cannedDio(
+          body: '<html>Signed in</html>',
+          statusCode: 200,
+          contentType: 'text/html',
+        ),
+      );
+
+      await expectLater(
+        () => remote.deleteHousehold('hh_server_1'),
+        throwsA(
+          isA<HouseholdRemotePermanentException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            200,
+          ),
+        ),
+      );
+    });
+
+    test(
+      'an id that would leave its route is refused before any request',
+      () async {
+        for (final id in ['', '.', '..']) {
+          await expectLater(
+            () => remote.deleteHousehold(id),
+            throwsA(
+              isA<ArgumentError>().having((e) => e.name, 'name', 'householdId'),
+            ),
+            reason: '"$id"',
+          );
+        }
+        verifyNever(
+          () => mockDio.delete<String>(any(), options: any(named: 'options')),
+        );
+      },
+    );
+
+    group('failures', () {
+      test('a 404 with the error envelope is not found', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(404, 'common.not_found', 'Not Found'),
+            statusCode: 404,
+          ),
+        );
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(
+            isA<HouseholdNotFoundException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              404,
+            ),
+          ),
+        );
+      });
+
+      test('a 404 without the envelope stays transient', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: '<html>Not Found</html>',
+            statusCode: 404,
+            contentType: 'text/html',
+          ),
+        );
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+
+      test('a 403 with the envelope is permanent', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(403, 'common.forbidden.delete', 'Forbidden'),
+            statusCode: 403,
+          ),
+        );
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(
+            isA<HouseholdRemotePermanentException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              403,
+            ),
+          ),
+        );
+      });
+
+      test('a 400 is permanent', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(400, 'validation.isString', 'Bad Request'),
+            statusCode: 400,
+          ),
+        );
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+
+      test('a 409 is permanent here: it means nothing on a delete', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(409, 'common.conflict', 'Conflict'),
+            statusCode: 409,
+          ),
+        );
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+
+      test('a 503 is transient', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(503, 'unavailable', 'Service Unavailable'),
+            statusCode: 503,
+          ),
+        );
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(
+            isA<HouseholdRemoteTransientException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              503,
+            ),
+          ),
+        );
+      });
+
+      test('a thrown 404 with the envelope is not found too', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(404, 'common.not_found', 'Not Found'),
+            statusCode: 404,
+            permissiveStatus: false,
+          ),
+        );
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(isA<HouseholdNotFoundException>()),
+        );
+      });
+
+      test('a connection error is transient', () async {
+        when(
+          () => mockDio.delete<String>(any(), options: any(named: 'options')),
+        ).thenThrow(_dioError(DioExceptionType.connectionError));
+
+        await expectLater(
+          () => remote.deleteHousehold('hh_server_1'),
+          throwsA(
+            isA<HouseholdRemoteTransientException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              isNull,
+            ),
+          ),
+        );
+      });
+    });
+  });
+
+  group('HouseholdRemoteDataSourceImpl.restoreHousehold (#413)', () {
+    Map<String, dynamic> restoreEnvelope() => {
+      'message': 'success.household.restored',
+      'household': _householdJson(),
+    };
+
+    String envelope(int status, String message, String error) =>
+        jsonEncode({'statusCode': status, 'message': message, 'error': error});
+
+    HouseholdRemoteDataSource remoteOver(Dio dio) =>
+        HouseholdRemoteDataSourceImpl(dio);
+
+    test('posts to the restore route by the encoded id', () async {
+      stubPost(_resp(restoreEnvelope(), statusCode: 200));
+
+      await remote.restoreHousehold('hh 1/x');
+
+      verify(
+        () => mockDio.post<String>(
+          '/api/households/hh%201%2Fx/restore',
+          options: any(named: 'options'),
+          data: any(named: 'data'),
+        ),
+      ).called(1);
+    });
+
+    test('pins the response type', () async {
+      stubPost(_resp(restoreEnvelope(), statusCode: 200));
+
+      await remote.restoreHousehold('hh_server_1');
+
+      final options =
+          verify(
+                () => mockDio.post<String>(
+                  any(),
+                  options: captureAny(named: 'options'),
+                  data: any(named: 'data'),
+                ),
+              ).captured.single
+              as Options;
+      expect(options.responseType, ResponseType.plain);
+    });
+
+    // The household is live again, and the refresh after a restore reads
+    // it: a household the client can't map must not report the restore as
+    // failed.
+    test('an answer with no household, or one that is not read, is still a '
+        'restore done', () async {
+      stubPost(
+        _resp({'message': 'success.household.restored'}, statusCode: 200),
+      );
+      await remote.restoreHousehold('hh_server_1');
+
+      stubPost(
+        _resp({
+          'message': 'success.household.restored',
+          'household': {'id': 'hh_server_1'},
+        }, statusCode: 200),
+      );
+      await remote.restoreHousehold('hh_server_1');
+    });
+
+    test('a 2xx that is not a JSON object stays permanent: something other '
+        'than the API may have answered it', () async {
+      final remote = remoteOver(
+        cannedDio(
+          body: '<html>Signed in</html>',
+          statusCode: 200,
+          contentType: 'text/html',
+        ),
+      );
+
+      await expectLater(
+        () => remote.restoreHousehold('hh_server_1'),
+        throwsA(
+          isA<HouseholdRemotePermanentException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            200,
+          ),
+        ),
+      );
+    });
+
+    test(
+      'an id that would leave its route is refused before any request',
+      () async {
+        for (final id in ['', '.', '..']) {
+          await expectLater(
+            () => remote.restoreHousehold(id),
+            throwsA(
+              isA<ArgumentError>().having((e) => e.name, 'name', 'householdId'),
+            ),
+            reason: '"$id"',
+          );
+        }
+        verifyNever(
+          () => mockDio.post<String>(
+            any(),
+            options: any(named: 'options'),
+            data: any(named: 'data'),
+          ),
+        );
+      },
+    );
+
+    group('failures', () {
+      test('a 409 with the error envelope is already live', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(409, 'common.conflict', 'Conflict'),
+            statusCode: 409,
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(
+            isA<HouseholdAlreadyLiveException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              409,
+            ),
+          ),
+        );
+      });
+
+      test('a thrown 409 is already live too', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(409, 'common.conflict', 'Conflict'),
+            statusCode: 409,
+            permissiveStatus: false,
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(isA<HouseholdAlreadyLiveException>()),
+        );
+      });
+
+      test('a deadlock 409 is transient, not already live', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: jsonEncode({
+              'statusCode': 409,
+              'message': 'retry',
+              'error': 'Conflict',
+              'retryable': true,
+            }),
+            statusCode: 409,
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+
+      test('a 404 with the error envelope is not found', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(404, 'common.not_found', 'Not Found'),
+            statusCode: 404,
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(
+            isA<HouseholdNotFoundException>().having(
+              (e) => e.statusCode,
+              'statusCode',
+              404,
+            ),
+          ),
+        );
+      });
+
+      test('a 404 without the envelope stays transient', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: '<html>Not Found</html>',
+            statusCode: 404,
+            contentType: 'text/html',
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+
+      test('a 403 with the envelope is permanent', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(403, 'common.forbidden', 'Forbidden'),
+            statusCode: 403,
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+
+      test('a 400 is permanent', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(400, 'validation.isString', 'Bad Request'),
+            statusCode: 400,
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemotePermanentException>()),
+        );
+      });
+
+      test('a 503 is transient', () async {
+        final remote = remoteOver(
+          cannedDio(
+            body: envelope(503, 'unavailable', 'Service Unavailable'),
+            statusCode: 503,
+          ),
+        );
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+
+      test('a connection error is transient', () async {
+        stubPostThrows(_dioError(DioExceptionType.connectionError));
+
+        await expectLater(
+          () => remote.restoreHousehold('hh_server_1'),
+          throwsA(isA<HouseholdRemoteTransientException>()),
+        );
+      });
+    });
+  });
 }

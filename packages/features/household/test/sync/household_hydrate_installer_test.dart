@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bge_test_support/domain.dart';
+import 'package:bge_test_support/session.dart';
 import 'package:di/di.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:household/household.dart';
@@ -980,6 +981,136 @@ void main() {
       );
 
       expect(bare.isRegistered<HouseholdDepartures>(), isFalse);
+    });
+  });
+
+  group('the household restorer (#413)', () {
+    late FakeSessionLease lease;
+
+    setUp(() {
+      lease = FakeSessionLease();
+      container.registerSingleton<SessionLease>(lease);
+      when(() => remote.restoreHousehold('h-1')).thenAnswer((_) async {});
+    });
+
+    test('registers one for the session', () async {
+      when(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) async => _emptyPage());
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+
+      expect(container.isRegistered<HouseholdRestorer>(), isTrue);
+      expect(
+        container.get<HouseholdRestorer>(),
+        same(container.get<HouseholdRestorer>()),
+      );
+    });
+
+    test('a restore marks the list stale and refreshes it once the pass in '
+        'flight ends, as a membership change does', () async {
+      final pages = <Completer<PaginatedResult<HouseholdWithMembers>>>[];
+      when(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) {
+        final page = Completer<PaginatedResult<HouseholdWithMembers>>();
+        pages.add(page);
+        return page.future;
+      });
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      await pumpEventQueue();
+      final status = container.get<HouseholdHydrationStatus>();
+
+      final restored = container.get<HouseholdRestorer>().restore('h-1');
+      expect(await restored, HouseholdRestoreResult.restored);
+      pages.single.complete(_emptyPage());
+      await pumpEventQueue();
+
+      // The install-time pass read the list before the restore, so a second
+      // pass reads it again.
+      expect(pages, hasLength(2));
+      pages.last.complete(_emptyPage());
+      await pumpEventQueue();
+
+      expect(status.state, HydrationState.refreshed);
+      expect(
+        status.isStaleAfter(HouseholdHydrateInstaller.staleAfter),
+        isFalse,
+      );
+    });
+
+    test('asks the session lease, so once it has ended nothing is sent '
+        '(#694)', () async {
+      when(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) async => _emptyPage());
+
+      await const HouseholdHydrateInstaller().install(
+        container,
+        _server(),
+        'user-1',
+      );
+      lease.isLive = false;
+
+      expect(
+        await container.get<HouseholdRestorer>().restore('h-1'),
+        HouseholdRestoreResult.sessionEnded,
+      );
+      verifyNever(() => remote.restoreHousehold(any()));
+    });
+
+    test('registers none without a session lease', () async {
+      final bare = DependencyContainerImpl()
+        ..registerSingleton<HouseholdRepository>(repo)
+        ..registerSingleton<HouseholdRemoteDataSource>(remote);
+      addTearDown(bare.dispose);
+      when(
+        () => remote.fetchHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) async => _emptyPage());
+
+      await const HouseholdHydrateInstaller().install(
+        bare,
+        _server(),
+        'user-1',
+      );
+
+      expect(bare.isRegistered<HouseholdRestorer>(), isFalse);
+    });
+
+    test('registers none where there is no household client', () async {
+      final bare = DependencyContainerImpl()
+        ..registerSingleton<HouseholdRepository>(repo)
+        ..registerSingleton<SessionLease>(lease);
+      addTearDown(bare.dispose);
+
+      await const HouseholdHydrateInstaller().install(
+        bare,
+        _server(),
+        'user-1',
+      );
+
+      expect(bare.isRegistered<HouseholdRestorer>(), isFalse);
     });
   });
 

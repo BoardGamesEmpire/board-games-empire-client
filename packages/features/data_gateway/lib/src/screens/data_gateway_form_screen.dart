@@ -125,6 +125,7 @@ class _DataGatewayFormOwnerState extends State<_DataGatewayFormOwner> {
   /// look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late DataGatewayLocalizations _l10n;
 

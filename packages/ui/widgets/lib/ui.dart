@@ -51,9 +51,9 @@
 /// `BgeExtendedFab` by all 7 extended floating buttons, which it rings
 /// inside their edge on keyboard focus (#760) and whose label, a
 /// `BgeFabLabel`, it keeps on screen at large text (#50), `replaceSnackBar`
-/// by every SnackBar, at 4 uses in `lib/` (#343), `closeWhenSettled` by the
-/// 10 screens that save and then leave, at 10 call sites in `lib/`, all
-/// outside this package (#464),
+/// by every SnackBar, at 8 uses in `lib/` (#343, #413), `closeWhenSettled`
+/// by the 10 screens that save and then leave, at 10 call sites in `lib/`,
+/// all outside this package (#464),
 /// `SessionMessenger` by those 10 screens and the collection's add sheet,
 /// which say every bar through it, at 11 constructor calls in `lib/`, all
 /// outside this package (#464, #694), and
@@ -70,9 +70,10 @@
 /// page's and the rail's (#414).
 /// `showBgeDialog` opens every dialog the app pushes, at 24 call sites in
 /// `lib/`, all outside this package (#762, #1096).
-/// `replaceSnackBar`'s 4 uses are 3 method calls and the filter sheet's one
+/// `replaceSnackBar`'s 8 uses are 7 method calls and the filter sheet's one
 /// tear-off. One of the calls is inside this package, in `SessionMessenger`,
-/// which every screen that saves and then leaves says its bars through.
+/// which every screen that saves and then leaves says its bars through, and
+/// which hides a bar it said once that bar's session has ended (#413).
 ///
 /// Two surfaces deliberately do NOT use `BgePage`: `CrashReportPrompt` and
 /// `BuildErrorView` render above the navigator with no `Scaffold` of their

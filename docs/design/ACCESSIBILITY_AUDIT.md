@@ -147,9 +147,14 @@ The controls the theme can't reach are ringed in `ui`, and pinned there:
 
 Know these limits before trusting a green run.
 
-- **Derived Material roles.** Contrast is guaranteed for authored pairs.
-  A role Material derives from them carries no guarantee, so a screen using
-  one needs a look.
+- **Derived Material roles.** Contrast is guaranteed for authored pairs:
+  the ones `tool/derive_palette.dart` solves and the token tests check. A
+  role Material derives from them carries no guarantee, so a screen using
+  one needs a look. Nor does a pair Material draws from two authored roles
+  until it is added: a snack bar's action, `inversePrimary` on
+  `inverseSurface`, read 3.4–3.8:1 until the Undo after a household is
+  deleted brought it in (#413). It is solved and checked now, and that
+  Undo's audit measures it.
 - **Real screen readers.** Every semantics check reads Flutter's semantics
   tree. Nothing says how TalkBack, VoiceOver or a browser reader speaks it.
 - **Web keyboard behaviour (#661).** The VM's default shortcuts differ from
@@ -855,6 +860,19 @@ hand-off moves focus only if focus is then free, as #517's do.
   it is gone and focus is on the Invites heading.
 - Load more, gone as the last invites come in: the Invites heading.
 
+### Focus hand-offs from #477
+
+The same check as #479's, for Delete on the household settings screen:
+
+- The confirmation, as it opens: Cancel.
+- The delete-failure banner's Dismiss, after a failure disables the Delete
+  row. That Dismiss, pressed: the Danger zone's heading while the row is
+  still disabled, or once a refusal's re-read has taken the row away.
+- The household list's heading, after Delete pops the household screen.
+- The snack bar's Undo, reached by swipe or Tab: "Deleted ‹name›" stays
+  until it is dismissed, undone or replaced, and its close icon dismisses it
+  without undoing.
+
 ### #850's list from #517
 
 #850's device pass takes these too, from the same build: the Nominations
@@ -953,7 +971,7 @@ count them; they are listed after the audited screens.
 | `HouseholdDetailScreen` | `packages/features/household/test/widgets/household_detail_screen_test.dart` | audited |
 | `HouseholdInviteListScreen` | `packages/features/household/test/widgets/household_invite_list_screen_test.dart` | audited |
 | `HouseholdListScreen` | `packages/features/household/test/widgets/household_list_screen_test.dart` | audited |
-| `HouseholdSettingsScreen` | `packages/features/household/test/widgets/household_settings_screen_test.dart` and, for its Leave, `packages/features/household/test/widgets/household_settings_leave_test.dart` (#1272) | audited |
+| `HouseholdSettingsScreen` | `packages/features/household/test/widgets/household_settings_screen_test.dart`, for its Leave `packages/features/household/test/widgets/household_settings_leave_test.dart` (#1272), and for its Delete and the Undo bar after it `packages/features/household/test/widgets/household_settings_delete_test.dart` (#477, #413) | audited |
 | `InviteInboxScreen` | `packages/features/invites/test/widgets/invite_inbox_screen_test.dart` | audited |
 | `InviteToEventScreen` | `packages/features/events/test/widgets/invite_to_event_screen_test.dart` | audited |
 | `NotificationsScreen` | `packages/features/notifications/test/screens/notifications_screen_test.dart` | audited: loading, empty, load failed, loaded with read, unread and plain rows, scrolled to Load more, rows in the server's text with one that opens and one with Mark read (#1159), a failed import's row with a long error, at the top and scrolled to its Copy error and Mark read, which the test finds tappable there (#1158), a refresh failed over the rows, Mark all read and Load more failed in the footer, and offline (#475) |

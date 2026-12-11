@@ -800,7 +800,11 @@
   },
   "householdLeaveOnlyMember": "You're the only member.",
   "@householdLeaveOnlyMember": {
-    "description": "Second line of the disabled Leave household row, when the person is the household's only member, so there is no one to hand it to."
+    "description": "Second line of the disabled Leave household row, when the person is the household's only member, so there is no one to hand it to, and the screen offers no Delete household row (householdLeaveOnlyMemberDelete is used when it does)."
+  },
+  "householdLeaveOnlyMemberDelete": "You're the only member. Delete the household instead.",
+  "@householdLeaveOnlyMemberDelete": {
+    "description": "Second line of the disabled Leave household row, when the person is the household's only member, so there is no one to hand it to, and the Delete household row, the next row in the Danger zone (#477), is their way out."
   },
   "householdLeaving": "Leaving…",
   "@householdLeaving": {
@@ -838,6 +842,92 @@
   "@householdLeaveGone": {
     "description": "Warning banner by the Leave household row when the server answered that the person is not in the household (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
   },
+  "householdDelete": "Delete household",
+  "@householdDelete": {
+    "description": "Row in the Danger zone at the end of the household settings screen, after Leave household, that deletes the household for everyone in it, after asking (#477). Shown to owners only, in the error colour."
+  },
+  "householdDeleting": "Deleting…",
+  "@householdDeleting": {
+    "description": "Label of the Delete household row while the request to delete is on its way, beside a spinner. Also its accessible name then."
+  },
+  "householdDeleteConfirmTitle": "Delete {household}?",
+  "@householdDeleteConfirmTitle": {
+    "description": "Title of the dialog asking the owner to confirm deleting the household, by its name.",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdDeleteConfirmBody": "Everyone in it loses the household, and its pending invites are cancelled. Owners can usually restore it for 30 days.",
+  "@householdDeleteConfirmBody": {
+    "description": "Body of the dialog asking the owner to confirm deleting the household: every member loses it, its pending invites are cancelled for good, and its owners can restore it for 30 days (the server's restore window). Usually, not always: the server's operator can deny an owner the restore, and only the server's answer to the delete says whether there is one, so the dialog can't."
+  },
+  "householdDeleteConfirm": "Delete",
+  "@householdDeleteConfirm": {
+    "description": "Confirm button of the delete-household dialog, in the error colour, after Cancel. Sends the request to delete."
+  },
+  "householdDeleteDone": "Deleted {household}.",
+  "@householdDeleteDone": {
+    "description": "Snack bar shown once the server accepted deleting the household, as the household settings screen and the household screen beneath it close and return to the list (#477). With an Undo (householdUndo) while the household can be restored. Also shown over whatever page the user went to, when they left the household settings screen while the delete was on its way and it then went through (#464).",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdUndo": "Undo",
+  "@householdUndo": {
+    "description": "Action on the snack bar that says a household was deleted (householdDeleteDone). Restores the household (#413)."
+  },
+  "householdDeleteGone": "This household was already deleted.",
+  "@householdDeleteGone": {
+    "description": "Warning banner by the Delete household row on the household settings screen when the server answered that the household is unknown or already deleted (a 404). The screen stays, and the household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the delete was on its way (#464)."
+  },
+  "householdDeleteRefused": "Only an owner can delete this household.",
+  "@householdDeleteRefused": {
+    "description": "Warning banner by the Delete household row on the household settings screen when the server refused the delete (a 400 or 403), for instance because the person's role changed on another device. The household is being read again. Also a snack bar over whatever page the user went to, when they left the household settings screen while the delete was on its way (#464)."
+  },
+  "householdDeleteFailed": "Couldn't delete the household. Check your connection and try again.",
+  "@householdDeleteFailed": {
+    "description": "Banner by the Delete household row on the household settings screen when the request to delete got no usable answer from the server: no connection, a timeout, a server error or an expired session. Also a snack bar over whatever page the user went to, when they left the household settings screen while the delete was on its way (#464)."
+  },
+  "householdRestoreDone": "{household} is back.",
+  "@householdRestoreDone": {
+    "description": "Snack bar once a deleted household has been restored, from the Undo on the snack bar that said it was deleted (#413). Also shown when the server answered that the household was already live, which means an earlier restore went through. The household list is being read again.",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdRestoreGone": "{household} can't be restored any more.",
+  "@householdRestoreGone": {
+    "description": "Snack bar when the server answered that a deleted household can no longer be restored (a 404): its restore window has ended, or the person is no longer one of its owners (#413).",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdRestoreOffline": "Restoring needs a connection. Try again once you're online.",
+  "@householdRestoreOffline": {
+    "description": "Snack bar when restoring a deleted household got no answer at all: no connection, or the request timed out (#413). The restore is not queued: the person tries again once online."
+  },
+  "householdRestoreFailed": "Couldn't restore {household}.",
+  "@householdRestoreFailed": {
+    "description": "Snack bar when restoring a deleted household got an answer that was not a restore, and the app has no other message for it: a server error, an expired session, or a refusal (#413).",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
   "householdLeaveErrorLastOwner": "You're the household's only owner. Make another member the owner first.",
   "@householdLeaveErrorLastOwner": {
     "description": "Warning banner by the Leave household row when the server refused because the person is its only owner (a 400), for instance because another owner left on another device. Also a snack bar over whatever page the user went to, when they left the household settings screen while the leave was on its way (#464)."
@@ -845,6 +935,14 @@
   "householdSettingsTitle": "Household settings",
   "@householdSettingsTitle": {
     "description": "Title of the household settings screen, which holds Edit household, the household's invites, the user's own sharing and the Danger zone (#1272). Also the tooltip and accessible name of the button on the household screen that opens it, while no invites are known to await approval (householdSettingsWithApprovals otherwise)."
+  },
+  "householdSettingsReadFailedBody": "Something went wrong reading it on this device.",
+  "@householdSettingsReadFailedBody": {
+    "description": "Under householdDetailError on the household settings screen, when the household couldn't be read on this device, so the screen has nothing else to show. Its button reads it again (householdRefreshRetry), or, where that isn't possible, goes back (householdSettingsBack)."
+  },
+  "householdSettingsBack": "Back to the household",
+  "@householdSettingsBack": {
+    "description": "The one button on the household settings screen when the household couldn't be read on this device and there is no way to read it again from there. Goes back to the household's screen, which the settings screen opened over."
   },
   "householdSettingsWithApprovals": "{count, plural, =1{Household settings, 1 awaiting approval} other{Household settings, {count} awaiting approval}}",
   "@householdSettingsWithApprovals": {

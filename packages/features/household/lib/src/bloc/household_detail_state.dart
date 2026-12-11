@@ -115,5 +115,21 @@ final class HouseholdDetailNotFound extends HouseholdDetailState {
 /// unauthenticated read the repository delivers as a stream **error**, and
 /// a stream that **closes** on scope teardown before it ever emitted.
 final class HouseholdDetailError extends HouseholdDetailState {
-  const HouseholdDetailError();
+  const HouseholdDetailError({
+    this.refreshing = false,
+    this.recoverable = true,
+  });
+
+  /// A pass the user asked for is running, as on the other states, so the
+  /// error's retry can say it is (#497).
+  final bool refreshing;
+
+  /// Whether a stream the page needs can still answer, so a refresh may
+  /// clear the error. False once one has closed with its failure or without
+  /// answering: nothing reopens it, so a retry would only return to this
+  /// page.
+  final bool recoverable;
+
+  @override
+  List<Object?> get props => [refreshing, recoverable];
 }

@@ -1722,15 +1722,17 @@ class _BgeAppState extends State<BgeApp> {
   ///
   /// The route is the household's child, so the household's screen is always
   /// beneath this one, on the same navigator, including after a `go` straight
-  /// here. A Leave holds both on their last drawing through the session's
-  /// [HouseholdDepartures], and the household's screen pops both once the
-  /// cache is written. Without the departures nothing could take the
+  /// here. A Leave or a Delete holds both on their last drawing through the
+  /// session's [HouseholdDepartures], and the household's screen pops both
+  /// once the cache is written. Without the departures nothing could take the
   /// household's screen away with this one, and it would draw the not-found
-  /// page as it came back into view, so Leave is offered only with them.
+  /// page as it came back into view, so Leave and Delete are offered only
+  /// with them.
   ///
-  /// Captured-instance lifetime is the detail route's. A leave that lands
-  /// after the screen has gone is said only while the session's lease is
-  /// live (#694).
+  /// Captured-instance lifetime is the detail route's. A leave or a delete
+  /// that lands after the screen has gone is said only while the session's
+  /// lease is live (#694). The session's [HouseholdRestorer], behind the
+  /// delete's Undo, outlives the screen, as the Undo does (#413).
   Widget? _buildHouseholdSettingsRoute(
     BuildContext context,
     String householdId,
@@ -1753,7 +1755,8 @@ class _BgeAppState extends State<BgeApp> {
       hydration: hydration,
       onRetry: _householdRetry(container),
       // A pop, as the household screen's (#308): the household is always
-      // beneath. After a Leave the household screen pops this one instead.
+      // beneath. After a Leave or a Delete the household screen pops this one
+      // instead.
       onBack: (ctx) => ctx.pop(),
       // The not-found page's Back to households. The household screen
       // beneath reads the same cache and would only show that page again,
@@ -1798,8 +1801,34 @@ class _BgeAppState extends State<BgeApp> {
       // again afterwards, as after a join.
       members: departures == null ? null : _memberClient(container),
       onMembershipChanged: _afterMembershipChange(container),
+      // #477: Delete, after Leave, offered to owners by the role table, on
+      // the same terms as Leave: sent straight to the server, the households
+      // read again afterwards, and both screens taken away.
+      households: departures == null ? null : _householdRemote(container),
+      // #413: the Undo on "Deleted ‹name›". Without the session's restorer
+      // the bar says it was deleted, with no Undo.
+      restorer: _householdRestorer(container),
+      // #413: asked as the Undo is pressed, so an Undo offline says it needs
+      // a connection at once, rather than once its request has timed out.
+      isOnline: _deviceOnline,
     );
   }
+
+  /// Whether the root's [ConnectivityService] says the device has a
+  /// connection, asked at the moment it is needed. No service, or one that
+  /// can't tell ([ConnectivityState.unknown]), counts as online, as the
+  /// offline strip does.
+  bool _deviceOnline() =>
+      _rootConnectivity()?.current != ConnectivityState.offline;
+
+  /// The session's restorer (#413), or null where [container] registers
+  /// none. The household hydrate installer registers it with the user's
+  /// session.
+  static HouseholdRestorer? _householdRestorer(
+    DependencyContainer container,
+  ) => container.isRegistered<HouseholdRestorer>()
+      ? container.get<HouseholdRestorer>()
+      : null;
 
   /// The session's households on their way out (#1272), or null where
   /// [container] registers none. The household hydrate installer registers
@@ -5595,6 +5624,9 @@ final class _NoSessionLease implements SessionLease {
 
   @override
   bool get isLive => false;
+
+  @override
+  Future<void> get ended => Future<void>.value();
 }
 
 /// Whose session home is built for and on which server, and whether a

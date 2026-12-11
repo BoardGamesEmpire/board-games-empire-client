@@ -245,6 +245,7 @@ class _ApiKeyDetailState extends State<_ApiKeyDetail> {
   /// look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late ApiKeysLocalizations _l10n;
 

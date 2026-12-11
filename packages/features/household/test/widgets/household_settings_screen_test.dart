@@ -211,7 +211,12 @@ void main() {
         find.descendant(of: dangerZone, matching: leave),
         findsOneWidget,
       );
-      // The Danger zone ends the page: nothing comes after it.
+      // The Danger zone ends the page: it is the last of the page's blocks.
+      final blocks = tester.widget<Column>(
+        find.ancestor(of: dangerZone, matching: find.byType(Column)).first,
+      );
+      expect(blocks.children.last.key, HouseholdSettingsScreen.dangerZoneKey);
+      // An owner has the invites entry, so no member's Invite row.
       expect(inviteRow, findsNothing);
     });
 
@@ -308,8 +313,11 @@ void main() {
       expect(invites.calls, isEmpty);
     });
 
-    testWidgets('without Leave, there is no Danger zone', (tester) async {
-      // No member client, so no Leave, and nothing else is destructive yet.
+    testWidgets('without Leave or Delete, there is no Danger zone', (
+      tester,
+    ) async {
+      // No member client and no household client, so neither Leave nor
+      // Delete, and nothing else is destructive.
       await tester.pumpWidget(
         harness(onEdit: (_, _) {}, sharingSection: (_, _) => const Text('x')),
       );
@@ -844,13 +852,76 @@ void main() {
       expect(find.text(_notFoundCopy), findsNothing);
     });
 
-    testWidgets('a failed read says so', (tester) async {
-      await tester.pumpWidget(harness());
+    testWidgets('a failed read is the screen: an error state whose retry '
+        'reads again, and says so while it runs', (tester) async {
+      final pass = Completer<void>();
+      var passes = 0;
+      await tester.pumpWidget(
+        harness(
+          onRetry: () {
+            passes++;
+            return pass.future;
+          },
+        ),
+      );
       households.addError(StateError('unauthenticated'));
       await tester.pumpAndSettle();
 
-      expect(find.text(_errorCopy), findsOneWidget);
       expect(find.text('Household settings'), findsOneWidget);
+      final error = find.byType(BgeErrorState);
+      expect(error, findsOneWidget);
+      expect(
+        find.descendant(of: error, matching: find.text(_errorCopy)),
+        findsOneWidget,
+      );
+      expect(find.byType(BgeInlineBanner), findsNothing);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+      expect(passes, 1);
+      expect(tester.widget<BgeErrorState>(error).retrying, isTrue);
+
+      pass.complete();
+      await tester.pumpAndSettle();
+      expect(tester.widget<BgeErrorState>(error).retrying, isFalse);
+    });
+
+    testWidgets('a failed read with no retry offers the way back instead', (
+      tester,
+    ) async {
+      var backs = 0;
+      await tester.pumpWidget(harness(onBack: (_) => backs++));
+      households.addError(StateError('unauthenticated'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BgeErrorState), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      await tester.tap(find.text('Back to the household'));
+      await tester.pump();
+      expect(backs, 1);
+    });
+
+    testWidgets('a read whose stream has closed offers the way back, not a '
+        'retry that could not clear it', (tester) async {
+      var passes = 0;
+      var backs = 0;
+      await tester.pumpWidget(
+        harness(
+          onBack: (_) => backs++,
+          onRetry: () async => passes++,
+        ),
+      );
+      // Scope teardown during a switch: the stream closes having said
+      // nothing, and nothing reopens it.
+      await households.close();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BgeErrorState), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      await tester.tap(find.text('Back to the household'));
+      await tester.pump();
+      expect(backs, 1);
+      expect(passes, 0);
     });
 
     testWidgets('a household no longer readable shows the not-found page, '

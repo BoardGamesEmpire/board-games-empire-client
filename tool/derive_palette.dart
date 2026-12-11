@@ -217,6 +217,12 @@ class Scheme {
         v['onInverseSurface']!,
         v['inverseSurface']!,
       ),
+      // A snack bar's action: Material draws it in inversePrimary on the
+      // bar's inverseSurface (#413).
+      'inversePrimary/inverseSurface': (
+        v['inversePrimary']!,
+        v['inverseSurface']!,
+      ),
     };
     final failures = <String>[];
     final worst = <String, double>{};
@@ -511,14 +517,16 @@ Scheme build(
     12.5,
     lighter: !dark,
   );
-  // inversePrimary: the primary of the opposite brightness.
+  // inversePrimary: the brand blue as an accent on the inverse surface it is
+  // drawn on, solved against that surface as primary is against the
+  // surface. Material draws a snack bar's action in it, on the bar's
+  // inverseSurface (#413). It was once the other scheme's primary, solved
+  // against that scheme's surface, which left this pair at 3.4–3.8:1.
   s.v['inversePrimary'] = solve(
     hBlue,
     0.17,
-    dark
-        ? oklchToRgb(0.975, 0.008, hWalnut)!
-        : oklchToRgb(0.190, 0.014, hWalnut)!,
-    5.2,
+    s.v['inverseSurface']!,
+    accentTarget,
     lighter: !dark,
   );
   return s;

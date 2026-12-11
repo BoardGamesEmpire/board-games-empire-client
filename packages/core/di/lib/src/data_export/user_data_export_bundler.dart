@@ -176,4 +176,7 @@ final class _EndedSessionLease implements SessionLease {
 
   @override
   bool get isLive => false;
+
+  @override
+  Future<void> get ended => Future<void>.value();
 }

@@ -80,6 +80,57 @@ void main() {
     expect(departures.isHeld('h-2'), isTrue);
   });
 
+  group('exits on their way (#477)', () {
+    late int exitsNotified;
+
+    setUp(() {
+      exitsNotified = 0;
+      departures.exits.addListener(() => exitsNotified++);
+    });
+
+    test('from the first start until its end, notifying at each', () {
+      departures.startExit('h-1');
+      expect(departures.isExiting('h-1'), isTrue);
+      expect(departures.isExiting('h-2'), isFalse);
+      expect(exitsNotified, 1);
+
+      departures.endExit('h-1');
+      expect(departures.isExiting('h-1'), isFalse);
+      expect(exitsNotified, 2);
+      // Holds and departures are told apart.
+      expect(notified, 0);
+    });
+
+    test('two started are on their way until both have ended', () {
+      departures
+        ..startExit('h-1')
+        ..startExit('h-1')
+        ..endExit('h-1');
+      expect(departures.isExiting('h-1'), isTrue);
+      expect(exitsNotified, 1);
+
+      departures.endExit('h-1');
+      expect(departures.isExiting('h-1'), isFalse);
+      expect(exitsNotified, 2);
+    });
+
+    test('an end with nothing started says nothing', () {
+      departures.endExit('h-1');
+
+      expect(exitsNotified, 0);
+      expect(departures.isExiting('h-1'), isFalse);
+    });
+
+    test('once disposed, a late start or end does nothing', () {
+      final ended = HouseholdDepartures()
+        ..startExit('h-1')
+        ..dispose();
+
+      expect(() => ended.endExit('h-1'), returnsNormally);
+      expect(() => ended.startExit('h-2'), returnsNormally);
+    });
+  });
+
   test('once disposed, a late release does nothing', () {
     final ended = HouseholdDepartures()
       ..hold('h-1')

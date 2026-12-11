@@ -22,6 +22,7 @@ class _Harness {
   bool live = true;
   late final SessionMessenger messenger = SessionMessenger(
     sessionIsLive: () => live,
+    sessionEnded: () => Completer<void>().future,
   );
   final StreamController<int> controller = StreamController<int>.broadcast();
   bool closed = false;

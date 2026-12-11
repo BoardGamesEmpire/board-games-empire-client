@@ -100,6 +100,7 @@ class _CreateHouseholdScreenState extends State<CreateHouseholdScreen> {
   /// can't look them up.
   late final SessionMessenger _messenger = SessionMessenger(
     sessionIsLive: () => _session.isLive,
+    sessionEnded: () => _session.ended,
   );
   late HouseholdLocalizations _l10n;
 

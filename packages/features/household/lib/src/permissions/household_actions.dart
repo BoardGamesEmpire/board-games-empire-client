@@ -201,7 +201,7 @@ enum HouseholdLeaveBlock {
   lastOwner,
 
   /// The viewer is the household's only member. An owner alone has no one to
-  /// hand the household to, and deleting it (#477) will be the way out.
+  /// hand the household to, and deleting it (#477) is the way out.
   onlyMember,
 }
 

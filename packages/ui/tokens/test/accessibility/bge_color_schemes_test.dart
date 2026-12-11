@@ -28,6 +28,9 @@ Map<String, (Color foreground, Color background)> _authoredPairs(
   'onSurface/surface': (s.onSurface, s.surface),
   'onSurfaceVariant/surface': (s.onSurfaceVariant, s.surface),
   'onInverseSurface/inverseSurface': (s.onInverseSurface, s.inverseSurface),
+  // A snack bar's action, such as the Undo after a household is deleted
+  // (#413): Material draws it in inversePrimary on the bar's inverseSurface.
+  'inversePrimary/inverseSurface': (s.inversePrimary, s.inverseSurface),
 };
 
 void _expectContrast(ColorScheme scheme, {required double minimum}) {

@@ -34,6 +34,11 @@ final class LeaveHouseholdState extends Equatable {
   /// The server has said yes.
   bool get accepted => phase == LeavePhase.leaving || phase == LeavePhase.left;
 
+  /// A request has gone: it is on its way, being cached, or done. Unlike
+  /// [busy], the left phase counts, so the Leave row stays on its leaving
+  /// label, and Delete stays disabled, until the screen has gone.
+  bool get requested => phase != LeavePhase.idle;
+
   @override
   List<Object?> get props => [phase, failure];
 }
