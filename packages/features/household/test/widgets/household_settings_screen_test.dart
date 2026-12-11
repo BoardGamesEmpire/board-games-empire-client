@@ -976,6 +976,52 @@ void main() {
       expect(toHouseholds, 1);
     });
 
+    FocusNode notFoundHeading(WidgetTester tester) => Focus.of(
+      tester.element(find.byKey(HouseholdDetailScreen.notFoundHeadingKey)),
+    );
+
+    testWidgets('a not-found page replacing a page that had focus focuses its '
+        'heading (#743)', (tester) async {
+      status.finished(HydrateOutcome.complete);
+      await tester.pumpWidget(harness(onBack: (_) {}, onEdit: (_, _) {}));
+      await settleWith(
+        tester,
+        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
+      );
+      final row = Focus.of(
+        tester.element(
+          find.descendant(of: edit, matching: find.byType(Icon)).first,
+        ),
+      )..requestFocus();
+      await tester.pump();
+      expect(row.hasPrimaryFocus, isTrue);
+
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+      expect(notFoundHeading(tester).hasPrimaryFocus, isTrue);
+      expect(notFoundHeading(tester).skipTraversal, isTrue);
+    });
+
+    testWidgets('a not-found page replacing a page that had no focus does '
+        'nothing (#743)', (tester) async {
+      status.finished(HydrateOutcome.complete);
+      await tester.pumpWidget(harness(onBack: (_) {}, onEdit: (_, _) {}));
+      await settleWith(
+        tester,
+        roster: [_member('u-me', role: HouseholdRole.householdOwner)],
+      );
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+      expect(notFoundHeading(tester).hasFocus, isFalse);
+    });
+
     testWidgets('a co-owner deleting the household while the screen is open '
         'shows the not-found page and holds nothing', (tester) async {
       final departures = HouseholdDepartures();

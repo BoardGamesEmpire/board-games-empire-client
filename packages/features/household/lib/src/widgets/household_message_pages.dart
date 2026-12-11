@@ -8,7 +8,17 @@ import 'package:ui/ui.dart';
 import 'package:ui_tokens/ui_tokens.dart';
 
 /// No readable household at this id — see [HouseholdDetailScreen].
-class HouseholdNotFoundPage extends StatelessWidget {
+///
+/// When it replaces a page that had focus, its heading takes focus (#743).
+/// The page that went took the focused control with it, and the framework
+/// would put focus back wherever the page's history says, which on a page
+/// with nothing to go back to is nowhere. A page that had none, or that is
+/// the first thing built, takes none: it does not start a focus of its own.
+///
+/// A departure (Leave, Delete) holds both screens on their last drawing, so
+/// this page is never drawn as one goes, and the hand-off to the page
+/// beneath is not disturbed.
+class HouseholdNotFoundPage extends StatefulWidget {
   const HouseholdNotFoundPage({
     this.onBack,
     this.refreshFailed = false,
@@ -42,10 +52,49 @@ class HouseholdNotFoundPage extends StatelessWidget {
   final bool refreshing;
 
   @override
+  State<HouseholdNotFoundPage> createState() => _HouseholdNotFoundPageState();
+}
+
+class _HouseholdNotFoundPageState extends State<HouseholdNotFoundPage> {
+  /// The heading. No Tab stop, so the next Tab goes on from the top of the
+  /// page; it keeps its semantics, so a screen reader is told where focus is.
+  final FocusNode _heading = FocusNode(
+    debugLabel: 'household not found heading',
+    skipTraversal: true,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (_replacedFocus()) {
+      // After the frame that takes the old page away. Focus is free then if
+      // it was on that page, and not if the user has moved it since, or if
+      // the control that had it is still here.
+      handFocusOnAfterFrame(context, to: () => _heading);
+    }
+  }
+
+  @override
+  void dispose() {
+    _heading.dispose();
+    super.dispose();
+  }
+
+  /// Whether the page this one replaces had focus on a control: the old page
+  /// is still in the tree as this one is built, and so is its focus.
+  bool _replacedFocus() {
+    final focused = FocusManager.instance.primaryFocus;
+    if (focused == null || focused is FocusScopeNode) return false;
+    final page = FocusScope.of(context, createDependency: false);
+    return page.descendants.contains(focused);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = HouseholdLocalizations.of(context);
-    final theme = Theme.of(context);
-    final back = onBack;
+    final back = widget.onBack;
+    final refreshFailed = widget.refreshFailed;
+    final refreshing = widget.refreshing;
 
     return BgePage(
       title: Text(l10n.householdListTitle),
@@ -58,20 +107,24 @@ class HouseholdNotFoundPage extends StatelessWidget {
           if (refreshFailed || refreshing) ...[
             householdRefreshBanner(
               context,
-              canRetry: canRetry,
+              canRetry: widget.canRetry,
               refreshing: refreshing,
             ),
             const BgeGap.lg(),
           ],
-          Text(
-            l10n.householdDetailNotFoundTitle,
-            style: theme.textTheme.titleMedium,
-            textAlign: TextAlign.center,
+          Focus(
+            focusNode: _heading,
+            child: BgeHeading(
+              key: HouseholdDetailScreen.notFoundHeadingKey,
+              l10n.householdDetailNotFoundTitle,
+              headingLevel: 2,
+              textAlign: TextAlign.center,
+            ),
           ),
           const BgeGap.sm(),
           Text(
             l10n.householdDetailNotFoundBody,
-            style: theme.textTheme.bodyMedium,
+            style: Theme.of(context).textTheme.bodyMedium,
             textAlign: TextAlign.center,
           ),
           // The app bar's back button does the same thing. This one is here

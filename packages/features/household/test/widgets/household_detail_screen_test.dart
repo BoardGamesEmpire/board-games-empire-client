@@ -110,7 +110,8 @@ void main() {
   /// rather than landing a turn after the cache event beside it.
   ///
   /// [pushed] makes the screen a route of its own over a page reading
-  /// [_beneathCopy], as the app has it over the household list.
+  /// [_beneathCopy], as the app has it over the household list. [beneath]
+  /// builds that page instead.
   Widget harness({
     String householdId = _id,
     void Function(BuildContext context)? onBack,
@@ -127,6 +128,7 @@ void main() {
     Future<void> Function()? onMembershipChanged,
     ValueListenable<bool>? offline,
     bool pushed = false,
+    WidgetBuilder? beneath,
   }) {
     final detail = HouseholdDetailScreen(
       householdId: householdId,
@@ -172,7 +174,7 @@ void main() {
       home: pushed ? null : detail,
       routes: pushed
           ? {
-              '/': (_) => const Scaffold(body: Text(_beneathCopy)),
+              '/': beneath ?? (_) => const Scaffold(body: Text(_beneathCopy)),
               '/household': (_) => detail,
             }
           : const {},
@@ -737,6 +739,155 @@ void main() {
 
       expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
       expect(find.text(_notFoundCopy), findsOneWidget);
+    });
+
+    FocusNode notFoundHeading(WidgetTester tester) => Focus.of(
+      tester.element(find.byKey(HouseholdDetailScreen.notFoundHeadingKey)),
+    );
+
+    testWidgets('a not-found page replacing a page that had focus focuses its '
+        'heading, and a screen reader is told so (#743)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      // Disposed in a finally, not a teardown: flutter_test checks for live
+      // handles before teardowns run.
+      try {
+        status.finished(HydrateOutcome.complete);
+        await tester.pumpWidget(harness(onOpenSettings: (_, _) {}));
+        await settleWith(tester);
+        final settings = Focus.of(
+          tester.element(
+            find.descendant(
+              of: find.byKey(HouseholdDetailScreen.settingsKey),
+              matching: find.byType(Icon),
+            ),
+          ),
+        )..requestFocus();
+        await tester.pump();
+        expect(settings.hasPrimaryFocus, isTrue);
+
+        households.add(const []);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+        expect(notFoundHeading(tester).hasPrimaryFocus, isTrue);
+        // No Tab stop of its own: the next Tab goes on from the top of the
+        // page.
+        expect(notFoundHeading(tester).skipTraversal, isTrue);
+        final node = headingNode(tester, _notFoundCopy, level: 2);
+        expect(node.flagsCollection.isHeader, isTrue);
+        expect(node.headingLevel, 2);
+        // Focusable and focused: a node that can't take focus reads none.
+        expect(node.flagsCollection.isFocused, Tristate.isTrue);
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets('a not-found page replacing a page that had no focus does '
+        'nothing (#743)', (tester) async {
+      status.finished(HydrateOutcome.complete);
+      await tester.pumpWidget(harness(onOpenSettings: (_, _) {}));
+      await settleWith(tester);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+      expect(notFoundHeading(tester).hasFocus, isFalse);
+    });
+
+    testWidgets('a not-found page that is the first thing built does nothing '
+        '(#743)', (tester) async {
+      await tester.pumpWidget(harness(householdId: 'create'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+      expect(notFoundHeading(tester).hasFocus, isFalse);
+    });
+
+    testWidgets('focus the user moves on once the heading has it stays where '
+        'they put it (#743)', (tester) async {
+      status.finished(HydrateOutcome.complete);
+      await tester.pumpWidget(
+        harness(onOpenSettings: (_, _) {}, onBack: (_) {}),
+      );
+      await settleWith(tester);
+      Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byKey(HouseholdDetailScreen.settingsKey),
+            matching: find.byType(Icon),
+          ),
+        ),
+      ).requestFocus();
+      await tester.pump();
+
+      households.add(const []);
+      // Drawn, and the post-frame hand-off has run: the page now shows the
+      // not-found page with its heading focused. Moving on from there is the
+      // user's.
+      await tester.pumpAndSettle();
+      final back = Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byKey(HouseholdDetailScreen.notFoundBackKey),
+            matching: find.byType(Icon),
+          ),
+        ),
+      )..requestFocus();
+      await tester.pump();
+
+      expect(back.hasPrimaryFocus, isTrue);
+      expect(notFoundHeading(tester).hasFocus, isFalse);
+    });
+
+    testWidgets('focus the user moves between the build and the hand-off '
+        'after it stays where they put it (#743)', (tester) async {
+      status.finished(HydrateOutcome.complete);
+      await tester.pumpWidget(
+        harness(onOpenSettings: (_, _) {}, onBack: (_) {}),
+      );
+      await settleWith(tester);
+      Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byKey(HouseholdDetailScreen.settingsKey),
+            matching: find.byType(Icon),
+          ),
+        ),
+      ).requestFocus();
+      await tester.pump();
+
+      // After every frame until the not-found page is built, and in the
+      // frame that builds it before its own hand-off, which it asks for as
+      // it is built: callbacks after a frame run in the order they were
+      // asked for. The move is applied at once, as one made before the
+      // hand-off runs would be by then.
+      FocusNode? back;
+      void moveOnceBuilt(Duration _) {
+        final button = find.descendant(
+          of: find.byKey(HouseholdDetailScreen.notFoundBackKey),
+          matching: find.byType(Icon),
+        );
+        if (button.evaluate().isEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback(moveOnceBuilt);
+          return;
+        }
+        back = Focus.of(tester.element(button))..requestFocus();
+        FocusManager.instance.applyFocusChangesIfNeeded();
+        expect(notFoundHeading(tester).hasFocus, isFalse);
+      }
+
+      WidgetsBinding.instance.addPostFrameCallback(moveOnceBuilt);
+      households.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+      expect(back, isNotNull);
+      expect(back!.hasPrimaryFocus, isTrue);
+      expect(notFoundHeading(tester).hasFocus, isFalse);
     });
 
     testWidgets('offers a way back to the list', (tester) async {
@@ -4160,6 +4311,112 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(backs, 0);
       expect(find.text(_beneathCopy), findsOneWidget);
+    });
+  });
+
+  group('focus after a departure (#743)', () {
+    const settingsCopy = 'The settings';
+    late HouseholdDepartures departures;
+    late FocusNode heading;
+
+    setUp(() {
+      departures = HouseholdDepartures();
+      heading = FocusNode(debugLabel: 'beneath heading', skipTraversal: true);
+      status.finished(HydrateOutcome.complete);
+    });
+
+    tearDown(() {
+      departures.dispose();
+      heading.dispose();
+    });
+
+    /// The screen over a page that names its heading for a screen that
+    /// leaves over it, as the household list and the invite inbox do. The
+    /// page never had focus: the screen is the first route shown, as after
+    /// a link straight to the household.
+    Widget detailOverAHeading() => harness(
+      pushed: true,
+      departures: departures,
+      onBack: (context) => Navigator.of(context).pop(),
+      onOpenSettings: (context, _) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text(settingsCopy)),
+        ),
+      ),
+      beneath: (_) => Scaffold(
+        appBar: AppBar(
+          title: BgeHeadingAnchor(node: heading, child: const Text('Beneath')),
+        ),
+        body: const Text(_beneathCopy),
+      ),
+    );
+
+    void depart() => departures
+      ..hold(_id)
+      ..depart(_id);
+
+    void expectGone() {
+      expect(find.text(settingsCopy, skipOffstage: false), findsNothing);
+      expect(
+        find.byType(HouseholdDetailScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.text(_beneathCopy), findsOneWidget);
+    }
+
+    testWidgets('asks the page beneath for its heading as it goes', (
+      tester,
+    ) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+
+      depart();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('and with the settings page it closes on its way', (
+      tester,
+    ) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+      await tester.tap(find.byKey(HouseholdDetailScreen.settingsKey));
+      await tester.pumpAndSettle();
+      expect(find.text(settingsCopy), findsOneWidget);
+
+      depart();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('Back asks for nothing', (tester) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+
+      Navigator.of(tester.element(find.byType(HouseholdDetailScreen))).pop();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasFocus, isFalse);
+    });
+
+    testWidgets('nor does a departure that finds the screen already on its '
+        'way out by Back', (tester) async {
+      await tester.pumpWidget(detailOverAHeading());
+      await settleWith(tester);
+
+      Navigator.of(tester.element(find.byType(HouseholdDetailScreen))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      depart();
+      await tester.pumpAndSettle();
+
+      expectGone();
+      expect(heading.hasFocus, isFalse);
     });
   });
 

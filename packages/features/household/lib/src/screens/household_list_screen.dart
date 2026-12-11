@@ -107,6 +107,18 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// The anchor belongs to the list, not to Leave: #477's Delete pops back
 /// the same way and shares it.
 ///
+/// ## Focus when a household's screen leaves by itself (#743)
+///
+/// A household's screen that goes after a Leave or a Delete asks the page
+/// beneath for its heading, and this page names the same heading for it
+/// (`BgeHeadingAnchor`). That covers the ways in that no row opened, where
+/// the hand-off above has no household to go on: a link straight to the
+/// household or its settings, and a create form the household replaced.
+///
+/// The row's own hand-off stays beside it. It also covers a household that
+/// leaves the list after the user has pressed Back, where no screen is left
+/// to ask: a Leave that lands late, or a household that had already gone.
+///
 /// ## Recently deleted (#461)
 ///
 /// A row at the end of the list, shown to every user, opens the households
@@ -499,9 +511,11 @@ class _HouseholdListViewState extends State<_HouseholdListView> {
                 );
 
           return BgePage.slivers(
-            title: Focus(
+            // #743: a household's screen that leaves over this page by
+            // itself asks for the heading, whatever opened it.
+            title: BgeHeadingAnchor(
               key: HouseholdListScreen.headingKey,
-              focusNode: _heading,
+              node: _heading,
               child: Text(l10n.householdListTitle),
             ),
             // A list surface, not a form: rows are a name plus a trailing

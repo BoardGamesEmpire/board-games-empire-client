@@ -41,6 +41,9 @@
 /// (#745, #741),
 /// `keepFocusShownAfterFrame` by `BgeFormActions`, the profile form and the
 /// settings groups, whose notices arrive above a focused Save (#741),
+/// `BgeHeadingAnchor` by the household list and the invite inbox, whose
+/// headings the household screen asks for with `handFocusToHeadingBeneath`
+/// as it leaves after a Leave or a Delete (#743),
 /// `BgeRefreshBanner` by the 8 stale-data banners, on 4 lists, 2 detail
 /// screens, the home events section and the catalog's from-cache screens and
 /// quick look (#573, #607), `BgeRefreshButton` by the 3 lists with a Refresh
@@ -52,11 +55,13 @@
 /// inside their edge on keyboard focus (#760) and whose label, a
 /// `BgeFabLabel`, it keeps on screen at large text (#50), `replaceSnackBar`
 /// by every SnackBar, at 8 uses in `lib/` (#343, #413), `closeWhenSettled`
-/// by the 10 screens that save and then leave, at 10 call sites in `lib/`,
-/// all outside this package (#464),
-/// `SessionMessenger` by those 10 screens and the collection's add sheet,
-/// which say every bar through it, at 11 constructor calls in `lib/`, all
-/// outside this package (#464, #694), and
+/// by the 12 screens and sheets that save and then leave, at 13 call sites
+/// in `lib/`, two of them the household settings screen's Leave and Delete,
+/// all outside this package (#464, #477),
+/// `SessionMessenger` by those 12, the collection's add sheet and the
+/// household's Recently deleted list, which say every bar through it, at 14
+/// constructor calls in `lib/`, all outside this package (#464, #694, #413),
+/// and
 /// `BgeLoadingState`, `BgeEmptyState` and `BgeStateSliver` by the loading,
 /// empty and denied surfaces of the feature screens, at 40, 51 and 74 call
 /// sites in `lib/` (#49, #807). `BgeOnlineOnly`, `BgeOnlineOnlyLabel`,
@@ -81,8 +86,9 @@
 /// they take from `BgeTokens.contentMaxWidth`.
 ///
 /// New widgets belong here once a second call site wants them — not in
-/// anticipation of one. Three exceptions, each by decision and told below:
-/// `showBgePopup`, `BgeSearchField` and `BgeSyncStatusRelayScope`.
+/// anticipation of one. Four exceptions, each by decision and told below:
+/// `showBgePopup`, `BgeSearchField`, `BgeSyncStatusRelayScope` and
+/// `BgeDangerZone`.
 /// `showBgePopup` came here with one call site, the game quick look, because
 /// #707 placed the sheet-or-dialog launcher in this package for #709's
 /// picker to open the same way. That picker, the collection entry picker, is
@@ -125,6 +131,10 @@
 /// `BgePinnedFooter` came out of `BgePage` with #1037, for its second call
 /// site: the catalog's quick look, a pop-up that pins a counting action
 /// under its own scroll view and holds its footer to the page's rules.
+/// `BgeDangerZone` came with #1272 for one call site, the household settings
+/// screen, by that issue's decision: it is the shared section that every
+/// settings screen's destructive actions go in, last on the page, so each
+/// screen that gains one outlines and heads it the same way.
 library;
 
 export 'src/banners/bge_inline_banner.dart';
@@ -144,6 +154,7 @@ export 'src/connectivity/bge_online_only_popup_menu_item.dart';
 export 'src/focus/bge_focus_handoff.dart';
 export 'src/focus/bge_focus_park.dart';
 export 'src/focus/bge_focus_ring.dart';
+export 'src/focus/bge_heading_anchor.dart';
 export 'src/focus/bge_pointer_focus.dart';
 export 'src/focus/bge_row_focus_ring.dart';
 export 'src/focus/focus_is_free.dart';

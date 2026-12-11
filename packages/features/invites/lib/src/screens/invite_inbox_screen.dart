@@ -28,6 +28,10 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// onto the device through [onAccepted], and owns the routes to a household
 /// through [onOpenHousehold], to an event through [onOpenEvent], and to the
 /// invites the user sent through [onOpenSent].
+///
+/// The page names its heading for a screen that leaves over it by itself
+/// (`BgeHeadingAnchor`, #743): a household opened from here and then left or
+/// deleted puts focus on the heading, not back on "Open household".
 class InviteInboxScreen extends StatelessWidget {
   const InviteInboxScreen({
     required this.remote,
@@ -143,8 +147,11 @@ class _InviteInboxViewState extends State<_InviteInboxView>
         final openSent = widget.onOpenSent;
 
         return BgePage.slivers(
-          title: Focus(
-            focusNode: headingFocus,
+          // #743: a household's screen opened from here asks for the
+          // heading as it leaves by itself, once the user has left or
+          // deleted the household.
+          title: BgeHeadingAnchor(
+            node: headingFocus,
             child: Text(l10n.inviteInboxTitle),
           ),
           width: BgePageWidth.pane,
