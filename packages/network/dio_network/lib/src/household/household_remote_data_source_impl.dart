@@ -51,6 +51,38 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
   static Options get _plainBody => Options(responseType: ResponseType.plain);
 
   @override
+  Future<PaginatedResult<RestorableHousehold>> fetchRestorableHouseholds({
+    int page = 1,
+    int limit = HouseholdRemoteDataSource.maxPageSize,
+  }) async {
+    checkPage(
+      page: page,
+      limit: limit,
+      maxSize: HouseholdRemoteDataSource.maxPageSize,
+      maxDepth: HouseholdRemoteDataSource.maxPageDepth,
+    );
+
+    // A fixed route, like the list: an enveloped 404 is no statement about a
+    // row, so it stays transient (#297).
+    const action = 'Restorable household list';
+    const failures = _HouseholdFailures();
+    return sendForParsed(
+      () => _dio.get<String>(
+        '$_basePath/restorable',
+        options: _plainBody,
+        queryParameters: {'page': page, 'limit': limit},
+      ),
+      action: action,
+      family: failures,
+      map: (body) => PaginatedResult.fromEnvelope(
+        body,
+        key: 'households',
+        item: _mapRestorableHousehold,
+      ),
+    );
+  }
+
+  @override
   Future<PaginatedResult<HouseholdWithMembers>> fetchHouseholds({
     int page = 1,
     int limit = HouseholdRemoteDataSource.maxPageSize,
@@ -427,6 +459,22 @@ class HouseholdRemoteDataSourceImpl implements HouseholdRemoteDataSource {
                       mapHouseholdMember(member as Map<String, dynamic>),
                 )
                 .toList(growable: false),
+    );
+  }
+
+  /// Maps one row of the restorable list: the list row, plus the end of the
+  /// caller's window.
+  ///
+  /// The key is required, unlike on the delete answer: a row without it read as
+  /// null would be a household restorable for ever, which is a claim the server
+  /// did not make.
+  RestorableHousehold _mapRestorableHousehold(Map<String, dynamic> json) {
+    if (!json.containsKey('restorableUntil')) {
+      throw const FormatException('row is missing "restorableUntil"');
+    }
+    return RestorableHousehold(
+      household: _mapHouseholdWithMembers(json),
+      restorableUntil: dateOrNull(json['restorableUntil']),
     );
   }
 

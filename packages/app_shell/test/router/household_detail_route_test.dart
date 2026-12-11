@@ -14,6 +14,7 @@ const _createMarkerKey = Key('household_create_route_marker');
 const _listMarkerKey = Key('household_list_route_marker');
 const _settingsMarkerKey = Key('household_settings_route_marker');
 const _editMarkerKey = Key('household_edit_route_marker');
+const _recentlyDeletedMarkerKey = Key('household_recently_deleted_marker');
 
 void main() {
   late _MockAppBootstrapCubit cubit;
@@ -30,6 +31,7 @@ void main() {
     CreateHouseholdScreenBuilder? createHouseholdBuilder,
     HouseholdSettingsScreenBuilder? householdSettingsBuilder,
     EditHouseholdScreenBuilder? editHouseholdBuilder,
+    HouseholdRecentlyDeletedScreenBuilder? householdRecentlyDeletedBuilder,
   }) async {
     whenListen(
       cubit,
@@ -45,6 +47,7 @@ void main() {
       createHouseholdBuilder: createHouseholdBuilder,
       householdSettingsBuilder: householdSettingsBuilder,
       editHouseholdBuilder: editHouseholdBuilder,
+      householdRecentlyDeletedBuilder: householdRecentlyDeletedBuilder,
     );
     addTearDown(() {
       router.dispose();
@@ -342,6 +345,98 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+    });
+  });
+
+  group('buildAppRouter — Recently deleted route (#461)', () {
+    Widget marker(Key key) => Scaffold(body: SizedBox(key: key));
+
+    testWidgets('/household/deleted builds the Recently deleted screen, not a '
+        'household', (tester) async {
+      // `deleted` is a legal `:householdId` too, so this route is declared
+      // before the id route, as create is.
+      final router = await pumpRouter(
+        tester,
+        initialState: const AppBootstrapReady(),
+        householdDetailBuilder: (_, _) => marker(_detailMarkerKey),
+        householdRecentlyDeletedBuilder: (_) =>
+            marker(_recentlyDeletedMarkerKey),
+      );
+
+      router.go(AppRoutes.householdRecentlyDeleted);
+      await tester.pumpAndSettle();
+
+      expect(AppRoutes.householdRecentlyDeleted, '/household/deleted');
+      expect(find.byKey(_recentlyDeletedMarkerKey), findsOneWidget);
+      expect(find.byKey(_detailMarkerKey, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('entered cold, it has the list beneath it to go back to', (
+      tester,
+    ) async {
+      final router = await pumpRouter(
+        tester,
+        initialState: const AppBootstrapReady(),
+        householdListBuilder: (_) => marker(_listMarkerKey),
+        householdRecentlyDeletedBuilder: (_) =>
+            marker(_recentlyDeletedMarkerKey),
+      );
+
+      router.go(AppRoutes.householdRecentlyDeleted);
+      await tester.pumpAndSettle();
+      expect(find.byKey(_recentlyDeletedMarkerKey), findsOneWidget);
+      expect(router.canPop(), isTrue);
+
+      router.pop();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_listMarkerKey), findsOneWidget);
+      expect(
+        find.byKey(_recentlyDeletedMarkerKey, skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('falls back to NotYetAvailable when no builder answers', (
+      tester,
+    ) async {
+      final router = await pumpRouter(
+        tester,
+        initialState: const AppBootstrapReady(),
+        householdDetailBuilder: (_, _) => marker(_detailMarkerKey),
+        householdRecentlyDeletedBuilder: (_) => null,
+      );
+
+      router.go(AppRoutes.householdRecentlyDeleted);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+      expect(find.byKey(_detailMarkerKey, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets("a household's child under `deleted` still resolves as an "
+        'id', (tester) async {
+      // The route has no children, so a path below it falls through to the
+      // id route, as one below `create` does; the screens there answer the
+      // reserved id with their not-found page.
+      String? seen;
+      final router = await pumpRouter(
+        tester,
+        initialState: const AppBootstrapReady(),
+        householdDetailBuilder: (_, _) => marker(_detailMarkerKey),
+        householdSettingsBuilder: (_, id) {
+          seen = id;
+          return marker(_settingsMarkerKey);
+        },
+        householdRecentlyDeletedBuilder: (_) =>
+            marker(_recentlyDeletedMarkerKey),
+      );
+
+      router.go(AppRoutes.householdSettingsOf('deleted'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_settingsMarkerKey), findsOneWidget);
+      expect(seen, 'deleted');
     });
   });
 

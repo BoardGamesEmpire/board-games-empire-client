@@ -1024,6 +1024,18 @@ void main() {
       expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
       verifyNever(repository.watchHouseholds);
     });
+
+    testWidgets('the reserved deleted id is not found, and asks nothing', (
+      tester,
+    ) async {
+      // `/household/deleted/settings` falls through to the id route, as
+      // `/household/create/settings` does (#461).
+      await tester.pumpWidget(harness(householdId: 'deleted'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(HouseholdDetailScreen.notFoundKey), findsOneWidget);
+      verifyNever(repository.watchHouseholds);
+    });
   });
 
   group('accessibility audit', () {

@@ -12,6 +12,7 @@ import 'package:household/src/bloc/household_member_actions_event.dart';
 import 'package:household/src/bloc/household_member_actions_state.dart';
 import 'package:household/src/members/member_action_message.dart';
 import 'package:household/src/permissions/household_actions.dart';
+import 'package:household/src/screens/reserved_household_ids.dart';
 import 'package:household/src/settings/household_departures.dart';
 import 'package:household/src/sync/household_hydration_status.dart';
 import 'package:household/src/widgets/awaiting_approval_count.dart';
@@ -140,9 +141,9 @@ typedef HouseholdBlockBuilder = Widget Function(
 /// An id the current user cannot read renders the not-found state, and it
 /// is deliberately indistinguishable from a household that never existed
 /// and from a tombstoned one — the repository merges those three cases at
-/// the membership gate, and a screen cannot un-merge them. The literal id
-/// `create` lands here too, so a stray `/household/create` match cannot
-/// become a query.
+/// the membership gate, and a screen cannot un-merge them. The literal ids
+/// `create` and `deleted` land here too, so a stray `/household/create` or
+/// `/household/deleted` match cannot become a query.
 class HouseholdDetailScreen extends StatelessWidget {
   const HouseholdDetailScreen({
     required this.householdId,
@@ -245,8 +246,8 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// Key on the New event row.
   static const Key newEventKey = Key('household_detail.new_event');
 
-  /// The household to show. A literal `create` never reaches the
-  /// repository — see the class doc.
+  /// The household to show. A literal `create` or `deleted` never reaches
+  /// the repository — see the class doc.
   final String householdId;
 
   /// The user-session household repository. Read-only here.
@@ -310,16 +311,12 @@ class HouseholdDetailScreen extends StatelessWidget {
   /// without a menu, as a null [members] does.
   final Future<void> Function()? onMembershipChanged;
 
-  /// The reserved create segment. `/household/create` is a route of its
-  /// own, declared first; this is the belt to that braces (#270).
-  static const String _reservedCreateId = 'create';
-
   @override
   Widget build(BuildContext context) {
-    // A path that resolved `create` as an id means the route table changed
-    // under us. Answer it locally rather than asking the repository about
-    // a household nobody can have created with that id.
-    if (householdId == _reservedCreateId) {
+    // A path that resolved `create` or `deleted` as an id means the route
+    // table changed under us (#270, #461). Answer it locally rather than
+    // asking the repository about a household nobody can have with that id.
+    if (reservedHouseholdIds.contains(householdId)) {
       return HouseholdNotFoundPage(onBack: onBack);
     }
 

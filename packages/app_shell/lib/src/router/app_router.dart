@@ -75,12 +75,20 @@ abstract final class AppRoutes {
   static const household = '/household';
   static const householdCreate = '$household/$_householdCreateSegment';
 
+  /// The deleted households the user can still restore (#461), from the
+  /// Recently deleted row that ends the household list. It overlaps
+  /// [householdDetail] as [householdCreate] does, and is declared before it
+  /// for the same reason.
+  static const householdRecentlyDeleted =
+      '$household/$_householdRecentlyDeletedSegment';
+
   /// One household, read-only (#270).
   ///
   /// This pattern and [householdCreate] **overlap**: `create` is a legal
   /// value for `:householdId`, so whichever is declared first wins the
   /// path `/household/create`. Create is declared first, and this is not a
-  /// style preference — see the route table.
+  /// style preference — see the route table. [householdRecentlyDeleted]'s
+  /// `deleted` is the same (#461).
   ///
   /// Build a concrete location with [householdDetailOf] rather than
   /// interpolating: callers that hand-build the string are how a
@@ -90,10 +98,11 @@ abstract final class AppRoutes {
   /// The id segment of [householdDetail].
   static const householdIdParam = 'householdId';
 
-  // The two household children's paths relative to [household], which is
-  // how the route table declares them (#308). The absolute constants above
-  // are built from these, so the table and its callers cannot drift apart.
+  // The household children's paths relative to [household], which is how
+  // the route table declares them (#308). The absolute constants above are
+  // built from these, so the table and its callers cannot drift apart.
   static const _householdCreateSegment = 'create';
+  static const _householdRecentlyDeletedSegment = 'deleted';
   static const _householdDetailSegment = ':$householdIdParam';
 
   /// One household's open invites (#455), beneath its detail screen. Build
@@ -810,6 +819,19 @@ typedef CreateHouseholdScreenBuilder = Widget? Function(BuildContext context);
 /// the active server's scoped container, not the `AuthBloc`.
 typedef HouseholdListScreenBuilder = Widget? Function(BuildContext context);
 
+/// Builds the Recently deleted page (#461) for the
+/// [AppRoutes.householdRecentlyDeleted] route. Supplied by `BgeApp`; returns
+/// null at navigation time when no active server is resolvable or its
+/// container lacks the household client or the session's restorer, in
+/// which case the route falls back to [NotYetAvailableScreen]. The list
+/// offers its row only where this can build the page.
+///
+/// The page reads the server when it opens and never the household cache
+/// (#413), so it needs no `HouseholdRepository`.
+typedef HouseholdRecentlyDeletedScreenBuilder = Widget? Function(
+  BuildContext context,
+);
+
 /// Builds one household's detail screen (#270) for the
 /// [AppRoutes.householdDetail] route, given the `:householdId` the path
 /// carried. Supplied by `BgeApp`; returns null on the same conditions as
@@ -1304,6 +1326,7 @@ GoRouter buildAppRouter({
   ApiKeyCreateExit? apiKeyCreateExit,
   CreateHouseholdScreenBuilder? createHouseholdBuilder,
   HouseholdListScreenBuilder? householdListBuilder,
+  HouseholdRecentlyDeletedScreenBuilder? householdRecentlyDeletedBuilder,
   HouseholdDetailScreenBuilder? householdDetailBuilder,
   HouseholdInvitesScreenBuilder? householdInvitesBuilder,
   SendHouseholdInviteScreenBuilder? sendHouseholdInviteBuilder,
@@ -1703,12 +1726,13 @@ GoRouter buildAppRouter({
               // `/household/create` matches BOTH children. go_router takes the
               // first declared match, so create must come first or the create
               // flow silently becomes a detail screen for a household nobody
-              // can have.
+              // can have. `/household/deleted` (#461) is the same, and comes
+              // before the detail route too.
               //
-              // The detail screen also answers a literal `create` id with its
-              // not-found state (#270). That is the belt to this ordering's
-              // braces — cheap, and it keeps the failure legible if these are
-              // ever reordered.
+              // The detail screen also answers a literal `create` or `deleted`
+              // id with its not-found state (#270, #461). That is the belt to
+              // this ordering's braces — cheap, and it keeps the failure
+              // legible if these are ever reordered.
               GoRoute(
                 path: AppRoutes.household,
                 pageBuilder: (context, state) => _materialPage(
@@ -1733,6 +1757,19 @@ GoRouter buildAppRouter({
                     pageBuilder: (context, state) => _materialPage(
                       state,
                       createHouseholdBuilder?.call(context) ??
+                          const NotYetAvailableScreen(),
+                    ),
+                  ),
+                  // #461: the deleted households the user can still restore,
+                  // from the list's Recently deleted row. `deleted` is a
+                  // legal `:householdId` too, so this MUST stay declared
+                  // above the detail route, as create is. The list's child,
+                  // so a `go` here builds the list beneath it.
+                  GoRoute(
+                    path: AppRoutes._householdRecentlyDeletedSegment,
+                    pageBuilder: (context, state) => _materialPage(
+                      state,
+                      householdRecentlyDeletedBuilder?.call(context) ??
                           const NotYetAvailableScreen(),
                     ),
                   ),

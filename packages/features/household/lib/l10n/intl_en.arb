@@ -896,7 +896,7 @@
   },
   "householdRestoreDone": "{household} is back.",
   "@householdRestoreDone": {
-    "description": "Snack bar once a deleted household has been restored, from the Undo on the snack bar that said it was deleted (#413). Also shown when the server answered that the household was already live, which means an earlier restore went through. The household list is being read again.",
+    "description": "Snack bar once a deleted household has been restored, from the Undo on the snack bar that said it was deleted (#413). Also shown when the server answered that the household was already live, which means an earlier restore went through. The household list is being read again. Also the banner at the foot of the Recently deleted page, after Restore on one of its rows, or a snack bar over whatever page the user went to when they left that page while the restore was on its way (#461).",
     "placeholders": {
       "household": {
         "type": "String",
@@ -906,7 +906,7 @@
   },
   "householdRestoreGone": "{household} can't be restored any more.",
   "@householdRestoreGone": {
-    "description": "Snack bar when the server answered that a deleted household can no longer be restored (a 404): its restore window has ended, or the person is no longer one of its owners (#413).",
+    "description": "Snack bar when the server answered that a deleted household can no longer be restored (a 404): its restore window has ended, or the person is no longer one of its owners (#413). Also the banner at the foot of the Recently deleted page, after Restore on one of its rows, or a snack bar over whatever page the user went to when they left that page while the restore was on its way (#461).",
     "placeholders": {
       "household": {
         "type": "String",
@@ -916,17 +916,121 @@
   },
   "householdRestoreOffline": "Restoring needs a connection. Try again once you're online.",
   "@householdRestoreOffline": {
-    "description": "Snack bar when restoring a deleted household got no answer at all: no connection, or the request timed out (#413). The restore is not queued: the person tries again once online."
+    "description": "Snack bar when restoring a deleted household got no answer at all: no connection, or the request timed out (#413). The restore is not queued: the person tries again once online. Also the banner at the foot of the Recently deleted page, after Restore on one of its rows, or a snack bar over whatever page the user went to when they left that page while the restore was on its way (#461)."
   },
   "householdRestoreFailed": "Couldn't restore {household}.",
   "@householdRestoreFailed": {
-    "description": "Snack bar when restoring a deleted household got an answer that was not a restore, and the app has no other message for it: a server error, an expired session, or a refusal (#413).",
+    "description": "Snack bar when restoring a deleted household got an answer that was not a restore, and the app has no other message for it: a server error, an expired session, or a refusal (#413). Also the banner at the foot of the Recently deleted page, after Restore on one of its rows, or a snack bar over whatever page the user went to when they left that page while the restore was on its way (#461).",
     "placeholders": {
       "household": {
         "type": "String",
         "example": "Sunday Crew"
       }
     }
+  },
+  "householdRecentlyDeletedTitle": "Recently deleted",
+  "@householdRecentlyDeletedTitle": {
+    "description": "Title of the page that lists the deleted households the user can still restore, read from the server when it opens, and the label of the row at the end of the household list that opens it (#461)."
+  },
+  "householdRecentlyDeletedLoading": "Loading recently deleted households…",
+  "@householdRecentlyDeletedLoading": {
+    "description": "What the Recently deleted page says while it reads its list from the server (#461)."
+  },
+  "householdRecentlyDeletedOffline": "Recently deleted households need a connection to the server.",
+  "@householdRecentlyDeletedOffline": {
+    "description": "Title of what the Recently deleted page shows when its read got no answer, as when the device is offline (#461). Said in place of an empty list, which would mean there is nothing to restore."
+  },
+  "householdRecentlyDeletedOfflineBody": "The list is read again once you're back online.",
+  "@householdRecentlyDeletedOfflineBody": {
+    "description": "Under householdRecentlyDeletedOffline: the page reads its list again by itself when the connection comes back, and its Try again button reads it at once (#461)."
+  },
+  "householdRecentlyDeletedFailed": "Couldn't load recently deleted households.",
+  "@householdRecentlyDeletedFailed": {
+    "description": "Title of what the Recently deleted page shows when the server answered its read with an error (#461)."
+  },
+  "householdRecentlyDeletedFailedBody": "Try again in a moment.",
+  "@householdRecentlyDeletedFailedBody": {
+    "description": "Under householdRecentlyDeletedFailed: the server answered with an error, so trying again later may work (#461)."
+  },
+  "householdRecentlyDeletedRetry": "Try again",
+  "@householdRecentlyDeletedRetry": {
+    "description": "Button on the Recently deleted page, when its read failed or got no answer, that reads the list again (#461)."
+  },
+  "householdRecentlyDeletedEmpty": "Nothing to restore.",
+  "@householdRecentlyDeletedEmpty": {
+    "description": "What the Recently deleted page says when the server lists no deleted household the user can restore (#461)."
+  },
+  "householdRecentlyDeletedMore": "Show more",
+  "@householdRecentlyDeletedMore": {
+    "description": "Button at the end of the Recently deleted list that reads the next page of it from the server (#461)."
+  },
+  "householdRecentlyDeletedMoreLoading": "Loading more recently deleted households…",
+  "@householdRecentlyDeletedMoreLoading": {
+    "description": "What a screen reader says for the Show more button at the end of the Recently deleted list while the next page is being read. The button still shows Show more, and stays focusable but does nothing until the page lands (#461)."
+  },
+  "householdRecentlyDeletedMoreFailed": "Couldn't load more recently deleted households. Choose Show more to try again.",
+  "@householdRecentlyDeletedMoreFailed": {
+    "description": "Shown above the Show more button at the end of the Recently deleted list when the next page could not be read from the server. The households already shown stay (#461)."
+  },
+  "householdRecentlyDeletedMembers": "Members: {members}",
+  "@householdRecentlyDeletedMembers": {
+    "description": "On a row of the Recently deleted list: who was in the household when it was deleted, their names joined by householdRecentlyDeletedMemberSeparator (#461).",
+    "placeholders": {
+      "members": {
+        "type": "String",
+        "example": "Ada, Bea"
+      }
+    }
+  },
+  "householdRecentlyDeletedMemberSeparator": ", ",
+  "@householdRecentlyDeletedMemberSeparator": {
+    "description": "Goes between two members' names on a row of the Recently deleted list, as in 'Ada, Bea'. Use your language's list separator."
+  },
+  "householdRecentlyDeletedMemberUnnamed": "Unnamed member",
+  "@householdRecentlyDeletedMemberUnnamed": {
+    "description": "Stands in for a member's name on a row of the Recently deleted list, for a member with neither a display name nor a username to show, as in 'Members: Ada, Unnamed member'."
+  },
+  "householdRestorableUntil": "Restorable until {date}",
+  "@householdRestorableUntil": {
+    "description": "On a row of the Recently deleted list: the last day the user can restore the household, with the year, as in 'Restorable until Nov 8, 2026' (#461).",
+    "placeholders": {
+      "date": {
+        "type": "DateTime",
+        "format": "yMMMd"
+      }
+    }
+  },
+  "householdRestorableNoEnd": "No end date",
+  "@householdRestorableNoEnd": {
+    "description": "On a row of the Recently deleted list, in place of householdRestorableUntil: the user's window to restore the household has no end date (#461)."
+  },
+  "householdRecentlyDeletedRestore": "Restore",
+  "@householdRecentlyDeletedRestore": {
+    "description": "Button on a row of the Recently deleted list that restores the household, with its members (#461)."
+  },
+  "householdRecentlyDeletedRestoreLabel": "Restore {household}",
+  "@householdRecentlyDeletedRestoreLabel": {
+    "description": "What a screen reader says for the Restore button on a row of the Recently deleted list, naming the household, since every row has one (#461).",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdRecentlyDeletedRestoring": "Restoring {household}…",
+  "@householdRecentlyDeletedRestoring": {
+    "description": "What a screen reader says for the Restore button on a row of the Recently deleted list while its restore is on its way. The button still shows Restore, with a spinner, and stays focusable but does nothing until the server answers (#461).",
+    "placeholders": {
+      "household": {
+        "type": "String",
+        "example": "Sunday Crew"
+      }
+    }
+  },
+  "householdRecentlyDeletedDismiss": "Dismiss",
+  "@householdRecentlyDeletedDismiss": {
+    "description": "Button on the banner at the foot of the Recently deleted page that says how the last restore ended; closes the banner (#461)."
   },
   "householdLeaveErrorLastOwner": "You're the household's only owner. Make another member the owner first.",
   "@householdLeaveErrorLastOwner": {

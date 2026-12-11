@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -105,12 +106,27 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// The anchor belongs to the list, not to Leave: #477's Delete pops back
 /// the same way and shares it.
+///
+/// ## Recently deleted (#461)
+///
+/// A row at the end of the list, shown to every user, opens the households
+/// they deleted and can still restore ([onOpenRecentlyDeleted]). That list
+/// is the server's, read when its page opens, so the row is on every
+/// surface, the spinner and the failed read included, and not only under
+/// the rows.
+///
+/// Under the rows it is a sliver of its own. On the other surfaces it sits
+/// under the state, inside the state's sliver, since that sliver fills the
+/// rest of the page and would put a row after it below the fold. It is the
+/// same row in both places, moved rather than built again, so it keeps
+/// focus as the list fills or empties.
 class HouseholdListScreen extends StatelessWidget {
   const HouseholdListScreen({
     required this.repository,
     this.hydration,
     this.onCreate,
     this.onOpen,
+    this.onOpenRecentlyDeleted,
     this.onRetry,
     this.onEnter,
     super.key,
@@ -144,6 +160,9 @@ class HouseholdListScreen extends StatelessWidget {
   /// Key on the failed-read surface.
   static const Key errorKey = Key('household_list.error');
 
+  /// Key on the Recently deleted row that ends the list (#461).
+  static const Key recentlyDeletedKey = Key('household_list.recently_deleted');
+
   /// Per-row key: `household_list.row_<id>`.
   ///
   /// Held by the wrapper [BgeKeyedSliverList] puts around each row, not by
@@ -176,6 +195,11 @@ class HouseholdListScreen extends StatelessWidget {
   /// from the cache, so handing over the whole row would be offering a
   /// snapshot the receiver must not trust.
   final void Function(BuildContext context, String householdId)? onOpen;
+
+  /// Opens the households the user deleted and can still restore (#461), or
+  /// null where this composition can't reach that page, which leaves the
+  /// row out rather than offering one that leads nowhere.
+  final void Function(BuildContext context)? onOpenRecentlyDeleted;
 
   /// Runs one more hydrate pass, or null where this composition has none
   /// to run — the same #125 case that leaves [hydration] null. Absent, the
@@ -217,6 +241,7 @@ class HouseholdListScreen extends StatelessWidget {
       child: _HouseholdListView(
         onCreate: onCreate,
         onOpen: onOpen,
+        onOpenRecentlyDeleted: onOpenRecentlyDeleted,
         // The callback itself stays with the bloc; the view only needs to
         // know whether there is one, to decide whether to draw a button.
         canRetry: onRetry != null,
@@ -226,10 +251,16 @@ class HouseholdListScreen extends StatelessWidget {
 }
 
 class _HouseholdListView extends StatefulWidget {
-  const _HouseholdListView({this.onCreate, this.onOpen, this.canRetry = false});
+  const _HouseholdListView({
+    this.onCreate,
+    this.onOpen,
+    this.onOpenRecentlyDeleted,
+    this.canRetry = false,
+  });
 
   final void Function(BuildContext context)? onCreate;
   final void Function(BuildContext context, String householdId)? onOpen;
+  final void Function(BuildContext context)? onOpenRecentlyDeleted;
 
   /// Whether this composition can re-run the drain at all (#300).
   final bool canRetry;
@@ -268,6 +299,12 @@ class _HouseholdListViewState extends State<_HouseholdListView> {
   bool _userMoved = false;
 
   bool _following = false;
+
+  /// On the Recently deleted row, which moves between a state's sliver and
+  /// its own under the rows: a key that moves it keeps its focus (#461).
+  final GlobalKey _recentlyDeleted = GlobalKey(
+    debugLabel: 'household list recently deleted',
+  );
 
   @override
   void didChangeDependencies() {
@@ -453,6 +490,13 @@ class _HouseholdListViewState extends State<_HouseholdListView> {
             _ => const <Household>[],
           };
           final create = widget.onCreate;
+          final openRecentlyDeleted = widget.onOpenRecentlyDeleted;
+          final recentlyDeleted = openRecentlyDeleted == null
+              ? null
+              : _RecentlyDeletedRow(
+                  key: _recentlyDeleted,
+                  onOpen: openRecentlyDeleted,
+                );
 
           return BgePage.slivers(
             title: Focus(
@@ -521,17 +565,26 @@ class _HouseholdListViewState extends State<_HouseholdListView> {
                   ),
                 ),
               switch (state) {
-                HouseholdListLoading() => BgeStateSliver(
+                HouseholdListLoading() => _StateSliver(
+                  trailing: recentlyDeleted,
                   child: BgeLoadingState(
                     key: HouseholdListScreen.loadingKey,
                     label: l10n.householdListLoading,
                   ),
                 ),
-                HouseholdListError() => _ErrorSliver(
-                  message: l10n.householdListError,
+                HouseholdListError() => _StateSliver(
+                  trailing: recentlyDeleted,
+                  child: BgeInlineBanner(
+                    key: HouseholdListScreen.errorKey,
+                    tone: BgeBannerTone.error,
+                    message: l10n.householdListError,
+                  ),
                 ),
                 HouseholdListReady(:final households) when households.isEmpty =>
-                  _EmptySliver(onCreate: create),
+                  _StateSliver(
+                    trailing: recentlyDeleted,
+                    child: _EmptyState(onCreate: create),
+                  ),
                 HouseholdListReady(:final households) =>
                   BgeKeyedSliverList<Household>(
                     items: households,
@@ -541,6 +594,9 @@ class _HouseholdListViewState extends State<_HouseholdListView> {
                         _HouseholdRow(household: household, onOpen: onOpen),
                   ),
               },
+              // Each surface without rows has it under its state, above.
+              if (recentlyDeleted != null && households.isNotEmpty)
+                SliverToBoxAdapter(child: recentlyDeleted),
             ],
           );
         },
@@ -650,8 +706,79 @@ String _syncLabel(HouseholdLocalizations l10n, BgeSyncState state) =>
       BgeSyncState.stuck => l10n.householdListCouldNotSync,
     };
 
-class _EmptySliver extends StatelessWidget {
-  const _EmptySliver({this.onCreate});
+/// The way to the households the user deleted and can still restore (#461):
+/// a navigation row, so plain rather than outlined like the households
+/// above it (STYLE_GUIDE §4, "List surfaces").
+class _RecentlyDeletedRow extends StatelessWidget {
+  const _RecentlyDeletedRow({required this.onOpen, super.key});
+
+  final void Function(BuildContext context) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = HouseholdLocalizations.of(context);
+
+    // One node, as a household row is: the tile's ink well publishes the
+    // tap on a node of its own, apart from the title.
+    return MergeSemantics(
+      child: BgeRowFocusRing(
+        builder: (context, row) => ListTile(
+          key: HouseholdListScreen.recentlyDeletedKey,
+          focusNode: row.focusNode,
+          onFocusChange: row.onFocusChange,
+          focusColor: row.focusColor,
+          leading: const Icon(Icons.restore_from_trash_outlined),
+          title: Text(l10n.householdRecentlyDeletedTitle),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: row.onTap(() => onOpen(context)),
+        ),
+      ),
+    );
+  }
+}
+
+/// A whole-surface state, with [trailing] under it when there is one.
+///
+/// With [trailing], the two are centred together in the rest of the page, as
+/// [BgeStateSliver] centres a state alone. A sliver after a
+/// [BgeStateSliver] would start below the fold, since it fills the rest of
+/// the page (#461). Nor can [trailing] go inside one: it sizes its child by
+/// intrinsic height, and a [ListTile] whose title wraps reports less than it
+/// lays out to, so the column overflowed at 200% text. This sizes by the
+/// room left in the viewport instead, and lets the content run past it.
+class _StateSliver extends StatelessWidget {
+  const _StateSliver({required this.child, this.trailing});
+
+  final Widget child;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final trailing = this.trailing;
+    if (trailing == null) return BgeStateSliver(child: child);
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [child, const BgeGap.md(), trailing],
+    );
+    return SliverLayoutBuilder(
+      builder: (context, constraints) => SliverToBoxAdapter(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: math.max(
+              0,
+              constraints.viewportMainAxisExtent -
+                  constraints.precedingScrollExtent,
+            ),
+          ),
+          child: Center(child: content),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({this.onCreate});
 
   final void Function(BuildContext context)? onCreate;
 
@@ -660,35 +787,18 @@ class _EmptySliver extends StatelessWidget {
     final l10n = HouseholdLocalizations.of(context);
     final create = onCreate;
 
-    return BgeStateSliver(
-      child: BgeEmptyState(
-        key: HouseholdListScreen.emptyKey,
-        title: l10n.householdListEmptyTitle,
-        body: l10n.householdListEmptyBody,
-        action: create == null
-            ? null
-            : FilledButton.icon(
-                key: HouseholdListScreen.emptyCreateKey,
-                onPressed: () => create(context),
-                icon: const Icon(Icons.group_add_outlined),
-                label: Text(l10n.createHouseholdTitle),
-              ),
-      ),
+    return BgeEmptyState(
+      key: HouseholdListScreen.emptyKey,
+      title: l10n.householdListEmptyTitle,
+      body: l10n.householdListEmptyBody,
+      action: create == null
+          ? null
+          : FilledButton.icon(
+              key: HouseholdListScreen.emptyCreateKey,
+              onPressed: () => create(context),
+              icon: const Icon(Icons.group_add_outlined),
+              label: Text(l10n.createHouseholdTitle),
+            ),
     );
   }
-}
-
-class _ErrorSliver extends StatelessWidget {
-  const _ErrorSliver({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) => BgeStateSliver(
-    child: BgeInlineBanner(
-      key: HouseholdListScreen.errorKey,
-      tone: BgeBannerTone.error,
-      message: message,
-    ),
-  );
 }

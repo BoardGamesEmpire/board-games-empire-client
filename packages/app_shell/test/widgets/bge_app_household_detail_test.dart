@@ -856,6 +856,122 @@ void main() {
     });
   });
 
+  group('BgeApp recently deleted (#461)', () {
+    late _MockHouseholdRemote householdRemote;
+    late HouseholdRestorer restorer;
+
+    setUp(() {
+      householdRemote = _MockHouseholdRemote();
+      when(
+        () => householdRemote.fetchRestorableHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer(
+        (_) async => PaginatedResult(
+          items: [
+            RestorableHousehold(
+              household: (
+                household: _household('hh_gone', name: 'Old Crew'),
+                members: [_member('u-me', householdId: 'hh_gone')],
+              ),
+              restorableUntil: null,
+            ),
+          ],
+          meta: const PaginationMeta(
+            page: 1,
+            limit: 25,
+            total: 1,
+            totalPages: 1,
+            hasMore: false,
+          ),
+        ),
+      );
+      restorer = HouseholdRestorer(
+        remote: householdRemote,
+        onChanged: () async {},
+        sessionIsLive: () => true,
+      );
+    });
+
+    Future<void> openTheList(WidgetTester tester) async {
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(MenuDrawer.entryKey('households')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("the list's Recently deleted row opens the page, which reads "
+        'the server', (tester) async {
+      await pumpHome(
+        tester,
+        householdRemote: householdRemote,
+        restorer: restorer,
+      );
+      await openTheList(tester);
+
+      final row = find.byKey(HouseholdListScreen.recentlyDeletedKey);
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RecentlyDeletedScreen), findsOneWidget);
+      expect(
+        GoRouter.of(
+          tester.element(find.byType(RecentlyDeletedScreen)),
+        ).state.uri.path,
+        AppRoutes.householdRecentlyDeleted,
+      );
+      // The first page, which the default page is.
+      verify(
+        () => householdRemote.fetchRestorableHouseholds(
+          limit: any(named: 'limit'),
+        ),
+      ).called(1);
+      expect(find.text('Old Crew'), findsOneWidget);
+
+      // Back is a pop to the list.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(HouseholdListScreen), findsOneWidget);
+      expect(find.byType(RecentlyDeletedScreen), findsNothing);
+    });
+
+    testWidgets("without the session's restorer there is no row, and the "
+        'route falls back to NotYetAvailable', (tester) async {
+      await pumpHome(tester, householdRemote: householdRemote);
+      await openTheList(tester);
+
+      expect(find.byType(HouseholdListScreen), findsOneWidget);
+      expect(
+        find.byKey(HouseholdListScreen.recentlyDeletedKey),
+        findsNothing,
+      );
+
+      GoRouter.of(
+        tester.element(find.byType(HouseholdListScreen)),
+      ).go(AppRoutes.householdRecentlyDeleted);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NotYetAvailableScreen), findsOneWidget);
+      expect(find.byType(RecentlyDeletedScreen), findsNothing);
+    });
+
+    testWidgets('without the household client there is no row either', (
+      tester,
+    ) async {
+      await pumpHome(tester, restorer: restorer);
+      await openTheList(tester);
+
+      expect(find.byType(HouseholdListScreen), findsOneWidget);
+      expect(
+        find.byKey(HouseholdListScreen.recentlyDeletedKey),
+        findsNothing,
+      );
+    });
+  });
+
   group('BgeApp household events (#503)', () {
     final upcoming = EventListItem(
       event: Event(

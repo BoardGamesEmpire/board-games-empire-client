@@ -37,7 +37,8 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 ///
 /// [createHousehold] (#39), [fetchHouseholds] (#266), [updateHousehold]
 /// (#476), [deleteHousehold] (#477), [restoreHousehold] (#413),
-/// [fetchGamePoolSample] (#615) and [fetchGamePool] (#492).
+/// [fetchRestorableHouseholds] (#461), [fetchGamePoolSample] (#615) and
+/// [fetchGamePool] (#492).
 /// Membership changes have their own online-only source,
 /// `HouseholdMemberRemoteDataSource` (#122).
 ///
@@ -53,8 +54,8 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 ///   envelope, and a 409 whose body says `retryable: true`. The caller should
 ///   keep the queued create operation for a later retry.
 /// - [HouseholdRemotePermanentException]: 400 (validation), every 4xx the
-///   four rules below do not carve out, and a 2xx whose body doesn't carry a
-///   parseable household — retrying cannot succeed.
+///   four rules below do not carve out, and a 2xx whose body can't be parsed
+///   — retrying cannot succeed.
 /// - [HouseholdNotFoundException]: a 404 from [updateHousehold],
 ///   [deleteHousehold], [restoreHousehold] or [fetchGamePool] that carries the
 ///   API's error envelope. Permanent: the household is gone. These are the
@@ -69,11 +70,12 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// bar for permanent is evidence that the household API itself rejected the
 /// request — not merely that something did. Four 4xx answers do not clear it:
 ///
-/// **No 404 from a fixed household route is permanent** (#297). The list and
-/// the create routes are fixed server-side, so a 404 from either reports a
-/// routing or deployment fault — a misrouted path prefix, an API not yet
-/// deployed, a proxy answering for it — rather than an answer about
-/// households. Neither has a 404 that could mean "this row is gone".
+/// **No 404 from a fixed household route is permanent** (#297). The list, the
+/// restorable list and the create routes are fixed server-side, so a 404 from
+/// any of them reports a routing or deployment fault — a misrouted path
+/// prefix, an API not yet deployed, a proxy answering for it — rather than an
+/// answer about households. None has a 404 that could mean "this row is
+/// gone".
 ///
 /// On [fetchHouseholds] the cost of getting this wrong is a hydrate that
 /// ends for the life of the process, including after the server is fixed
@@ -96,7 +98,8 @@ typedef GamePoolSample = ({List<GameSummary> games, int gameCount});
 /// backend sends it for a deadlock that outlived its own retry: two writers
 /// wanted the same rows and Postgres aborted one. Nothing about the request
 /// was wrong, so the same request is expected to succeed. Every other 409 is
-/// the application rejecting the request and stays permanent.
+/// the application rejecting the request and stays permanent, except the
+/// restore's enveloped one, which says the household is live (below).
 ///
 /// Implementations must not gate the **404** rule on the API's own error
 /// envelope for those routes.
@@ -169,6 +172,38 @@ abstract class HouseholdRemoteDataSource {
   ///
   /// Throws [HouseholdRemoteException] (see class doc for classification).
   Future<PaginatedResult<HouseholdWithMembers>> fetchHouseholds({
+    int page = 1,
+    int limit = maxPageSize,
+  });
+
+  /// Fetches **one page** of the deleted households the acting user can still
+  /// restore, newest first, each with the roster it had when it was deleted
+  /// (#461).
+  ///
+  /// Wire contract (backend `libs/api/household`): `GET
+  /// /api/households/restorable?page=&limit=` → 200 the shared list envelope
+  /// with the rows under `households`, each the `GET /api/households` row plus
+  /// `restorableUntil`. A household leaves the list when the caller's window
+  /// ends, when anyone restores it, or when the caller is denied the restore.
+  /// A household deleted by a staff member who is not among its household
+  /// owners is never listed.
+  ///
+  /// [RestorableHousehold.restorableUntil] is null when the caller's window has
+  /// no end date, which is **not** [HouseholdDeletion.restorableUntil]'s null
+  /// (no undo at all). The server always sends the key, so a row without it is
+  /// [HouseholdRemotePermanentException], not a window that never ends.
+  ///
+  /// Read on demand, never queued and never cached: these rows are not live
+  /// households and must not reach the household cache (#413).
+  ///
+  /// [page] is **1-based** and [limit] is capped at [maxPageSize], with the
+  /// depth ceiling [maxPageDepth], all as [fetchHouseholds] has them: a
+  /// violation throws [ArgumentError] before any request.
+  ///
+  /// Like the household list, a 404 is transient whatever it carries: the
+  /// route is fixed (see the class doc). Throws [HouseholdRemoteException] for
+  /// every failure of the request itself.
+  Future<PaginatedResult<RestorableHousehold>> fetchRestorableHouseholds({
     int page = 1,
     int limit = maxPageSize,
   });
@@ -388,6 +423,24 @@ final class HouseholdDeletion {
   final DateTime? restorableUntil;
 }
 
+/// One row of the restorable list (#461): a deleted household as the server
+/// lists it, and when the caller's window to restore it ends.
+@immutable
+final class RestorableHousehold {
+  const RestorableHousehold({
+    required this.household,
+    required this.restorableUntil,
+  });
+
+  /// The household with `deletedAt` set, and the roster it had when it was
+  /// deleted.
+  final HouseholdWithMembers household;
+
+  /// When the caller's window ends, in UTC. Null when it has no end date: not
+  /// [HouseholdDeletion.restorableUntil]'s null, which is no undo at all.
+  final DateTime? restorableUntil;
+}
+
 /// What [HouseholdRemoteDataSource.updateHousehold] changes.
 ///
 /// Each field is null when the update leaves it alone, so a caller names
@@ -524,8 +577,8 @@ final class HouseholdRemoteTransientException extends HouseholdRemoteException {
 
 /// A non-retryable failure — retrying cannot succeed. Covers 400, a 403 that
 /// carries the API's error envelope, every other 4xx the rules on
-/// [HouseholdRemoteDataSource] do not carve out, plus a 2xx whose body has no
-/// parseable household.
+/// [HouseholdRemoteDataSource] do not carve out, plus a 2xx whose body can't be
+/// parsed.
 final class HouseholdRemotePermanentException extends HouseholdRemoteException {
   const HouseholdRemotePermanentException(
     super.message, {

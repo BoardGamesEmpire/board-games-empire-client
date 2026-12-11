@@ -14,6 +14,7 @@ import 'package:household/src/members/delete_message.dart';
 import 'package:household/src/members/leave_message.dart';
 import 'package:household/src/permissions/household_actions.dart';
 import 'package:household/src/screens/household_detail_screen.dart';
+import 'package:household/src/screens/reserved_household_ids.dart';
 import 'package:household/src/settings/household_delete_row.dart';
 import 'package:household/src/settings/household_departures.dart';
 import 'package:household/src/settings/household_exit_outcome.dart';
@@ -162,10 +163,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// ## Not-found is an answer, not an error
 ///
 /// As on the household screen: an id the current user cannot read renders
-/// the not-found page, and so does the literal id `create`, without asking
-/// the repository. Its button says it goes back to the households, and the
-/// household screen beneath would only show the same page, so it is
-/// [onBackToHouseholds], which takes both away, or [onBack] without one.
+/// the not-found page, and so do the literal ids `create` and `deleted`,
+/// without asking the repository. Its button says it goes back to the
+/// households, and the household screen beneath would only show the same
+/// page, so it is [onBackToHouseholds], which takes both away, or [onBack]
+/// without one.
 class HouseholdSettingsScreen extends StatelessWidget {
   const HouseholdSettingsScreen({
     required this.householdId,
@@ -230,8 +232,8 @@ class HouseholdSettingsScreen extends StatelessWidget {
   /// (#413).
   static const Key undoKey = Key('household_settings.undo');
 
-  /// The household whose settings these are. A literal `create` never
-  /// reaches the repository — see the class doc.
+  /// The household whose settings these are. A literal `create` or
+  /// `deleted` never reaches the repository — see the class doc.
   final String householdId;
 
   /// The user-session household repository.
@@ -319,9 +321,6 @@ class HouseholdSettingsScreen extends StatelessWidget {
   /// does. Null offers no Undo.
   final HouseholdRestorer? restorer;
 
-  /// The reserved create segment, as on the household screen (#270).
-  static const String _reservedCreateId = 'create';
-
   /// Whether the device has a connection, asked when the delete's Undo is
   /// pressed. Without one the Undo says that restoring needs a connection at
   /// once, rather than once the request has timed out (#413). Null counts as
@@ -330,10 +329,10 @@ class HouseholdSettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // A path that resolved `create` as an id means the route table changed
-    // under us. Answer it locally rather than asking the repository about
-    // a household nobody can have created with that id.
-    if (householdId == _reservedCreateId) {
+    // A path that resolved `create` or `deleted` as an id, as the household
+    // screen answers it (#270, #461). Answer it locally rather than asking
+    // the repository about a household nobody can have with that id.
+    if (reservedHouseholdIds.contains(householdId)) {
       return HouseholdNotFoundPage(onBack: _notFoundBack);
     }
 

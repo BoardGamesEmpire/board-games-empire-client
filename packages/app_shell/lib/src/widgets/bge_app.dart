@@ -527,6 +527,7 @@ class _BgeAppState extends State<BgeApp> {
       apiKeyCreateBuilder: _buildApiKeyCreateRoute,
       apiKeyCreateExit: _apiKeyCreateGuard.mayLeave,
       householdListBuilder: _buildHouseholdListRoute,
+      householdRecentlyDeletedBuilder: _buildHouseholdRecentlyDeletedRoute,
       householdDetailBuilder: _buildHouseholdDetailRoute,
       householdInvitesBuilder: _buildHouseholdInvitesRoute,
       sendHouseholdInviteBuilder: _buildSendHouseholdInviteRoute,
@@ -1628,6 +1629,45 @@ class _BgeAppState extends State<BgeApp> {
       // render a row's destination.
       onOpen: (ctx, householdId) =>
           ctx.push(AppRoutes.householdDetailOf(householdId)),
+      // #461: the Recently deleted row, for every user, wherever this
+      // composition can build its page.
+      onOpenRecentlyDeleted: _canOpenRecentlyDeleted(container)
+          ? (ctx) =>
+                unawaited(ctx.push<void>(AppRoutes.householdRecentlyDeleted))
+          : null,
+    );
+  }
+
+  /// Whether [container] holds what the Recently deleted page needs (#461):
+  /// the household client that reads the list, and the session's restorer
+  /// that each row's Restore goes through.
+  bool _canOpenRecentlyDeleted(DependencyContainer container) =>
+      _householdRemote(container) != null &&
+      _householdRestorer(container) != null;
+
+  /// The #461 Recently deleted wiring: the deleted households the user can
+  /// still restore. Null (→ `NotYetAvailableScreen`) without an active
+  /// server, or where [_canOpenRecentlyDeleted] says this composition lacks
+  /// something the page needs.
+  ///
+  /// The page reads the server when it opens, never the household cache
+  /// (#413), so unlike the list it needs no [HouseholdRepository]. A
+  /// restore goes through the session's [HouseholdRestorer], whose refresh
+  /// brings the household back into the cache. One that lands after the
+  /// page has gone is said only while the session's lease is live (#694).
+  Widget? _buildHouseholdRecentlyDeletedRoute(BuildContext context) {
+    final active = widget.bootstrapCubit.activeServerScope?.active;
+    if (active == null) return null;
+
+    final container = active.container;
+    final remote = _householdRemote(container);
+    final restorer = _householdRestorer(container);
+    if (remote == null || restorer == null) return null;
+
+    return RecentlyDeletedScreen(
+      remote: remote,
+      restorer: restorer,
+      session: _sessionLease(container),
     );
   }
 
