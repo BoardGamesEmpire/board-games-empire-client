@@ -27,12 +27,15 @@ Household _live(String id) => Household(
 
 /// Two rows: Sunday Crew, restorable until Nov 8, 2026, and Board Night,
 /// with no end date.
+///
+/// The deadline is local, as the screen shows it: a UTC noon is Nov 9 at
+/// UTC+12 and later.
 final List<RestorableHousehold> _rows = [
   restorable(
     'h_1',
     name: 'Sunday Crew',
     members: ['Ada', 'Bea'],
-    until: DateTime.utc(2026, 11, 8, 12),
+    until: DateTime(2026, 11, 8, 12),
   ),
   restorable('h_2', name: 'Board Night', members: ['Cy']),
 ];
@@ -240,6 +243,59 @@ void main() {
       expect(row('h_1'), findsOneWidget);
     });
 
+    testWidgets('the connection back while a read is on its way, a read that '
+        'then gets no answer is tried again, once', (tester) async {
+      final offline = ValueNotifier(true);
+      addTearDown(offline.dispose);
+      final read = Completer<PaginatedResult<RestorableHousehold>>();
+      when(
+        () => remote.fetchRestorableHouseholds(limit: 25),
+      ).thenAnswer((_) => read.future);
+      await tester.pumpWidget(harness(offline: offline));
+      await tester.pump();
+      expect(find.byKey(RecentlyDeletedScreen.loadingKey), findsOneWidget);
+
+      offline.value = false;
+      await tester.pump();
+      read.completeError(noAnswer);
+      // The read again gets no answer either: offline, and not tried again.
+      readFails(noAnswer);
+      await tester.pumpAndSettle();
+
+      // The read, and the one read again.
+      verify(
+        () => remote.fetchRestorableHouseholds(
+          page: any(named: 'page'),
+          limit: any(named: 'limit'),
+        ),
+      ).called(2);
+      expect(find.byKey(RecentlyDeletedScreen.offlineKey), findsOneWidget);
+      verifyNoMoreInteractions(remote);
+    });
+
+    testWidgets('the connection back while a read is on its way, a read that '
+        'then gets no answer is tried again and shows the list', (
+      tester,
+    ) async {
+      final offline = ValueNotifier(true);
+      addTearDown(offline.dispose);
+      final read = Completer<PaginatedResult<RestorableHousehold>>();
+      when(
+        () => remote.fetchRestorableHouseholds(limit: 25),
+      ).thenAnswer((_) => read.future);
+      await tester.pumpWidget(harness(offline: offline));
+      await tester.pump();
+
+      offline.value = false;
+      await tester.pump();
+      listing(_rows);
+      read.completeError(noAnswer);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(RecentlyDeletedScreen.offlineKey), findsNothing);
+      expect(row('h_1'), findsOneWidget);
+    });
+
     testWidgets('Try again reads the list again', (tester) async {
       readFails(noAnswer);
       await tester.pumpWidget(harness());
@@ -305,6 +361,68 @@ void main() {
       ).called(1);
       expect(find.byKey(RecentlyDeletedScreen.showMoreKey), findsNothing);
       expect(scrollChildCountOnScrollingNode(tester), 26);
+      handle.dispose();
+    });
+
+    testWidgets('a Show more that failed says so above it and keeps the rows, '
+        'and Show more tries again', (tester) async {
+      final handle = tester.ensureSemantics();
+      when(
+        () => remote.fetchRestorableHouseholds(limit: 25),
+      ).thenAnswer(
+        (_) async => restorablePage([
+          for (var i = 0; i < 25; i++) restorable('h_$i'),
+        ], hasMore: true),
+      );
+      when(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 25),
+      ).thenThrow(serverError);
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      final more = find.byKey(RecentlyDeletedScreen.showMoreKey);
+      final failed = find.byKey(RecentlyDeletedScreen.moreFailedKey);
+      await scrollListToEnd(tester, more);
+
+      await tabToButton(tester, more);
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      verify(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 25),
+      ).called(1);
+      expect(row('h_24'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: failed,
+          matching: find.text(
+            "Couldn't load more recently deleted households. Choose Show "
+            'more to try again.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      // Above the button, which keeps focus to try again.
+      expect(
+        tester.getRect(failed).bottom,
+        lessThanOrEqualTo(tester.getRect(more).top),
+      );
+      expect(focusIsWithin(more), isTrue);
+      expect(
+        tester.getSemantics(
+          find.descendant(of: failed, matching: find.byType(Text)),
+        ),
+        isSemantics(isLiveRegion: true),
+      );
+
+      when(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 25),
+      ).thenAnswer((_) async => restorablePage([restorable('h_25')], page: 2));
+      await pressKeyAndPump(tester, LogicalKeyboardKey.enter);
+      await pumpFocusHandOff(tester);
+      await tester.pumpAndSettle();
+
+      expect(failed, findsNothing);
+      expect(row('h_25'), findsOneWidget);
       handle.dispose();
     });
 
@@ -463,6 +581,52 @@ void main() {
         expect(focusIsWithin(restore('h_1')), isTrue);
       });
     }
+
+    testWidgets('an answer that lands after a read failed is said in the '
+        'footer, over the failed read', (tester) async {
+      final second = Completer<Household>();
+      when(
+        () => remote.fetchRestorableHouseholds(limit: 25),
+      ).thenAnswer((_) async => restorablePage(_rows, hasMore: true));
+      when(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 25),
+      ).thenAnswer(
+        (_) => Completer<PaginatedResult<RestorableHousehold>>().future,
+      );
+      answer = Completer<Household>();
+      when(
+        () => remote.restoreHousehold('h_1'),
+      ).thenAnswer((_) => answer.future);
+      when(
+        () => remote.restoreHousehold('h_2'),
+      ).thenAnswer((_) => second.future);
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      // Both restoring, and a More asked for meanwhile: h_1's answer then
+      // has the list read again, and that read fails.
+      await tester.tap(restore('h_2'));
+      await tester.tap(restore('h_1'));
+      await tester.tap(find.byKey(RecentlyDeletedScreen.showMoreKey));
+      await tester.pump();
+      readFails(serverError);
+      answer.complete(_live('h_1'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(RecentlyDeletedScreen.errorKey), findsOneWidget);
+      expect(inOutcome('Sunday Crew is back.'), findsOneWidget);
+
+      second.completeError(serverError);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(RecentlyDeletedScreen.errorKey), findsOneWidget);
+      expect(inOutcome("Couldn't restore Board Night."), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tester.tap(dismiss);
+      await tester.pumpAndSettle();
+      expect(find.byKey(RecentlyDeletedScreen.outcomeKey), findsNothing);
+    });
 
     testWidgets('a Restore whose row goes hands focus to the Dismiss, and a '
         'second Enter restores nothing', (tester) async {
@@ -699,6 +863,33 @@ void main() {
         await scrollListToEnd(
           tester,
           find.byKey(RecentlyDeletedScreen.showMoreKey),
+        );
+      },
+    );
+
+    auditScreen(
+      'more failed',
+      build: screenWith(() {
+        when(
+          () => remote.fetchRestorableHouseholds(limit: 25),
+        ).thenAnswer(
+          (_) async => restorablePage([
+            for (var i = 0; i < 25; i++) restorable('h_$i'),
+          ], hasMore: true),
+        );
+        when(
+          () => remote.fetchRestorableHouseholds(page: 2, limit: 25),
+        ).thenThrow(serverError);
+      }),
+      arrange: (tester) async {
+        await tester.pumpAndSettle();
+        final more = find.byKey(RecentlyDeletedScreen.showMoreKey);
+        await scrollListToEnd(tester, more);
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(RecentlyDeletedScreen.moreFailedKey),
+          findsOneWidget,
         );
       },
     );

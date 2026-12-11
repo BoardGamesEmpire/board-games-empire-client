@@ -30,9 +30,11 @@ import 'package:ui_tokens/ui_tokens.dart';
 /// the refresh the restorer starts.
 ///
 /// The read needs the server. One that nothing answered says so, with a
-/// retry, and the list is read again by itself once the connection is back:
-/// never an empty list, which would say there is nothing to restore. One the
-/// server answered with an error says that it failed, with a retry.
+/// retry, and the list is read again by itself once the connection is back,
+/// even when it came back while that read was on its way: never an empty
+/// list, which would say there is nothing to restore. One the server
+/// answered with an error says that it failed, with a retry. A Show more
+/// that failed says so above it, with the rows already shown kept.
 ///
 /// ## Restore
 ///
@@ -44,7 +46,8 @@ import 'package:ui_tokens/ui_tokens.dart';
 ///
 /// How it ended shows in a banner in the page's footer, always built and on
 /// screen wherever the user has scrolled to, with its Dismiss (STYLE_GUIDE
-/// §4, "Error and outcome surfaces"). Focus on a Restore whose row goes moves
+/// §4, "Error and outcome surfaces"): over a read that failed meanwhile
+/// too, which takes the rows away. Focus on a Restore whose row goes moves
 /// to that Dismiss, and from a Dismiss that is pressed to the page's
 /// heading, as on the invite lists (#741). Show more keeps focus while its
 /// page loads, and once it goes hands focus to the first row that page
@@ -71,6 +74,9 @@ class RecentlyDeletedScreen extends StatefulWidget {
   static const Key errorKey = Key('recently_deleted.error');
   static const Key emptyKey = Key('recently_deleted.empty');
   static const Key showMoreKey = Key('recently_deleted.show_more');
+
+  /// Key on the banner above Show more that says the next page failed.
+  static const Key moreFailedKey = Key('recently_deleted.more_failed');
 
   /// Key on the banner that says how the last restore ended.
   static const Key outcomeKey = Key('recently_deleted.outcome');
@@ -131,6 +137,10 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen>
   /// Whether the connection was lost, as the page last read it.
   bool? _offline;
 
+  /// Whether the connection came back while a read was on its way. Should
+  /// that read have got no answer, it is tried once more.
+  bool _backWhileReading = false;
+
   /// The last outcome heard, so each is acted on once.
   RecentlyDeletedOutcome? _heard;
 
@@ -161,9 +171,15 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen>
     _messenger.attach(context);
     _l10n = HouseholdLocalizations.of(context);
     final offline = BgeConnectivityScope.offlineOf(context);
-    // Back online after a read that needed the connection: read again.
-    if (_offline == true && !offline && _bloc.state is RecentlyDeletedOffline) {
-      _bloc.add(const RecentlyDeletedLoadRequested());
+    // Back online after a read that needed the connection: read again. Back
+    // while a read is on its way, which may yet get no answer: see _onState.
+    if (_offline == true && !offline) {
+      final state = _bloc.state;
+      if (state is RecentlyDeletedOffline) {
+        _bloc.add(const RecentlyDeletedLoadRequested());
+      } else if (state is RecentlyDeletedLoading || _bloc.reading) {
+        _backWhileReading = true;
+      }
     }
     _offline = offline;
   }
@@ -200,8 +216,9 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen>
   }
 
   void _onState(BuildContext context, RecentlyDeletedState state) {
+    _readAgainIfBack(state);
     final ready = state is RecentlyDeletedReady ? state : null;
-    final outcome = ready?.outcome;
+    final outcome = state.outcome;
     if (outcome != null && !identical(outcome, _heard)) {
       _heard = outcome;
       final route = ModalRoute.of(context);
@@ -217,6 +234,21 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen>
     if (ready == null) return;
     _handOnFromMore(ready);
     _forgetRowsGone();
+  }
+
+  /// Reads again, once, when the connection came back while a read was on
+  /// its way and that read then got no answer: no connection change is left
+  /// to start one.
+  void _readAgainIfBack(RecentlyDeletedState state) {
+    if (!_backWhileReading ||
+        _bloc.reading ||
+        state is RecentlyDeletedLoading) {
+      return;
+    }
+    _backWhileReading = false;
+    if (state is RecentlyDeletedOffline && _offline == false) {
+      _bloc.add(const RecentlyDeletedLoadRequested());
+    }
   }
 
   /// When Show more, with focus, goes as its last page lands, hands focus to
@@ -257,10 +289,7 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen>
 
   void _dismissOutcome() {
     handDismissFocusOn(
-      shows: () => switch (_bloc.state) {
-        RecentlyDeletedReady(:final outcome) => outcome != null,
-        _ => false,
-      },
+      shows: () => _bloc.state.outcome != null,
     );
     _bloc.add(const RecentlyDeletedOutcomeDismissed());
   }
@@ -283,7 +312,7 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen>
     final l10n = HouseholdLocalizations.of(context);
     final tokens = BgeTokens.of(context);
     final ready = state is RecentlyDeletedReady ? state : null;
-    final outcome = ready?.outcome;
+    final outcome = state.outcome;
     final message = outcome == null
         ? null
         : restoreOutcomeMessage(l10n, outcome.result, outcome.name);
@@ -393,27 +422,39 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen>
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.only(top: tokens.spaceMd),
-              child: Center(
-                child: Focus(
-                  focusNode: _more,
-                  includeSemantics: false,
-                  // Keeps its place and its focus while the page loads,
-                  // ignoring presses and saying what it is doing (#607).
-                  child: BgeInertButton(
-                    inert: ready.loadingMore,
-                    label: ready.loadingMore
-                        ? l10n.householdRecentlyDeletedMoreLoading
-                        : l10n.householdRecentlyDeletedMore,
-                    onPressed: () =>
-                        _bloc.add(const RecentlyDeletedMoreRequested()),
-                    builder: (context, node, onPressed) => OutlinedButton(
-                      key: RecentlyDeletedScreen.showMoreKey,
-                      focusNode: node,
-                      onPressed: onPressed,
-                      child: Text(l10n.householdRecentlyDeletedMore),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: tokens.spaceMd,
+                children: [
+                  if (ready.moreFailed)
+                    BgeInlineBanner(
+                      key: RecentlyDeletedScreen.moreFailedKey,
+                      tone: BgeBannerTone.error,
+                      message: l10n.householdRecentlyDeletedMoreFailed,
+                    ),
+                  Center(
+                    child: Focus(
+                      focusNode: _more,
+                      includeSemantics: false,
+                      // Keeps its place and its focus while the page loads,
+                      // ignoring presses and saying what it is doing (#607).
+                      child: BgeInertButton(
+                        inert: ready.loadingMore,
+                        label: ready.loadingMore
+                            ? l10n.householdRecentlyDeletedMoreLoading
+                            : l10n.householdRecentlyDeletedMore,
+                        onPressed: () =>
+                            _bloc.add(const RecentlyDeletedMoreRequested()),
+                        builder: (context, node, onPressed) => OutlinedButton(
+                          key: RecentlyDeletedScreen.showMoreKey,
+                          focusNode: node,
+                          onPressed: onPressed,
+                          child: Text(l10n.householdRecentlyDeletedMore),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
           ),

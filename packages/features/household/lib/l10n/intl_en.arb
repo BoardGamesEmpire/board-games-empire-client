@@ -968,6 +968,10 @@
   "@householdRecentlyDeletedMoreLoading": {
     "description": "What a screen reader says for the Show more button at the end of the Recently deleted list while the next page is being read. The button still shows Show more, and stays focusable but does nothing until the page lands (#461)."
   },
+  "householdRecentlyDeletedMoreFailed": "Couldn't load more recently deleted households. Choose Show more to try again.",
+  "@householdRecentlyDeletedMoreFailed": {
+    "description": "Shown above the Show more button at the end of the Recently deleted list when the next page could not be read from the server. The households already shown stay (#461)."
+  },
   "householdRecentlyDeletedMembers": "Members: {members}",
   "@householdRecentlyDeletedMembers": {
     "description": "On a row of the Recently deleted list: who was in the household when it was deleted, their names joined by householdRecentlyDeletedMemberSeparator (#461).",

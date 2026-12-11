@@ -32,7 +32,9 @@ import 'package:observability/observability.dart';
 /// overlapping reads the one asked for last stands, and More asks for the
 /// page holding the first row not shown yet, so a row a restore took away
 /// moves no row past it. A restore that empties the rows shown while the
-/// server has more reads on, rather than saying there is nothing.
+/// server has more reads on, rather than saying there is nothing. A More
+/// that failed leaves the rows shown and says so, until More is asked for
+/// again or the list is read again.
 ///
 /// ## Restoring
 ///
@@ -49,7 +51,8 @@ import 'package:observability/observability.dart';
 /// - the session ended: nothing more is shown or said (#694).
 ///
 /// Each answer is a new [RecentlyDeletedOutcome], so the same answer twice is
-/// said twice.
+/// said twice. Every state carries the last one, so an answer that lands
+/// after a read failed and took the rows away is still said.
 class RecentlyDeletedBloc
     extends Bloc<RecentlyDeletedEvent, RecentlyDeletedState> {
   RecentlyDeletedBloc({
@@ -86,11 +89,17 @@ class RecentlyDeletedBloc
   /// How the last restore ended, until dismissed or replaced.
   RecentlyDeletedOutcome? _outcome;
 
+  /// Whether the last More failed.
+  bool _moreFailed = false;
+
   final StreamController<RecentlyDeletedOutcome?> _answers =
       StreamController<RecentlyDeletedOutcome?>.broadcast();
 
   /// Whether a restore is on its way.
   bool get restoring => _busy.isNotEmpty;
+
+  /// Whether a read of the list's first page is on its way.
+  bool get reading => _pages.reading;
 
   /// Each restore's answer, as it lands: its outcome, or null for one asked
   /// in a session that has ended, which says nothing. [restoring] already
@@ -103,7 +112,8 @@ class RecentlyDeletedBloc
   Stream<RecentlyDeletedOutcome?> get restoreAnswers => _answers.stream;
 
   Future<void> _load(Emitter<RecentlyDeletedState> emit) async {
-    if (_pages.rows == null) emit(const RecentlyDeletedLoading());
+    _moreFailed = false;
+    if (_pages.rows == null) emit(RecentlyDeletedLoading(outcome: _outcome));
     try {
       if (!await _pages.load()) return;
     } on HouseholdRemoteTransientException catch (error, stackTrace) {
@@ -119,8 +129,8 @@ class RecentlyDeletedBloc
       );
       emit(
         answered
-            ? const RecentlyDeletedFailed()
-            : const RecentlyDeletedOffline(),
+            ? RecentlyDeletedFailed(outcome: _outcome)
+            : RecentlyDeletedOffline(outcome: _outcome),
       );
       return;
     } on Object catch (error, stackTrace) {
@@ -129,10 +139,10 @@ class RecentlyDeletedBloc
         error: error,
         stackTrace: stackTrace,
       );
-      emit(const RecentlyDeletedFailed());
+      emit(RecentlyDeletedFailed(outcome: _outcome));
       return;
     }
-    _emitReady(emit);
+    _show(emit);
     if (_pages.moreWaiting && !isClosed) {
       add(const RecentlyDeletedMoreRequested());
     } else {
@@ -144,10 +154,16 @@ class RecentlyDeletedBloc
     RecentlyDeletedMoreRequested event,
     Emitter<RecentlyDeletedState> emit,
   ) async {
-    // A More that failed leaves Show more to try again, rather than asking
-    // again by itself.
-    final failure = await _pages.more(() => _emitReady(emit));
-    if (failure == null) _readOnIfEmptied();
+    _moreFailed = false;
+    // A More that failed says so and leaves Show more to try again, rather
+    // than asking again by itself.
+    final failure = await _pages.more(() => _show(emit));
+    if (failure == null) {
+      _readOnIfEmptied();
+    } else {
+      _moreFailed = true;
+      _show(emit);
+    }
   }
 
   Future<void> _onRestoreRequested(
@@ -161,7 +177,7 @@ class RecentlyDeletedBloc
     if (row == null || _busy.contains(id)) return;
 
     _busy.add(id);
-    _emitReady(emit);
+    _show(emit);
     final mark = _pages.actionMark;
 
     final result = await _restorer.restore(id);
@@ -189,7 +205,7 @@ class RecentlyDeletedBloc
             name: row.household.household.name,
           );
     if (outcome != null) _outcome = outcome;
-    _emitReady(emit);
+    _show(emit);
     if (!_answers.isClosed) _answers.add(outcome);
 
     if (readAgain && !isClosed) {
@@ -205,7 +221,7 @@ class RecentlyDeletedBloc
   ) {
     if (_outcome == null) return;
     _outcome = null;
-    _emitReady(emit);
+    _show(emit);
   }
 
   /// Asks for more when restores have emptied the rows shown and the server
@@ -227,18 +243,35 @@ class RecentlyDeletedBloc
     return super.close();
   }
 
-  /// Shows the rows, when there are rows to show.
-  void _emitReady(Emitter<RecentlyDeletedState> emit) {
+  /// Shows the rows and how the last restore ended. With no rows, after a
+  /// read that failed or before the first answered, the state shown stays,
+  /// saying the outcome.
+  void _show(Emitter<RecentlyDeletedState> emit) {
     final rows = _pages.rows;
-    if (rows == null) return;
-    emit(
-      RecentlyDeletedReady(
-        rows: rows,
-        hasMore: _pages.hasMore,
-        loadingMore: _pages.loadingMore,
-        busy: {..._busy},
-        outcome: _outcome,
-      ),
-    );
+    if (rows != null) {
+      emit(
+        RecentlyDeletedReady(
+          rows: rows,
+          hasMore: _pages.hasMore,
+          loadingMore: _pages.loadingMore,
+          moreFailed: _moreFailed,
+          busy: {..._busy},
+          outcome: _outcome,
+        ),
+      );
+      return;
+    }
+    switch (state) {
+      case RecentlyDeletedLoading():
+        emit(RecentlyDeletedLoading(outcome: _outcome));
+      case RecentlyDeletedOffline():
+        emit(RecentlyDeletedOffline(outcome: _outcome));
+      case RecentlyDeletedFailed():
+        emit(RecentlyDeletedFailed(outcome: _outcome));
+      case RecentlyDeletedReady():
+        // A read failed and took the rows away; its state, about to be
+        // emitted, carries the outcome.
+        break;
+    }
   }
 }

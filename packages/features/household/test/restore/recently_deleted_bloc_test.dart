@@ -156,6 +156,67 @@ void main() {
 
       expect(ids(bloc), ['h_1']);
     });
+
+    test('a Show more that failed keeps the rows and says it failed, until '
+        'More is asked for again', () async {
+      listing(
+        [restorable('h_3'), restorable('h_2')],
+        more: [restorable('h_1')],
+        limit: 2,
+      );
+      final page2 = Completer<PaginatedResult<RestorableHousehold>>();
+      when(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 2),
+      ).thenThrow(serverError);
+      final bloc = build(pageSize: 2)
+        ..add(const RecentlyDeletedLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+
+      bloc.add(const RecentlyDeletedMoreRequested());
+      await _settle();
+
+      expect(ids(bloc), ['h_3', 'h_2']);
+      expect(ready(bloc).hasMore, isTrue);
+      expect(ready(bloc).loadingMore, isFalse);
+      expect(ready(bloc).moreFailed, isTrue);
+
+      when(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 2),
+      ).thenAnswer((_) => page2.future);
+      bloc.add(const RecentlyDeletedMoreRequested());
+      await _settle();
+      expect(ready(bloc).loadingMore, isTrue);
+      expect(ready(bloc).moreFailed, isFalse);
+
+      page2.complete(restorablePage([restorable('h_1')], page: 2, limit: 2));
+      await _settle();
+      expect(ids(bloc), ['h_3', 'h_2', 'h_1']);
+      expect(ready(bloc).moreFailed, isFalse);
+    });
+
+    test('reading the list again clears a Show more that failed', () async {
+      listing(
+        [restorable('h_3'), restorable('h_2')],
+        more: [restorable('h_1')],
+        limit: 2,
+      );
+      when(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 2),
+      ).thenThrow(serverError);
+      final bloc = build(pageSize: 2)
+        ..add(const RecentlyDeletedLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+      bloc.add(const RecentlyDeletedMoreRequested());
+      await _settle();
+      expect(ready(bloc).moreFailed, isTrue);
+
+      bloc.add(const RecentlyDeletedLoadRequested());
+      await _settle();
+
+      expect(ready(bloc).moreFailed, isFalse);
+    });
   });
 
   group('restoring', () {
@@ -329,6 +390,98 @@ void main() {
       await _settle();
 
       expect(ready(bloc).outcome, isNull);
+    });
+
+    /// h_1 and h_2 read with more on the server, both restoring, and a More
+    /// asked for meanwhile. h_1's restore lands first and the list is read
+    /// again, a read that [fails]. Answers the bloc and h_2's restore.
+    Future<(RecentlyDeletedBloc, Completer<void>)> readAgainFails(
+      Object fails,
+    ) async {
+      listing(
+        [restorable('h_1', name: 'Sunday Crew'), restorable('h_2')],
+        more: [restorable('h_3')],
+        limit: 2,
+      );
+      final first = Completer<void>();
+      final second = Completer<void>();
+      when(() => remote.restoreHousehold('h_1')).thenAnswer(
+        (_) => first.future,
+      );
+      when(() => remote.restoreHousehold('h_2')).thenAnswer(
+        (_) => second.future,
+      );
+      when(
+        () => remote.fetchRestorableHouseholds(page: 2, limit: 2),
+      ).thenAnswer(
+        (_) => Completer<PaginatedResult<RestorableHousehold>>().future,
+      );
+      final bloc = build(pageSize: 2)
+        ..add(const RecentlyDeletedLoadRequested());
+      addTearDown(bloc.close);
+      await _settle();
+      bloc
+        ..add(const RecentlyDeletedRestoreRequested('h_1'))
+        ..add(const RecentlyDeletedRestoreRequested('h_2'))
+        ..add(const RecentlyDeletedMoreRequested());
+      await _settle();
+
+      when(() => remote.fetchRestorableHouseholds(limit: 2)).thenThrow(fails);
+      first.complete();
+      await _settle();
+      return (bloc, second);
+    }
+
+    test('an answer that lands after a read failed and took the rows away is '
+        'still said, on the failed read', () async {
+      final (bloc, second) = await readAgainFails(serverError);
+      expect(bloc.state, isA<RecentlyDeletedFailed>());
+      // What h_1's restore answered still shows on the failed read.
+      expect(bloc.state.outcome?.result, HouseholdRestoreResult.restored);
+      expect(bloc.state.outcome?.name, 'Sunday Crew');
+
+      second.completeError(serverError);
+      await _settle();
+
+      expect(bloc.state, isA<RecentlyDeletedFailed>());
+      expect(bloc.state.outcome?.result, HouseholdRestoreResult.failed);
+      expect(bloc.state.outcome?.name, 'Household h_2');
+    });
+
+    test('an answer that lands after a read got no answer is said on the '
+        'offline page, and Dismiss clears it there', () async {
+      final (bloc, second) = await readAgainFails(noAnswer);
+
+      second.completeError(noAnswer);
+      await _settle();
+      expect(bloc.state, isA<RecentlyDeletedOffline>());
+      expect(bloc.state.outcome?.result, HouseholdRestoreResult.offline);
+
+      bloc.add(const RecentlyDeletedOutcomeDismissed());
+      await _settle();
+
+      expect(bloc.state, const RecentlyDeletedOffline());
+    });
+
+    test('an outcome stays through the read Try again starts', () async {
+      final (bloc, second) = await readAgainFails(serverError);
+      final outcome = bloc.state.outcome;
+      expect(outcome, isNotNull);
+
+      final read = Completer<PaginatedResult<RestorableHousehold>>();
+      when(
+        () => remote.fetchRestorableHouseholds(limit: 2),
+      ).thenAnswer((_) => read.future);
+      bloc.add(const RecentlyDeletedLoadRequested());
+      await _settle();
+
+      expect(bloc.state, isA<RecentlyDeletedLoading>());
+      expect(bloc.state.outcome, same(outcome));
+      read.complete(restorablePage([restorable('h_2')], limit: 2));
+      await _settle();
+      expect(ready(bloc).outcome, same(outcome));
+      second.complete();
+      await _settle();
     });
 
     test('restoring the last row shown, with more on the server, reads on '
