@@ -187,6 +187,56 @@ void main() {
         expect(find.byType(SnackBar), findsNothing);
       });
 
+      testWidgets('a bar whose session ends before it is first built is never '
+          'seen$variant', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final session = _Session();
+        SessionMessenger(
+            sessionIsLive: () => session.live,
+            sessionEnded: session.ended,
+          )
+          ..attach(await _pumpHost(tester, accessibleNavigation: screenReader))
+          ..say('Deleted Home.', action: _undo());
+
+        // In the same turn: no frame has built the bar yet. With a screen
+        // reader on, a bar has no entrance, so its first frame shows it all.
+        session.end();
+        for (var frame = 0; frame < 20; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(find.semantics.byLabel(RegExp('Deleted Home')), findsNothing);
+          expect(find.semantics.byLabel('Undo'), findsNothing);
+          expect(find.text('Undo').hitTestable(), findsNothing);
+        }
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SnackBar), findsNothing);
+        semantics.dispose();
+      });
+
+      testWidgets('a session that ends in the turn its bar is said, before a '
+          'replace in that turn, hides only its own$variant', (tester) async {
+        final session = _Session(sync: true);
+        final host = await _pumpHost(
+          tester,
+          accessibleNavigation: screenReader,
+        );
+        SessionMessenger(
+            sessionIsLive: () => session.live,
+            sessionEnded: session.ended,
+          )
+          ..attach(host)
+          ..say('Deleted Home.', action: _undo());
+
+        // Neither bar has been built: the session's end hears of the bar
+        // before the replace takes it off.
+        session.end();
+        ScaffoldMessenger.of(host).replaceSnackBar('Later', action: _undo());
+        await tester.pumpAndSettle();
+
+        expect(find.text('Deleted Home.'), findsNothing);
+        expect(find.text('Later'), findsOneWidget);
+      });
+
       testWidgets('a bar waiting behind another is hidden at the front'
           '$variant', (tester) async {
         final session = _Session();

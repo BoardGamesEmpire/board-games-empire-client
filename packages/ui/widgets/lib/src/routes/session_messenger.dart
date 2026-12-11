@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:ui/src/banners/bge_snack_bars.dart';
 
@@ -23,8 +24,9 @@ import 'package:ui/src/banners/bge_snack_bars.dart';
 /// and one without stays for its few seconds, so without this either would
 /// still be up, naming the last account's data, for whoever signs in next.
 /// Only the bar this said is hidden, never one shown after it. One still
-/// coming in is hidden at once, and one waiting behind another as it reaches
-/// the front, so it is never seen or heard.
+/// coming in is hidden at once, one waiting behind another as it reaches the
+/// front, and one not yet built, with a screen reader on, before the frame
+/// that would build it, so it is never seen or heard.
 ///
 /// `ui` depends on neither the lease nor bloc, so the lease comes in as
 /// callbacks: `sessionIsLive`, and `sessionEnded`, which gives the future
@@ -96,7 +98,17 @@ final class SessionMessenger {
     // said in, even if the screen takes another lease later.
     final ended = _sessionEnded();
     _lastOn[messenger]?.target?.release();
-    final bar = _SessionBar(messenger);
+    // The mode the messenger reads, from its own context. Not a dependency:
+    // it is read once, for this replace.
+    final bar = _SessionBar(
+      messenger,
+      frontAtOnce:
+          messenger.context
+              .getInheritedWidgetOfExactType<MediaQuery>()
+              ?.data
+              .accessibleNavigation ??
+          false,
+    );
     bar.controller = messenger.replaceSnackBar(
       message,
       action: action,
@@ -150,14 +162,22 @@ final class SessionMessenger {
 /// front, from the frame that first builds it, where its entrance has not
 /// begun: nothing of it is drawn, and it is left out of what a screen
 /// reader is sent. Only without a screen reader does a bar wait: with one,
-/// a replace takes the bar in front off at once. One dropped from the queue
-/// never reaches the front, and is let go when the next bar is said through
-/// a [SessionMessenger] on its messenger, or when its session ends,
-/// whichever is first.
+/// a replace takes the bar in front off at once, so the bar is at the front
+/// from the call that says it. But a bar has no entrance then, and the frame
+/// that first builds it shows it whole, so one not yet built when its
+/// session ends is closed before that frame's build.
+///
+/// One dropped from the queue never reaches the front, and is let go when
+/// the next bar is said through a [SessionMessenger] on its messenger, or
+/// when its session ends, whichever is first.
 final class _SessionBar {
-  _SessionBar(this._messenger);
+  _SessionBar(this._messenger, {required this._frontAtOnce});
 
   final ScaffoldMessengerState _messenger;
+
+  /// Whether the replace that said this bar put it at the front at once: it
+  /// does with a screen reader on. See the class doc.
+  final bool _frontAtOnce;
   late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason>
   controller;
 
@@ -194,7 +214,11 @@ final class _SessionBar {
   void sessionEnded() {
     if (_released) return;
     _ended = true;
-    if (_atFront) _hide();
+    if (_atFront) {
+      _hide();
+    } else if (_frontAtOnce) {
+      _closeBeforeBuilt();
+    }
   }
 
   /// After a timer, not in a microtask: see the class doc. Never inside the
@@ -205,4 +229,17 @@ final class _SessionBar {
     _hiding = true;
     controller.close();
   });
+
+  /// From the next frame's callbacks, which run before its build and, like
+  /// [_hide]'s timer, after every microtask of the turn: a bar a replace has
+  /// taken off by then has heard it is `closed`. One built before then after
+  /// all has been hidden by [reachedFront].
+  void _closeBeforeBuilt() =>
+      SchedulerBinding.instance.scheduleFrameCallback((_) {
+        if (_atFront || _hiding || closed || _released || !_messenger.mounted) {
+          return;
+        }
+        _hiding = true;
+        controller.close();
+      });
 }
