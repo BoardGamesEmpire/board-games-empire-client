@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-GitHub issues on `BoardGamesEmpire/board-games-empire-client`, via the `gh` CLI; work closes through PRs. See `docs/agents/issue-tracker.md`.
+GitHub issues on `BoardGamesEmpire/client`, via the `gh` CLI; work closes through PRs. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

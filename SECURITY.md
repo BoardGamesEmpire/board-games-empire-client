@@ -11,7 +11,7 @@ This project is pre-alpha and has published no releases. Only the current
 
 Report it privately through GitHub:
 
-1. Go to the [Security advisories page](https://github.com/BoardGamesEmpire/board-games-empire-client/security/advisories/new)
+1. Go to the [Security advisories page](https://github.com/BoardGamesEmpire/client/security/advisories/new)
 2. Fill in what you found
 
 That opens a private thread visible only to the maintainers. If you cannot use

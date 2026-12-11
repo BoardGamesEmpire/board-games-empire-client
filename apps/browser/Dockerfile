@@ -23,7 +23,7 @@ ARG FILES
 # hash of the files under /web (#424): images that hold the same files
 # carry the same value, whichever commit built them, and CI moves `edge`
 # only when it changes.
-LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/board-games-empire-client" \
+LABEL org.opencontainers.image.source="https://github.com/BoardGamesEmpire/client" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${CREATED}" \

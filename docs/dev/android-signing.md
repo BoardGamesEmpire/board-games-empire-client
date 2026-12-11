@@ -120,10 +120,10 @@ by contrast, reaches every run in the repository, a pull request's included.
    reviewers: master uploads without waiting for anyone. Or, with `gh`:
 
    ```sh
-   gh api -X PUT repos/BoardGamesEmpire/board-games-empire-client/environments/android-release \
+   gh api -X PUT repos/BoardGamesEmpire/client/environments/android-release \
      -F 'deployment_branch_policy[protected_branches]=false' \
      -F 'deployment_branch_policy[custom_branch_policies]=true'
-   gh api -X POST repos/BoardGamesEmpire/board-games-empire-client/environments/android-release/deployment-branch-policies \
+   gh api -X POST repos/BoardGamesEmpire/client/environments/android-release/deployment-branch-policies \
      -f name=master -f type=branch
    ```
 

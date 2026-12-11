@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues on `BoardGamesEmpire/board-games-empire-client`. Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues on `BoardGamesEmpire/client`. Use the `gh` CLI for all operations.
 
 ## Conventions
 
